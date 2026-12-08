@@ -674,3 +674,142 @@ async fn a_stored_older_page_is_read_from_wechat_only_with_refresh() {
         ("wxid_friend", t(8))
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_moment_validates_sends_and_stores_rich_cards() {
+    struct PostUpstream {
+        captured_xml: std::sync::Mutex<Vec<String>>,
+        next_id: std::sync::atomic::AtomicU64,
+    }
+    impl crate::upstream::Upstream for PostUpstream {
+        fn kind(&self) -> crate::upstream::UpstreamKind {
+            crate::upstream::UpstreamKind::Native
+        }
+        fn moments(
+            &self,
+            _: &mut AccountState,
+            request: &crate::moments_upstream::MomentsRequest,
+        ) -> Result<crate::moments_upstream::MomentsReply> {
+            match request {
+                crate::moments_upstream::MomentsRequest::Post(post) => {
+                    let xml = wechat_protocol::moments::build_timeline_xml(post)?;
+                    self.captured_xml.lock().unwrap().push(xml.clone());
+                    let id = self
+                        .next_id
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(crate::moments_upstream::MomentsReply::Post(Box::new(
+                        wechat_protocol::moments::SnsObject {
+                            id,
+                            username: post.username.clone(),
+                            nickname: "Tester".into(),
+                            create_time: post.create_time,
+                            object_desc: xml.into_bytes(),
+                            ..Default::default()
+                        },
+                    )))
+                }
+                _ => anyhow::bail!("unexpected request"),
+            }
+        }
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let upstream = Arc::new(PostUpstream {
+        captured_xml: std::sync::Mutex::new(Vec::new()),
+        next_id: std::sync::atomic::AtomicU64::new(BIG + 500),
+    });
+    let core = Core::with_upstream(store, None, upstream.clone()).unwrap();
+    core.test_managed_profile("one", &login_state()).unwrap();
+
+    // Invalid URL rejected with INVALID_MOMENTS_REQUEST before upstream
+    let bad = core
+        .post_moment(
+            "one",
+            MomentPostRequest {
+                caption: None,
+                content: MomentPostContent::Link {
+                    title: "Bad".into(),
+                    description: None,
+                    url: "ftp://example.com/file".into(),
+                    thumb_url: None,
+                    source_name: None,
+                },
+                location: None,
+                visibility: None,
+                mentions: None,
+                client_id: None,
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::INVALID_MOMENTS_REQUEST.is_in(&bad), "{bad:#}");
+    assert!(upstream.captured_xml.lock().unwrap().is_empty());
+
+    // Valid link, Channels video, and music post
+    for req in [
+        MomentPostRequest {
+            caption: Some("Check this article".into()),
+            content: MomentPostContent::Article {
+                title: "Weekly Notes".into(),
+                digest: Some("Short digest".into()),
+                url: "https://mp.weixin.qq.com/s?__biz=MzA=&mid=1&idx=1&sn=abc".into(),
+                cover_url: Some("https://example.com/cover.jpg".into()),
+                source_username: Some("gh_pub".into()),
+                source_name: Some("Pub".into()),
+            },
+            location: None,
+            visibility: Some(MomentPostVisibility::Private),
+            mentions: None,
+            client_id: Some("cid_article".into()),
+        },
+        MomentPostRequest {
+            caption: Some("Great video".into()),
+            content: MomentPostContent::ChannelsVideo {
+                object_id: "obj_99".into(),
+                object_nonce_id: "nonce_99".into(),
+                nickname: Some("Creator".into()),
+                username: None,
+                avatar: None,
+                desc: Some("Clip".into()),
+                cover_url: None,
+                media_url: None,
+                width: None,
+                height: None,
+                duration: None,
+            },
+            location: None,
+            visibility: None,
+            mentions: None,
+            client_id: Some("cid_channels".into()),
+        },
+        MomentPostRequest {
+            caption: Some("Listening".into()),
+            content: MomentPostContent::Music {
+                title: "Track 1".into(),
+                singer: Some("Band".into()),
+                web_url: Some("https://example.com/track".into()),
+                data_url: Some("https://example.com/track.mp3".into()),
+                low_band_url: None,
+                cover_url: None,
+                app_id: None,
+            },
+            location: None,
+            visibility: None,
+            mentions: None,
+            client_id: Some("cid_music".into()),
+        },
+    ] {
+        let posted = core.post_moment("one", req).await.unwrap();
+        let stored = core.moment("one", &posted.id, false).await.unwrap();
+        assert_eq!(stored.id, posted.id);
+    }
+
+    let xmls = upstream.captured_xml.lock().unwrap();
+    assert_eq!(xmls.len(), 3);
+    assert!(xmls[0].contains("<mmreadershare>"));
+    assert!(xmls[1].contains("<finderFeed>"));
+    assert!(xmls[2].contains("<musicInfo>"));
+}

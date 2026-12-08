@@ -5020,6 +5020,1044 @@
         ],
         "type": "object"
       },
+      "MomentPostContent": {
+        "description": "Content card to publish to Moments.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Shared web page (`contentStyle = 3`).",
+            "properties": {
+              "description": {
+                "description": "Optional description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "link",
+                "type": "string"
+              },
+              "sourceName": {
+                "description": "Optional source account display name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "thumbUrl": {
+                "description": "Optional thumbnail URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Link title.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Target HTTP/HTTPS URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shared Official Account article (`contentStyle = 3` with `<mmreadershare>`).",
+            "properties": {
+              "coverUrl": {
+                "description": "Optional cover image URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "digest": {
+                "description": "Optional digest or summary.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "article",
+                "type": "string"
+              },
+              "sourceName": {
+                "description": "Optional Official Account display name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sourceUsername": {
+                "description": "Optional Official Account username (`gh_...` or `wxid_...`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Article title.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Article URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "External video link (`contentStyle = 5`).",
+            "properties": {
+              "description": {
+                "description": "Optional description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "video_link",
+                "type": "string"
+              },
+              "thumbUrl": {
+                "description": "Optional thumbnail URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Video title.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Target HTTP/HTTPS URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shared Channels (视频号) video (`contentStyle = 28`).",
+            "properties": {
+              "avatar": {
+                "description": "Channels author avatar URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "description": "Cover image URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "desc": {
+                "description": "Channels post description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "duration": {
+                "description": "Video duration in seconds.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "height": {
+                "description": "Media height in pixels.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "channels_video",
+                "type": "string"
+              },
+              "mediaUrl": {
+                "description": "Media URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nickname": {
+                "description": "Channels author nickname.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "objectId": {
+                "description": "Channels object ID (`objectId`).",
+                "type": "string"
+              },
+              "objectNonceId": {
+                "description": "Channels object nonce ID (`objectNonceId`).",
+                "type": "string"
+              },
+              "username": {
+                "description": "Channels author username.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "width": {
+                "description": "Media width in pixels.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "objectNonceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shared Channels long video (`contentStyle = 36`).",
+            "properties": {
+              "avatar": {
+                "description": "Author avatar URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "description": "Cover image URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "desc": {
+                "description": "Description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "channels_mega_video",
+                "type": "string"
+              },
+              "mediaUrl": {
+                "description": "Media URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nickname": {
+                "description": "Author nickname.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "objectId": {
+                "description": "Mega-video object ID (`objectId`).",
+                "type": "string"
+              },
+              "objectNonceId": {
+                "description": "Mega-video object nonce ID (`objectNonceId`).",
+                "type": "string"
+              },
+              "username": {
+                "description": "Author username.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "objectNonceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Shared Channels live stream (`contentStyle = 34`).",
+            "properties": {
+              "asInvite": {
+                "default": false,
+                "description": "Emit `<finderLiveInvite>` instead of `<finderLive>` when true.",
+                "type": "boolean"
+              },
+              "coverUrl": {
+                "description": "Cover image URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "desc": {
+                "description": "Live description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finderUsername": {
+                "description": "Channels host username (`finderUsername`).",
+                "type": "string"
+              },
+              "headUrl": {
+                "description": "Host avatar URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "channels_live",
+                "type": "string"
+              },
+              "liveId": {
+                "description": "Live ID (`finderLiveID`).",
+                "type": "string"
+              },
+              "nickname": {
+                "description": "Host nickname.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nonceId": {
+                "description": "Channels object nonce ID (`finderNonceID`).",
+                "type": "string"
+              },
+              "objectId": {
+                "description": "Channels object ID (`finderObjectID`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "liveId",
+              "objectId",
+              "nonceId",
+              "finderUsername"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Classic music card (`contentStyle = 4`, `<musicInfo>`).",
+            "properties": {
+              "appId": {
+                "description": "Source app ID.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "description": "Cover image URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataUrl": {
+                "description": "Audio stream URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "music",
+                "type": "string"
+              },
+              "lowBandUrl": {
+                "description": "Low-bandwidth audio stream URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "singer": {
+                "description": "Singer or artist name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Song title.",
+                "type": "string"
+              },
+              "webUrl": {
+                "description": "Web page URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Music share card (`contentStyle = 42`, `<musicShareItem>`).",
+            "properties": {
+              "album": {
+                "description": "Album name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "appId": {
+                "description": "App ID for source display (`appIdForSourceDisplay`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "description": "Cover image URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataUrl": {
+                "description": "Audio stream URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "duration": {
+                "description": "Song duration (`musicDuration`).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "music_share",
+                "type": "string"
+              },
+              "mid": {
+                "description": "Music ID (`mid`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvNonceId": {
+                "description": "MV Channels nonce ID (`mvNonceId`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvObjectId": {
+                "description": "MV Channels object ID (`mvObjectId`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "singer": {
+                "description": "Singer name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Song title.",
+                "type": "string"
+              },
+              "webUrl": {
+                "description": "Web page URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Ting audio card (`contentStyle = 47`, `<tingListenItem>`).",
+            "properties": {
+              "itemType": {
+                "description": "Ting item type (`type`).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "ting_listen",
+                "type": "string"
+              },
+              "listenId": {
+                "description": "Listen ID (`listenId`).",
+                "type": "string"
+              },
+              "listenItem": {
+                "description": "Serialized `listenItem` payload.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Optional display title.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "description": "Optional web URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "listenId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Ting category or playlist card (`contentStyle = 48`, `<tingCategoryItem>`).",
+            "properties": {
+              "categoryId": {
+                "description": "Category ID (`categoryId`).",
+                "type": "string"
+              },
+              "categoryItem": {
+                "description": "Serialized `categoryItem` payload.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "itemType": {
+                "description": "Ting category type (`type`).",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "ting_category",
+                "type": "string"
+              },
+              "title": {
+                "description": "Optional display title.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "description": "Optional web URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "categoryId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "WeChat note card (`contentStyle = 26`, `<noteinfo>`).",
+            "properties": {
+              "author": {
+                "description": "Note author.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataItemsXml": {
+                "description": "Validated `<dataitem>` XML elements.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "description": "Note description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "itemCount": {
+                "description": "Item count in `<datalist>`.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "note",
+                "type": "string"
+              },
+              "title": {
+                "description": "Note title.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Mini Program card (`contentStyle = 30`, `<weappInfo>`).",
+            "properties": {
+              "appUsername": {
+                "description": "Mini Program username (`gh_...@app`).",
+                "type": "string"
+              },
+              "description": {
+                "description": "Card description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "mini_program",
+                "type": "string"
+              },
+              "pagePath": {
+                "description": "Target page path.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "thumbUrl": {
+                "description": "Thumbnail URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Fallback web URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "description": "Mini Program version.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "appUsername"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "LiteApp card (`contentStyle = 41`, `<liteApp>`).",
+            "properties": {
+              "appId": {
+                "description": "LiteApp ID.",
+                "type": "string"
+              },
+              "description": {
+                "description": "Card description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "lite_app",
+                "type": "string"
+              },
+              "path": {
+                "description": "Target path.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "query": {
+                "description": "Query string.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "thumbUrl": {
+                "description": "Thumbnail URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Fallback web URL.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "appId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Chatbot history card (`contentStyle = 60`, `<chatbothistory>`).",
+            "properties": {
+              "aesKey": {
+                "description": "AES key.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fileId": {
+                "description": "File ID.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "chatbot_history",
+                "type": "string"
+              },
+              "md5": {
+                "description": "File MD5.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "summary": {
+                "description": "Card summary.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "fileId"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "MomentPostLocation": {
+        "additionalProperties": false,
+        "description": "Location attached to a published Moments post.",
+        "properties": {
+          "address": {
+            "description": "Place address (`poiAddress`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "description": "City name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Country name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latitude": {
+            "description": "Latitude.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "longitude": {
+            "description": "Longitude.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Place name (`poiName`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MomentPostRequest": {
+        "additionalProperties": false,
+        "description": "Request to publish a Moments post (links, articles, Channels, music, and\nother official content styles).",
+        "properties": {
+          "caption": {
+            "description": "Post caption text (`contentDesc`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clientId": {
+            "description": "Client deduplication ID; generated automatically when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "$ref": "#/components/schemas/MomentPostContent",
+            "description": "Content card to publish."
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentPostLocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional location attached to the post."
+          },
+          "mentions": {
+            "description": "Friend WeChat IDs to mention (`WithUserList`).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentPostVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Post visibility; defaults to public."
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "MomentPostVisibility": {
+        "description": "Who can see a published Moments post.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Visible to all friends.",
+            "properties": {
+              "kind": {
+                "const": "public",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible only to the author.",
+            "properties": {
+              "kind": {
+                "const": "private",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible only to the listed users and contact tag IDs.",
+            "properties": {
+              "kind": {
+                "const": "include",
+                "type": "string"
+              },
+              "tagIds": {
+                "default": [],
+                "description": "Allowed contact tag IDs.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "Allowed friend WeChat IDs.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Hidden from the listed users and contact tag IDs.",
+            "properties": {
+              "kind": {
+                "const": "exclude",
+                "type": "string"
+              },
+              "tagIds": {
+                "default": [],
+                "description": "Blocked contact tag IDs.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "Blocked friend WeChat IDs.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "MomentQuery": {
         "additionalProperties": false,
         "description": "How to read one post.",
@@ -15547,6 +16585,59 @@
           {
             "$ref": "#/components/schemas/MomentPage"
           }
+        ]
+      },
+      "post": {
+        "operationId": "postMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentPostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Publish a Moments post (link, article, Channels, music, or other official content card).",
+        "tags": [
+          "moments"
         ]
       }
     },

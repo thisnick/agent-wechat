@@ -57,6 +57,19 @@ const wechat_protocol::media::STICKER_HOSTS | &[&str] | Known Tencent sticker CD
 const wechat_protocol::media::TP_MEDIA_HOSTS | &[&str] | Approved Enterprise WeChat (WeCom) media download hosts.
 const wechat_protocol::media_send::VOICE_UPLOAD_CHUNK_BYTES | usize | Encoded SILK bytes carried by one `uploadvoice` request. A short-link request travels in one MMTLS record of at most 65,519 plaintext bytes, including the route, packet header and envelope, so a 60-second note (about 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB matches the `downloadvoice` range size and leaves room for that overhead.
 const wechat_protocol::mmtls::VERSION | u16 | MISSING DOC
+const wechat_protocol::moments::CONTENT_STYLE_CHANNELS_LIVE | u32 | `contentStyle` for a Channels live stream (`<finderLive>` or `<finderLiveInvite>`).
+const wechat_protocol::moments::CONTENT_STYLE_CHANNELS_MEGA_VIDEO | u32 | `contentStyle` for a Channels long video (`<finderMegaVideo>`).
+const wechat_protocol::moments::CONTENT_STYLE_CHANNELS_VIDEO | u32 | `contentStyle` for a Channels video (`<finderFeed>`).
+const wechat_protocol::moments::CONTENT_STYLE_CHATBOT_HISTORY | u32 | `contentStyle` for a chatbot history card (`<chatbothistory>`).
+const wechat_protocol::moments::CONTENT_STYLE_LINK | u32 | `contentStyle` for a shared web page or official-account article.
+const wechat_protocol::moments::CONTENT_STYLE_LITE_APP | u32 | `contentStyle` for a LiteApp card (`<liteApp>`).
+const wechat_protocol::moments::CONTENT_STYLE_MINI_PROGRAM | u32 | `contentStyle` for a Mini Program card (`<weappInfo>`).
+const wechat_protocol::moments::CONTENT_STYLE_MUSIC | u32 | `contentStyle` for a classic music card (`<musicInfo>`).
+const wechat_protocol::moments::CONTENT_STYLE_MUSIC_SHARE | u32 | `contentStyle` for a music share card (`<musicShareItem>`).
+const wechat_protocol::moments::CONTENT_STYLE_NOTE | u32 | `contentStyle` for a WeChat note (`<noteinfo>`).
+const wechat_protocol::moments::CONTENT_STYLE_TING_CATEGORY | u32 | `contentStyle` for a Ting category or playlist (`<tingCategoryItem>`).
+const wechat_protocol::moments::CONTENT_STYLE_TING_LISTEN | u32 | `contentStyle` for a Ting audio item (`<tingListenItem>`).
+const wechat_protocol::moments::CONTENT_STYLE_VIDEO_LINK | u32 | `contentStyle` for an external video link.
 const wechat_protocol::moments::MAX_INTERACTIONS | usize | Most entries accepted in one like, comment or tagged-friend list.
 const wechat_protocol::moments::MAX_OBJECT_DESC_BYTES | usize | Largest post XML (`ObjectDesc`) accepted from one object.
 const wechat_protocol::moments::MAX_PAGE_OBJECTS | usize | Most posts accepted in one page reply.
@@ -64,6 +77,8 @@ const wechat_protocol::moments::MAX_SNS_IMAGE_BYTES | usize | Largest photo or t
 const wechat_protocol::moments::MAX_SNS_VIDEO_BYTES | usize | Largest video accepted.
 const wechat_protocol::moments::OBJECT_DETAIL_CGI | u16 | CGI number of the single-post request (`mmsnsobjectdetail`).
 const wechat_protocol::moments::OBJECT_DETAIL_PATH | &str | Path of the single-post request.
+const wechat_protocol::moments::POST_CGI | u16 | CGI number of the Moments post request (`mmsnspost`).
+const wechat_protocol::moments::POST_PATH | &str | Path of the Moments post request.
 const wechat_protocol::moments::TIMELINE_CGI | u16 | CGI number of the feed request (`mmsnstimeline`).
 const wechat_protocol::moments::TIMELINE_PATH | &str | Path of the feed request.
 const wechat_protocol::moments::USER_PAGE_CGI | u16 | CGI number of the album request (`mmsnsuserpage`).
@@ -121,6 +136,8 @@ enum wechat_protocol::media::MediaQuality | enum | MISSING DOC
 enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are encrypted, from its headers.
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
+enum wechat_protocol::moments::SnsPostContent | enum | Content payload for a non-photo/non-video Moments post.
+enum wechat_protocol::moments::SnsPostVisibility | enum | Who can see a published Moments post.
 enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
 enum wechat_protocol::payments::TransferAction | enum | What to do with a received transfer.
 enum wechat_protocol::payments::TransferState | enum | A transfer's status in a query reply's `trans_status`.
@@ -1066,6 +1083,14 @@ field wechat_protocol::mmtls::Ticket::reserved | u32 | MISSING DOC
 field wechat_protocol::moments::SkippedObject::error | alloc::string::String | Why, as the decoder's messages: field numbers and limits, never post content.
 field wechat_protocol::moments::SkippedObject::id | core::option::Option<u64> | Its ID (field 1), when that much could be read: from its fields when they parse, otherwise from a leading field 1, which the official serializer writes first.
 field wechat_protocol::moments::SkippedObject::index | usize | Its position among the reply's posts.
+field wechat_protocol::moments::SnsChatbotHistory::aes_key | alloc::string::String | AES key (`aeskey`).
+field wechat_protocol::moments::SnsChatbotHistory::app_type | u32 | App type (`apptype`).
+field wechat_protocol::moments::SnsChatbotHistory::file_id | alloc::string::String | File ID (`fileid`).
+field wechat_protocol::moments::SnsChatbotHistory::file_type | u32 | File type (`filetype`).
+field wechat_protocol::moments::SnsChatbotHistory::format | alloc::string::String | Format (`format`).
+field wechat_protocol::moments::SnsChatbotHistory::md5 | alloc::string::String | File MD5 (`md5`).
+field wechat_protocol::moments::SnsChatbotHistory::summary | alloc::string::String | Summary text (`summary`).
+field wechat_protocol::moments::SnsChatbotHistory::version | alloc::string::String | Version (`version`).
 field wechat_protocol::moments::SnsCommentImageInfo::enc_idx | alloc::string::String | Photo encryption index (field 4).
 field wechat_protocol::moments::SnsCommentImageInfo::file_size | u32 | File size (field 12).
 field wechat_protocol::moments::SnsCommentImageInfo::height | u32 | Height (field 10).
@@ -1110,6 +1135,71 @@ field wechat_protocol::moments::SnsEmojiInfo::ret | i32 | Result code (field 7).
 field wechat_protocol::moments::SnsEmojiInfo::size | i32 | Size in bytes (field 5).
 field wechat_protocol::moments::SnsEmojiInfo::width | i32 | Width (field 3).
 field wechat_protocol::moments::SnsEncryption::Prefix::0 | usize | -
+field wechat_protocol::moments::SnsFinderFeed::auth_icon_type | i64 | Auth icon type (`authIconType`).
+field wechat_protocol::moments::SnsFinderFeed::auth_icon_url | alloc::string::String | Auth icon URL (`authIconUrl`).
+field wechat_protocol::moments::SnsFinderFeed::avatar | alloc::string::String | Channels author avatar URL (`avatar`).
+field wechat_protocol::moments::SnsFinderFeed::biz_username | alloc::string::String | Biz username (`bizUsername`).
+field wechat_protocol::moments::SnsFinderFeed::desc | alloc::string::String | Channels post description (`desc`).
+field wechat_protocol::moments::SnsFinderFeed::feed_type | alloc::string::String | Feed type (`feedType`).
+field wechat_protocol::moments::SnsFinderFeed::live_id | alloc::string::String | Live ID (`liveId`).
+field wechat_protocol::moments::SnsFinderFeed::local_id | alloc::string::String | Local ID (`local_id`).
+field wechat_protocol::moments::SnsFinderFeed::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsFinderMedia> | Media items (`mediaList`).
+field wechat_protocol::moments::SnsFinderFeed::media_count | alloc::string::String | Media count (`mediaCount`).
+field wechat_protocol::moments::SnsFinderFeed::mega_video | core::option::Option<wechat_protocol::moments::post::SnsFinderObjectRef> | Optional mega-video reference (`megaVideo`).
+field wechat_protocol::moments::SnsFinderFeed::nickname | alloc::string::String | Channels author nickname (`nickname`).
+field wechat_protocol::moments::SnsFinderFeed::object_id | alloc::string::String | Channels object ID (`objectId`).
+field wechat_protocol::moments::SnsFinderFeed::object_nonce_id | alloc::string::String | Channels object nonce ID (`objectNonceId`).
+field wechat_protocol::moments::SnsFinderFeed::timeline_thumb_name | alloc::string::String | Timeline thumb name (`timeLine_thumb_name`).
+field wechat_protocol::moments::SnsFinderFeed::username | alloc::string::String | Channels username (`username`).
+field wechat_protocol::moments::SnsFinderLive::as_invite | bool | Emit `<finderLiveInvite>` instead of `<finderLive>` when true.
+field wechat_protocol::moments::SnsFinderLive::auth_icon_type_str | alloc::string::String | Auth icon type string (`authIconTypeStr`).
+field wechat_protocol::moments::SnsFinderLive::auth_icon_url | alloc::string::String | Auth icon URL (`authIconUrl`).
+field wechat_protocol::moments::SnsFinderLive::cover_url | alloc::string::String | Cover URL (`coverUrl`).
+field wechat_protocol::moments::SnsFinderLive::desc | alloc::string::String | Live description (`desc`).
+field wechat_protocol::moments::SnsFinderLive::ec_source | alloc::string::String | E-commerce source (`ecSource`).
+field wechat_protocol::moments::SnsFinderLive::ext_flag | alloc::string::String | Extension flag string (`extFlag`).
+field wechat_protocol::moments::SnsFinderLive::finder_live_id | alloc::string::String | Live ID (`finderLiveID`).
+field wechat_protocol::moments::SnsFinderLive::finder_nonce_id | alloc::string::String | Object nonce ID (`finderNonceID`).
+field wechat_protocol::moments::SnsFinderLive::finder_object_id | alloc::string::String | Object ID (`finderObjectID`).
+field wechat_protocol::moments::SnsFinderLive::finder_username | alloc::string::String | Channels username (`finderUsername`).
+field wechat_protocol::moments::SnsFinderLive::head_url | alloc::string::String | Host avatar URL (`headUrl`).
+field wechat_protocol::moments::SnsFinderLive::live_mic_id | alloc::string::String | Live mic ID (`liveMicId`).
+field wechat_protocol::moments::SnsFinderLive::live_mic_sdk_user_id | alloc::string::String | Live mic SDK user ID (`liveMicSdkUserId`).
+field wechat_protocol::moments::SnsFinderLive::live_source_type_str | alloc::string::String | Live source type string (`liveSourceTypeStr`).
+field wechat_protocol::moments::SnsFinderLive::live_status | alloc::string::String | Live status string (`liveStatus`).
+field wechat_protocol::moments::SnsFinderLive::media | core::option::Option<wechat_protocol::moments::post::SnsFinderLiveMedia> | Optional cover media (`media`).
+field wechat_protocol::moments::SnsFinderLive::nickname | alloc::string::String | Host nickname (`nickname`).
+field wechat_protocol::moments::SnsFinderLiveMedia::cover_url | alloc::string::String | Cover URL (`coverUrl`).
+field wechat_protocol::moments::SnsFinderLiveMedia::height | u32 | Height (`height`).
+field wechat_protocol::moments::SnsFinderLiveMedia::width | u32 | Width (`width`).
+field wechat_protocol::moments::SnsFinderMedia::cover_url | alloc::string::String | Cover URL (`coverUrl`).
+field wechat_protocol::moments::SnsFinderMedia::full_cover_url | alloc::string::String | Full cover URL (`fullCoverUrl`).
+field wechat_protocol::moments::SnsFinderMedia::height | alloc::string::String | Height (`height`).
+field wechat_protocol::moments::SnsFinderMedia::media_type | alloc::string::String | Channels media type (`mediaType`, e.g. `"2"` photo, `"4"` video).
+field wechat_protocol::moments::SnsFinderMedia::thumb_url | alloc::string::String | Thumbnail URL (`thumbUrl`).
+field wechat_protocol::moments::SnsFinderMedia::url | alloc::string::String | Media URL (`url`).
+field wechat_protocol::moments::SnsFinderMedia::video_play_duration | alloc::string::String | Video duration in seconds (`videoPlayDuration`).
+field wechat_protocol::moments::SnsFinderMedia::width | alloc::string::String | Width (`width`).
+field wechat_protocol::moments::SnsFinderMegaVideo::avatar | alloc::string::String | Author avatar URL (`avatar`).
+field wechat_protocol::moments::SnsFinderMegaVideo::desc | alloc::string::String | Video description (`desc`).
+field wechat_protocol::moments::SnsFinderMegaVideo::finder_info | core::option::Option<wechat_protocol::moments::post::SnsFinderObjectRef> | Optional finder feed reference (`finder_info`).
+field wechat_protocol::moments::SnsFinderMegaVideo::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsFinderMedia> | Media items (`mediaList`).
+field wechat_protocol::moments::SnsFinderMegaVideo::media_count | alloc::string::String | Media count (`mediaCount`).
+field wechat_protocol::moments::SnsFinderMegaVideo::nickname | alloc::string::String | Author nickname (`nickname`).
+field wechat_protocol::moments::SnsFinderMegaVideo::object_id | alloc::string::String | Mega-video object ID (`objectId`).
+field wechat_protocol::moments::SnsFinderMegaVideo::object_nonce_id | alloc::string::String | Mega-video object nonce ID (`objectNonceId`).
+field wechat_protocol::moments::SnsFinderMegaVideo::username | alloc::string::String | Author username (`username`).
+field wechat_protocol::moments::SnsFinderObjectRef::object_id | alloc::string::String | Object ID (`objectId`).
+field wechat_protocol::moments::SnsFinderObjectRef::object_nonce_id | alloc::string::String | Object nonce ID (`objectNonceId`).
+field wechat_protocol::moments::SnsLiteAppInfo::app_id | alloc::string::String | LiteApp ID (`appId`).
+field wechat_protocol::moments::SnsLiteAppInfo::hide_icon | alloc::string::String | Whether icon is hidden (`hideicon`).
+field wechat_protocol::moments::SnsLiteAppInfo::is_transparent | alloc::string::String | Whether transparent (`istransparent`).
+field wechat_protocol::moments::SnsLiteAppInfo::min_version | alloc::string::String | Minimum version (`minversion`).
+field wechat_protocol::moments::SnsLiteAppInfo::path | alloc::string::String | Target path (`path`).
+field wechat_protocol::moments::SnsLiteAppInfo::query | alloc::string::String | Query string (`query`).
+field wechat_protocol::moments::SnsLiteAppInfo::source | alloc::string::String | Source (`source`).
+field wechat_protocol::moments::SnsLiteAppInfo::src_id | alloc::string::String | Source ID (`srcid`).
+field wechat_protocol::moments::SnsLiteAppInfo::thumb_url | alloc::string::String | Thumbnail URL (`thumburl`).
 field wechat_protocol::moments::SnsMediaSource::enc_idx | i32 | The element's `enc_idx` attribute.
 field wechat_protocol::moments::SnsMediaSource::enc_key | core::option::Option<u64> | The `<enc>` element's `key` attribute when its text is 1.
 field wechat_protocol::moments::SnsMediaSource::key | u64 | The element's `key` attribute.
@@ -1117,6 +1207,35 @@ field wechat_protocol::moments::SnsMediaSource::kind | wechat_protocol::moments:
 field wechat_protocol::moments::SnsMediaSource::md5 | core::option::Option<alloc::string::String> | The element's `md5` attribute when present: the MD5 of the plain file.
 field wechat_protocol::moments::SnsMediaSource::token | alloc::string::String | The element's `token` attribute.
 field wechat_protocol::moments::SnsMediaSource::url | alloc::string::String | The element's text, the CDN address.
+field wechat_protocol::moments::SnsMusicInfo::app_id | alloc::string::String | Source app ID (`appId`).
+field wechat_protocol::moments::SnsMusicInfo::cover_img | alloc::string::String | Cover image URL (`nsCoverImg`).
+field wechat_protocol::moments::SnsMusicInfo::cover_img_hd | alloc::string::String | HD cover image URL (`nsCoverImgHD`).
+field wechat_protocol::moments::SnsMusicInfo::data_url | alloc::string::String | Audio stream URL (`dataUrl`).
+field wechat_protocol::moments::SnsMusicInfo::low_band_url | alloc::string::String | Low-bandwidth audio URL (`lowBandUrl`).
+field wechat_protocol::moments::SnsMusicInfo::singer | alloc::string::String | Singer name (`singer`).
+field wechat_protocol::moments::SnsMusicInfo::title | alloc::string::String | Song title (`title`).
+field wechat_protocol::moments::SnsMusicInfo::web_url | alloc::string::String | Web page URL (`webUrl`).
+field wechat_protocol::moments::SnsMusicShareItem::app_id_for_source_display | alloc::string::String | App ID for source display (`appIdForSourceDisplay`).
+field wechat_protocol::moments::SnsMusicShareItem::mid | alloc::string::String | Music ID (`mid`).
+field wechat_protocol::moments::SnsMusicShareItem::music_duration | u32 | Duration in milliseconds or seconds (`musicDuration`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_album_name | alloc::string::String | Album name (`mvAlbumName`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_cover_url | alloc::string::String | Cover URL (`mvCoverUrl`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_ext_info | alloc::string::String | Extra info (`mvExtInfo`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_identification | alloc::string::String | Identification (`mvIdentification`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_maker_finder_nickname | alloc::string::String | MV maker nickname (`mvMakerFinderNickname`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_maker_finder_username | alloc::string::String | MV maker username (`mvMakerFinderUsername`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_music_genre | alloc::string::String | Music genre (`mvMusicGenre`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_nonce_id | alloc::string::String | Music video Channels nonce ID (`mvNonceId`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_object_id | alloc::string::String | Music video Channels object ID (`mvObjectId`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_operation_url | alloc::string::String | Operation URL (`mvOperationUrl`).
+field wechat_protocol::moments::SnsMusicShareItem::mv_singer_name | alloc::string::String | Singer name (`mvSingerName`).
+field wechat_protocol::moments::SnsNoteInfo::data_list_count | u64 | Item count (`<datalist count="...">`).
+field wechat_protocol::moments::SnsNoteInfo::edit_time | u64 | Edit timestamp (`edittime`).
+field wechat_protocol::moments::SnsNoteInfo::edit_usr | alloc::string::String | Editor username (`editusr`).
+field wechat_protocol::moments::SnsNoteInfo::fav_local_id | i64 | Favorite local ID (`favlocalid`).
+field wechat_protocol::moments::SnsNoteInfo::note_author | alloc::string::String | Note author (`noteauthor`).
+field wechat_protocol::moments::SnsNoteInfo::note_editor | alloc::string::String | Note editor (`noteeditor`).
+field wechat_protocol::moments::SnsNoteInfo::raw_data_items_xml | alloc::string::String | Validated `<dataitem>` XML elements placed inside `<datalist>`.
 field wechat_protocol::moments::SnsObject::black_contact_tags | alloc::vec::Vec<u32> | Contact tags the post is hidden from (field 43).
 field wechat_protocol::moments::SnsObject::black_list | alloc::vec::Vec<alloc::string::String> | Users the post is hidden from (field 24).
 field wechat_protocol::moments::SnsObject::comment_count | u32 | Comment count (field 10).
@@ -1141,9 +1260,160 @@ field wechat_protocol::moments::SnsObject::predownload | core::option::Option<we
 field wechat_protocol::moments::SnsObject::username | alloc::string::String | Author (field 2).
 field wechat_protocol::moments::SnsObject::with_user_count | u32 | Count of tagged friends (field 13).
 field wechat_protocol::moments::SnsObject::with_users | alloc::vec::Vec<wechat_protocol::moments::object::SnsCommentInfo> | Tagged friends (field 15).
+field wechat_protocol::moments::SnsPostAppInfo::app_name | alloc::string::String | App display name (`appName`).
+field wechat_protocol::moments::SnsPostAppInfo::clickable | i32 | Whether the app badge is clickable (`clickable`).
+field wechat_protocol::moments::SnsPostAppInfo::from_url | alloc::string::String | Source URL (`fromUrl`).
+field wechat_protocol::moments::SnsPostAppInfo::id | alloc::string::String | App ID (`id`).
+field wechat_protocol::moments::SnsPostAppInfo::install_url | alloc::string::String | Install URL (`installUrl`).
+field wechat_protocol::moments::SnsPostAppInfo::is_force_update | i32 | Whether an update is forced (`isForceUpdate`).
+field wechat_protocol::moments::SnsPostAppInfo::version | alloc::string::String | App version (`version`).
+field wechat_protocol::moments::SnsPostContent::ChannelsLive::description | alloc::string::String | Optional outer description.
+field wechat_protocol::moments::SnsPostContent::ChannelsLive::live | wechat_protocol::moments::post::SnsFinderLive | Channels live metadata (`<finderLive>` or `<finderLiveInvite>`).
+field wechat_protocol::moments::SnsPostContent::ChannelsLive::title | alloc::string::String | Optional outer title.
+field wechat_protocol::moments::SnsPostContent::ChannelsLive::url | alloc::string::String | Optional outer URL.
+field wechat_protocol::moments::SnsPostContent::ChannelsMegaVideo::description | alloc::string::String | Optional outer description.
+field wechat_protocol::moments::SnsPostContent::ChannelsMegaVideo::mega_video | wechat_protocol::moments::post::SnsFinderMegaVideo | Channels mega-video metadata (`<finderMegaVideo>`).
+field wechat_protocol::moments::SnsPostContent::ChannelsMegaVideo::title | alloc::string::String | Optional outer title.
+field wechat_protocol::moments::SnsPostContent::ChannelsMegaVideo::url | alloc::string::String | Optional outer URL.
+field wechat_protocol::moments::SnsPostContent::ChannelsVideo::description | alloc::string::String | Optional outer description.
+field wechat_protocol::moments::SnsPostContent::ChannelsVideo::feed | wechat_protocol::moments::post::SnsFinderFeed | Channels feed metadata (`<finderFeed>`).
+field wechat_protocol::moments::SnsPostContent::ChannelsVideo::title | alloc::string::String | Optional outer title.
+field wechat_protocol::moments::SnsPostContent::ChannelsVideo::url | alloc::string::String | Optional outer URL.
+field wechat_protocol::moments::SnsPostContent::ChatbotHistory::description | alloc::string::String | Description.
+field wechat_protocol::moments::SnsPostContent::ChatbotHistory::history | wechat_protocol::moments::post::SnsChatbotHistory | History metadata (`<chatbothistory>`).
+field wechat_protocol::moments::SnsPostContent::ChatbotHistory::title | alloc::string::String | Title.
+field wechat_protocol::moments::SnsPostContent::Link::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::Link::description | alloc::string::String | Card description.
+field wechat_protocol::moments::SnsPostContent::Link::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional thumbnail/media entries.
+field wechat_protocol::moments::SnsPostContent::Link::public_brand_contact_type | u32 | Optional public brand contact type (`publicBrandContactType`).
+field wechat_protocol::moments::SnsPostContent::Link::reader_share | core::option::Option<wechat_protocol::moments::post::SnsReaderShare> | Optional official-account reader metadata (`<mmreadershare>`).
+field wechat_protocol::moments::SnsPostContent::Link::source_nickname | alloc::string::String | Optional source account display name (`sourceNickName`).
+field wechat_protocol::moments::SnsPostContent::Link::source_username | alloc::string::String | Optional source account username (`sourceUserName`).
+field wechat_protocol::moments::SnsPostContent::Link::title | alloc::string::String | Card title.
+field wechat_protocol::moments::SnsPostContent::Link::url | alloc::string::String | Target HTTP/HTTPS URL.
+field wechat_protocol::moments::SnsPostContent::LiteApp::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::LiteApp::description | alloc::string::String | Card description.
+field wechat_protocol::moments::SnsPostContent::LiteApp::lite_app | wechat_protocol::moments::post::SnsLiteAppInfo | LiteApp metadata (`<liteApp>`).
+field wechat_protocol::moments::SnsPostContent::LiteApp::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional thumbnail/media entries.
+field wechat_protocol::moments::SnsPostContent::LiteApp::title | alloc::string::String | Card title.
+field wechat_protocol::moments::SnsPostContent::LiteApp::url | alloc::string::String | Fallback web URL.
+field wechat_protocol::moments::SnsPostContent::MiniProgram::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::MiniProgram::description | alloc::string::String | Card description.
+field wechat_protocol::moments::SnsPostContent::MiniProgram::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional thumbnail/media entries.
+field wechat_protocol::moments::SnsPostContent::MiniProgram::title | alloc::string::String | Card title.
+field wechat_protocol::moments::SnsPostContent::MiniProgram::url | alloc::string::String | Fallback web URL.
+field wechat_protocol::moments::SnsPostContent::MiniProgram::weapp | wechat_protocol::moments::post::SnsWeappInfo | Mini Program metadata (`<weappInfo>`).
+field wechat_protocol::moments::SnsPostContent::Music::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::Music::description | alloc::string::String | Singer/subtitle.
+field wechat_protocol::moments::SnsPostContent::Music::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional audio/cover media entries.
+field wechat_protocol::moments::SnsPostContent::Music::music_info | wechat_protocol::moments::post::SnsMusicInfo | Music metadata (`<musicInfo>`).
+field wechat_protocol::moments::SnsPostContent::Music::title | alloc::string::String | Song title.
+field wechat_protocol::moments::SnsPostContent::Music::url | alloc::string::String | Web URL.
+field wechat_protocol::moments::SnsPostContent::MusicShare::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::MusicShare::description | alloc::string::String | Singer/subtitle.
+field wechat_protocol::moments::SnsPostContent::MusicShare::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional audio/cover media entries.
+field wechat_protocol::moments::SnsPostContent::MusicShare::share | wechat_protocol::moments::post::SnsMusicShareItem | Music share metadata (`<musicShareItem>`).
+field wechat_protocol::moments::SnsPostContent::MusicShare::title | alloc::string::String | Song title.
+field wechat_protocol::moments::SnsPostContent::MusicShare::url | alloc::string::String | Web URL.
+field wechat_protocol::moments::SnsPostContent::Note::description | alloc::string::String | Description.
+field wechat_protocol::moments::SnsPostContent::Note::note | wechat_protocol::moments::post::SnsNoteInfo | Note metadata (`<noteinfo>`).
+field wechat_protocol::moments::SnsPostContent::Note::title | alloc::string::String | Title.
+field wechat_protocol::moments::SnsPostContent::Note::url | alloc::string::String | Optional URL.
+field wechat_protocol::moments::SnsPostContent::TingCategory::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::TingCategory::category | wechat_protocol::moments::post::SnsTingCategoryItem | Ting category metadata (`<tingCategoryItem>`).
+field wechat_protocol::moments::SnsPostContent::TingCategory::description | alloc::string::String | Description.
+field wechat_protocol::moments::SnsPostContent::TingCategory::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional cover/media entries.
+field wechat_protocol::moments::SnsPostContent::TingCategory::title | alloc::string::String | Title.
+field wechat_protocol::moments::SnsPostContent::TingCategory::url | alloc::string::String | Optional web URL.
+field wechat_protocol::moments::SnsPostContent::TingListen::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::TingListen::description | alloc::string::String | Description.
+field wechat_protocol::moments::SnsPostContent::TingListen::listen | wechat_protocol::moments::post::SnsTingListenItem | Ting listen metadata (`<tingListenItem>`).
+field wechat_protocol::moments::SnsPostContent::TingListen::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional cover/media entries.
+field wechat_protocol::moments::SnsPostContent::TingListen::title | alloc::string::String | Title.
+field wechat_protocol::moments::SnsPostContent::TingListen::url | alloc::string::String | Optional web URL.
+field wechat_protocol::moments::SnsPostContent::VideoLink::app_info | core::option::Option<wechat_protocol::moments::post::SnsPostAppInfo> | Optional source app metadata (`<appInfo>`).
+field wechat_protocol::moments::SnsPostContent::VideoLink::description | alloc::string::String | Card description.
+field wechat_protocol::moments::SnsPostContent::VideoLink::media | alloc::vec::Vec<wechat_protocol::moments::post::SnsPostMediaItem> | Optional thumbnail/media entries.
+field wechat_protocol::moments::SnsPostContent::VideoLink::title | alloc::string::String | Card title.
+field wechat_protocol::moments::SnsPostContent::VideoLink::url | alloc::string::String | Target HTTP/HTTPS URL.
+field wechat_protocol::moments::SnsPostLocation::city | alloc::string::String | City name.
+field wechat_protocol::moments::SnsPostLocation::country | alloc::string::String | Country name (`country`).
+field wechat_protocol::moments::SnsPostLocation::latitude | f64 | Latitude.
+field wechat_protocol::moments::SnsPostLocation::longitude | f64 | Longitude.
+field wechat_protocol::moments::SnsPostLocation::poi_address | alloc::string::String | Place address (`poiAddress`).
+field wechat_protocol::moments::SnsPostLocation::poi_address_name | alloc::string::String | Short address name (`poiAddressName`).
+field wechat_protocol::moments::SnsPostLocation::poi_classify_id | alloc::string::String | POI classify ID (`poiClassifyId`).
+field wechat_protocol::moments::SnsPostLocation::poi_classify_type | i32 | POI classify type (`poiClassifyType`).
+field wechat_protocol::moments::SnsPostLocation::poi_clickable_status | i32 | POI clickable status (`poiClickableStatus`).
+field wechat_protocol::moments::SnsPostLocation::poi_info_url | alloc::string::String | POI info URL (`poiInfoUrl`).
+field wechat_protocol::moments::SnsPostLocation::poi_name | alloc::string::String | Place name (`poiName`).
+field wechat_protocol::moments::SnsPostLocation::poi_scale | f32 | POI scale (`poiScale`).
+field wechat_protocol::moments::SnsPostMediaItem::description | alloc::string::String | Description (`description`).
+field wechat_protocol::moments::SnsPostMediaItem::height | f32 | Height in pixels (`<size height="...">`).
+field wechat_protocol::moments::SnsPostMediaItem::id | alloc::string::String | Media ID (`id`).
+field wechat_protocol::moments::SnsPostMediaItem::low_band_url | alloc::string::String | Low-bandwidth URL (`<lowBandUrl>`).
+field wechat_protocol::moments::SnsPostMediaItem::low_band_url_type | i64 | `type` attribute on `<lowBandUrl>`.
+field wechat_protocol::moments::SnsPostMediaItem::media_type | i32 | Media type (`type`: 2 image/thumb, 3 audio, 6 video).
+field wechat_protocol::moments::SnsPostMediaItem::sub_type | i32 | Subtype (`subType`).
+field wechat_protocol::moments::SnsPostMediaItem::thumb_type | i64 | `type` attribute on `<thumb>`.
+field wechat_protocol::moments::SnsPostMediaItem::thumb_url | alloc::string::String | Thumbnail URL (`<thumb>`).
+field wechat_protocol::moments::SnsPostMediaItem::title | alloc::string::String | Title (`title`).
+field wechat_protocol::moments::SnsPostMediaItem::total_size | i32 | Total byte size (`<size totalSize="...">`).
+field wechat_protocol::moments::SnsPostMediaItem::url | alloc::string::String | Primary URL (`<url>`).
+field wechat_protocol::moments::SnsPostMediaItem::url_md5 | alloc::string::String | `md5` attribute on `<url>`.
+field wechat_protocol::moments::SnsPostMediaItem::url_type | i64 | `type` attribute on `<url>`.
+field wechat_protocol::moments::SnsPostMediaItem::user_data | alloc::string::String | Opaque user data (`userData`).
+field wechat_protocol::moments::SnsPostMediaItem::video_duration | f32 | Video duration in seconds (`<videoDuration>`).
+field wechat_protocol::moments::SnsPostMediaItem::width | f32 | Width in pixels (`<size width="...">`).
+field wechat_protocol::moments::SnsPostRequest::caption | alloc::string::String | Post caption (`<contentDesc>`).
+field wechat_protocol::moments::SnsPostRequest::client_check_data | alloc::vec::Vec<u8> | Optional `ClientCheckData` (field 28).
+field wechat_protocol::moments::SnsPostRequest::client_id | alloc::string::String | Client deduplication identifier (`ClientId`, field 7).
+field wechat_protocol::moments::SnsPostRequest::content | wechat_protocol::moments::post::SnsPostContent | Post content card.
+field wechat_protocol::moments::SnsPostRequest::content_desc_scene | u32 | Optional `<contentDescScene>` integer (0 or 3 in official client).
+field wechat_protocol::moments::SnsPostRequest::content_sub_style | u32 | Optional `<contentSubStyle>` integer (written when non-zero).
+field wechat_protocol::moments::SnsPostRequest::create_time | u32 | Creation timestamp in Unix seconds (`<createTime>`).
+field wechat_protocol::moments::SnsPostRequest::location | core::option::Option<wechat_protocol::moments::post::SnsPostLocation> | Optional location (`<location>`).
+field wechat_protocol::moments::SnsPostRequest::username | alloc::string::String | Author's WeChat ID written into `<TimelineObject><username>`.
+field wechat_protocol::moments::SnsPostRequest::visibility | wechat_protocol::moments::post::SnsPostVisibility | Post visibility (`<private>`, `Privacy`, `BlackList`, `GroupUser`, tags).
+field wechat_protocol::moments::SnsPostRequest::with_users | alloc::vec::Vec<alloc::string::String> | Mentioned friends (`WithUserList`, field 4).
+field wechat_protocol::moments::SnsPostVisibility::Exclude::tag_ids | alloc::vec::Vec<u32> | Blocked contact tag IDs (`BlackContactTagIdList`, field 37).
+field wechat_protocol::moments::SnsPostVisibility::Exclude::users | alloc::vec::Vec<alloc::string::String> | Blocked friend WeChat IDs (`BlackList`, field 14).
+field wechat_protocol::moments::SnsPostVisibility::Include::tag_ids | alloc::vec::Vec<u32> | Allowed contact tag IDs (`GroupContactTagIdList`, field 39).
+field wechat_protocol::moments::SnsPostVisibility::Include::users | alloc::vec::Vec<alloc::string::String> | Allowed friend WeChat IDs (`GroupUser`, field 17).
 field wechat_protocol::moments::SnsPreDownloadInfo::net_type | u32 | Network type allowed to pre-download (field 2).
 field wechat_protocol::moments::SnsPreDownloadInfo::no_pre_download_range | alloc::string::String | Ranges not to pre-download (field 3).
 field wechat_protocol::moments::SnsPreDownloadInfo::percent | u32 | Percentage to pre-download (field 1).
+field wechat_protocol::moments::SnsReaderShare::cover | alloc::string::String | Cover image URL (`cover`).
+field wechat_protocol::moments::SnsReaderShare::cover_pic_height | u32 | Cover pic height (`cover_pic_height`).
+field wechat_protocol::moments::SnsReaderShare::cover_pic_image_local_path | alloc::string::String | Cover pic local path (`cover_pic_image_local_path`).
+field wechat_protocol::moments::SnsReaderShare::cover_pic_image_url | alloc::string::String | Cover pic image URL (`cover_pic_image_url`).
+field wechat_protocol::moments::SnsReaderShare::cover_pic_width | u32 | Cover pic width (`cover_pic_width`).
+field wechat_protocol::moments::SnsReaderShare::digest | alloc::string::String | Article digest (`digest`).
+field wechat_protocol::moments::SnsReaderShare::duration | u32 | Video/audio duration in seconds (`duration`).
+field wechat_protocol::moments::SnsReaderShare::func_flag | u32 | Function flag (`funcflag`).
+field wechat_protocol::moments::SnsReaderShare::height | u32 | Cover height (`height`).
+field wechat_protocol::moments::SnsReaderShare::is_pay_subscribe | bool | Whether this article is pay-to-subscribe (`ispaysubscribe`).
+field wechat_protocol::moments::SnsReaderShare::item_show_type | u32 | Reader item show type (`itemshowtype`).
+field wechat_protocol::moments::SnsReaderShare::native_page | i32 | Native page flag (`nativepage`).
+field wechat_protocol::moments::SnsReaderShare::pic_count | u32 | Picture count (`piccount`).
+field wechat_protocol::moments::SnsReaderShare::pub_time | alloc::string::String | Publish timestamp string (`pubtime`).
+field wechat_protocol::moments::SnsReaderShare::vid | alloc::string::String | Video ID (`vid`).
+field wechat_protocol::moments::SnsReaderShare::width | u32 | Cover width (`width`).
+field wechat_protocol::moments::SnsTingCategoryItem::category_id | alloc::string::String | Category ID (`categoryId`).
+field wechat_protocol::moments::SnsTingCategoryItem::category_item | alloc::string::String | Base64/serialized category item (`categoryItem`).
+field wechat_protocol::moments::SnsTingCategoryItem::item_type | u32 | Category type (`type`).
+field wechat_protocol::moments::SnsTingListenItem::item_type | u32 | Item type (`type`).
+field wechat_protocol::moments::SnsTingListenItem::listen_id | alloc::string::String | Listen ID (`listenId`).
+field wechat_protocol::moments::SnsTingListenItem::listen_item | alloc::string::String | Base64/serialized listen item (`listenItem`).
+field wechat_protocol::moments::SnsWeappInfo::app_username | alloc::string::String | Mini Program username (`appUserName`, e.g. `gh_...@app`).
+field wechat_protocol::moments::SnsWeappInfo::debug_mode | u32 | Debug mode (`debugMode`).
+field wechat_protocol::moments::SnsWeappInfo::is_game | u32 | Whether this is a Mini Game (`isGame`).
+field wechat_protocol::moments::SnsWeappInfo::message_extra_data | alloc::string::String | Message extra data (`messageExtraData`).
+field wechat_protocol::moments::SnsWeappInfo::page_path | alloc::string::String | Target page path (`pagePath`).
+field wechat_protocol::moments::SnsWeappInfo::preload_resources | alloc::string::String | Preload resources (`preloadResources`).
+field wechat_protocol::moments::SnsWeappInfo::share_action_id | alloc::string::String | Share action ID (`shareActionId`).
+field wechat_protocol::moments::SnsWeappInfo::sub_type | u32 | Subtype (`subType`).
+field wechat_protocol::moments::SnsWeappInfo::version | u32 | Version (`version`).
 field wechat_protocol::moments::TimelinePage::first_page_md5 | alloc::string::String | Field 2: the first-page hash to send with the next first-page request.
 field wechat_protocol::moments::TimelinePage::object_count_for_same_md5 | u32 | Field 6: the server's count of posts unchanged since the hash it was sent.
 field wechat_protocol::moments::TimelinePage::objects | alloc::vec::Vec<wechat_protocol::moments::object::SnsObject> | Field 4: posts, newest first as the server orders them.
@@ -1402,6 +1672,7 @@ fn wechat_protocol::AsyncAccountRequest::lookup_room | async fn(&mut self, room:
 fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's member roster as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::moments_object_detail | async fn(&mut self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post; `None` when the server returns no post.
+fn wechat_protocol::AsyncAccountRequest::moments_post | async fn(&mut self, request: &wechat_protocol::moments::post::SnsPostRequest) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Publish one Moments post.
 fn wechat_protocol::AsyncAccountRequest::moments_timeline | async fn(&mut self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::AsyncAccountRequest::moments_user_page | async fn(&mut self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album.
 fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved membership/placement intent and return the raw reply.
@@ -1505,6 +1776,7 @@ fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, v
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
+fn wechat_protocol::NativeClient::moments_post | async fn(&self, request: &wechat_protocol::moments::post::SnsPostRequest) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Publish one Moments post (CGI 209 `mmsnspost`).
 fn wechat_protocol::NativeClient::moments_timeline | async fn(&self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::NativeClient::moments_user_page | async fn(&self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album, the account's own included.
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
@@ -1998,16 +2270,20 @@ fn wechat_protocol::moments::SnsEncryption::from_headers | fn(kind: wechat_proto
 fn wechat_protocol::moments::SnsMediaReply::into_plain | fn(self) -> anyhow::Result<alloc::vec::Vec<u8>> | Decrypt what the reply's headers say is encrypted, and check the advertised MD5 and that the result is an image or an MP4. This is CPU work over up to [`MAX_SNS_VIDEO_BYTES`]: run it off async workers.
 fn wechat_protocol::moments::SnsMediaSource::request | fn(&self) -> anyhow::Result<(url::Url, u64)> | The address to request and the decryption key. The key is zero when the address gives none and `<enc>` is not 1.
 fn wechat_protocol::moments::SnsObject::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | Decode one `SnsObject`. A zero ID is refused.
+fn wechat_protocol::moments::SnsPostContent::content_style | fn(&self) -> u32 | Returns the official `contentStyle` integer for this post content.
 fn wechat_protocol::moments::UserPage::notice | fn(&self) -> core::option::Option<&str> | The footer text to show at the end of the album: [`Self::ret_tips`] when the reply ends the album and the server sent one.
 fn wechat_protocol::moments::UserPage::prunes_older | fn(&self) -> bool | Whether stored album posts older than this reply's oldest post (all of them, for a reply without posts) are dropped: codes 202 and 207.
 fn wechat_protocol::moments::UserPageStatus::ends | fn(self) -> bool | Whether no more album pages follow.
 fn wechat_protocol::moments::UserPageStatus::from_code | fn(code: i32, objects: usize) -> core::option::Option<Self> | The status of a reply with this code and post count, or `None` for a code the official client does not accept for albums.
+fn wechat_protocol::moments::build_timeline_xml | fn(request: &wechat_protocol::moments::post::SnsPostRequest) -> anyhow::Result<alloc::string::String> | Build the `<TimelineObject>` XML string for a Moments post.
 fn wechat_protocol::moments::decode_object_detail | fn(raw: &[u8], id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Decode a single-post reply. `None` when the reply carries no post, or a post without an ID. A reply that cannot be decoded, or whose post cannot be or has another ID, is raised with the code `moments_reply_invalid`.
+fn wechat_protocol::moments::decode_post_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Decode a `micromsg.SnsPostResponse` protobuf payload.
 fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`TimelinePage::skipped`]).
 fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`UserPage::skipped`]). Pinned posts are not read.
 fn wechat_protocol::moments::download_sns_media_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<wechat_protocol::moments::media::SnsMediaReply> | Download one photo, thumbnail or video, as the server sent it.
 fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. Photo addresses are upgraded to HTTPS, as the official client does by default.
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
+fn wechat_protocol::moments::post_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::post::SnsPostRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `micromsg.SnsPostRequest` (CGI 209) protobuf payload.
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
@@ -2301,14 +2577,35 @@ impl core::clone::Clone for wechat_protocol::mmtls::Record | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SkippedObject | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsChatbotHistory | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsEncryption | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsFinderFeed | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsFinderLive | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsFinderLiveMedia | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsFinderMedia | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsFinderMegaVideo | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsFinderObjectRef | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsLiteAppInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsMediaSource | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsMusicInfo | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsMusicShareItem | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsNoteInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsObject | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsPostAppInfo | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsPostContent | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsPostLocation | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsPostMediaItem | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsPostRequest | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsPostVisibility | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsReaderShare | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsTingCategoryItem | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsTingListenItem | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsWeappInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::TimelinePage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPage | impl | -
@@ -2463,13 +2760,30 @@ impl core::cmp::Eq for wechat_protocol::media::MediaQuality | impl | -
 impl core::cmp::Eq for wechat_protocol::media::SourceEvidence | impl | -
 impl core::cmp::Eq for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsChatbotHistory | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsEncryption | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsFinderFeed | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsFinderLive | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsFinderLiveMedia | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsFinderMedia | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsFinderMegaVideo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsFinderObjectRef | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsLiteAppInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsMusicInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsMusicShareItem | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsNoteInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsObject | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsPostAppInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsPostVisibility | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsReaderShare | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsTingCategoryItem | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsTingListenItem | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsWeappInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -2596,13 +2910,34 @@ impl core::cmp::PartialEq for wechat_protocol::media::MediaQuality | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::SourceEvidence | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsChatbotHistory | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsEncryption | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsFinderFeed | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsFinderLive | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsFinderLiveMedia | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsFinderMedia | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsFinderMegaVideo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsFinderObjectRef | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsLiteAppInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsMusicInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsMusicShareItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsNoteInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsObject | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsPostAppInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsPostContent | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsPostLocation | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsPostMediaItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsPostRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsPostVisibility | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsReaderShare | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsTingCategoryItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsTingListenItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsWeappInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -2655,11 +2990,30 @@ impl core::default::Default for wechat_protocol::contact_card::ContactCardProfil
 impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsChatbotHistory | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsEmojiInfo | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsFinderFeed | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsFinderLive | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsFinderLiveMedia | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsFinderMedia | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsFinderMegaVideo | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsFinderObjectRef | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsLiteAppInfo | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsMusicInfo | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsMusicShareItem | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsNoteInfo | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsObject | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsPostAppInfo | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsPostLocation | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsPostMediaItem | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsPostVisibility | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsReaderShare | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsTingCategoryItem | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsTingListenItem | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsWeappInfo | impl | -
 impl core::default::Default for wechat_protocol::moments::TimelinePage | impl | -
 impl core::default::Default for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPage | impl | -
@@ -2810,8 +3164,29 @@ impl core::fmt::Debug for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SkippedObject | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsChatbotHistory | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsFinderFeed | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsFinderLive | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsFinderLiveMedia | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsFinderMedia | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsFinderMegaVideo | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsFinderObjectRef | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsLiteAppInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsMusicInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsMusicShareItem | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsNoteInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsPostAppInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsPostContent | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsPostLocation | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsPostMediaItem | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsPostRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsPostVisibility | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsReaderShare | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsTingCategoryItem | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsTingListenItem | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsWeappInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -3031,13 +3406,34 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media::MediaQuality 
 impl core::marker::StructuralPartialEq for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsChatbotHistory | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsEncryption | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsFinderFeed | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsFinderLive | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsFinderLiveMedia | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsFinderMedia | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsFinderMegaVideo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsFinderObjectRef | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsLiteAppInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMusicInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMusicShareItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsNoteInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsObject | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPostAppInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPostContent | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPostLocation | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPostMediaItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPostRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPostVisibility | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsReaderShare | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsTingCategoryItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsTingListenItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsWeappInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -3551,13 +3947,32 @@ struct wechat_protocol::mmtls::Record | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::ShortSession | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::Ticket | struct { public fields } | MISSING DOC
 struct wechat_protocol::moments::SkippedObject | struct { public fields } | A post in a page reply that could not be decoded. The rest of the page is still read.
+struct wechat_protocol::moments::SnsChatbotHistory | struct { public fields } | Chatbot history card (`<ContentObject><chatbothistory>`).
 struct wechat_protocol::moments::SnsCommentImageInfo | struct { public fields } | A photo in a comment (`micromsg.SnsCommentImageInfo`). Every key and index is a string on the wire.
 struct wechat_protocol::moments::SnsCommentInfo | struct { public fields } | One like, comment or tagged friend (`micromsg.SnsCommentInfo`).
 struct wechat_protocol::moments::SnsEmojiInfo | struct { public fields } | A sticker in a comment (`micromsg.SnsEmojiInfo`).
+struct wechat_protocol::moments::SnsFinderFeed | struct { public fields } | Shared Channels video/feed (`<finderFeed>`).
+struct wechat_protocol::moments::SnsFinderLive | struct { public fields } | Shared Channels live stream (`<finderLive>` or `<finderLiveInvite>`).
+struct wechat_protocol::moments::SnsFinderLiveMedia | struct { public fields } | Media dimensions for a Channels live cover (`<media>` inside `<finderLive>`).
+struct wechat_protocol::moments::SnsFinderMedia | struct { public fields } | One media entry inside a Channels feed or mega-video (`<media>`).
+struct wechat_protocol::moments::SnsFinderMegaVideo | struct { public fields } | Shared Channels long video (`<finderMegaVideo>`).
+struct wechat_protocol::moments::SnsFinderObjectRef | struct { public fields } | Reference to a Channels object (`<megaVideo>` or `<finder_info>`).
+struct wechat_protocol::moments::SnsLiteAppInfo | struct { public fields } | LiteApp card metadata (`<TimelineObject><liteApp>`).
 struct wechat_protocol::moments::SnsMediaReply | struct { private fields } | A downloaded photo, thumbnail or video as the server sent it. Turn it into the plain file with [`SnsMediaReply::into_plain`].
 struct wechat_protocol::moments::SnsMediaSource | struct { public fields } | Where one photo, thumbnail or video is, as the post XML gives it: the text and attributes of a `<url>` or `<thumb>` element and the media's `<enc>`.
+struct wechat_protocol::moments::SnsMusicInfo | struct { public fields } | Classic music card metadata (`<TimelineObject><musicInfo>`).
+struct wechat_protocol::moments::SnsMusicShareItem | struct { public fields } | Music share metadata (`<ContentObject><musicShareItem>`).
+struct wechat_protocol::moments::SnsNoteInfo | struct { public fields } | WeChat note metadata (`<ContentObject><noteinfo>`).
 struct wechat_protocol::moments::SnsObject | struct { public fields } | One Moments post as the server returns it (`micromsg.SnsObject`).
+struct wechat_protocol::moments::SnsPostAppInfo | struct { public fields } | Source app metadata (`<appInfo>`).
+struct wechat_protocol::moments::SnsPostLocation | struct { public fields } | Location attached to a Moments post (`<location>`).
+struct wechat_protocol::moments::SnsPostMediaItem | struct { public fields } | One media entry (`<media>`) inside `<ContentObject><mediaList>`.
+struct wechat_protocol::moments::SnsPostRequest | struct { public fields } | Request parameters for publishing a Moments post (`mmsnspost`, CGI 209).
 struct wechat_protocol::moments::SnsPreDownloadInfo | struct { public fields } | Video pre-download hints (`micromsg.PreDownloadInfo`).
+struct wechat_protocol::moments::SnsReaderShare | struct { public fields } | Official-account article metadata (`<mmreadershare>`).
+struct wechat_protocol::moments::SnsTingCategoryItem | struct { public fields } | Ting category/playlist item (`<ContentObject><tingCategoryItem>`).
+struct wechat_protocol::moments::SnsTingListenItem | struct { public fields } | Ting audio item (`<ContentObject><tingListenItem>`).
+struct wechat_protocol::moments::SnsWeappInfo | struct { public fields } | Mini Program card metadata (`<TimelineObject><weappInfo>`).
 struct wechat_protocol::moments::TimelinePage | struct { public fields } | One feed reply (`SnsTimeLineResponse`).
 struct wechat_protocol::moments::TimelineRequest | struct { public fields } | One feed request (`SnsTimeLineRequest`, CGI 211).
 struct wechat_protocol::moments::UserPage | struct { public fields } | One album reply (`SnsUserPageResponse`).
@@ -3819,6 +4234,23 @@ variant wechat_protocol::moments::SnsEncryption::Prefix | (usize) | Only the fir
 variant wechat_protocol::moments::SnsEncryption::Whole | - | Every byte is encrypted (`x-Enc` nonzero).
 variant wechat_protocol::moments::SnsMediaKind::Image | - | A photo, a thumbnail or a video's cover.
 variant wechat_protocol::moments::SnsMediaKind::Video | - | A video.
+variant wechat_protocol::moments::SnsPostContent::ChannelsLive | { public fields } | Shared Channels live stream (`contentStyle = 34`).
+variant wechat_protocol::moments::SnsPostContent::ChannelsMegaVideo | { public fields } | Shared Channels long video (`contentStyle = 36`).
+variant wechat_protocol::moments::SnsPostContent::ChannelsVideo | { public fields } | Shared Channels video (`contentStyle = 28`).
+variant wechat_protocol::moments::SnsPostContent::ChatbotHistory | { public fields } | Chatbot history card (`contentStyle = 60`).
+variant wechat_protocol::moments::SnsPostContent::Link | { public fields } | Shared web link or official-account article (`contentStyle = 3`).
+variant wechat_protocol::moments::SnsPostContent::LiteApp | { public fields } | LiteApp card (`contentStyle = 41`).
+variant wechat_protocol::moments::SnsPostContent::MiniProgram | { public fields } | Mini Program card (`contentStyle = 30`).
+variant wechat_protocol::moments::SnsPostContent::Music | { public fields } | Classic music card (`contentStyle = 4`).
+variant wechat_protocol::moments::SnsPostContent::MusicShare | { public fields } | Music share card (`contentStyle = 42`).
+variant wechat_protocol::moments::SnsPostContent::Note | { public fields } | WeChat note card (`contentStyle = 26`).
+variant wechat_protocol::moments::SnsPostContent::TingCategory | { public fields } | Ting category/playlist card (`contentStyle = 48`).
+variant wechat_protocol::moments::SnsPostContent::TingListen | { public fields } | Ting audio card (`contentStyle = 47`).
+variant wechat_protocol::moments::SnsPostContent::VideoLink | { public fields } | External video link (`contentStyle = 5`).
+variant wechat_protocol::moments::SnsPostVisibility::Exclude | { public fields } | Hidden from the listed users and contact tag IDs.
+variant wechat_protocol::moments::SnsPostVisibility::Include | { public fields } | Visible only to the listed users and contact tag IDs.
+variant wechat_protocol::moments::SnsPostVisibility::Private | - | Visible only to the author (`Privacy = 1`, `<private>1</private>`).
+variant wechat_protocol::moments::SnsPostVisibility::Public | - | Visible to all friends.
 variant wechat_protocol::moments::UserPageStatus::End | - | The album ends: code 0 without posts, 202 or 207.
 variant wechat_protocol::moments::UserPageStatus::EndAfter203 | - | The album ends: code 203.
 variant wechat_protocol::moments::UserPageStatus::Limited | - | The album ends: codes 2001, 2003, 2004 and 2005, which the server sends for an album the author limits (inferred from its footer text).

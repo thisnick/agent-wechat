@@ -755,6 +755,160 @@ wx moments media --output | required, takes <OUTPUT>, short -o | File to create;
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
 wx moments media <ID> | position 1, required | Post ID from wx moments list
 wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
+wx moments post | - | Publish a Moments post (links, articles, Channels, music, and more)
+wx moments post article | - | Publish a shared Official Account article
+wx moments post article --caption | takes <CAPTION> | Post caption text
+wx moments post article --city | takes <CITY> | Location city name
+wx moments post article --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post article --cover-url | takes <COVER_URL> | Optional cover image URL
+wx moments post article --digest | takes <DIGEST> | Optional article digest
+wx moments post article --latitude | takes <LATITUDE> | Location latitude
+wx moments post article --longitude | takes <LONGITUDE> | Location longitude
+wx moments post article --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post article --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post article --poi-name | takes <POI_NAME> | Location place name
+wx moments post article --source-name | takes <SOURCE_NAME> | Optional Official Account display name
+wx moments post article --source-username | takes <SOURCE_USERNAME> | Optional Official Account username
+wx moments post article --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post article --title | required, takes <TITLE> | Article title
+wx moments post article --url | required, takes <URL> | Article URL (http or https)
+wx moments post article --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post article --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post channels-live | - | Publish a Channels (视频号) live stream card
+wx moments post channels-live --caption | takes <CAPTION> | Post caption text
+wx moments post channels-live --city | takes <CITY> | Location city name
+wx moments post channels-live --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post channels-live --cover-url | takes <COVER_URL> | Cover image URL
+wx moments post channels-live --desc | takes <DESC> | Live description
+wx moments post channels-live --finder-username | required, takes <FINDER_USERNAME> | Channels host username
+wx moments post channels-live --invite | switch | Emit finderLiveInvite instead of finderLive
+wx moments post channels-live --latitude | takes <LATITUDE> | Location latitude
+wx moments post channels-live --live-id | required, takes <LIVE_ID> | Channels live ID
+wx moments post channels-live --longitude | takes <LONGITUDE> | Location longitude
+wx moments post channels-live --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post channels-live --nickname | takes <NICKNAME> | Host nickname
+wx moments post channels-live --nonce-id | required, takes <NONCE_ID> | Channels object nonce ID
+wx moments post channels-live --object-id | required, takes <OBJECT_ID> | Channels object ID
+wx moments post channels-live --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post channels-live --poi-name | takes <POI_NAME> | Location place name
+wx moments post channels-live --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post channels-live --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post channels-live --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post channels-video | - | Publish a Channels (视频号) video card
+wx moments post channels-video --avatar | takes <AVATAR> | Channels author avatar URL
+wx moments post channels-video --caption | takes <CAPTION> | Post caption text
+wx moments post channels-video --city | takes <CITY> | Location city name
+wx moments post channels-video --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post channels-video --cover-url | takes <COVER_URL> | Cover image URL
+wx moments post channels-video --desc | takes <DESC> | Channels post description
+wx moments post channels-video --latitude | takes <LATITUDE> | Location latitude
+wx moments post channels-video --longitude | takes <LONGITUDE> | Location longitude
+wx moments post channels-video --media-url | takes <MEDIA_URL> | Media URL
+wx moments post channels-video --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post channels-video --nickname | takes <NICKNAME> | Channels author nickname
+wx moments post channels-video --object-id | required, takes <OBJECT_ID> | Channels object ID
+wx moments post channels-video --object-nonce-id | required, takes <OBJECT_NONCE_ID> | Channels object nonce ID
+wx moments post channels-video --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post channels-video --poi-name | takes <POI_NAME> | Location place name
+wx moments post channels-video --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post channels-video --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post channels-video --username | takes <USERNAME> | Channels author username
+wx moments post channels-video --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post link | - | Publish a shared web page link
+wx moments post link --caption | takes <CAPTION> | Post caption text
+wx moments post link --city | takes <CITY> | Location city name
+wx moments post link --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post link --description | takes <DESCRIPTION> | Optional description
+wx moments post link --latitude | takes <LATITUDE> | Location latitude
+wx moments post link --longitude | takes <LONGITUDE> | Location longitude
+wx moments post link --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post link --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post link --poi-name | takes <POI_NAME> | Location place name
+wx moments post link --source-name | takes <SOURCE_NAME> | Optional source display name
+wx moments post link --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post link --thumb-url | takes <THUMB_URL> | Optional thumbnail URL
+wx moments post link --title | required, takes <TITLE> | Link title
+wx moments post link --url | required, takes <URL> | Link URL (http or https)
+wx moments post link --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post link --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post music | - | Publish a classic music card
+wx moments post music --app-id | takes <APP_ID> | Source app ID
+wx moments post music --caption | takes <CAPTION> | Post caption text
+wx moments post music --city | takes <CITY> | Location city name
+wx moments post music --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post music --cover-url | takes <COVER_URL> | Cover image URL
+wx moments post music --data-url | takes <DATA_URL> | Audio stream URL
+wx moments post music --latitude | takes <LATITUDE> | Location latitude
+wx moments post music --longitude | takes <LONGITUDE> | Location longitude
+wx moments post music --low-band-url | takes <LOW_BAND_URL> | Low-bandwidth audio stream URL
+wx moments post music --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post music --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post music --poi-name | takes <POI_NAME> | Location place name
+wx moments post music --singer | takes <SINGER> | Singer name
+wx moments post music --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post music --title | required, takes <TITLE> | Song title
+wx moments post music --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post music --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post music --web-url | takes <WEB_URL> | Web page URL
+wx moments post music-share | - | Publish a music share card (`musicShareItem`)
+wx moments post music-share --album | takes <ALBUM> | Album name
+wx moments post music-share --app-id | takes <APP_ID> | App ID for source display
+wx moments post music-share --caption | takes <CAPTION> | Post caption text
+wx moments post music-share --city | takes <CITY> | Location city name
+wx moments post music-share --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post music-share --cover-url | takes <COVER_URL> | Cover image URL
+wx moments post music-share --data-url | takes <DATA_URL> | Audio stream URL
+wx moments post music-share --duration | takes <DURATION> | Song duration
+wx moments post music-share --latitude | takes <LATITUDE> | Location latitude
+wx moments post music-share --longitude | takes <LONGITUDE> | Location longitude
+wx moments post music-share --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post music-share --mid | takes <MID> | Music ID (`mid`)
+wx moments post music-share --mv-nonce-id | takes <MV_NONCE_ID> | MV Channels nonce ID
+wx moments post music-share --mv-object-id | takes <MV_OBJECT_ID> | MV Channels object ID
+wx moments post music-share --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post music-share --poi-name | takes <POI_NAME> | Location place name
+wx moments post music-share --singer | takes <SINGER> | Singer name
+wx moments post music-share --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post music-share --title | required, takes <TITLE> | Song title
+wx moments post music-share --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post music-share --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post music-share --web-url | takes <WEB_URL> | Web page URL
+wx moments post raw | - | Publish any Moments post JSON payload from a file
+wx moments post raw --file | required, takes <FILE>, short -f | Path to a JSON file matching POST /moments request schema
+wx moments post ting-category | - | Publish a Ting category/playlist card (`tingCategoryItem`)
+wx moments post ting-category --caption | takes <CAPTION> | Post caption text
+wx moments post ting-category --category-id | required, takes <CATEGORY_ID> | Category ID
+wx moments post ting-category --category-item | takes <CATEGORY_ITEM> | Serialized `categoryItem` payload
+wx moments post ting-category --city | takes <CITY> | Location city name
+wx moments post ting-category --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post ting-category --item-type | takes <ITEM_TYPE> | Ting category type
+wx moments post ting-category --latitude | takes <LATITUDE> | Location latitude
+wx moments post ting-category --longitude | takes <LONGITUDE> | Location longitude
+wx moments post ting-category --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post ting-category --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post ting-category --poi-name | takes <POI_NAME> | Location place name
+wx moments post ting-category --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post ting-category --title | takes <TITLE> | Optional display title
+wx moments post ting-category --url | takes <URL> | Optional web URL
+wx moments post ting-category --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post ting-category --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments post ting-listen | - | Publish a Ting audio card (`tingListenItem`)
+wx moments post ting-listen --caption | takes <CAPTION> | Post caption text
+wx moments post ting-listen --city | takes <CITY> | Location city name
+wx moments post ting-listen --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
+wx moments post ting-listen --item-type | takes <ITEM_TYPE> | Ting item type
+wx moments post ting-listen --latitude | takes <LATITUDE> | Location latitude
+wx moments post ting-listen --listen-id | required, takes <LISTEN_ID> | Listen ID
+wx moments post ting-listen --listen-item | takes <LISTEN_ITEM> | Serialized `listenItem` payload
+wx moments post ting-listen --longitude | takes <LONGITUDE> | Location longitude
+wx moments post ting-listen --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
+wx moments post ting-listen --poi-address | takes <POI_ADDRESS> | Location street address
+wx moments post ting-listen --poi-name | takes <POI_NAME> | Location place name
+wx moments post ting-listen --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post ting-listen --title | takes <TITLE> | Optional display title
+wx moments post ting-listen --url | takes <URL> | Optional web URL
+wx moments post ting-listen --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
+wx moments post ting-listen --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

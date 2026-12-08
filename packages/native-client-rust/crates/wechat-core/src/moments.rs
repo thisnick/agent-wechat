@@ -12,7 +12,10 @@
 //! interrupted write is recovered by reading again and no sidecar journal is
 //! kept.
 use crate::account_network::AccountNetworkPermit;
-use crate::moments_types::{Moment, MomentPage};
+use crate::moments_types::{
+    Moment, MomentPage, MomentPostContent, MomentPostLocation, MomentPostRequest,
+    MomentPostVisibility,
+};
 use crate::moments_upstream::{MomentsReply, MomentsRequest};
 use crate::{moments_album, moments_view, Core};
 use anyhow::{bail, ensure, Context, Result};
@@ -20,7 +23,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use wechat_error::codes;
 use wechat_profile::{MomentPost, MomentTimeline, ProfileError, StagedMoment};
-use wechat_protocol::moments::{SkippedObject, SnsObject, TimelineRequest, UserPageRequest};
+use wechat_protocol::moments::{
+    build_timeline_xml, SkippedObject, SnsChatbotHistory, SnsFinderFeed, SnsFinderLive,
+    SnsFinderLiveMedia, SnsFinderMedia, SnsFinderMegaVideo, SnsLiteAppInfo, SnsMusicInfo,
+    SnsMusicShareItem, SnsNoteInfo, SnsObject, SnsPostContent, SnsPostLocation, SnsPostMediaItem,
+    SnsPostRequest, SnsPostVisibility, SnsReaderShare, SnsTingCategoryItem, SnsTingListenItem,
+    SnsWeappInfo, TimelineRequest, UserPageRequest,
+};
 use wechat_protocol::AccountState;
 
 const DEFAULT_LIMIT: usize = 20;
@@ -779,6 +788,633 @@ impl Core {
         })
         .await
     }
+
+    /// Publish a Moments post (links, articles, Channels, music, and other
+    /// official content styles).
+    pub async fn post_moment(
+        self: &Arc<Self>,
+        account: &str,
+        request: MomentPostRequest,
+    ) -> Result<Moment> {
+        self.store.account(account)?;
+        self.post_moment_uncoded(account, request)
+            .await
+            .map_err(coded)
+    }
+
+    async fn post_moment_uncoded(
+        self: &Arc<Self>,
+        account: &str,
+        request: MomentPostRequest,
+    ) -> Result<Moment> {
+        let mut proto = build_post_request(request)
+            .map_err(|error| error.context(codes::INVALID_MOMENTS_REQUEST))?;
+        build_timeline_xml(&proto)
+            .map_err(|error| error.context(codes::INVALID_MOMENTS_REQUEST))?;
+
+        let posted = self
+            .session_request(account, "moments-post", |fence| async move {
+                let guard = self.lock_account(account).await?;
+                let core = self.clone();
+                let account = account.to_owned();
+                let runtime = tokio::runtime::Handle::current();
+                tokio::task::spawn_blocking(move || -> Result<(SnsObject, String)> {
+                    let mut permit = AccountNetworkPermit {
+                        guard: Some(guard),
+                        runtime,
+                    };
+                    crate::upstream::require_native(core.upstream.kind())?;
+                    let options = core.write_options(&account, "moments-post")?;
+                    let mut state = core.session_state(&account, &fence)?;
+                    let expected = core
+                        .store
+                        .runtime(&account, "account-state")?
+                        .context(codes::AUTH_REQUIRED)?;
+                    let desired = core.store.runtime(&account, "desired")?;
+                    core.ensure_moments_database(&account, &state)?;
+                    let own = state.own_username.clone();
+                    proto.username = own.clone();
+                    let object = permit
+                        .transfer(&core, &account, || {
+                            core.moments_read(
+                                &account,
+                                &mut state,
+                                MomentsRequest::Post(Box::new(proto)),
+                            )
+                            .and_then(MomentsReply::post)
+                        })
+                        .map_err(failed("post"))?;
+                    core.save_network_state(
+                        &account,
+                        &state,
+                        &expected,
+                        &fence,
+                        desired.as_deref(),
+                    )?;
+                    let (rows, failed_count) = core.stage_moments(
+                        &account,
+                        &own,
+                        "post",
+                        std::slice::from_ref(&object),
+                        &[],
+                    );
+                    if failed_count == 0 {
+                        if let Some(row) = rows.first() {
+                            let (location, keys) = core.profile_location_keys(&account)?;
+                            wechat_profile::apply_moment(&location, &keys, row, &options)?;
+                        }
+                    }
+                    core.remember_moments(&account, |m| {
+                        m.feed_md5.clear();
+                        m.albums.remove(&own);
+                        m.ends.remove(&own);
+                    });
+                    Ok((object, own))
+                })
+                .await
+                .context("account worker stopped")?
+            })
+            .await?;
+
+        let (object, own) = posted;
+        if let Some(stored) = self.stored_moment(account, object.id).await? {
+            return Ok(moments_view::moment(&stored, Some(&own)));
+        }
+        let xml = std::str::from_utf8(&object.object_desc).context(codes::MOMENTS_REPLY_INVALID)?;
+        let parsed = MomentPost::parse(xml).context(codes::MOMENTS_REPLY_INVALID)?;
+        Ok(moments_view::moment(&parsed, Some(&own)))
+    }
+}
+
+fn check_users(users: &[String]) -> Result<Vec<String>> {
+    users
+        .iter()
+        .map(|u| {
+            wechat_protocol::ordinary_identity(u)?;
+            Ok(u.clone())
+        })
+        .collect()
+}
+
+fn thumb_media(url: Option<String>) -> Vec<SnsPostMediaItem> {
+    url.filter(|u| !u.is_empty())
+        .map(|thumb_url| {
+            vec![SnsPostMediaItem {
+                media_type: 2,
+                thumb_url,
+                thumb_type: 1,
+                ..Default::default()
+            }]
+        })
+        .unwrap_or_default()
+}
+
+fn opt_str(v: Option<String>) -> String {
+    v.unwrap_or_default()
+}
+
+fn build_channels_content(content: MomentPostContent) -> Result<SnsPostContent> {
+    Ok(match content {
+        MomentPostContent::ChannelsVideo {
+            object_id,
+            object_nonce_id,
+            nickname,
+            username,
+            avatar,
+            desc,
+            cover_url,
+            media_url,
+            width,
+            height,
+            duration,
+        } => {
+            let has_media = cover_url.as_deref().is_some_and(|u| !u.is_empty())
+                || media_url.as_deref().is_some_and(|u| !u.is_empty());
+            let media = if has_media {
+                vec![SnsFinderMedia {
+                    media_type: "4".to_owned(),
+                    url: opt_str(media_url),
+                    cover_url: opt_str(cover_url),
+                    width: width.map(|v| v.to_string()).unwrap_or_default(),
+                    height: height.map(|v| v.to_string()).unwrap_or_default(),
+                    video_play_duration: duration.map(|v| v.to_string()).unwrap_or_default(),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            let title = desc.clone().unwrap_or_default();
+            SnsPostContent::ChannelsVideo {
+                title,
+                description: String::new(),
+                url: String::new(),
+                feed: SnsFinderFeed {
+                    object_id,
+                    object_nonce_id,
+                    feed_type: "4".to_owned(),
+                    nickname: opt_str(nickname),
+                    username: opt_str(username),
+                    avatar: opt_str(avatar),
+                    desc: opt_str(desc),
+                    media_count: media.len().to_string(),
+                    media,
+                    ..Default::default()
+                },
+            }
+        }
+        MomentPostContent::ChannelsMegaVideo {
+            object_id,
+            object_nonce_id,
+            nickname,
+            username,
+            avatar,
+            desc,
+            cover_url,
+            media_url,
+        } => {
+            let has_media = cover_url.as_deref().is_some_and(|u| !u.is_empty())
+                || media_url.as_deref().is_some_and(|u| !u.is_empty());
+            let media = if has_media {
+                vec![SnsFinderMedia {
+                    url: opt_str(media_url),
+                    cover_url: opt_str(cover_url),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            let title = desc.clone().unwrap_or_default();
+            SnsPostContent::ChannelsMegaVideo {
+                title,
+                description: String::new(),
+                url: String::new(),
+                mega_video: SnsFinderMegaVideo {
+                    object_id,
+                    object_nonce_id,
+                    nickname: opt_str(nickname),
+                    username: opt_str(username),
+                    avatar: opt_str(avatar),
+                    desc: opt_str(desc),
+                    media_count: media.len().to_string(),
+                    media,
+                    finder_info: None,
+                },
+            }
+        }
+        MomentPostContent::ChannelsLive {
+            live_id,
+            object_id,
+            nonce_id,
+            finder_username,
+            nickname,
+            head_url,
+            desc,
+            cover_url,
+            as_invite,
+        } => {
+            let cover = opt_str(cover_url);
+            let title = desc.clone().unwrap_or_default();
+            SnsPostContent::ChannelsLive {
+                title,
+                description: String::new(),
+                url: String::new(),
+                live: SnsFinderLive {
+                    as_invite,
+                    finder_live_id: live_id,
+                    finder_username,
+                    finder_object_id: object_id,
+                    finder_nonce_id: nonce_id,
+                    cover_url: cover.clone(),
+                    nickname: opt_str(nickname),
+                    head_url: opt_str(head_url),
+                    desc: opt_str(desc),
+                    media: if cover.is_empty() {
+                        None
+                    } else {
+                        Some(SnsFinderLiveMedia {
+                            cover_url: cover,
+                            width: 0,
+                            height: 0,
+                        })
+                    },
+                    ..Default::default()
+                },
+            }
+        }
+
+        _ => unreachable!(),
+    })
+}
+
+fn build_music_content(content: MomentPostContent) -> Result<SnsPostContent> {
+    Ok(match content {
+        MomentPostContent::Music {
+            title,
+            singer,
+            web_url,
+            data_url,
+            low_band_url,
+            cover_url,
+            app_id,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing music title");
+            let web = opt_str(web_url);
+            let data = opt_str(data_url);
+            let low = opt_str(low_band_url);
+            let cover = opt_str(cover_url);
+            let media = if !data.is_empty() || !cover.is_empty() {
+                vec![SnsPostMediaItem {
+                    media_type: 3,
+                    title: title.clone(),
+                    description: opt_str(singer.clone()),
+                    url: data.clone(),
+                    url_type: 1,
+                    low_band_url: low.clone(),
+                    low_band_url_type: 1,
+                    thumb_url: cover.clone(),
+                    thumb_type: 1,
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            SnsPostContent::Music {
+                title: title.clone(),
+                description: opt_str(singer.clone()),
+                url: web.clone(),
+                music_info: SnsMusicInfo {
+                    title,
+                    singer: opt_str(singer),
+                    web_url: web,
+                    data_url: data,
+                    low_band_url: low,
+                    app_id: opt_str(app_id),
+                    cover_img: cover.clone(),
+                    cover_img_hd: cover,
+                },
+                media,
+                app_info: None,
+            }
+        }
+        MomentPostContent::MusicShare {
+            title,
+            singer,
+            album,
+            web_url,
+            data_url,
+            cover_url,
+            mid,
+            mv_object_id,
+            mv_nonce_id,
+            duration,
+            app_id,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing music share title");
+            let cover = opt_str(cover_url);
+            let data = opt_str(data_url);
+            let media = if !data.is_empty() || !cover.is_empty() {
+                vec![SnsPostMediaItem {
+                    media_type: 3,
+                    title: title.clone(),
+                    description: opt_str(singer.clone()),
+                    url: data,
+                    url_type: 1,
+                    thumb_url: cover.clone(),
+                    thumb_type: 1,
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            };
+            SnsPostContent::MusicShare {
+                title,
+                description: opt_str(singer.clone()),
+                url: opt_str(web_url),
+                share: SnsMusicShareItem {
+                    mv_object_id: opt_str(mv_object_id),
+                    mv_nonce_id: opt_str(mv_nonce_id),
+                    mv_cover_url: cover,
+                    mv_singer_name: opt_str(singer),
+                    mv_album_name: opt_str(album),
+                    music_duration: duration.unwrap_or(0),
+                    mid: opt_str(mid),
+                    app_id_for_source_display: opt_str(app_id),
+                    ..Default::default()
+                },
+                media,
+                app_info: None,
+            }
+        }
+        MomentPostContent::TingListen {
+            listen_id,
+            listen_item,
+            item_type,
+            title,
+            url,
+        } => SnsPostContent::TingListen {
+            title: opt_str(title),
+            description: String::new(),
+            url: opt_str(url),
+            listen: SnsTingListenItem {
+                item_type: item_type.unwrap_or(0),
+                listen_id,
+                listen_item: opt_str(listen_item),
+            },
+            media: Vec::new(),
+            app_info: None,
+        },
+        MomentPostContent::TingCategory {
+            category_id,
+            category_item,
+            item_type,
+            title,
+            url,
+        } => SnsPostContent::TingCategory {
+            title: opt_str(title),
+            description: String::new(),
+            url: opt_str(url),
+            category: SnsTingCategoryItem {
+                item_type: item_type.unwrap_or(0),
+                category_id,
+                category_item: opt_str(category_item),
+            },
+            media: Vec::new(),
+            app_info: None,
+        },
+
+        _ => unreachable!(),
+    })
+}
+
+fn build_other_content(content: MomentPostContent) -> Result<SnsPostContent> {
+    Ok(match content {
+        MomentPostContent::Note {
+            title,
+            description,
+            author,
+            data_items_xml,
+            item_count,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing note title");
+            SnsPostContent::Note {
+                title,
+                description: opt_str(description),
+                url: String::new(),
+                note: SnsNoteInfo {
+                    note_author: opt_str(author),
+                    data_list_count: item_count.unwrap_or(0),
+                    raw_data_items_xml: opt_str(data_items_xml),
+                    ..Default::default()
+                },
+            }
+        }
+        MomentPostContent::MiniProgram {
+            title,
+            description,
+            url,
+            app_username,
+            page_path,
+            version,
+            thumb_url,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing Mini Program title");
+            SnsPostContent::MiniProgram {
+                title,
+                description: opt_str(description),
+                url: opt_str(url),
+                weapp: SnsWeappInfo {
+                    app_username,
+                    page_path: opt_str(page_path),
+                    version: version.unwrap_or(0),
+                    ..Default::default()
+                },
+                media: thumb_media(thumb_url),
+                app_info: None,
+            }
+        }
+        MomentPostContent::LiteApp {
+            title,
+            description,
+            url,
+            app_id,
+            path,
+            query,
+            thumb_url,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing LiteApp title");
+            SnsPostContent::LiteApp {
+                title,
+                description: opt_str(description),
+                url: opt_str(url),
+                lite_app: SnsLiteAppInfo {
+                    app_id,
+                    path: opt_str(path),
+                    query: opt_str(query),
+                    thumb_url: opt_str(thumb_url.clone()),
+                    ..Default::default()
+                },
+                media: thumb_media(thumb_url),
+                app_info: None,
+            }
+        }
+        MomentPostContent::ChatbotHistory {
+            title,
+            summary,
+            file_id,
+            aes_key,
+            md5,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing chatbot history title");
+            SnsPostContent::ChatbotHistory {
+                title,
+                description: opt_str(summary.clone()),
+                history: SnsChatbotHistory {
+                    file_id,
+                    aes_key: opt_str(aes_key),
+                    md5: opt_str(md5),
+                    summary: opt_str(summary),
+                    ..Default::default()
+                },
+            }
+        }
+        _ => unreachable!(),
+    })
+}
+
+fn build_post_content(content: MomentPostContent) -> Result<(SnsPostContent, u32)> {
+    let mut content_sub_style = 0;
+    let built = match content {
+        MomentPostContent::Link {
+            title,
+            description,
+            url,
+            thumb_url,
+            source_name,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing link title");
+            SnsPostContent::Link {
+                title,
+                description: opt_str(description),
+                url,
+                media: thumb_media(thumb_url),
+                reader_share: None,
+                source_username: String::new(),
+                source_nickname: opt_str(source_name),
+                public_brand_contact_type: 0,
+                app_info: None,
+            }
+        }
+        MomentPostContent::Article {
+            title,
+            digest,
+            url,
+            cover_url,
+            source_username,
+            source_name,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing article title");
+            let cover = opt_str(cover_url);
+            content_sub_style = 1;
+            SnsPostContent::Link {
+                title,
+                description: opt_str(digest.clone()),
+                url,
+                media: thumb_media((!cover.is_empty()).then(|| cover.clone())),
+                reader_share: Some(SnsReaderShare {
+                    digest: opt_str(digest),
+                    cover: cover.clone(),
+                    cover_pic_image_url: cover,
+                    ..Default::default()
+                }),
+                source_username: opt_str(source_username),
+                source_nickname: opt_str(source_name),
+                public_brand_contact_type: 0,
+                app_info: None,
+            }
+        }
+        MomentPostContent::VideoLink {
+            title,
+            description,
+            url,
+            thumb_url,
+        } => {
+            ensure!(!title.trim().is_empty(), "Missing video link title");
+            SnsPostContent::VideoLink {
+                title,
+                description: opt_str(description),
+                url,
+                media: thumb_media(thumb_url),
+                app_info: None,
+            }
+        }
+
+        MomentPostContent::ChannelsVideo { .. }
+        | MomentPostContent::ChannelsMegaVideo { .. }
+        | MomentPostContent::ChannelsLive { .. } => build_channels_content(content)?,
+        MomentPostContent::Music { .. }
+        | MomentPostContent::MusicShare { .. }
+        | MomentPostContent::TingListen { .. }
+        | MomentPostContent::TingCategory { .. } => build_music_content(content)?,
+        MomentPostContent::Note { .. }
+        | MomentPostContent::MiniProgram { .. }
+        | MomentPostContent::LiteApp { .. }
+        | MomentPostContent::ChatbotHistory { .. } => build_other_content(content)?,
+    };
+    Ok((built, content_sub_style))
+}
+
+fn build_post_request(request: MomentPostRequest) -> Result<SnsPostRequest> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as u32;
+    let client_id = match request.client_id {
+        Some(id) if !id.trim().is_empty() => id,
+        _ => {
+            static NEXT_CLIENT_SEQ: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(1);
+            let seq = NEXT_CLIENT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            format!("sns_{now}_{seq:08x}")
+        }
+    };
+    let with_users = check_users(&request.mentions.unwrap_or_default())?;
+    let visibility = match request.visibility.unwrap_or(MomentPostVisibility::Public) {
+        MomentPostVisibility::Public => SnsPostVisibility::Public,
+        MomentPostVisibility::Private => SnsPostVisibility::Private,
+        MomentPostVisibility::Include { users, tag_ids } => SnsPostVisibility::Include {
+            users: check_users(&users)?,
+            tag_ids,
+        },
+        MomentPostVisibility::Exclude { users, tag_ids } => SnsPostVisibility::Exclude {
+            users: check_users(&users)?,
+            tag_ids,
+        },
+    };
+    let location = request
+        .location
+        .map(|l: MomentPostLocation| SnsPostLocation {
+            city: opt_str(l.city),
+            poi_name: opt_str(l.name),
+            poi_address: opt_str(l.address),
+            latitude: l.latitude.unwrap_or(0.0),
+            longitude: l.longitude.unwrap_or(0.0),
+            country: opt_str(l.country),
+            ..Default::default()
+        });
+    let (content, content_sub_style) = build_post_content(request.content)?;
+    Ok(SnsPostRequest {
+        username: String::new(),
+        caption: opt_str(request.caption),
+        content,
+        location,
+        visibility,
+        with_users,
+        client_id,
+        create_time: now,
+        content_sub_style,
+        content_desc_scene: 0,
+        client_check_data: Vec::new(),
+    })
 }
 
 #[cfg(test)]

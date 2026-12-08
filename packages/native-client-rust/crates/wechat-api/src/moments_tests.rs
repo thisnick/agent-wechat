@@ -145,3 +145,92 @@ async fn stored_posts_are_served_from_the_profile() {
     let (status, body) = get(&app, &format!("one/moments/{}/media/0/content", t(2))).await;
     assert_eq!((status, code(&body)), (404, "moment_media_unavailable"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_moment_requires_send_scope_and_validates_payload() {
+    let (_temp, core, app) = setup();
+    let read_token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    core.store
+        .issue_token(
+            "read-only",
+            &format!("{:x}", sha2::Sha256::digest(read_token.as_bytes())),
+            &["one".into()],
+            &["read".into()],
+            None,
+        )
+        .unwrap();
+
+    // Read-only token returns 403
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/accounts/one/moments")
+                .header("authorization", format!("Bearer {read_token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "content": {
+                            "kind": "link",
+                            "title": "Test",
+                            "url": "https://example.com"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    // Invalid payload returns 400
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/accounts/one/moments")
+                .header("authorization", format!("Bearer {OWNER}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "content": {
+                            "kind": "link",
+                            "title": "Test",
+                            "url": "not-a-url"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 400);
+
+    // Unknown account returns 404
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/accounts/missing/moments")
+                .header("authorization", format!("Bearer {OWNER}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "content": {
+                            "kind": "link",
+                            "title": "Test",
+                            "url": "https://example.com"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 404);
+}

@@ -56,4 +56,23 @@ impl NativeClient {
         )
         .await
     }
+
+    /// Publish one Moments post (CGI 209 `mmsnspost`).
+    pub async fn moments_post(
+        &self,
+        request: &moments::SnsPostRequest,
+    ) -> Result<moments::SnsObject> {
+        let request = request.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::POST_CGI,
+                    Cow::Borrowed(moments::POST_PATH),
+                    moments::post_request(state, &request)?,
+                ))
+            },
+            |_, raw| moments::decode_post_response(&raw),
+        )
+        .await
+    }
 }

@@ -325,6 +325,9 @@ impl AsyncAccountRequest {
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
     scoped!(
+        /// Publish one Moments post.
+        moments_post(request: &crate::moments::SnsPostRequest) -> crate::moments::SnsObject);
+    scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);
     scoped!(

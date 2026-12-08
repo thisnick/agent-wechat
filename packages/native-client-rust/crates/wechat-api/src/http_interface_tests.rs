@@ -66,6 +66,7 @@ payloads! {
     "MomentQuery" => crate::moments::MomentQuery,
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
+    "MomentPostRequest" => wechat_core::MomentPostRequest,
     "Moment" => wechat_core::Moment,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,

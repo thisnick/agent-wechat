@@ -190,3 +190,355 @@ pub struct MomentPage {
     /// a limit on what the author shows; null otherwise.
     pub notice: Option<String>,
 }
+
+/// Request to publish a Moments post (links, articles, Channels, music, and
+/// other official content styles).
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MomentPostRequest {
+    /// Post caption text (`contentDesc`).
+    pub caption: Option<String>,
+    /// Content card to publish.
+    pub content: MomentPostContent,
+    /// Optional location attached to the post.
+    pub location: Option<MomentPostLocation>,
+    /// Post visibility; defaults to public.
+    pub visibility: Option<MomentPostVisibility>,
+    /// Friend WeChat IDs to mention (`WithUserList`).
+    pub mentions: Option<Vec<String>>,
+    /// Client deduplication ID; generated automatically when omitted.
+    pub client_id: Option<String>,
+}
+
+/// Who can see a published Moments post.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub enum MomentPostVisibility {
+    /// Visible to all friends.
+    Public,
+    /// Visible only to the author.
+    Private,
+    /// Visible only to the listed users and contact tag IDs.
+    Include {
+        /// Allowed friend WeChat IDs.
+        #[serde(default)]
+        users: Vec<String>,
+        /// Allowed contact tag IDs.
+        #[serde(default, rename = "tagIds")]
+        tag_ids: Vec<u32>,
+    },
+    /// Hidden from the listed users and contact tag IDs.
+    Exclude {
+        /// Blocked friend WeChat IDs.
+        #[serde(default)]
+        users: Vec<String>,
+        /// Blocked contact tag IDs.
+        #[serde(default, rename = "tagIds")]
+        tag_ids: Vec<u32>,
+    },
+}
+
+/// Location attached to a published Moments post.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MomentPostLocation {
+    /// City name.
+    pub city: Option<String>,
+    /// Place name (`poiName`).
+    pub name: Option<String>,
+    /// Place address (`poiAddress`).
+    pub address: Option<String>,
+    /// Latitude.
+    pub latitude: Option<f64>,
+    /// Longitude.
+    pub longitude: Option<f64>,
+    /// Country name.
+    pub country: Option<String>,
+}
+
+/// Content card to publish to Moments.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub enum MomentPostContent {
+    /// Shared web page (`contentStyle = 3`).
+    Link {
+        /// Link title.
+        title: String,
+        /// Optional description.
+        description: Option<String>,
+        /// Target HTTP/HTTPS URL.
+        url: String,
+        /// Optional thumbnail URL.
+        #[serde(rename = "thumbUrl")]
+        thumb_url: Option<String>,
+        /// Optional source account display name.
+        #[serde(rename = "sourceName")]
+        source_name: Option<String>,
+    },
+    /// Shared Official Account article (`contentStyle = 3` with `<mmreadershare>`).
+    Article {
+        /// Article title.
+        title: String,
+        /// Optional digest or summary.
+        digest: Option<String>,
+        /// Article URL.
+        url: String,
+        /// Optional cover image URL.
+        #[serde(rename = "coverUrl")]
+        cover_url: Option<String>,
+        /// Optional Official Account username (`gh_...` or `wxid_...`).
+        #[serde(rename = "sourceUsername")]
+        source_username: Option<String>,
+        /// Optional Official Account display name.
+        #[serde(rename = "sourceName")]
+        source_name: Option<String>,
+    },
+    /// External video link (`contentStyle = 5`).
+    VideoLink {
+        /// Video title.
+        title: String,
+        /// Optional description.
+        description: Option<String>,
+        /// Target HTTP/HTTPS URL.
+        url: String,
+        /// Optional thumbnail URL.
+        #[serde(rename = "thumbUrl")]
+        thumb_url: Option<String>,
+    },
+    /// Shared Channels (视频号) video (`contentStyle = 28`).
+    ChannelsVideo {
+        /// Channels object ID (`objectId`).
+        #[serde(rename = "objectId")]
+        object_id: String,
+        /// Channels object nonce ID (`objectNonceId`).
+        #[serde(rename = "objectNonceId")]
+        object_nonce_id: String,
+        /// Channels author nickname.
+        nickname: Option<String>,
+        /// Channels author username.
+        username: Option<String>,
+        /// Channels author avatar URL.
+        avatar: Option<String>,
+        /// Channels post description.
+        desc: Option<String>,
+        /// Cover image URL.
+        #[serde(rename = "coverUrl")]
+        cover_url: Option<String>,
+        /// Media URL.
+        #[serde(rename = "mediaUrl")]
+        media_url: Option<String>,
+        /// Media width in pixels.
+        width: Option<u32>,
+        /// Media height in pixels.
+        height: Option<u32>,
+        /// Video duration in seconds.
+        duration: Option<u32>,
+    },
+    /// Shared Channels long video (`contentStyle = 36`).
+    ChannelsMegaVideo {
+        /// Mega-video object ID (`objectId`).
+        #[serde(rename = "objectId")]
+        object_id: String,
+        /// Mega-video object nonce ID (`objectNonceId`).
+        #[serde(rename = "objectNonceId")]
+        object_nonce_id: String,
+        /// Author nickname.
+        nickname: Option<String>,
+        /// Author username.
+        username: Option<String>,
+        /// Author avatar URL.
+        avatar: Option<String>,
+        /// Description.
+        desc: Option<String>,
+        /// Cover image URL.
+        #[serde(rename = "coverUrl")]
+        cover_url: Option<String>,
+        /// Media URL.
+        #[serde(rename = "mediaUrl")]
+        media_url: Option<String>,
+    },
+    /// Shared Channels live stream (`contentStyle = 34`).
+    ChannelsLive {
+        /// Live ID (`finderLiveID`).
+        #[serde(rename = "liveId")]
+        live_id: String,
+        /// Channels object ID (`finderObjectID`).
+        #[serde(rename = "objectId")]
+        object_id: String,
+        /// Channels object nonce ID (`finderNonceID`).
+        #[serde(rename = "nonceId")]
+        nonce_id: String,
+        /// Channels host username (`finderUsername`).
+        #[serde(rename = "finderUsername")]
+        finder_username: String,
+        /// Host nickname.
+        nickname: Option<String>,
+        /// Host avatar URL.
+        #[serde(rename = "headUrl")]
+        head_url: Option<String>,
+        /// Live description.
+        desc: Option<String>,
+        /// Cover image URL.
+        #[serde(rename = "coverUrl")]
+        cover_url: Option<String>,
+        /// Emit `<finderLiveInvite>` instead of `<finderLive>` when true.
+        #[serde(default, rename = "asInvite")]
+        as_invite: bool,
+    },
+    /// Classic music card (`contentStyle = 4`, `<musicInfo>`).
+    Music {
+        /// Song title.
+        title: String,
+        /// Singer or artist name.
+        singer: Option<String>,
+        /// Web page URL.
+        #[serde(rename = "webUrl")]
+        web_url: Option<String>,
+        /// Audio stream URL.
+        #[serde(rename = "dataUrl")]
+        data_url: Option<String>,
+        /// Low-bandwidth audio stream URL.
+        #[serde(rename = "lowBandUrl")]
+        low_band_url: Option<String>,
+        /// Cover image URL.
+        #[serde(rename = "coverUrl")]
+        cover_url: Option<String>,
+        /// Source app ID.
+        #[serde(rename = "appId")]
+        app_id: Option<String>,
+    },
+    /// Music share card (`contentStyle = 42`, `<musicShareItem>`).
+    MusicShare {
+        /// Song title.
+        title: String,
+        /// Singer name.
+        singer: Option<String>,
+        /// Album name.
+        album: Option<String>,
+        /// Web page URL.
+        #[serde(rename = "webUrl")]
+        web_url: Option<String>,
+        /// Audio stream URL.
+        #[serde(rename = "dataUrl")]
+        data_url: Option<String>,
+        /// Cover image URL.
+        #[serde(rename = "coverUrl")]
+        cover_url: Option<String>,
+        /// Music ID (`mid`).
+        mid: Option<String>,
+        /// MV Channels object ID (`mvObjectId`).
+        #[serde(rename = "mvObjectId")]
+        mv_object_id: Option<String>,
+        /// MV Channels nonce ID (`mvNonceId`).
+        #[serde(rename = "mvNonceId")]
+        mv_nonce_id: Option<String>,
+        /// Song duration (`musicDuration`).
+        duration: Option<u32>,
+        /// App ID for source display (`appIdForSourceDisplay`).
+        #[serde(rename = "appId")]
+        app_id: Option<String>,
+    },
+    /// Ting audio card (`contentStyle = 47`, `<tingListenItem>`).
+    TingListen {
+        /// Listen ID (`listenId`).
+        #[serde(rename = "listenId")]
+        listen_id: String,
+        /// Serialized `listenItem` payload.
+        #[serde(rename = "listenItem")]
+        listen_item: Option<String>,
+        /// Ting item type (`type`).
+        #[serde(rename = "itemType")]
+        item_type: Option<u32>,
+        /// Optional display title.
+        title: Option<String>,
+        /// Optional web URL.
+        url: Option<String>,
+    },
+    /// Ting category or playlist card (`contentStyle = 48`, `<tingCategoryItem>`).
+    TingCategory {
+        /// Category ID (`categoryId`).
+        #[serde(rename = "categoryId")]
+        category_id: String,
+        /// Serialized `categoryItem` payload.
+        #[serde(rename = "categoryItem")]
+        category_item: Option<String>,
+        /// Ting category type (`type`).
+        #[serde(rename = "itemType")]
+        item_type: Option<u32>,
+        /// Optional display title.
+        title: Option<String>,
+        /// Optional web URL.
+        url: Option<String>,
+    },
+    /// WeChat note card (`contentStyle = 26`, `<noteinfo>`).
+    Note {
+        /// Note title.
+        title: String,
+        /// Note description.
+        description: Option<String>,
+        /// Note author.
+        author: Option<String>,
+        /// Validated `<dataitem>` XML elements.
+        #[serde(rename = "dataItemsXml")]
+        data_items_xml: Option<String>,
+        /// Item count in `<datalist>`.
+        #[serde(rename = "itemCount")]
+        item_count: Option<u64>,
+    },
+    /// Mini Program card (`contentStyle = 30`, `<weappInfo>`).
+    MiniProgram {
+        /// Card title.
+        title: String,
+        /// Card description.
+        description: Option<String>,
+        /// Fallback web URL.
+        url: Option<String>,
+        /// Mini Program username (`gh_...@app`).
+        #[serde(rename = "appUsername")]
+        app_username: String,
+        /// Target page path.
+        #[serde(rename = "pagePath")]
+        page_path: Option<String>,
+        /// Mini Program version.
+        version: Option<u32>,
+        /// Thumbnail URL.
+        #[serde(rename = "thumbUrl")]
+        thumb_url: Option<String>,
+    },
+    /// LiteApp card (`contentStyle = 41`, `<liteApp>`).
+    LiteApp {
+        /// Card title.
+        title: String,
+        /// Card description.
+        description: Option<String>,
+        /// Fallback web URL.
+        url: Option<String>,
+        /// LiteApp ID.
+        #[serde(rename = "appId")]
+        app_id: String,
+        /// Target path.
+        path: Option<String>,
+        /// Query string.
+        query: Option<String>,
+        /// Thumbnail URL.
+        #[serde(rename = "thumbUrl")]
+        thumb_url: Option<String>,
+    },
+    /// Chatbot history card (`contentStyle = 60`, `<chatbothistory>`).
+    ChatbotHistory {
+        /// Card title.
+        title: String,
+        /// Card summary.
+        summary: Option<String>,
+        /// File ID.
+        #[serde(rename = "fileId")]
+        file_id: String,
+        /// AES key.
+        #[serde(rename = "aesKey")]
+        aes_key: Option<String>,
+        /// File MD5.
+        md5: Option<String>,
+    },
+}

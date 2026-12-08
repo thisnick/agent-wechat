@@ -184,6 +184,7 @@ type Part = fn(&mut Xml, Src<'_, '_>);
 const CONTENT_PARTS: &[(&str, Part)] = &[
     ("finderFeed", write_finder_feed),
     ("finderMegaVideo", write_finder_mega_video),
+    ("finderLive", write_finder_live),
     ("finderLiveInvite", write_finder_live_invite),
     ("tingListenItem", write_ting_listen),
     ("tingCategoryItem", write_ting_category),
@@ -500,8 +501,16 @@ fn write_finder_mega_video(x: &mut Xml, f: Src<'_, '_>) {
     x.close("finderMegaVideo");
 }
 
+fn write_finder_live(x: &mut Xml, f: Src<'_, '_>) {
+    write_finder_live_with_tag(x, f, "finderLive");
+}
+
 fn write_finder_live_invite(x: &mut Xml, f: Src<'_, '_>) {
-    x.open("finderLiveInvite");
+    write_finder_live_with_tag(x, f, "finderLiveInvite");
+}
+
+fn write_finder_live_with_tag(x: &mut Xml, f: Src<'_, '_>, tag: &str) {
+    x.open(tag);
     texts_if(
         x,
         f,
@@ -531,7 +540,7 @@ fn write_finder_live_invite(x: &mut Xml, f: Src<'_, '_>) {
         x.close("media");
     }
     texts_if(x, f, &["liveMicId", "liveMicSdkUserId"]);
-    x.close("finderLiveInvite");
+    x.close(tag);
 }
 
 fn write_ting_listen(x: &mut Xml, t: Src<'_, '_>) {

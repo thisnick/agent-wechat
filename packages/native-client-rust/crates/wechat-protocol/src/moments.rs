@@ -16,6 +16,8 @@ mod media;
 mod object;
 #[path = "moments_pages.rs"]
 mod pages;
+#[path = "moments_post.rs"]
+mod post;
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;
@@ -26,3 +28,4 @@ pub use object::{
     MAX_INTERACTIONS, MAX_OBJECT_DESC_BYTES,
 };
 pub use pages::*;
+pub use post::*;

@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route("/v1/accounts/{a}/moments", get(list))
+        .api_route("/v1/accounts/{a}/moments", get(list).post(post))
         .api_route("/v1/accounts/{a}/moments/{id}", get(moment))
         .api_route(
             "/v1/accounts/{a}/moments/{id}/media/{index}/content",
@@ -14,7 +14,7 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 12] {
+pub(crate) fn declarations() -> [String; 16] {
     use ts_rs::TS;
     [
         wechat_core::Moment::decl(),
@@ -29,6 +29,10 @@ pub(crate) fn declarations() -> [String; 12] {
         wechat_core::MomentReplyTo::decl(),
         wechat_core::MomentSticker::decl(),
         wechat_core::MomentPage::decl(),
+        wechat_core::MomentPostRequest::decl(),
+        wechat_core::MomentPostVisibility::decl(),
+        wechat_core::MomentPostLocation::decl(),
+        wechat_core::MomentPostContent::decl(),
     ]
 }
 
@@ -108,6 +112,21 @@ async fn list(
             .await
             .map_err(logged("list"))?,
     ))
+}
+
+async fn post(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Json(body): Json<wechat_core::MomentPostRequest>,
+) -> ApiResult<(StatusCode, Json<wechat_core::Moment>)> {
+    c.require(Some(&a), "send")?;
+    let moment = app
+        .core
+        .post_moment(&a, body)
+        .await
+        .map_err(logged("post"))?;
+    Ok((StatusCode::CREATED, Json(moment)))
 }
 
 async fn moment(

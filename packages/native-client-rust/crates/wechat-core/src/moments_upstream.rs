@@ -4,7 +4,7 @@
 //! account requests are sent; a test upstream can answer them itself.
 use anyhow::{bail, Result};
 use wechat_protocol::moments::{
-    SnsObject, TimelinePage, TimelineRequest, UserPage, UserPageRequest,
+    SnsObject, SnsPostRequest, TimelinePage, TimelineRequest, UserPage, UserPageRequest,
 };
 use wechat_protocol::{AccountState, AsyncAccountRequest};
 
@@ -17,6 +17,8 @@ pub enum MomentsRequest {
     UserPage(UserPageRequest),
     /// One post by its ID (CGI 210).
     ObjectDetail(u64),
+    /// Publish one Moments post (CGI 209).
+    Post(Box<SnsPostRequest>),
 }
 
 /// The reply to a [`MomentsRequest`], of the same kind.
@@ -28,6 +30,8 @@ pub enum MomentsReply {
     /// The post, or `None` when the server has none with that ID. Boxed:
     /// a post is much larger than a page reply.
     ObjectDetail(Option<Box<SnsObject>>),
+    /// The published post returned by the server.
+    Post(Box<SnsObject>),
 }
 
 const MISMATCHED: &str = "Moments upstream answered a different request";
@@ -41,6 +45,7 @@ impl MomentsRequest {
             Self::ObjectDetail(id) => {
                 MomentsReply::ObjectDetail(request.moments_object_detail(*id).await?.map(Box::new))
             }
+            Self::Post(post) => MomentsReply::Post(Box::new(request.moments_post(post).await?)),
         })
     }
 }
@@ -61,6 +66,12 @@ impl MomentsReply {
     pub(crate) fn object_detail(self) -> Result<Option<SnsObject>> {
         match self {
             Self::ObjectDetail(object) => Ok(object.map(|object| *object)),
+            _ => bail!(MISMATCHED),
+        }
+    }
+    pub(crate) fn post(self) -> Result<SnsObject> {
+        match self {
+            Self::Post(object) => Ok(*object),
             _ => bail!(MISMATCHED),
         }
     }

@@ -97,6 +97,117 @@ request MessageForwardRequest.sourceThreadId | string, nullable | Optional sourc
 request MessageForwardRequest.title | string, nullable | Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
 request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video.
 request MomentMediaQuery.variant | string, nullable, values thumb|full | `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
+request MomentPostRequest | object, rejects unknown fields | Request to publish a Moments post (links, articles, Channels, music, and other official content styles).
+request MomentPostRequest.caption | string, nullable | Post caption text (`contentDesc`).
+request MomentPostRequest.clientId | string, nullable | Client deduplication ID; generated automatically when omitted.
+request MomentPostRequest.content | object, required | Content card to publish.
+request MomentPostRequest.content.aesKey | string, nullable, when kind chatbot_history | AES key.
+request MomentPostRequest.content.album | string, nullable, when kind music_share | Album name.
+request MomentPostRequest.content.appUsername | string, required, when kind mini_program | Mini Program username (`gh_...@app`).
+request MomentPostRequest.content.asInvite | boolean, default false, when kind channels_live | Emit `<finderLiveInvite>` instead of `<finderLive>` when true.
+request MomentPostRequest.content.author | string, nullable, when kind note | Note author.
+request MomentPostRequest.content.categoryId | string, required, when kind ting_category | Category ID (`categoryId`).
+request MomentPostRequest.content.categoryItem | string, nullable, when kind ting_category | Serialized `categoryItem` payload.
+request MomentPostRequest.content.dataItemsXml | string, nullable, when kind note | Validated `<dataitem>` XML elements.
+request MomentPostRequest.content.dataUrl | string, nullable, when kind music|music_share | Audio stream URL.
+request MomentPostRequest.content.digest | string, nullable, when kind article | Optional digest or summary.
+request MomentPostRequest.content.fileId | string, required, when kind chatbot_history | File ID.
+request MomentPostRequest.content.finderUsername | string, required, when kind channels_live | Channels host username (`finderUsername`).
+request MomentPostRequest.content.headUrl | string, nullable, when kind channels_live | Host avatar URL.
+request MomentPostRequest.content.height | integer, nullable, min 0, format uint32, when kind channels_video | Media height in pixels.
+request MomentPostRequest.content.itemCount | integer, nullable, min 0, format uint64, when kind note | Item count in `<datalist>`.
+request MomentPostRequest.content.kind | string, required, values link|article|video_link|channels_video|channels_mega_video|channels_live|music|music_share|ting_listen|ting_category|note|mini_program|lite_app|chatbot_history | link: Shared web page (`contentStyle = 3`); article: Shared Official Account article (`contentStyle = 3` with `<mmreadershare>`); video_link: External video link (`contentStyle = 5`); channels_video: Shared Channels (视频号) video (`contentStyle = 28`); channels_mega_video: Shared Channels long video (`contentStyle = 36`); channels_live: Shared Channels live stream (`contentStyle = 34`); music: Classic music card (`contentStyle = 4`, `<musicInfo>`); music_share: Music share card (`contentStyle = 42`, `<musicShareItem>`); ting_listen: Ting audio card (`contentStyle = 47`, `<tingListenItem>`); ting_category: Ting category or playlist card (`contentStyle = 48`, `<tingCategoryItem>`); note: WeChat note card (`contentStyle = 26`, `<noteinfo>`); mini_program: Mini Program card (`contentStyle = 30`, `<weappInfo>`); lite_app: LiteApp card (`contentStyle = 41`, `<liteApp>`); chatbot_history: Chatbot history card (`contentStyle = 60`, `<chatbothistory>`)
+request MomentPostRequest.content.listenId | string, required, when kind ting_listen | Listen ID (`listenId`).
+request MomentPostRequest.content.listenItem | string, nullable, when kind ting_listen | Serialized `listenItem` payload.
+request MomentPostRequest.content.liveId | string, required, when kind channels_live | Live ID (`finderLiveID`).
+request MomentPostRequest.content.lowBandUrl | string, nullable, when kind music | Low-bandwidth audio stream URL.
+request MomentPostRequest.content.md5 | string, nullable, when kind chatbot_history | File MD5.
+request MomentPostRequest.content.mediaUrl | string, nullable, when kind channels_video|channels_mega_video | Media URL.
+request MomentPostRequest.content.mid | string, nullable, when kind music_share | Music ID (`mid`).
+request MomentPostRequest.content.mvNonceId | string, nullable, when kind music_share | MV Channels nonce ID (`mvNonceId`).
+request MomentPostRequest.content.mvObjectId | string, nullable, when kind music_share | MV Channels object ID (`mvObjectId`).
+request MomentPostRequest.content.nonceId | string, required, when kind channels_live | Channels object nonce ID (`finderNonceID`).
+request MomentPostRequest.content.pagePath | string, nullable, when kind mini_program | Target page path.
+request MomentPostRequest.content.path | string, nullable, when kind lite_app | Target path.
+request MomentPostRequest.content.query | string, nullable, when kind lite_app | Query string.
+request MomentPostRequest.content.sourceUsername | string, nullable, when kind article | Optional Official Account username (`gh_...` or `wxid_...`).
+request MomentPostRequest.content.summary | string, nullable, when kind chatbot_history | Card summary.
+request MomentPostRequest.content.version | integer, nullable, min 0, format uint32, when kind mini_program | Mini Program version.
+request MomentPostRequest.content.webUrl | string, nullable, when kind music|music_share | Web page URL.
+request MomentPostRequest.content.width | integer, nullable, min 0, format uint32, when kind channels_video | Media width in pixels.
+request MomentPostRequest.content[article].coverUrl | string, nullable, when kind article | Optional cover image URL.
+request MomentPostRequest.content[article].sourceName | string, nullable, when kind article | Optional Official Account display name.
+request MomentPostRequest.content[article].title | string, required, when kind article | Article title.
+request MomentPostRequest.content[article].url | string, required, when kind article | Article URL.
+request MomentPostRequest.content[channels_live].coverUrl | string, nullable, when kind channels_live | Cover image URL.
+request MomentPostRequest.content[channels_live].desc | string, nullable, when kind channels_live | Live description.
+request MomentPostRequest.content[channels_live].nickname | string, nullable, when kind channels_live | Host nickname.
+request MomentPostRequest.content[channels_live].objectId | string, required, when kind channels_live | Channels object ID (`finderObjectID`).
+request MomentPostRequest.content[channels_mega_video].avatar | string, nullable, when kind channels_mega_video | Author avatar URL.
+request MomentPostRequest.content[channels_mega_video].coverUrl | string, nullable, when kind channels_mega_video | Cover image URL.
+request MomentPostRequest.content[channels_mega_video].desc | string, nullable, when kind channels_mega_video | Description.
+request MomentPostRequest.content[channels_mega_video].nickname | string, nullable, when kind channels_mega_video | Author nickname.
+request MomentPostRequest.content[channels_mega_video].objectId | string, required, when kind channels_mega_video | Mega-video object ID (`objectId`).
+request MomentPostRequest.content[channels_mega_video].objectNonceId | string, required, when kind channels_mega_video | Mega-video object nonce ID (`objectNonceId`).
+request MomentPostRequest.content[channels_mega_video].username | string, nullable, when kind channels_mega_video | Author username.
+request MomentPostRequest.content[channels_video].avatar | string, nullable, when kind channels_video | Channels author avatar URL.
+request MomentPostRequest.content[channels_video].coverUrl | string, nullable, when kind channels_video | Cover image URL.
+request MomentPostRequest.content[channels_video].desc | string, nullable, when kind channels_video | Channels post description.
+request MomentPostRequest.content[channels_video].duration | integer, nullable, min 0, format uint32, when kind channels_video | Video duration in seconds.
+request MomentPostRequest.content[channels_video].nickname | string, nullable, when kind channels_video | Channels author nickname.
+request MomentPostRequest.content[channels_video].objectId | string, required, when kind channels_video | Channels object ID (`objectId`).
+request MomentPostRequest.content[channels_video].objectNonceId | string, required, when kind channels_video | Channels object nonce ID (`objectNonceId`).
+request MomentPostRequest.content[channels_video].username | string, nullable, when kind channels_video | Channels author username.
+request MomentPostRequest.content[chatbot_history].title | string, required, when kind chatbot_history | Card title.
+request MomentPostRequest.content[link].description | string, nullable, when kind link | Optional description.
+request MomentPostRequest.content[link].sourceName | string, nullable, when kind link | Optional source account display name.
+request MomentPostRequest.content[link].thumbUrl | string, nullable, when kind link | Optional thumbnail URL.
+request MomentPostRequest.content[link].title | string, required, when kind link | Link title.
+request MomentPostRequest.content[link].url | string, required, when kind link | Target HTTP/HTTPS URL.
+request MomentPostRequest.content[lite_app].appId | string, required, when kind lite_app | LiteApp ID.
+request MomentPostRequest.content[lite_app].description | string, nullable, when kind lite_app | Card description.
+request MomentPostRequest.content[lite_app].thumbUrl | string, nullable, when kind lite_app | Thumbnail URL.
+request MomentPostRequest.content[lite_app].title | string, required, when kind lite_app | Card title.
+request MomentPostRequest.content[lite_app].url | string, nullable, when kind lite_app | Fallback web URL.
+request MomentPostRequest.content[mini_program].description | string, nullable, when kind mini_program | Card description.
+request MomentPostRequest.content[mini_program].thumbUrl | string, nullable, when kind mini_program | Thumbnail URL.
+request MomentPostRequest.content[mini_program].title | string, required, when kind mini_program | Card title.
+request MomentPostRequest.content[mini_program].url | string, nullable, when kind mini_program | Fallback web URL.
+request MomentPostRequest.content[music].appId | string, nullable, when kind music | Source app ID.
+request MomentPostRequest.content[music].coverUrl | string, nullable, when kind music | Cover image URL.
+request MomentPostRequest.content[music].singer | string, nullable, when kind music | Singer or artist name.
+request MomentPostRequest.content[music].title | string, required, when kind music | Song title.
+request MomentPostRequest.content[music_share].appId | string, nullable, when kind music_share | App ID for source display (`appIdForSourceDisplay`).
+request MomentPostRequest.content[music_share].coverUrl | string, nullable, when kind music_share | Cover image URL.
+request MomentPostRequest.content[music_share].duration | integer, nullable, min 0, format uint32, when kind music_share | Song duration (`musicDuration`).
+request MomentPostRequest.content[music_share].singer | string, nullable, when kind music_share | Singer name.
+request MomentPostRequest.content[music_share].title | string, required, when kind music_share | Song title.
+request MomentPostRequest.content[note].description | string, nullable, when kind note | Note description.
+request MomentPostRequest.content[note].title | string, required, when kind note | Note title.
+request MomentPostRequest.content[ting_category].itemType | integer, nullable, min 0, format uint32, when kind ting_category | Ting category type (`type`).
+request MomentPostRequest.content[ting_category].title | string, nullable, when kind ting_category | Optional display title.
+request MomentPostRequest.content[ting_category].url | string, nullable, when kind ting_category | Optional web URL.
+request MomentPostRequest.content[ting_listen].itemType | integer, nullable, min 0, format uint32, when kind ting_listen | Ting item type (`type`).
+request MomentPostRequest.content[ting_listen].title | string, nullable, when kind ting_listen | Optional display title.
+request MomentPostRequest.content[ting_listen].url | string, nullable, when kind ting_listen | Optional web URL.
+request MomentPostRequest.content[video_link].description | string, nullable, when kind video_link | Optional description.
+request MomentPostRequest.content[video_link].thumbUrl | string, nullable, when kind video_link | Optional thumbnail URL.
+request MomentPostRequest.content[video_link].title | string, required, when kind video_link | Video title.
+request MomentPostRequest.content[video_link].url | string, required, when kind video_link | Target HTTP/HTTPS URL.
+request MomentPostRequest.location | object, nullable, rejects unknown fields | Optional location attached to the post.
+request MomentPostRequest.location.address | string, nullable | Place address (`poiAddress`).
+request MomentPostRequest.location.city | string, nullable | City name.
+request MomentPostRequest.location.country | string, nullable | Country name.
+request MomentPostRequest.location.latitude | number, nullable, format double | Latitude.
+request MomentPostRequest.location.longitude | number, nullable, format double | Longitude.
+request MomentPostRequest.location.name | string, nullable | Place name (`poiName`).
+request MomentPostRequest.mentions | array of string, nullable | Friend WeChat IDs to mention (`WithUserList`).
+request MomentPostRequest.visibility | object, nullable | Post visibility; defaults to public.
+request MomentPostRequest.visibility.kind | string, required, values public|private|include|exclude | public: Visible to all friends; private: Visible only to the author; include: Visible only to the listed users and contact tag IDs; exclude: Hidden from the listed users and contact tag IDs
+request MomentPostRequest.visibility[exclude].tagIds | array of integer, default [], when kind exclude, items min 0, items format uint32 | Blocked contact tag IDs.
+request MomentPostRequest.visibility[exclude].users | array of string, default [], when kind exclude | Blocked friend WeChat IDs.
+request MomentPostRequest.visibility[include].tagIds | array of integer, default [], when kind include, items min 0, items format uint32 | Allowed contact tag IDs.
+request MomentPostRequest.visibility[include].users | array of string, default [], when kind include | Allowed friend WeChat IDs.
 request MomentQuery | object, rejects unknown fields | How to read one post.
 request MomentQuery.refresh | boolean, nullable | Read the post from WeChat again even when it is stored.
 request MomentsQuery | object, rejects unknown fields | Which page of Moments to list.
@@ -2378,6 +2489,7 @@ route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
+route POST /v1/accounts/{a}/moments | scope send, request MomentPostRequest, response Moment, status 201 | Publish a Moments post (link, article, Channels, music, or other official content card).
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
 route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message or a Group Note is sent.
