@@ -733,6 +733,7 @@ wx moments list | - | List the Moments feed, or one person's album, newest first
 wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
 wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
 wx moments list --limit | takes <LIMIT> | Return at most this many posts (1-100, default 20)
+wx moments list --refresh | switch | Read this page from WeChat again even when its posts are stored (the first page always is)
 wx moments media | - | Save one photo or video of a post to a new file
 wx moments media --output | required, takes <OUTPUT>, short -o | File to create; an existing file is never replaced
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video

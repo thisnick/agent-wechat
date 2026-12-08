@@ -5179,6 +5179,13 @@
               "integer",
               "null"
             ]
+          },
+          "refresh": {
+            "description": "Read this page from WeChat again even when its posts are stored. The\nfirst page is always read from WeChat.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
