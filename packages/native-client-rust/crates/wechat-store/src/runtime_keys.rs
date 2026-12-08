@@ -273,7 +273,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("media-projection:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted media send; removed with its job after 90 days."),
     kind("sticker-send:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted sticker send; removed with its job after 90 days."),
     kind("forward-projection:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted message forward; removed with its forward after 90 days."),
-    kind("moment-deleted:", Tail::Text, 15 + 20, KEEP, Growth::Archive, "WeChat accepted this account's deletion of its own post with this ID. A read of the ID answers moment_not_found without asking WeChat, which refuses a lookup of a deleted post; the official profile keeps no row a lookup by ID finds. One per deleted own post, kept because a deleted post never returns (maintainer request in the Moments posting review, 2026-12-08)."),
+    kind("moment-deleted:", Tail::Text, 15 + 20, R30, Growth::PerTraffic, "WeChat accepted this account's deletion of its own post with this ID. A read of the ID answers moment_not_found without asking WeChat, which refuses a lookup of a deleted post; the official profile keeps no row a lookup by ID finds. Removed after 30 days, like other receipts."),
     kind("thread-read-notification:", Tail::Sha256, 25 + 64, RuntimeRetention::Retire(READ_NOTIFICATION, RECEIPT_DAYS), Growth::PerTraffic, "A read notification was submitted; its key is retired so it is never sent twice."),
     kind("retention-day:", Tail::Text, 32, KEEP, Growth::OtherCleanup, "Row-ID marker for one day; retention removes markers after 400 days."),
     // Sign-in.

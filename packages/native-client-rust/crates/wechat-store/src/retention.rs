@@ -13,7 +13,7 @@
 //! | Text sends (`outbox`) | unfinished; accepted but not yet written to the profile; for a day | state, server ID and key | 90 days; key retired |
 //! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released | public job record | 90 days; key retired |
 //! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
-//! | Moments posts (`moment_posts`) | unfinished; for a day | operation record and key | 90 days; key retired |
+//! | Moments posts (`moment_posts`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |
 //! | Downloads | always; they hold no payload | - | kept: the key comes from the attachment, so retiring it would block downloading it again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
@@ -709,7 +709,7 @@ impl Store {
                 count("group_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM group_mutations")?,
                 count("contact_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM contact_mutations")?,
                 count("message_forwards", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM message_forwards")?,
-                count("moment_posts", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM moment_posts")?,
+                count("moment_posts", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(client_id)),0) FROM moment_posts")?,
                 count("outgoing_recalls", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM outgoing_recalls")?,
                 count("message_recalls", "SELECT count(*),0 FROM message_recalls")?,
                 count("call_actions", "SELECT count(*),coalesce(sum(coalesce(length(encrypted_request),0)+coalesce(length(encrypted_reply),0)),0) FROM call_actions")?,

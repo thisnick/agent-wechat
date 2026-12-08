@@ -272,3 +272,29 @@ fn finished_posts_compact_and_their_keys_retire() {
         .unwrap();
     assert!(codes::IDEMPOTENCY_KEY_EXPIRED.is(&error));
 }
+
+#[test]
+fn a_deletion_receipt_is_removed_after_thirty_days() {
+    let (_temp, store) = store();
+    let settle = |now: i64| {
+        let mut after = 0;
+        for _ in 0..1000 {
+            let step = store.retention_step("one", now, after).unwrap();
+            after = step.runtime_after;
+            if !step.more {
+                return;
+            }
+        }
+        panic!("retention did not settle");
+    };
+    let key = "moment-deleted:9305357566071262703";
+    store.put_runtime("one", key, b"1796700000").unwrap();
+    let day = 86_400;
+    let now = crate::unix_seconds();
+    // The first pass marks the day; a receipt is kept for 30 days.
+    settle(now);
+    settle(now + 29 * day);
+    assert!(store.runtime("one", key).unwrap().is_some());
+    settle(now + 32 * day);
+    assert!(store.runtime("one", key).unwrap().is_none());
+}

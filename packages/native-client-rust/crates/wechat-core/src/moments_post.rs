@@ -48,7 +48,7 @@ const POST_INTENT: &str = "moments-post";
 /// The receipt kept once WeChat accepts the deletion of this account's own
 /// post: WeChat refuses a later lookup of the post, and the official profile
 /// keeps no row a lookup by ID finds, so reads answer `moment_not_found` from
-/// it without asking.
+/// it without asking. Retention removes it after 30 days.
 fn deleted_key(id: u64) -> String {
     format!("moment-deleted:{id}")
 }
