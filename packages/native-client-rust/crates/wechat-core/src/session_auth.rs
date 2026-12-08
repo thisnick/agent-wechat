@@ -22,16 +22,18 @@ enum RenewalOutcome {
     Failed,
     /// The renewal was never sent, so the next rejection may try again.
     NotSent,
-    /// The rejected session came from a renewal, and the kind of request that
-    /// was rejected before it has not been accepted on it since.
+    /// The rejected session came from a renewal after this kind of request
+    /// was rejected, and that kind has not been accepted since.
     AlreadyRenewed,
 }
 
 /// A session a renewal produced, kept until it is shown to work.
 pub(crate) struct RenewedSession {
     authorization: [u8; 32],
-    /// The kind of request whose rejection led to the renewal.
-    source: String,
+    /// The kinds of request whose rejection led to this session and that have
+    /// not been accepted on it yet. A kind stays listed across later renewals,
+    /// so two services that both keep rejecting cannot renew in turns.
+    unproven: std::collections::BTreeSet<String>,
 }
 
 struct Renewal {
@@ -161,12 +163,14 @@ impl Core {
     }
 
     /// A `source` request succeeded on this session. If the session came from
-    /// a renewal after a rejected `source` request, the renewal worked, so a
-    /// later rejection may be renewed again.
+    /// a renewal after a rejected `source` request, the renewal worked for that
+    /// kind of request, so a later rejection of it may be renewed again.
     pub(crate) fn session_accepted(&self, account: &str, fence: &SessionFence, source: &str) {
         if let Ok(mut renewed) = self.renewed_sessions.lock() {
-            let proven = renewed.get(account).is_some_and(|session| {
-                session.authorization == fence.authorization && session.source == source
+            let proven = renewed.get_mut(account).is_some_and(|session| {
+                session.authorization == fence.authorization
+                    && session.unproven.remove(source)
+                    && session.unproven.is_empty()
             });
             if proven {
                 renewed.remove(account);
@@ -179,9 +183,10 @@ impl Core {
     /// the account over; it accepts the renewal only in the first case, and
     /// refusing it does not disturb the other device. The caller holds the
     /// account lock, so one rejected session is renewed at most once. A session
-    /// that a renewal produced is not renewed again until the kind of request
-    /// that was rejected has been accepted on it, so a session or a service
-    /// WeChat keeps rejecting ends in a sign-out, not in repeated renewals.
+    /// that a renewal produced is not renewed again for the kind of request
+    /// that was rejected until that kind has been accepted, so a session or a
+    /// service WeChat keeps rejecting ends in a sign-out, not in repeated
+    /// renewals. Other kinds of request may still renew it when it lapses.
     async fn renew_rejected_session(
         &self,
         account: &str,
@@ -189,9 +194,9 @@ impl Core {
         source: &str,
     ) -> Renewal {
         let unproven = self.renewed_sessions.lock().is_ok_and(|renewed| {
-            renewed
-                .get(account)
-                .is_some_and(|session| session.authorization == fence.authorization)
+            renewed.get(account).is_some_and(|session| {
+                session.authorization == fence.authorization && session.unproven.contains(source)
+            })
         });
         if unproven {
             return Renewal::ended(RenewalOutcome::AlreadyRenewed);
@@ -210,9 +215,15 @@ impl Core {
         match renewed {
             Ok(authorization) => {
                 if let Ok(mut renewed) = self.renewed_sessions.lock() {
+                    let mut unproven = renewed
+                        .remove(account)
+                        .filter(|session| session.authorization == fence.authorization)
+                        .map(|session| session.unproven)
+                        .unwrap_or_default();
+                    unproven.insert(source.to_owned());
                     let session = RenewedSession {
                         authorization,
-                        source: source.to_owned(),
+                        unproven,
                     };
                     renewed.insert(account.to_owned(), session);
                 }

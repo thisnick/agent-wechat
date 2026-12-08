@@ -158,6 +158,35 @@ async fn a_renewed_session_that_is_still_rejected_signs_out() {
 }
 
 #[tokio::test]
+async fn a_renewal_after_a_one_off_request_does_not_block_a_later_one() {
+    use wechat_protocol::Service;
+    let (_directory, core, upstream) = core_renewing(Reply::NewSession);
+    // A Moments read is rejected and renewed; nothing reruns it.
+    reject(&core, "moments", Service::NativeEnvelope).await;
+    core.session_request("one", "polling", |_| async { Ok(()) })
+        .await
+        .unwrap();
+    // The session lapses much later and the heartbeat is the first to see it.
+    let lapsed = reject(&core, "polling", Service::Heartbeat).await;
+    assert!(codes::SESSION_SUPERSEDED.is(&lapsed));
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(core.account_status("one").unwrap()["authenticated"], true);
+}
+
+#[tokio::test]
+async fn two_kinds_of_request_that_stay_rejected_do_not_renew_in_turns() {
+    use wechat_protocol::Service;
+    let (_directory, core, upstream) = core_renewing(Reply::NewSession);
+    reject(&core, "moments", Service::NativeEnvelope).await;
+    reject(&core, "favorites", Service::NativeEnvelope).await;
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
+    let third = reject(&core, "moments", Service::NativeEnvelope).await;
+    assert!(codes::AUTH_REQUIRED.is(&third));
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(core.account_status("one").unwrap()["authenticated"], false);
+}
+
+#[tokio::test]
 async fn a_renewal_that_changes_no_key_signs_out() {
     let (_directory, core, upstream) = core_renewing(Reply::SameSession);
     reject(&core, "sync", wechat_protocol::Service::Sync).await;

@@ -564,8 +564,10 @@ impl Core {
         anchor: u64,
         detail: Option<u64>,
     ) -> Result<Refreshed> {
-        // A session the server rejects signs the account out at once and gives
-        // `auth_required`, as other session requests do.
+        // A session the server rejects is renewed once, as for other session
+        // requests: this call then gives `session_superseded` and can be
+        // repeated. If the renewal is refused the account is signed out and
+        // the call gives `auth_required`.
         self.session_request(account, "moments", |fence| async move {
             let guard = self.lock_account(account).await?;
             let core = self.clone();
