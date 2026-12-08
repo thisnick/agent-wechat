@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，并将聊天标记为已读。
-sourceHash: "1a6b77b49099"
+description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，并阅读和整理你的收藏。
+sourceHash: "b4056d196c7c"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -188,3 +188,61 @@ wx events watch --cursor-file ~/.cache/wx-events.cursor
 </Tabs>
 
 这会同时将你其他设备上的整个聊天标记为已读。如果自你读取之后聊天有变化，请求会被拒绝。请重新读取聊天后再重试。
+
+## 阅读收藏 \{#read-your-favorites}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx favorites list
+wx favorites list --type link --tag Work
+wx favorites get FAVORITE_ID
+wx favorites tags list
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
+```
+
+</TabItem>
+</Tabs>
+
+收藏会在账号连接后、微信报告有变化时，以及你每次列出第一页时在后台从微信读取，因此列表可能比你手机上的内容稍有延迟。在详情到达之前，收藏的 `status` 为 `"pending"`。附件会显示名称、格式和大小，但暂时无法下载。
+
+### 删除收藏并修改标签 \{#remove-favorites-and-change-tags}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx favorites remove FAVORITE_ID
+wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
+wx favorites tags rename TAG_ID Office
+wx favorites tags remove TAG_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
+  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+```
+
+</TabItem>
+</Tabs>
+
+令牌需要 `admin` 权限范围。每个结果都会说明微信是 `applied`（已应用）、`refused`（已拒绝，并附微信返回的代码）还是 `unconfirmed`（未确认，因为回复中未提及该收藏或标签）。守护进程会在变更后立即重新读取收藏，该次同步会显示变更是否生效。给收藏添加一个目前没有的标签名时，会自动创建该标签（最多 28 个字符）；从标签的最后一条收藏中移除该标签时，标签会被删除。收藏的标签列表会稍后更新，即守护进程从微信读回变更时。
+
+<Aside title="使用提示">
+- 每次修改只发送一次，不会自动重试。如果回复丢失，结果为 `favorite_change_uncertain`，下一次同步会显示微信中的实际状态。再次发送相同的修改是安全的：已删除的收藏会显示为未找到；重复添加或移除已有的标签不会产生任何变化；在创建标签之前，守护进程会先检查微信的标签列表，因此早前丢失请求时已创建的标签会被复用，而不会重复创建。
+- 只能修改已从微信读取的收藏和标签。无法在这里添加或编辑收藏。
+</Aside>

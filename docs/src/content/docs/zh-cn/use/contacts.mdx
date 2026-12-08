@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "8d612e893a13"
+sourceHash: "e032425fc625"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -168,6 +168,33 @@ Idempotency-Key: rename-monster-1
 </Tabs>
 
 新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。
+
+## 标签 \{#labels}
+
+标签可以为你的联系人分组，例如“家人”或“工作”。你需要在手机或官方应用中创建和分配标签；在这里可以读取标签。`refresh` 会重新从微信获取标签列表。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts labels list
+wx contacts labels refresh
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+GET /v1/accounts/ACCOUNT_ID/contact-labels
+POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh
+```
+
+每个联系人还有一个 `labels` 列表，其中包含每个标签的 ID 和名称。
+
+</TabItem>
+</Tabs>
+
+微信不会通知标签被重命名或删除，因此 Daemon 在启动时、联系人使用了其不认识的标签时，以及你请求刷新时，都会重新获取标签列表。联系人自己的标签会自动更新。
 
 ## 隐私 \{#privacy}
 
