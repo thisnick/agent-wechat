@@ -98,8 +98,15 @@ request MessageForwardRequest.mode | string, required, values separate|combine |
 request MessageForwardRequest.note | string, nullable | Optional trailing comment message sent after the forwarded message(s).
 request MessageForwardRequest.sourceThreadId | string, nullable | Optional source chat ID guard. When provided, every referenced message must belong to this thread.
 request MessageForwardRequest.title | string, nullable | Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
+request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
+request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
+request MomentCommentBody.text | string, required | Comment text.
 request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video.
 request MomentMediaQuery.variant | string, nullable, values thumb|full | `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
+request MomentNoticesQuery | object, rejects unknown fields | Which page of Moments notices to list.
+request MomentNoticesQuery.before | string, nullable | Continue below this notice ID: the previous page's `next`.
+request MomentNoticesQuery.limit | integer, nullable, min 0, format uint | Return at most this many notices, 1 to 100 (default 20).
+request MomentNoticesQuery.unread | boolean, nullable | Only unread notices.
 request MomentQuery | object, rejects unknown fields | How to read one post.
 request MomentQuery.refresh | boolean, nullable | Read the post from WeChat again even when it is stored.
 request MomentsQuery | object, rejects unknown fields | Which page of Moments to list.
@@ -701,6 +708,51 @@ response Moment.share.source | string, required, nullable | The account or Chann
 response Moment.share.title | string, required | Title, or the Channels post's text.
 response Moment.share.url | string, required, nullable | The page address; article addresses keep only their public parameters. Absent for Channels posts.
 response Moment.text | string, required | Post text; empty when the post has none.
+response MomentCommentOperation | object | A `moment_comment` operation: an account operation whose `result` is a `MomentCommentResult`.
+response MomentCommentOperation.accountId | string, required | ID of the account the operation belongs to.
+response MomentCommentOperation.createdAt | string, required | When the operation was created, as an RFC 3339 time.
+response MomentCommentOperation.id | string, required | Operation ID, to look the operation up under `/account-operations`.
+response MomentCommentOperation.kind | string, required | Always `moment_comment`.
+response MomentCommentOperation.result | object, required | The comment's progress.
+response MomentCommentOperation.result.code | string, required, nullable | The error code when the comment failed or needs review.
+response MomentCommentOperation.result.comment | object, required, nullable | The new comment as the profile now stores it. Only the reply to the request that created or repeated the comment carries it; read the post for it later.
+response MomentCommentOperation.result.comment.at | integer, required, format int64 | When, in Unix seconds.
+response MomentCommentOperation.result.comment.id | string, required | Comment ID, written in decimal.
+response MomentCommentOperation.result.comment.imageCount | integer, required, min 0, format uint32 | Number of photos in the comment.
+response MomentCommentOperation.result.comment.name | string, required, nullable | Their display name, when given.
+response MomentCommentOperation.result.comment.replyTo | object, required, nullable | The comment this one replies to.
+response MomentCommentOperation.result.comment.replyTo.id | string, required | Its comment ID, written in decimal.
+response MomentCommentOperation.result.comment.replyTo.user | string, required | Its author.
+response MomentCommentOperation.result.comment.stickers | array of object, required | Stickers in the comment.
+response MomentCommentOperation.result.comment.stickers[] | object | A sticker in a comment.
+response MomentCommentOperation.result.comment.stickers[].height | integer, required, nullable, min 0, format uint32 | Height, when given.
+response MomentCommentOperation.result.comment.stickers[].md5 | string, required | Sticker MD5.
+response MomentCommentOperation.result.comment.stickers[].width | integer, required, nullable, min 0, format uint32 | Width, when given.
+response MomentCommentOperation.result.comment.text | string, required | Comment text.
+response MomentCommentOperation.result.comment.user | string, required | Who commented.
+response MomentCommentOperation.result.commentId | string, required, nullable | The new comment's ID, written in decimal, once WeChat accepted it and its reply named it.
+response MomentCommentOperation.result.momentId | string, required | The post's ID, written in decimal.
+response MomentCommentOperation.result.remoteOutcome | string, required, values not_attempted|unknown|accepted|rejected | Whether WeChat has the comment.
+response MomentCommentOperation.result.replyTo | string, required, nullable | The ID of the comment this one replies to, when it is a reply.
+response MomentCommentOperation.state | string, required | `queued`, `running`, `succeeded`, `failed`, `needs_review` (WeChat may have the comment; it is never sent again) or `expired`.
+response MomentCommentOperation.updatedAt | string, required | When the operation last changed, as an RFC 3339 time.
+response MomentNoticePage | object | A page of Moments notices, newest first.
+response MomentNoticePage.items | array of object, required | Notices, newest first.
+response MomentNoticePage.items[] | object | A like, comment, reply or mention on this account's posts or comments, as the profile's interaction notices hold it.
+response MomentNoticePage.items[].at | integer, required, format int64 | When, in Unix seconds.
+response MomentNoticePage.items[].commentId | string, required, nullable | The comment's ID, written in decimal, for a comment, reply or mention.
+response MomentNoticePage.items[].from | string, required | Who did it.
+response MomentNoticePage.items[].fromName | string, required, nullable | Their display name, when given.
+response MomentNoticePage.items[].id | string, required | Notice ID: the row's own ID in the profile, written in decimal. It stays the same for the notice's life and is never reused.
+response MomentNoticePage.items[].kind | string, required, values like|comment|reply|mention|other | What happened.
+response MomentNoticePage.items[].momentId | string, required | The post's ID, an unsigned 64-bit number written in decimal.
+response MomentNoticePage.items[].relatedToMe | boolean, required | Whether it concerns this account: a mention, a reply to one of its comments, or one WeChat flags as concerning it.
+response MomentNoticePage.items[].replyTo | object, required, nullable | The comment a reply answers.
+response MomentNoticePage.items[].replyTo.id | string, required | Its comment ID, written in decimal.
+response MomentNoticePage.items[].replyTo.user | string, required | Its author.
+response MomentNoticePage.items[].text | string, required | Comment text; empty for a like.
+response MomentNoticePage.items[].unread | boolean, required | Whether it is unread. Notices of a muted post arrive read.
+response MomentNoticePage.next | string, required, nullable | The `before` value for the next page, or null at the end.
 response MomentPage | object | A page of the feed or an album, newest first.
 response MomentPage.items | array of object, required | Posts, newest first.
 response MomentPage.items[] | object | A Moments post.
@@ -2300,7 +2352,7 @@ response TransferActionResult.sent | boolean, required | Whether the accept or r
 response TransferActionResult.serviceCode | integer, nullable, format int32 | WeChat's base result code when it refused the action there, for example a sign-in problem. Omitted otherwise.
 response TransferActionResult.transferStatus | string, nullable, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown | The transfer's status from WeChat's last answer. Omitted when no status query was answered.
 route DELETE /v1/accounts/{a} | scope admin, request NativeAccountRemovalRequest, response NativeAccountRemoval, sdk response NativeAccountRemoval | Unregister a signed-out account. Its local files are kept. The body must repeat the account ID to confirm.
-route DELETE /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
+route DELETE /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/contact-labels/{id} | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Delete a saved contact label, addressed by its ID. It no longer shows on any contact. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.
 route DELETE /v1/accounts/{a}/contact-requests/{id} | scope admin, idempotency key required, request NativeContactRequestVersion, response NativeOperation, status 202, sdk response NativeOperation | Delete local request history; does not reject or cancel on the server.
 route DELETE /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Remove this account contact relationship, preserving chat history.
@@ -2310,14 +2362,16 @@ route DELETE /v1/accounts/{a}/favorite-tags/{id} | scope admin, response Favorit
 route DELETE /v1/accounts/{a}/favorites/{id} | scope admin, response FavoriteChange, sdk response FavoriteChange | Delete a favorite on WeChat. The profile drops it once WeChat confirms.
 route DELETE /v1/accounts/{a}/groups/{id}/announcement | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Clear the announcement of a group. Clearing twice leaves it cleared, so no Idempotency-Key is needed.
 route DELETE /v1/accounts/{a}/groups/{room}/members | scope admin, idempotency key required, request NativeGroupMembersRequest, response NativeOperation, status 202, sdk response NativeOperation | Remove members from a group.
-route DELETE /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of DELETE /v1/accounts/{a}/account-operations/{id}. Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
+route DELETE /v1/accounts/{a}/moments/{id}/comments/{comment} | scope send, response Moment, sdk response Moment | Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state.
+route DELETE /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Take this account's like back and return the post. Takes no idempotency key: repeating it leaves the same state.
+route DELETE /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of DELETE /v1/accounts/{a}/account-operations/{id}. Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove account membership and reconcile canonical pack storage asynchronously.
 route DELETE /v1/accounts/{a}/uploads/{id} | scope send, response NativeUploadRelease, sdk response NativeUploadRelease | Delete an upload you have finished with, such as the source of an added sticker. Returns `released: false` when it is already gone; an upload a pending send or preparation needs is kept (409 `upload_in_use`).
 route DELETE /v1/tokens/{id} | scope owner token, response untyped | Revoke an API token so it stops working.
 route GET /health | scope none, response untyped | Report that the daemon is running. This is the only route that needs no token.
 route GET /v1/accounts | scope read, response untyped | List the accounts this token can read, with their connection status.
 route GET /v1/accounts/{a} | scope read, response untyped | Show one account and its connection status.
-route GET /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
+route GET /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/account-operations/{id}/qr | scope login, query QrQuery, response image/png | Get the current QR code of a login operation as a PNG image.
 route GET /v1/accounts/{a}/avatars/{id} | scope media, response image/* | Get the cached avatar picture of a contact or group. It does not download a new one.
 route GET /v1/accounts/{a}/calls/current | scope calls, response CallSnapshot, sdk response CallSnapshot | Show whether the account is in a call, the incoming offer and the available call features.
@@ -2356,10 +2410,11 @@ route GET /v1/accounts/{a}/messages/{id}/card-avatar | scope media, response ima
 route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, response image/* | Get a saved image message at the requested quality.
 route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
 route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.
+route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
 route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read a post's photo, video or thumbnail, downloading and caching it in the profile when it is not cached.
-route GET /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
+route GET /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | deprecated alias, scope login, query QrQuery, response image/png | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}/qr. Get the current QR code of a login operation as a PNG image.
 route GET /v1/accounts/{a}/schema | scope read, response untyped | Describe the layout of the account's saved WeChat profile.
 route GET /v1/accounts/{a}/sends/by-idempotency-key | scope send, query SendKeyQuery, response untyped, sdk response NativeSendIntent|MediaJob | Find a send by the Idempotency-Key it was submitted with.
@@ -2428,6 +2483,7 @@ route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
+route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key required, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
 route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message or a Group Note is sent.
@@ -2443,6 +2499,7 @@ route POST /v1/profiles/official | scope admin, request OfficialProfileRequest, 
 route POST /v1/tokens | scope owner token, request TokenRequest, response untyped, sdk request TokenRequest | Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.
 route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
+route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it; a post already liked is returned without a request. Takes no idempotency key: repeating it leaves the same state.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat.

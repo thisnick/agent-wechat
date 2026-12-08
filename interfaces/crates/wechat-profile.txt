@@ -8,13 +8,23 @@ const wechat_profile::MAX_CACHED_MEDIA_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_DAT_PLAINTEXT_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_MOMENT_CONTENT_BYTES | usize | Largest `SnsTimeLine.content` read or written.
 const wechat_profile::MAX_MOMENT_IMAGE_BYTES | usize | Largest photo or thumbnail cached.
+const wechat_profile::MAX_MOMENT_NOTICES | usize | Most notices one read returns.
 const wechat_profile::MAX_MOMENT_ROWS | usize | Most rows one page read returns.
 const wechat_profile::MAX_MOMENT_VIDEO_BYTES | usize | Largest video cached.
 const wechat_profile::MAX_PAYMENT_BATCH | usize | The most transfers or red packets one batch read takes or returns.
+const wechat_profile::MOMENT_ACTION_COMMENT | u32 | `SnsAction.Type` of a comment or a reply.
+const wechat_profile::MOMENT_ACTION_LIKE | u32 | `SnsAction.Type` of a like.
+const wechat_profile::MOMENT_ACTION_MENTION | u32 | `SnsAction.Type` of a mention.
+const wechat_profile::MOMENT_COMMENT_FLAG_MUTED | u32 | `SnsAction.CommentFlag` bit: the post's notices are muted. Such a notice is stored read, and the post is listed in `SnsIgnoredDataItem`.
+const wechat_profile::MOMENT_COMMENT_FLAG_RELATED | u32 | `SnsAction.CommentFlag` bit: the action concerns this account.
 const wechat_profile::MOMENT_CONTENT_LINK | u32 | `ContentObject` type of a shared web page.
 const wechat_profile::MOMENT_CONTENT_PHOTOS | u32 | `ContentObject` type of a photo post.
 const wechat_profile::MOMENT_CONTENT_TEXT | u32 | `ContentObject` type of a text post.
 const wechat_profile::MOMENT_CONTENT_VIDEO | u32 | `ContentObject` type of a video post.
+const wechat_profile::MOMENT_ERROR_COMMENT | u32 | `SnsErrorMessage.error_type` of a comment or reply that failed, or a reply refused before sending because the commenter is not a friend.
+const wechat_profile::MOMENT_ERROR_COMMENT_REFUSED | u32 | `SnsErrorMessage.error_type` of a comment WeChat refused with code 1 or 208.
+const wechat_profile::MOMENT_ERROR_LIKE | u32 | `SnsErrorMessage.error_type` of a like that failed.
+const wechat_profile::MOMENT_ERROR_LIKE_REFUSED | u32 | `SnsErrorMessage.error_type` of a like WeChat refused with code 1 or 208.
 const wechat_profile::MOMENT_MEDIA_ENC_WITH_KEY | i32 | `<enc>` value saying the media is decrypted with `<enc key>`.
 const wechat_profile::MOMENT_MEDIA_VIDEO | i32 | `<media><type>` of a video.
 const wechat_profile::MOMENT_PACK_INFO | &str | `pack_info_buf` of a post outside a business-account group: a serialized `SnsTimeLinePackedInfo` holding one empty field 1, stored as two bytes of TEXT.
@@ -33,7 +43,9 @@ enum wechat_profile::HardlinkKind | enum | MISSING DOC
 enum wechat_profile::ImageQuality | enum | MISSING DOC
 enum wechat_profile::KeyInfoSource | enum | MISSING DOC
 enum wechat_profile::MediaPayload | enum<'a> | Plaintext for a profile cache write.
+enum wechat_profile::MomentEdit | enum | A change to a stored post's likes or comments after an unlike or a comment deletion the server accepted. Its reply carries no post, so the official client removes the entry from the post it holds and writes the row again; `like_flag` is left as it is (it stays set after an unlike).
 enum wechat_profile::MomentMediaVariant | enum | Which file of a post's media item.
+enum wechat_profile::MomentSyncWrite | enum | One write a Moments sync reply makes, applied in the order given.
 enum wechat_profile::MomentTimeline | enum | Which list a page belongs to.
 enum wechat_profile::NativeFieldPatch | enum<T> | Update rule for an optional member field in `chat_room.ext_buffer`.
 enum wechat_profile::NativeGroupEdit | enum<'a> | Effects established for ordinary Linux group controls. This writer never deletes chat history and never treats a membership delta as a full roster.
@@ -346,6 +358,22 @@ field wechat_profile::MessageSessionProjection::unread | bool | MISSING DOC
 field wechat_profile::MmkvPublication::already_applied | bool | MISSING DOC
 field wechat_profile::MmkvPublication::data_replaced | bool | MISSING DOC
 field wechat_profile::MmkvPublication::metadata_replaced | bool | MISSING DOC
+field wechat_profile::MomentActionGroupInput::client_id | alloc::string::String | The notice's client ID (field 5).
+field wechat_profile::MomentActionGroupInput::current | wechat_profile::sns::sync::MomentActionInput | The action (field 3).
+field wechat_profile::MomentActionGroupInput::current_raw | alloc::vec::Vec<u8> | Field 3's bytes as received.
+field wechat_profile::MomentActionGroupInput::id | u64 | The post's ID (field 1).
+field wechat_profile::MomentActionGroupInput::refer_from_username | core::option::Option<alloc::string::String> | `FromUsername` of the comment a reply answers (field 4's field 1), when field 4 is present.
+field wechat_profile::MomentActionGroupInput::refer_raw | alloc::vec::Vec<u8> | Field 4's bytes as received, or empty.
+field wechat_profile::MomentActionInput::comment_flag | u32 | Field 15.
+field wechat_profile::MomentActionInput::comment_id | i32 | Field 10.
+field wechat_profile::MomentActionInput::comment_id2 | u64 | Field 13.
+field wechat_profile::MomentActionInput::content | alloc::string::String | Field 8.
+field wechat_profile::MomentActionInput::create_time | u32 | Field 7.
+field wechat_profile::MomentActionInput::from_nickname | alloc::string::String | Field 3.
+field wechat_profile::MomentActionInput::from_username | alloc::string::String | Field 1.
+field wechat_profile::MomentActionInput::kind | u32 | Field 5: 1 like, 2 comment, 4 mention.
+field wechat_profile::MomentActionInput::to_nickname | alloc::string::String | Field 4.
+field wechat_profile::MomentActionInput::to_username | alloc::string::String | Field 2.
 field wechat_profile::MomentCommentEmoji::data | wechat_profile::sns::model::MomentEmojiData | Download details (`<sns_emoji_data>`).
 field wechat_profile::MomentCommentEmoji::desc | alloc::string::String | Description.
 field wechat_profile::MomentCommentEmoji::expired_time | u32 | Expiry time.
@@ -369,6 +397,8 @@ field wechat_profile::MomentCommentImage::thumb_url_token | alloc::string::Strin
 field wechat_profile::MomentCommentImage::token | alloc::string::String | Photo token.
 field wechat_profile::MomentCommentImage::url | alloc::string::String | Photo address.
 field wechat_profile::MomentCommentImage::width | u32 | Width.
+field wechat_profile::MomentEdit::RemoveComment::0 | i32 | -
+field wechat_profile::MomentEdit::RemoveLike::0 | alloc::string::String | -
 field wechat_profile::MomentEmojiData::aes_key | alloc::string::String | AES key of the encrypted sticker.
 field wechat_profile::MomentEmojiData::designer_id | alloc::string::String | Designer ID.
 field wechat_profile::MomentEmojiData::encrypt_url | alloc::string::String | Encrypted sticker address.
@@ -441,6 +471,23 @@ field wechat_profile::MomentMediaUrl::kind | i64 | The `type` attribute.
 field wechat_profile::MomentMediaUrl::md5 | alloc::string::String | MD5 of the plain file, when given.
 field wechat_profile::MomentMediaUrl::token | alloc::string::String | The `token` attribute.
 field wechat_profile::MomentMediaUrl::url | alloc::string::String | The CDN address.
+field wechat_profile::MomentNoticeRecord::comment64_id | u64 | `comment64_id`.
+field wechat_profile::MomentNoticeRecord::comment_flag | u32 | `comment_flag`.
+field wechat_profile::MomentNoticeRecord::comment_id | i32 | `comment_id`.
+field wechat_profile::MomentNoticeRecord::content | alloc::string::String | `content`: comment text.
+field wechat_profile::MomentNoticeRecord::create_time | u32 | `create_time`, in Unix seconds.
+field wechat_profile::MomentNoticeRecord::feed_id | u64 | `feed_id`: the post's ID.
+field wechat_profile::MomentNoticeRecord::from_nickname | alloc::string::String | `from_nickname`.
+field wechat_profile::MomentNoticeRecord::from_username | alloc::string::String | `from_username`: who acted.
+field wechat_profile::MomentNoticeRecord::has_reference | bool | Whether the notice stores an answered comment (`serialized_ref_buf` is not empty).
+field wechat_profile::MomentNoticeRecord::is_relative_me | bool | `is_relative_me`.
+field wechat_profile::MomentNoticeRecord::is_unread | bool | `is_unread`.
+field wechat_profile::MomentNoticeRecord::kind | u32 | `type`: 1 like, 2 comment, 4 mention.
+field wechat_profile::MomentNoticeRecord::local_id | i64 | `local_id`: the row's own ID, never reused.
+field wechat_profile::MomentNoticeRecord::reference_username | alloc::string::String | The answered comment's author (field 1 of `serialized_ref_buf`).
+field wechat_profile::MomentNoticeRecord::reply_comment_id | i32 | The action's `ReplyCommentId` (field 9 of `serialized_comment_buf`).
+field wechat_profile::MomentNoticeRecord::reply_comment_id2 | u64 | The action's `ReplyCommentId2` (field 12 of `serialized_comment_buf`).
+field wechat_profile::MomentNoticeRecord::to_username | alloc::string::String | `to_username`.
 field wechat_profile::MomentObject::black_contact_tags | alloc::vec::Vec<u32> | Contact tags the post is hidden from (field 43).
 field wechat_profile::MomentObject::black_list | alloc::vec::Vec<alloc::string::String> | Users the post is hidden from (field 24).
 field wechat_profile::MomentObject::comments | alloc::vec::Vec<wechat_profile::sns::model::MomentObjectComment> | Comments (field 12).
@@ -504,6 +551,16 @@ field wechat_profile::MomentPost::username | alloc::string::String | Author.
 field wechat_profile::MomentRow::break_flag | i64 | The row's break flag: nonzero when older posts below it have not been read from the server. A missing value reads as 0, as the official client's database layer reads it. It also reads as 1 when the next older listed post has no `SnsTimeLine` row (another list's write removed it), so that post is read from the server again.
 field wechat_profile::MomentRow::post | core::option::Option<wechat_profile::sns::post::MomentPost> | The stored post, or `None` when its row is unreadable.
 field wechat_profile::MomentRow::tid | u64 | Post ID.
+field wechat_profile::MomentSyncWrite::DeletePost::tid | u64 | Post ID.
+field wechat_profile::MomentSyncWrite::Mute::muted | bool | Muted.
+field wechat_profile::MomentSyncWrite::Mute::tid | u64 | Post ID.
+field wechat_profile::MomentSyncWrite::Notice::0 | wechat_profile::sns::sync::StagedMomentNotice | -
+field wechat_profile::MomentSyncWrite::RetractComment::comment64_id | u64 | 64-bit comment ID.
+field wechat_profile::MomentSyncWrite::RetractComment::comment_id | i32 | 32-bit comment ID.
+field wechat_profile::MomentSyncWrite::RetractComment::feed_id | u64 | Post ID.
+field wechat_profile::MomentSyncWrite::TopItem::create_time | u32 | The post's creation time.
+field wechat_profile::MomentSyncWrite::TopItem::tid | u64 | Post ID.
+field wechat_profile::MomentSyncWrite::TopItem::username | alloc::string::String | The post XML's author.
 field wechat_profile::MomentTimeline::Album::0 | alloc::string::String | -
 field wechat_profile::NativeFieldPatch::Set::0 | T | -
 field wechat_profile::NativeGroupEdit::Leave::own | &'a str | MISSING DOC
@@ -650,6 +707,26 @@ field wechat_profile::StagedMmkv::changed_keys | alloc::vec::Vec<alloc::string::
 field wechat_profile::StagedMoment::content | core::option::Option<alloc::string::String> | The `content` column, or `None` for an object the server marked unchanged, whose stored row is kept as it is.
 field wechat_profile::StagedMoment::tid | u64 | Post ID.
 field wechat_profile::StagedMoment::user_name | alloc::string::String | The `user_name` column: the post XML's author.
+field wechat_profile::StagedMomentError::create_time | u32 | `creat_time`, in Unix seconds.
+field wechat_profile::StagedMomentError::error_type | u32 | `error_type`: [`MOMENT_ERROR_LIKE`] to [`MOMENT_ERROR_COMMENT_REFUSED`].
+field wechat_profile::StagedMomentError::packed_info | alloc::vec::Vec<u8> | `packed_info_data`: a serialized `micromsg.SnsErrorMessagePackedInfo`.
+field wechat_profile::StagedMomentError::tid | u64 | `tid`: the post's ID.
+field wechat_profile::StagedMomentNotice::client_id | alloc::string::String | `client_id`: duplicates of a stored client ID are not added.
+field wechat_profile::StagedMomentNotice::comment64_id | u64 | `comment64_id`.
+field wechat_profile::StagedMomentNotice::comment_buf | alloc::vec::Vec<u8> | `serialized_comment_buf`: the action's protobuf bytes.
+field wechat_profile::StagedMomentNotice::comment_flag | u32 | `comment_flag`.
+field wechat_profile::StagedMomentNotice::comment_id | i32 | `comment_id`.
+field wechat_profile::StagedMomentNotice::content | alloc::string::String | `content`: the comment text, plain.
+field wechat_profile::StagedMomentNotice::create_time | u32 | `create_time`: the action's.
+field wechat_profile::StagedMomentNotice::feed_id | u64 | `feed_id`: the post's ID.
+field wechat_profile::StagedMomentNotice::from_nickname | alloc::string::String | `from_nickname`.
+field wechat_profile::StagedMomentNotice::from_username | alloc::string::String | `from_username`.
+field wechat_profile::StagedMomentNotice::is_relative_me | bool | `is_relative_me`: a mention, an action flagged as concerning this account, or a reply to one of this account's comments.
+field wechat_profile::StagedMomentNotice::is_unread | bool | `is_unread`: unread unless the post's notices are muted.
+field wechat_profile::StagedMomentNotice::kind | u32 | `type`: the action's.
+field wechat_profile::StagedMomentNotice::ref_buf | alloc::vec::Vec<u8> | `serialized_ref_buf`: the answered comment's action bytes, or empty.
+field wechat_profile::StagedMomentNotice::to_nickname | alloc::string::String | `to_nickname`.
+field wechat_profile::StagedMomentNotice::to_username | alloc::string::String | `to_username`.
 field wechat_profile::StickerPackCaptionRecord::caption | alloc::string::String | Official caption text.
 field wechat_profile::StickerPackCaptionRecord::id | alloc::string::String | Original content identity.
 field wechat_profile::StickerPackCaptionRecord::language | alloc::string::String | Official locale or literal `default` fallback.
@@ -745,6 +822,7 @@ fn wechat_profile::MmkvRecords::string_value | fn(&self, name: &str) -> wechat_p
 fn wechat_profile::MomentMedia::enc_key | fn(&self) -> core::option::Option<u64> | The `<enc key>` that decrypts the download, when `<enc>` says to use it.
 fn wechat_profile::MomentMedia::is_video | fn(&self) -> bool | Whether this item is a video.
 fn wechat_profile::MomentMediaVariant::kind | fn(self) -> u32 | The kind number in the cache file name.
+fn wechat_profile::MomentNoticeRecord::is_reply | fn(&self) -> bool | Whether the notice is a reply to another comment, as its stored action says: a comment with an answered comment or a reply comment ID.
 fn wechat_profile::MomentPost::parse | fn(content: &str) -> wechat_profile::Result<Self> | Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
 fn wechat_profile::OwnedReaderCache::read | fn(&mut self, location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<wechat_profile::reader::ProfileReader> | The caller must own the profile and hold its account gate until the returned reader is dropped. This path may update SQLite's WAL index. Offline inspection must continue to use `ProfileReader::open` instead.
 fn wechat_profile::OwnedReaderCache::read_snapshot | fn(&mut self, location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<wechat_profile::reader::ProfileReader> | Establish every database snapshot while the caller excludes profile writes. Each checked-out cache belongs to one request; nested queries use a second connection pinned at the same barrier rather than opening a later view.
@@ -787,7 +865,9 @@ fn wechat_profile::ProfileReader::messages_by_ids | fn(&self, ids: &[wechat_prof
 fn wechat_profile::ProfileReader::messages_by_server_id | fn(&self, chat: &str, server_id: &str, own_username: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | Resolve an unsigned server ID in one conversation only. Return up to two observations so callers can reject ambiguous IDs across shards.
 fn wechat_profile::ProfileReader::moment | fn(&self, tid: u64) -> wechat_profile::Result<core::option::Option<wechat_profile::sns::post::MomentPost>> | One stored post by ID, or `None` when it is not stored or unreadable.
 fn wechat_profile::ProfileReader::moment_break_flag | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, tid: u64) -> wechat_profile::Result<core::option::Option<i64>> | The break flag of one post's row in the feed or an album, as [`MomentRow::break_flag`] reads it, or `None` when the post is not listed there.
+fn wechat_profile::ProfileReader::moment_content | fn(&self, tid: u64) -> wechat_profile::Result<core::option::Option<alloc::string::String>> | One stored post's `SnsTimeLine.content` as stored, or `None` when it is not stored. [`stage_moment_edit`](crate::stage_moment_edit) reads it.
 fn wechat_profile::ProfileReader::moment_media | fn(&self, post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one cached media file of a stored post: a photo's `.dat` is decrypted with the account's image key. [`ProfileError::NotCached`] when it is not cached.
+fn wechat_profile::ProfileReader::moment_notices | fn(&self, before: core::option::Option<i64>, limit: usize, unread_only: bool) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::notices::MomentNoticeRecord>> | Up to `limit` (at most [`MAX_MOMENT_NOTICES`]) interaction notices, newest first as the official index orders them (creation time, then row ID), starting below the notice `before` when given; only unread ones with `unread_only`. Notices of deleted comments are left out. An absent `sns.db` has none, and so has a `before` that names no notice.
 fn wechat_profile::ProfileReader::moments | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::MomentRow>> | List up to `limit` (at most [`MAX_MOMENT_ROWS`]) rows of the feed or an album, newest first by unsigned post ID, starting below `before` when given. The caller stops at a row whose flag is set. A listed post with no `SnsTimeLine` row ends the list: the row above it reads as a gap and the post itself is not returned; one at the top of the read is skipped. An absent `sns.db` lists nothing.
 fn wechat_profile::ProfileReader::open | fn(location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<Self> | MISSING DOC
 fn wechat_profile::ProfileReader::peer_metadata | fn(&self, peers: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::peer_metadata::PeerMetadata>> | Read one page's saved metadata without refreshing contacts or catalogs. Missing peers are omitted. A malformed extra buffer affects only its peer; an incompatible database schema remains an error.
@@ -853,9 +933,11 @@ fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profi
 fn wechat_profile::apply_message_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The caller records the local calendar month before submission; no Saved or pack membership/metadata is created. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_message_sticker_cache_with_external_md5 | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], external_md5: core::option::Option<&str>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing sticker in the native local-month message asset cache keyed by canonical sticker `id`. When `external_md5` is supplied, the bytes must be a WXGF alternate whose MD5 matches `external_md5`. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_moment | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::sns::StagedMoment, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one post read on its own (the single-post request): only its `SnsTimeLine` row is written; no feed or album row changes. A row with no content (the server marked the post unchanged) keeps the stored row.
+fn wechat_profile::apply_moment_error | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::sns::sync::StagedMomentError, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Add one `SnsErrorMessage` row. The packed info is stored as TEXT with its bytes unchanged, as the official writer binds it.
 fn wechat_profile::apply_moment_media | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant, plain: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Cache one downloaded media file in the profile. A photo or thumbnail is written as a V2 `.dat` with the account's image key (refused without the key); a video is written as it is. An existing file must already hold the same bytes. Requires exclusive ownership and a durable intent.
 fn wechat_profile::apply_moments_page | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, timeline: &wechat_profile::sns::db::MomentTimeline, anchor: u64, rows: &[wechat_profile::sns::StagedMoment], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one page of the feed or an album as the official client does.
 fn wechat_profile::apply_moments_page_keeping_window | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, timeline: &wechat_profile::sns::db::MomentTimeline, anchor: u64, rows: &[wechat_profile::sns::StagedMoment], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one page as [`apply_moments_page`] does, but remove nothing: no listed row inside the page's window, and for an empty page none below the anchor. For a reply that held a post which could not be read and whose ID is unknown, so that its stored row cannot be told apart from a post deleted on the server. The page's rows, posts and break flags are written and the anchor's flag cleared as usual.
+fn wechat_profile::apply_moments_sync | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, writes: &[wechat_profile::sns::sync::MomentSyncWrite], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Apply what one Moments sync reply writes, in order, in one transaction.
 fn wechat_profile::apply_native_group_edit | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, room: &str, edit: wechat_profile::projection::NativeGroupEdit<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | MISSING DOC
 fn wechat_profile::apply_native_roster_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::NativeRosterPatch, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Project a native roster patch into `chat_room.ext_buffer` and `chatroom_member`.
 fn wechat_profile::apply_payment_notice_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, peer: &str, server_seq: i64, content: &str, summary: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Replace a stored payment notice's text with a later one that arrived under the same server ID, keeping the row's identity, time and position. The official client refuses the later notice instead.
@@ -903,6 +985,7 @@ fn wechat_profile::mark_read_messages | fn(location: &wechat_profile::snapshot::
 fn wechat_profile::mark_read_thread | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, thread: &str, through_time: i64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::thread_read::ThreadReadProjection> | Clear this session through a frozen server timestamp, preserving later rows. Unlike an exact-ID projection, this reconciles an older counter/list mismatch when the entire known session is before the boundary. It performs no RPC.
 fn wechat_profile::mark_read_thread_exit | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, thread: &str, through_time: i64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::thread_read::ThreadExitReadProjection> | Project only the unread-clear component of a recognized session-exit control. Missing, hidden and excluded sessions remain unchanged. The caller must retain the full control as incomplete and journal every evaluated result.
 fn wechat_profile::mmkv_string_value | fn(value: &[u8]) -> wechat_profile::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>> | Native string/Data encoding used inside each MMKV value record.
+fn wechat_profile::moment_error_type | fn(comment: bool, code: core::option::Option<i32>) -> u32 | The error type the official client records for a failed like or comment: the refused type when WeChat's code is 1 or 208.
 fn wechat_profile::moment_media_path | fn(post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant) -> wechat_profile::Result<alloc::string::String> | The cache file of one media item, relative to the account directory. Fails when the post has no such item or the item has no ID.
 fn wechat_profile::official_account_directory | fn(username: &str, uin: u32) -> wechat_profile::Result<alloc::string::String> | Observed directory naming in the inspected Linux profile. The suffix is the first four lowercase MD5 hex digits of decimal UIN, not a username hash. The complete fresh-home takeover still needs a same-build compatibility check.
 fn wechat_profile::parse_dat_v2 | fn(data: &[u8]) -> wechat_profile::Result<wechat_profile::dat::DatLayout> | MISSING DOC
@@ -934,6 +1017,9 @@ fn wechat_profile::stage_contact_request_projection | fn(previous: core::option:
 fn wechat_profile::stage_mmkv_sync_key | fn(data: &[u8], metadata: &[u8], key: &[u8], sync_key: &[u8]) -> wechat_profile::Result<wechat_profile::mmkv::StagedMmkv> | Stage the proved native SyncKey string field in an explicitly selected account store. This does not guess the path, write the legacy file, or advance a cursor.
 fn wechat_profile::stage_mmkv_values | fn(data: &[u8], metadata: &[u8], key: &[u8], updates: &[(alloc::string::String, core::option::Option<alloc::vec::Vec<u8>>)]) -> wechat_profile::Result<wechat_profile::mmkv::StagedMmkv> | Append while preserving IV/sequence/flags and the complete old ciphertext prefix. A full data file grows to the next 4096-byte page, at most 4 MiB; records are never compacted or discarded. Identical values are byte-idempotent. Values are already MMKV-encoded; None is a tombstone. Unknown keys survive.
 fn wechat_profile::stage_moment | fn(object: &wechat_profile::sns::model::MomentObject, is_bidirectional_fan: bool) -> wechat_profile::Result<wechat_profile::sns::StagedMoment> | Prepare the `SnsTimeLine` row the official client writes for a server post object: the post XML is parsed and written again with the object's ID, creation time, pinned and top-guide values and (for a video) pre-download hints, and `<LocalExtraInfo>` is built from the object's likes, comments, tagged friends, visibility lists and flags. `is_bidirectional_fan` is whether the author and this account are friends of each other, which the official client fills in from its contacts.
+fn wechat_profile::stage_moment_edit | fn(content: &str, edit: &wechat_profile::sns::MomentEdit) -> wechat_profile::Result<wechat_profile::sns::StagedMoment> | Prepare a stored row again with `edit` applied, as the official client writes a row it already holds: the stored `<TimelineObject>` and `<LocalExtraInfo>` are read and written again with the official rules. Content that is not an `<SnsDataItem>` (or a bare `<TimelineObject>`) is refused.
+fn wechat_profile::stage_moment_error | fn(error_type: u32, create_time: u32, tid: u64, snapshot: &str, reply: core::option::Option<(i32, u64)>, text: &str) -> wechat_profile::Result<wechat_profile::sns::sync::StagedMomentError> | Prepare the row the official client writes for a failed like or comment. Its packed info holds, in field order: 1 the post's stored `<SnsDataItem>` (`snapshot`), 3 and 4 the 32-bit and 64-bit IDs of the comment a reply answers (0 otherwise), and 5 a `micromsg.SnsCommentContent` whose field 1 is the comment text, empty for a like. A text comment sets no sticker or photo list.
+fn wechat_profile::stage_moment_notice | fn(group: &wechat_profile::sns::sync::MomentActionGroupInput, own: &str) -> wechat_profile::sns::sync::StagedMomentNotice | Prepare the notice row the official client writes for a like, comment or mention notice. `own` is this account's WeChat ID.
 fn wechat_profile::stage_saved_login_projection | fn(data: &[u8], metadata: &[u8], format_key: &[u8], username: &str, input: &wechat_profile::login_storage::SavedLoginProjection<'_>) -> wechat_profile::Result<wechat_profile::mmkv::StagedMmkv> | Stage accepted saved credentials against an already bound identity store. No filesystem mutation occurs, so a coordinator can journal the complete sealed generation before publishing the MMKV pair and legacy key-info file.
 fn wechat_profile::verify_profile_password | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, password: &[u8]) -> wechat_profile::Result<usize> | Confirm a server-issued account database password against every actual DB header and the already authorized page-key map. Only 4096-byte headers are read; SQLite never opens these files, and no key/password bytes are returned. The caller must hold exclusive profile ownership or supply a stopped copy. Missing coverage, a different salt generation or one mismatched key fails closed. This does not rekey, repair, replace or switch the attached profile.
 impl core::clone::Clone for wechat_profile::AppMessageExpansion | impl | -
@@ -1008,8 +1094,11 @@ impl core::clone::Clone for wechat_profile::MessageQuery | impl | -
 impl core::clone::Clone for wechat_profile::MessageReference | impl | -
 impl core::clone::Clone for wechat_profile::MessageSessionProjection | impl | -
 impl core::clone::Clone for wechat_profile::MmkvPublication | impl | -
+impl core::clone::Clone for wechat_profile::MomentActionGroupInput | impl | -
+impl core::clone::Clone for wechat_profile::MomentActionInput | impl | -
 impl core::clone::Clone for wechat_profile::MomentCommentEmoji | impl | -
 impl core::clone::Clone for wechat_profile::MomentCommentImage | impl | -
+impl core::clone::Clone for wechat_profile::MomentEdit | impl | -
 impl core::clone::Clone for wechat_profile::MomentEmojiData | impl | -
 impl core::clone::Clone for wechat_profile::MomentFinderFeed | impl | -
 impl core::clone::Clone for wechat_profile::MomentInteraction | impl | -
@@ -1018,11 +1107,13 @@ impl core::clone::Clone for wechat_profile::MomentLocation | impl | -
 impl core::clone::Clone for wechat_profile::MomentMedia | impl | -
 impl core::clone::Clone for wechat_profile::MomentMediaUrl | impl | -
 impl core::clone::Clone for wechat_profile::MomentMediaVariant | impl | -
+impl core::clone::Clone for wechat_profile::MomentNoticeRecord | impl | -
 impl core::clone::Clone for wechat_profile::MomentObject | impl | -
 impl core::clone::Clone for wechat_profile::MomentObjectComment | impl | -
 impl core::clone::Clone for wechat_profile::MomentObjectEmoji | impl | -
 impl core::clone::Clone for wechat_profile::MomentPost | impl | -
 impl core::clone::Clone for wechat_profile::MomentRow | impl | -
+impl core::clone::Clone for wechat_profile::MomentSyncWrite | impl | -
 impl core::clone::Clone for wechat_profile::MomentTimeline | impl | -
 impl core::clone::Clone for wechat_profile::NativeFieldPatch | impl<T: core::clone::Clone> | -
 impl core::clone::Clone for wechat_profile::NativeMemberPatch | impl | -
@@ -1052,6 +1143,8 @@ impl core::clone::Clone for wechat_profile::SourceMessageId | impl | -
 impl core::clone::Clone for wechat_profile::SqlValue | impl | -
 impl core::clone::Clone for wechat_profile::StagedContactRequest | impl | -
 impl core::clone::Clone for wechat_profile::StagedMoment | impl | -
+impl core::clone::Clone for wechat_profile::StagedMomentError | impl | -
+impl core::clone::Clone for wechat_profile::StagedMomentNotice | impl | -
 impl core::clone::Clone for wechat_profile::StickerPackCacheKind | impl | -
 impl core::clone::Clone for wechat_profile::StickerPackCaptionRecord | impl | -
 impl core::clone::Clone for wechat_profile::StickerPackFileRecord | impl | -
@@ -1102,12 +1195,14 @@ impl core::cmp::Eq for wechat_profile::ImageQuality | impl | -
 impl core::cmp::Eq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCommentEmoji | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCommentImage | impl | -
+impl core::cmp::Eq for wechat_profile::MomentEdit | impl | -
 impl core::cmp::Eq for wechat_profile::MomentEmojiData | impl | -
 impl core::cmp::Eq for wechat_profile::MomentFinderFeed | impl | -
 impl core::cmp::Eq for wechat_profile::MomentInteraction | impl | -
 impl core::cmp::Eq for wechat_profile::MomentLocalExtra | impl | -
 impl core::cmp::Eq for wechat_profile::MomentMediaUrl | impl | -
 impl core::cmp::Eq for wechat_profile::MomentMediaVariant | impl | -
+impl core::cmp::Eq for wechat_profile::MomentNoticeRecord | impl | -
 impl core::cmp::Eq for wechat_profile::MomentTimeline | impl | -
 impl core::cmp::Eq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::Eq> | -
 impl core::cmp::Eq for wechat_profile::PeerOpenImApplication | impl | -
@@ -1116,6 +1211,8 @@ impl core::cmp::Eq for wechat_profile::ProfileContactLabel | impl | -
 impl core::cmp::Eq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::Eq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::Eq for wechat_profile::StagedMoment | impl | -
+impl core::cmp::Eq for wechat_profile::StagedMomentError | impl | -
+impl core::cmp::Eq for wechat_profile::StagedMomentNotice | impl | -
 impl core::cmp::Eq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::Eq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::Eq for wechat_profile::TransferRecord | impl | -
@@ -1158,6 +1255,7 @@ impl core::cmp::PartialEq for wechat_profile::ImageQuality | impl | -
 impl core::cmp::PartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCommentEmoji | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCommentImage | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentEdit | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentEmojiData | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentFinderFeed | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentInteraction | impl | -
@@ -1166,6 +1264,7 @@ impl core::cmp::PartialEq for wechat_profile::MomentLocation | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentMedia | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentMediaUrl | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentMediaVariant | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentNoticeRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentPost | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentTimeline | impl | -
 impl core::cmp::PartialEq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::PartialEq> | -
@@ -1176,6 +1275,8 @@ impl core::cmp::PartialEq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::SqlValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::StagedMoment | impl | -
+impl core::cmp::PartialEq for wechat_profile::StagedMomentError | impl | -
+impl core::cmp::PartialEq for wechat_profile::StagedMomentNotice | impl | -
 impl core::cmp::PartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferRecord | impl | -
@@ -1197,6 +1298,8 @@ impl core::default::Default for wechat_profile::FavoriteQuery | impl | -
 impl core::default::Default for wechat_profile::FavoriteTagPageApplied | impl | -
 impl core::default::Default for wechat_profile::ListQuery | impl | -
 impl core::default::Default for wechat_profile::MessageQuery | impl | -
+impl core::default::Default for wechat_profile::MomentActionGroupInput | impl | -
+impl core::default::Default for wechat_profile::MomentActionInput | impl | -
 impl core::default::Default for wechat_profile::MomentCommentEmoji | impl | -
 impl core::default::Default for wechat_profile::MomentCommentImage | impl | -
 impl core::default::Default for wechat_profile::MomentEmojiData | impl | -
@@ -1206,6 +1309,7 @@ impl core::default::Default for wechat_profile::MomentLocalExtra | impl | -
 impl core::default::Default for wechat_profile::MomentLocation | impl | -
 impl core::default::Default for wechat_profile::MomentMedia | impl | -
 impl core::default::Default for wechat_profile::MomentMediaUrl | impl | -
+impl core::default::Default for wechat_profile::MomentNoticeRecord | impl | -
 impl core::default::Default for wechat_profile::MomentObject | impl | -
 impl core::default::Default for wechat_profile::MomentObjectComment | impl | -
 impl core::default::Default for wechat_profile::MomentObjectEmoji | impl | -
@@ -1383,6 +1487,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::ImageQuality | impl |
 impl core::marker::StructuralPartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCommentEmoji | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCommentImage | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentEdit | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentEmojiData | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentFinderFeed | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentInteraction | impl | -
@@ -1391,6 +1496,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::MomentLocation | impl
 impl core::marker::StructuralPartialEq for wechat_profile::MomentMedia | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentMediaUrl | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentMediaVariant | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentNoticeRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentPost | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentTimeline | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::NativeFieldPatch | impl<T> | -
@@ -1401,6 +1507,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::RedPacketRecord | imp
 impl core::marker::StructuralPartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::SqlValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::StagedMoment | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::StagedMomentError | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::StagedMomentNotice | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferRecord | impl | -
@@ -1575,6 +1683,8 @@ struct wechat_profile::MessageReference | struct { public fields } | Membership 
 struct wechat_profile::MessageSessionProjection | struct { public fields } | MISSING DOC
 struct wechat_profile::MmkvPublication | struct { public fields } | MISSING DOC
 struct wechat_profile::MmkvRecords | struct { private fields } | Decoded v4 records are secrets; Debug and serde intentionally unavailable.
+struct wechat_profile::MomentActionGroupInput | struct { public fields } | One notice (`micromsg.SnsActionGroup`) as the server sends it.
+struct wechat_profile::MomentActionInput | struct { public fields } | One action of a notice (`micromsg.SnsAction`), the fields the official notice row reads. The caller copies them from its protocol decoder.
 struct wechat_profile::MomentCommentEmoji | struct { public fields } | A sticker in a stored comment (`<emojiinfo>`).
 struct wechat_profile::MomentCommentImage | struct { public fields } | A photo in a comment, as both the server and `<imageinfo>` carry it.
 struct wechat_profile::MomentEmojiData | struct { public fields } | A comment sticker's download details (`<sns_emoji_data>`).
@@ -1584,6 +1694,7 @@ struct wechat_profile::MomentLocalExtra | struct { public fields } | The `<Local
 struct wechat_profile::MomentLocation | struct { public fields } | A stored post's location (`<location>`).
 struct wechat_profile::MomentMedia | struct { public fields } | One photo or video of a stored post (`<media>`).
 struct wechat_profile::MomentMediaUrl | struct { public fields } | One address of a stored media item (`<thumb>` or `<url>`).
+struct wechat_profile::MomentNoticeRecord | struct { public fields } | One stored interaction notice, as `SnsMessage_tmp3` holds it.
 struct wechat_profile::MomentObject | struct { public fields } | A Moments post as the server returns it (`micromsg.SnsObject`), with the field meanings of the official Linux 4.1.13.26 client. The caller copies each field from its protocol decoder; [`stage_moment`](crate::stage_moment) applies the client's rules for turning it into a stored row.
 struct wechat_profile::MomentObjectComment | struct { public fields } | One like, comment or tagged friend as the server returns it (`micromsg.SnsCommentInfo`).
 struct wechat_profile::MomentObjectEmoji | struct { public fields } | A sticker in a comment as the server returns it (`micromsg.SnsEmojiInfo`).
@@ -1622,6 +1733,8 @@ struct wechat_profile::SourceMessageId | struct { public fields } | Local IDs ar
 struct wechat_profile::StagedContactRequest | struct { public fields } | A complete prepared row with a before/after version fence. Contains private history.
 struct wechat_profile::StagedMmkv | struct { private fields } | Complete staged pair. Publication across these files requires caller recovery; this object alone never modifies any filesystem or native sync checkpoint.
 struct wechat_profile::StagedMoment | struct { public fields } | One `SnsTimeLine` row prepared from a server post object.
+struct wechat_profile::StagedMomentError | struct { public fields } | One `SnsErrorMessage` row: a like or comment that failed.
+struct wechat_profile::StagedMomentNotice | struct { public fields } | One `SnsMessage_tmp3` row prepared from a notice.
 struct wechat_profile::StickerPackCaptionRecord | struct { public fields } | One official localized caption, independent of a custom editable name.
 struct wechat_profile::StickerPackFileRecord | struct { public fields } | One item slice in the decrypted original and thumbnail aggregates.
 struct wechat_profile::StickerPackRecord | struct { public fields } | Complete official package record, including independent content readiness.
@@ -1680,9 +1793,16 @@ variant wechat_profile::KeyInfoSource::LatestDatabaseRow | - | MISSING DOC
 variant wechat_profile::KeyInfoSource::LegacyFallback | - | MISSING DOC
 variant wechat_profile::MediaPayload::Bytes | (&'a [u8]) | Bytes held in memory.
 variant wechat_profile::MediaPayload::File | { public fields } | A private file the caller owns and has already checked. `length` is the file's expected size; any other size is refused.
+variant wechat_profile::MomentEdit::RemoveComment | (i32) | Remove every comment with this 32-bit comment ID. Nothing marks it deleted: the entry is gone.
+variant wechat_profile::MomentEdit::RemoveLike | (alloc::string::String) | Remove every like by this WeChat ID.
 variant wechat_profile::MomentMediaVariant::Full | - | The full photo (cache kind 2).
 variant wechat_profile::MomentMediaVariant::Thumb | - | The first thumbnail (cache kind 1).
 variant wechat_profile::MomentMediaVariant::Video | - | The video (cache kind 3).
+variant wechat_profile::MomentSyncWrite::DeletePost | { public fields } | A deleted post (type 11): it leaves the feed list, and a gap below it moves to a newer row. Its `SnsTimeLine` row and album rows stay, as the official client leaves them.
+variant wechat_profile::MomentSyncWrite::Mute | { public fields } | Whether a post's notices are muted (types 1, 2 and 4, from [`MOMENT_COMMENT_FLAG_MUTED`]): muted posts are listed in `SnsIgnoredDataItem`.
+variant wechat_profile::MomentSyncWrite::Notice | (wechat_profile::sns::sync::StagedMomentNotice) | A like, comment or mention (types 1, 2 and 4).
+variant wechat_profile::MomentSyncWrite::RetractComment | { public fields } | A deleted comment (type 9): its comment and mention notices are marked deleted and read. They are matched by the 64-bit comment ID when it is nonzero, otherwise by a positive 32-bit ID; with neither nothing is matched.
+variant wechat_profile::MomentSyncWrite::TopItem | { public fields } | A friend's newest post (command 45): `SnsTopItem_1` takes its ID, author and creation time. A stored read time is kept, and the row is read when that time is at or after the post's creation.
 variant wechat_profile::MomentTimeline::Album | (alloc::string::String) | One person's album (`SnsUserTimeLineBreakFlagV2` rows with this `user_name`).
 variant wechat_profile::MomentTimeline::Feed | - | The account's feed (`SnsMainTimeLineBreakFlag`).
 variant wechat_profile::NativeFieldPatch::Clear | - | Omit the protobuf field, clearing any previously saved value.

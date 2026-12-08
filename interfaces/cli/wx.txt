@@ -744,10 +744,19 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx moments | - | Read the Moments feed, albums and posts, and save their photos and videos
+wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, and like or comment on posts
+wx moments comment | - | Comment on a post, or reply to one of its comments. It is sent once: retry with the printed idempotency key, never without it
+wx moments comment --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx moments comment --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
+wx moments comment --reply-to | takes <REPLY_TO> | Reply to this comment ID, from the post's comments
+wx moments comment --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx moments comment <ID> | position 1, required | Post ID from wx moments list
+wx moments comment <TEXT> | position 2, required | Comment text
 wx moments get | - | Show one Moments post with its likes and comments
 wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
 wx moments get <ID> | position 1, required | Post ID from wx moments list
+wx moments like | - | Like a post. Liking a post you already like changes nothing
+wx moments like <ID> | position 1, required | Post ID from wx moments list
 wx moments list | - | List the Moments feed, or one person's album, newest first
 wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
 wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
@@ -758,6 +767,15 @@ wx moments media --output | required, takes <OUTPUT>, short -o | File to create;
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
 wx moments media <ID> | position 1, required | Post ID from wx moments list
 wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
+wx moments notices | - | List the likes, comments, replies and mentions on your posts and comments that the Moments sync stored, newest first
+wx moments notices --before | takes <BEFORE> | Continue below this notice ID: the previous page's `next`
+wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
+wx moments notices --unread | switch | Only unread notices
+wx moments uncomment | - | Delete one of your comments on a post
+wx moments uncomment <COMMENT> | position 2, required | Comment ID, from the post's comments
+wx moments uncomment <ID> | position 1, required | Post ID from wx moments list
+wx moments unlike | - | Take your like of a post back
+wx moments unlike <ID> | position 1, required | Post ID from wx moments list
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

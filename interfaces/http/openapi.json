@@ -4849,6 +4849,149 @@
         ],
         "type": "object"
       },
+      "MomentCommentBody": {
+        "additionalProperties": false,
+        "description": "A comment to post on a Moments post.",
+        "properties": {
+          "replyTo": {
+            "description": "Reply to this comment of the post, by the ID the post's comments give\nit. Replying to the comment of someone who is not a friend is refused.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Comment text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "MomentCommentOperation": {
+        "description": "A `moment_comment` operation: an account operation whose `result` is a\n`MomentCommentResult`.",
+        "properties": {
+          "accountId": {
+            "description": "ID of the account the operation belongs to.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When the operation was created, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Operation ID, to look the operation up under `/account-operations`.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Always `moment_comment`.",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/MomentCommentResult",
+            "description": "The comment's progress."
+          },
+          "state": {
+            "description": "`queued`, `running`, `succeeded`, `failed`, `needs_review` (WeChat may\nhave the comment; it is never sent again) or `expired`.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the operation last changed, as an RFC 3339 time.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "state",
+          "result",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MomentCommentOutcome": {
+        "description": "Whether WeChat has a comment.",
+        "oneOf": [
+          {
+            "const": "not_attempted",
+            "description": "It was not sent.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "It was sent and the outcome is not known; it is never sent again.",
+            "type": "string"
+          },
+          {
+            "const": "accepted",
+            "description": "WeChat accepted it.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "WeChat refused it.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentCommentResult": {
+        "description": "The `result` of a `moment_comment` operation.",
+        "properties": {
+          "code": {
+            "description": "The error code when the comment failed or needs review.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentComment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new comment as the profile now stores it. Only the reply to the\nrequest that created or repeated the comment carries it; read the post\nfor it later."
+          },
+          "commentId": {
+            "description": "The new comment's ID, written in decimal, once WeChat accepted it and\nits reply named it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "momentId": {
+            "description": "The post's ID, written in decimal.",
+            "type": "string"
+          },
+          "remoteOutcome": {
+            "$ref": "#/components/schemas/MomentCommentOutcome",
+            "description": "Whether WeChat has the comment."
+          },
+          "replyTo": {
+            "description": "The ID of the comment this one replies to, when it is a reply.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "momentId",
+          "replyTo",
+          "commentId",
+          "comment",
+          "remoteOutcome",
+          "code"
+        ],
+        "type": "object"
+      },
       "MomentKind": {
         "description": "What a Moments post holds.",
         "oneOf": [
@@ -5062,6 +5205,167 @@
             "type": "string"
           }
         ]
+      },
+      "MomentNotice": {
+        "description": "A like, comment, reply or mention on this account's posts or comments, as\nthe profile's interaction notices hold it.",
+        "properties": {
+          "at": {
+            "description": "When, in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "commentId": {
+            "description": "The comment's ID, written in decimal, for a comment, reply or mention.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "Who did it.",
+            "type": "string"
+          },
+          "fromName": {
+            "description": "Their display name, when given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Notice ID: the row's own ID in the profile, written in decimal. It\nstays the same for the notice's life and is never reused.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MomentNoticeKind",
+            "description": "What happened."
+          },
+          "momentId": {
+            "description": "The post's ID, an unsigned 64-bit number written in decimal.",
+            "type": "string"
+          },
+          "relatedToMe": {
+            "description": "Whether it concerns this account: a mention, a reply to one of its\ncomments, or one WeChat flags as concerning it.",
+            "type": "boolean"
+          },
+          "replyTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentReplyTo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The comment a reply answers."
+          },
+          "text": {
+            "description": "Comment text; empty for a like.",
+            "type": "string"
+          },
+          "unread": {
+            "description": "Whether it is unread. Notices of a muted post arrive read.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "momentId",
+          "from",
+          "fromName",
+          "text",
+          "commentId",
+          "replyTo",
+          "at",
+          "unread",
+          "relatedToMe"
+        ],
+        "type": "object"
+      },
+      "MomentNoticeKind": {
+        "description": "What a Moments notice says happened.",
+        "oneOf": [
+          {
+            "const": "like",
+            "description": "A like.",
+            "type": "string"
+          },
+          {
+            "const": "comment",
+            "description": "A comment.",
+            "type": "string"
+          },
+          {
+            "const": "reply",
+            "description": "A reply to a comment.",
+            "type": "string"
+          },
+          {
+            "const": "mention",
+            "description": "This account was mentioned or tagged.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A kind the profile stores that this build does not name.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentNoticePage": {
+        "description": "A page of Moments notices, newest first.",
+        "properties": {
+          "items": {
+            "description": "Notices, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/MomentNotice"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The `before` value for the next page, or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "type": "object"
+      },
+      "MomentNoticesQuery": {
+        "additionalProperties": false,
+        "description": "Which page of Moments notices to list.",
+        "properties": {
+          "before": {
+            "description": "Continue below this notice ID: the previous page's `next`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Return at most this many notices, 1 to 100 (default 20).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unread": {
+            "description": "Only unread notices.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "MomentPage": {
         "description": "A page of the feed or an album, newest first.",
@@ -9485,7 +9789,7 @@
     },
     "/v1/accounts/{a}/account-operations/{id}": {
       "delete": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelAccountOperation",
         "parameters": [
           {
@@ -9542,7 +9846,7 @@
         ]
       },
       "get": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getAccountOperation",
         "parameters": [
           {
@@ -15623,6 +15927,66 @@
         ]
       }
     },
+    "/v1/accounts/{a}/moment-notices": {
+      "get": {
+        "operationId": "listMomentNotices",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "momentNoticesQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MomentNoticesQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentNoticePage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentNoticePage"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/moments": {
       "get": {
         "operationId": "listMoments",
@@ -15752,6 +16116,275 @@
         ]
       }
     },
+    "/v1/accounts/{a}/moments/{id}/comments": {
+      "post": {
+        "operationId": "commentMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentCommentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentCommentOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentCommentBody"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentCommentOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/comments/{comment}": {
+      "delete": {
+        "operationId": "deleteMomentComment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comment ID, as the post's comments give it.",
+            "in": "path",
+            "name": "comment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/like": {
+      "delete": {
+        "operationId": "unlikeMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Take this account's like back and return the post. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "likeMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Like a post and return it; a post already liked is returned without a request. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/moments/{id}/media/{index}/content": {
       "get": {
         "operationId": "getMomentMedia",
@@ -15829,7 +16462,7 @@
     "/v1/accounts/{a}/operations/{id}": {
       "delete": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelOperation",
         "parameters": [
           {
@@ -15887,7 +16520,7 @@
       },
       "get": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_comment need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getOperation",
         "parameters": [
           {
@@ -18283,7 +18916,7 @@
       "name": "messages"
     },
     {
-      "description": "Moments: the feed, albums, posts and their photos and videos.",
+      "description": "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",
       "name": "moments"
     },
     {
