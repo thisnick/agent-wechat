@@ -141,13 +141,14 @@ fn tag_names_are_checked_in_characters() {
     assert!(rename_tags_body(vec![], &[rename]).is_err());
 }
 
-/// A bind reply that created tag 7 "工作" (seq 3), plus a tag record without
-/// an id, which is left out.
+/// A bind reply that created tag 7 "工作", plus a tag record without an id,
+/// which is left out. The created tag's record has the shape the official
+/// client received in a lab capture: field 3 is 1 and field 4 is 0.
 #[test]
 fn bind_reply_returns_the_created_tags() {
     let raw = hex("0a02 0800
          1002
-         1a0e 0807 1206 e5b7a5e4bd9c 1800 2003
+         1a0e 0807 1206 e5b7a5e4bd9c 1801 2000
          1a02 0800");
     let reply = decode_bind_tags(&raw).unwrap();
     assert!(reply.results.is_empty());
@@ -157,7 +158,7 @@ fn bind_reply_returns_the_created_tags() {
             id: 7,
             name: "工作".into(),
             deleted: false,
-            seq: 3,
+            seq: 0,
         }]
     );
 }
