@@ -25,6 +25,7 @@ fn paging_retains_membership_order_updates_and_tombstones_across_restart() {
             },
             rows(&[("a", "match a"), ("b", "match b"), ("c", "match c")]),
             metadata(&["a", "b", "c"]),
+            &SearchKeys::new(),
         )
         .unwrap();
     let cursor = first["nextCursor"].as_str().unwrap().to_owned();
@@ -42,6 +43,7 @@ fn paging_retains_membership_order_updates_and_tombstones_across_restart() {
             },
             rows(&[("d", "match late old timestamp"), ("b", "renamed")]),
             metadata(&["d", "b"]),
+            &SearchKeys::new(),
         )
         .unwrap();
     assert_eq!(second["items"][0]["id"], "b");
@@ -58,7 +60,8 @@ fn paging_retains_membership_order_updates_and_tombstones_across_restart() {
                 ..Default::default()
             },
             rows(&[]),
-            metadata(&[])
+            metadata(&[]),
+            &SearchKeys::new(),
         )
         .unwrap_err()
         .to_string()
@@ -547,6 +550,7 @@ fn cursor_rejects_tampering_and_cross_account_use() {
             },
             rows(&[("a", "a"), ("b", "b")]),
             metadata(&["a", "b"]),
+            &SearchKeys::new(),
         )
         .unwrap();
     let cursor = page["nextCursor"].as_str().unwrap().to_owned();
@@ -559,7 +563,8 @@ fn cursor_rejects_tampering_and_cross_account_use() {
                 ..Default::default()
             },
             rows(&[]),
-            metadata(&[])
+            metadata(&[]),
+            &SearchKeys::new(),
         )
         .is_err());
     let mut bytes = URL_SAFE_NO_PAD.decode(cursor).unwrap();
@@ -573,59 +578,10 @@ fn cursor_rejects_tampering_and_cross_account_use() {
                 ..Default::default()
             },
             rows(&[]),
-            metadata(&[])
+            metadata(&[]),
+            &SearchKeys::new(),
         )
         .is_err());
-}
-
-#[test]
-fn catalog_search_single_term_matches_any_field() {
-    let item = json!({"id":"wxid_example","displayName":"Mira"});
-    assert!(catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("wxid_"))
-    ));
-    assert!(catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("MIRA"))
-    ));
-    assert!(!catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("nobody"))
-    ));
-}
-
-#[test]
-fn catalog_search_terms_are_anded_across_fields() {
-    let item = json!({"id":"wxid_example","displayName":"Mira","nickname":"Mira"});
-    // Nickname and WeChat ID may be combined in either order.
-    assert!(catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("mira wxid_example"))
-    ));
-    assert!(catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("wxid_example mira"))
-    ));
-    // A term that matches no field rejects the whole query.
-    assert!(!catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("mira otherid"))
-    ));
-}
-
-#[test]
-fn catalog_search_ignores_extra_whitespace_and_empty_queries() {
-    let item = json!({"id":"wxid_example","displayName":"Mira"});
-    assert!(catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("  mira   wxid_example  "))
-    ));
-    assert!(catalog_item_matches(
-        &item,
-        &catalog_search_terms(Some("   "))
-    ));
-    assert!(catalog_item_matches(&item, &catalog_search_terms(None)));
 }
 
 #[test]

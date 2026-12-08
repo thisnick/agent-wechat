@@ -484,12 +484,11 @@ impl Core {
             &CatalogQuery {
                 limit: Some(limit),
                 cursor: q.cursor.clone(),
-                search: None,
-                thread_kind: None,
-                relation: None,
+                ..Default::default()
             },
             items,
             metadata,
+            &crate::catalog_search::SearchKeys::new(),
         )
     }
 
