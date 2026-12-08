@@ -1427,6 +1427,76 @@ mod tests {
     }
 
     #[test]
+    fn moment_comments_follow_the_forward_windows_and_keep_unfinished_jobs() {
+        let (_temp, store) = fixture();
+        let hash = "c".repeat(64);
+        for (id, phase, state) in [
+            ("done", "succeeded", "succeeded"),
+            ("refused", "failed", "failed"),
+            ("queued", "queued", "queued"),
+            ("sending", "submitting", "running"),
+            ("review", "needs_review", "needs_review"),
+        ] {
+            let op = operation(id, crate::MOMENT_COMMENT_KIND);
+            let key = format!("key-{id}");
+            store
+                .create_moment_comment(&op, &key, &hash, "sns_comment:1_1_0", b"sealed")
+                .unwrap();
+            sql(&store, |db| {
+                db.execute(
+                    "UPDATE moment_comments SET phase=?2 WHERE operation_id=?1",
+                    params![id, phase],
+                )?;
+                db.execute(
+                    "UPDATE operations SET state=?2 WHERE id=?1",
+                    params![id, state],
+                )?;
+                Ok(())
+            });
+        }
+        let whole = |id: &str| {
+            payload_length(
+                &store,
+                "moment_comments",
+                "encrypted_request",
+                "operation_id",
+                id,
+            ) > 0
+        };
+        let now = unix_seconds();
+        // After 2 days the finished comments keep only their record, client ID
+        // and key, and still answer their key; the others stay whole.
+        assert_eq!(settle(&store, now + 2 * DAY).compacted, 2);
+        assert!(!whole("done") && !whole("refused"));
+        assert!(whole("queued") && whole("sending") && whole("review"));
+        let replayed = store
+            .moment_comment_by_key("a", "key-done", Some(&hash))
+            .unwrap();
+        assert_eq!(replayed.unwrap().operation.id, "done");
+        // After 8 days the uncertain one expires to its unknown outcome.
+        assert_eq!(settle(&store, now + 8 * DAY).expired_reviews, 1);
+        let expired = store.operation("a", "review").unwrap();
+        assert_eq!(
+            (expired.state.as_str(), &expired.result["code"]),
+            ("expired", &json!("review_expired"))
+        );
+        // After 91 days the finished ones go, their keys and IDs retired.
+        assert_eq!(settle(&store, now + 91 * DAY).retired, 2);
+        assert_eq!(
+            error(store.moment_comment_by_key("a", "key-done", Some(&hash))),
+            "idempotency_key_expired"
+        );
+        let replay = operation("replay", crate::MOMENT_COMMENT_KIND);
+        let again = store.create_moment_comment(&replay, "key-refused", &hash, "c", b"r");
+        assert_eq!(error(again), "idempotency_key_expired");
+        assert_eq!(error(store.operation("a", "done")), "operation_expired");
+        // The expired review goes 90 days after it expired; unfinished jobs stay.
+        assert_eq!(settle(&store, now + 99 * DAY).retired, 1);
+        assert_eq!(error(store.operation("a", "review")), "operation_expired");
+        assert!(whole("queued") && whole("sending"));
+    }
+
+    #[test]
     fn runtime_receipts_age_out_by_day_markers_and_keep_unfinished_work() {
         let (_temp, store) = fixture();
         let now = unix_seconds();
