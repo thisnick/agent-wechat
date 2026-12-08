@@ -186,11 +186,17 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             let path = r.path(&format!("moments/{}/comments", encode(&id)))?;
             let body = json!({"text": text, "replyTo": reply_to});
+            // A retry must reuse this key, or the comment may be posted twice.
+            eprintln!("Idempotency key: {key}");
+            let retry = || {
+                format!("comment outcome unavailable; retry only with --idempotency-key {key} and the same text")
+            };
             let op = r
                 .request(reqwest::Method::POST, &path, Some(body), Some(&key))
-                .await?;
+                .await
+                .with_context(retry)?;
             let wait = if options.detach { 0 } else { options.wait };
-            let mut op = wait_operation(r, op, wait).await?;
+            let mut op = wait_operation(r, op, wait).await.with_context(retry)?;
             op["idempotencyKey"] = key.into();
             Ok(op)
         }
