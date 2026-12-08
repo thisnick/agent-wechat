@@ -8,7 +8,7 @@
 //!   (`SnsDraft`) belong to its composer and are not written here.
 //! - After its own post is deleted on the server it removes the post's feed
 //!   row (`SnsMainTimeLineBreakFlag`), moving a gap marker on that row to the
-//!   next newer row. See [`apply_moment_deleted`] for the one difference here.
+//!   next newer row, and nothing else. See [`apply_moment_deleted`].
 use super::db::{compare, open, tid_parts};
 use super::sns_xml::{Attributes, Xml};
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
@@ -261,13 +261,14 @@ pub fn apply_moment_published(
 /// Record that this account's own post was deleted on the server, as the
 /// official client does: its `SnsMainTimeLineBreakFlag` row is removed, and
 /// when that row marked a gap (break flag 1) the next newer listed row takes
-/// the mark, so the gap below it is not lost. Album rows are left to the
-/// caller's album refresh, as the official client leaves them.
+/// the mark, so the gap below it is not lost.
 ///
-/// One difference: the post's `SnsTimeLine` row is removed too. The official
-/// client keeps it until a later page that spans it drops it, and never
-/// shows it meanwhile because its readers start from the break-flag tables;
-/// this library also reads single posts by ID, which would still find it.
+/// Nothing else changes, as in the official client. The post's `SnsTimeLine`
+/// row stays; lists never show it because they read through the break-flag
+/// tables. Its album row (`SnsUserTimeLineBreakFlagV2`) stays too: the
+/// official client reads its own album's first page right after, and that
+/// page's window removes the album row and the `SnsTimeLine` row. A post
+/// older than that page keeps both until a page spanning it is read.
 ///
 /// The official query for the newer row has no ordering; the nearest newer
 /// row by unsigned ID is taken here, which is the row the moved gap belongs
@@ -282,7 +283,7 @@ pub fn apply_moment_deleted(
     if tid == 0 {
         return Err(ProfileError::InvalidMetadata);
     }
-    let (signed, high, low) = tid_parts(tid);
+    let (_, high, low) = tid_parts(tid);
     let mut db = open(location, keys, options)?;
     let tx = db.transaction()?;
     let flag: Option<Option<i64>> = tx
@@ -317,7 +318,6 @@ pub fn apply_moment_deleted(
             params![high, low],
         )?;
     }
-    tx.execute("DELETE FROM SnsTimeLine WHERE tid=?1", [signed])?;
     tx.commit()?;
     Ok(())
 }

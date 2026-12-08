@@ -195,14 +195,14 @@ fn flags(
 }
 
 #[test]
-fn deleting_an_own_post_moves_its_gap_mark_and_hides_it() {
+fn deleting_an_own_post_removes_only_its_feed_row() {
     let (_temp, location, keys, options) = profile();
     let feed = MomentTimeline::Feed;
     let album = MomentTimeline::Album("wxid_sample_self".into());
     // IDs above 2^63, so the halves matter.
     let t = |n: u64| (1u64 << 63) + (n << 32) + n;
-    let rows: Vec<_> = [t(5), t(4), t(3)].map(post).to_vec();
-    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    let rows: Vec<_> = [t(5), t(4), t(3), t(2)].map(post).to_vec();
+    apply_moments_page(&location, &keys, &feed, 0, &rows[..3], &options).unwrap();
     apply_moments_page(&location, &keys, &album, 0, &rows, &options).unwrap();
     assert_eq!(
         flags(&location, &keys, &feed),
@@ -211,20 +211,36 @@ fn deleting_an_own_post_moves_its_gap_mark_and_hides_it() {
     // The oldest row marks a gap: the next newer row takes the mark.
     apply_moment_deleted(&location, &keys, t(3), &options).unwrap();
     assert_eq!(flags(&location, &keys, &feed), [(t(5), 0), (t(4), 1)]);
-    assert!(reader(&location, &keys).moment(t(3)).unwrap().is_none());
     // A row without a mark just goes; a repeat changes nothing.
-    apply_moment_deleted(&location, &keys, t(5), &options).unwrap();
-    apply_moment_deleted(&location, &keys, t(5), &options).unwrap();
-    assert_eq!(flags(&location, &keys, &feed), [(t(4), 1)]);
-    // The album keeps its rows for the album refresh to settle; a listed post
-    // whose row is gone reads as a gap there, so the album is read again.
-    let album_rows = flags(&location, &keys, &album);
-    assert_eq!(album_rows, [(t(4), 1)]);
-    // A post never listed in the feed still loses its stored row.
+    apply_moment_deleted(&location, &keys, t(4), &options).unwrap();
+    apply_moment_deleted(&location, &keys, t(4), &options).unwrap();
+    assert_eq!(flags(&location, &keys, &feed), [(t(5), 1)]);
+    // Their stored rows and album rows stay, as the official client leaves
+    // them.
+    for tid in [t(4), t(3)] {
+        assert!(reader(&location, &keys).moment(tid).unwrap().is_some());
+        // Still listed, in the album.
+        assert!(reader(&location, &keys).moment_listed(tid).unwrap());
+    }
+    assert_eq!(
+        flags(&location, &keys, &album),
+        [(t(5), 0), (t(4), 0), (t(3), 0), (t(2), 1)]
+    );
+    // The album's first page read after the deletion omits them; its window
+    // removes their album rows and stored rows.
+    let page = [post(t(5)), post(t(2))];
+    apply_moments_page(&location, &keys, &album, 0, &page, &options).unwrap();
+    assert_eq!(flags(&location, &keys, &album), [(t(5), 0), (t(2), 1)]);
+    for tid in [t(4), t(3)] {
+        assert!(reader(&location, &keys).moment(tid).unwrap().is_none());
+        assert!(!reader(&location, &keys).moment_listed(tid).unwrap());
+    }
+    assert!(reader(&location, &keys).moment_listed(t(5)).unwrap());
+    // A post never listed keeps its stored row.
     let stray = t(9);
     apply_moment(&location, &keys, &post(stray), &options).unwrap();
-    assert!(reader(&location, &keys).moment(stray).unwrap().is_some());
+    assert!(!reader(&location, &keys).moment_listed(stray).unwrap());
     apply_moment_deleted(&location, &keys, stray, &options).unwrap();
-    assert!(reader(&location, &keys).moment(stray).unwrap().is_none());
+    assert!(reader(&location, &keys).moment(stray).unwrap().is_some());
     assert!(apply_moment_deleted(&location, &keys, 0, &options).is_err());
 }
