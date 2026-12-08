@@ -725,7 +725,7 @@ enum GroupCommand {
     QrCode {
         /// Group ID from wx groups list.
         id: String,
-        /// Save the PNG to this new file.
+        /// Save the image (usually PNG) to this new file.
         #[arg(long)]
         output: PathBuf,
     },

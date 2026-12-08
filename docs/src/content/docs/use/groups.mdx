@@ -109,7 +109,7 @@ A group's invite QR code lets anyone who scans it with WeChat join the group. It
 wx groups qr-code '123456@chatroom' --output group-qr.png
 ```
 
-Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the PNG. When WeChat sends the code's text, the `X-QR-Code-Url` response header carries it.
+Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, usually a PNG, with its type in `Content-Type`. When WeChat sends the code's text, the `X-QR-Code-Url` response header carries it.
 
 ### Notifications
 

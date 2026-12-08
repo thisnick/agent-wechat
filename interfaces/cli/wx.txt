@@ -553,7 +553,7 @@ wx groups my-name --wait | takes <WAIT>, default 30 | Seconds to wait for comple
 wx groups my-name <DISPLAY_NAME> | position 2, required | Your new display name in this group
 wx groups my-name <ID> | position 1, required | Group ID from wx groups list
 wx groups qr-code | - | Save a joined group's invite QR code, fetched live from WeChat. It is valid for about 7 days
-wx groups qr-code --output | required, takes <OUTPUT> | Save the PNG to this new file
+wx groups qr-code --output | required, takes <OUTPUT> | Save the image (usually PNG) to this new file
 wx groups qr-code <ID> | position 1, required | Group ID from wx groups list
 wx groups refresh | - | Refresh one entry from WeChat
 wx groups refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
