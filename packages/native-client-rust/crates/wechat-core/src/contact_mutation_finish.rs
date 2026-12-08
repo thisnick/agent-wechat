@@ -417,11 +417,16 @@ impl Core {
                 _ => false,
             };
             if matches {
+                // Finish at the step the operation reached: a WeCom card
+                // request ends at step 1 (lookup, then add), and the store
+                // refuses to move a step backwards.
+                let step = record.step;
                 let mut op = record.operation;
                 op.result["profileProjection"] = json!("complete");
                 op.result["relationship"] = json!(if member { "contact" } else { "removed" });
                 op.updated_at = now();
-                self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+                self.store
+                    .advance_contact_mutation(&op, "succeeded", step)?;
             }
         }
         Ok(())

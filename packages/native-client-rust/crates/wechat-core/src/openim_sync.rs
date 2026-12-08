@@ -47,12 +47,12 @@ pub(crate) enum OpenImTrigger {
 /// A message-journal batch. CGI 810 replies carry `openim`; entries written
 /// before this build have no marker and read as NewSync pages.
 #[derive(Serialize, Deserialize)]
-pub(super) struct JournalBatch {
+pub(crate) struct JournalBatch {
     #[serde(flatten)]
-    pub(super) batch: SyncBatch,
+    pub(crate) batch: SyncBatch,
     /// True when the commands are WeCom commands from CGI 810.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) openim: bool,
+    pub(crate) openim: bool,
 }
 
 /// One staged CGI 15031 page in the sidecar `openim` stream.
@@ -374,14 +374,19 @@ impl Core {
         else {
             return Ok(());
         };
-        // Both streams append to `rs_config`; finish an interrupted contact
-        // publication first so its journal still matches the file.
+        // Both streams append to `rs_config`, and a journal binds the file as
+        // it was. Never start a publication while the contact drain's journal
+        // waits: that would make it stale. Its next pass finishes it first.
         if self
             .store
-            .runtime(account, "contact-cursor-publication")?
-            .is_some()
+            .runtime(account, "openim-cursor-publication")?
+            .is_none()
+            && self
+                .store
+                .runtime(account, "contact-cursor-publication")?
+                .is_some()
         {
-            self.publish_contact_checkpoint(account, fence)?;
+            return Ok(());
         }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "openim-cursor-publication";

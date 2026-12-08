@@ -254,6 +254,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("big-xml-expand:", Tail::Sha256, 15 + 64, KEEP, Growth::PerJob, "Sealed BigXml expansion job."),
     kind("contact-remark-refresh:", Tail::Sha256, 23 + 64, KEEP, Growth::PerJob, "Queued contact remark lookup."),
     kind("openim-labels:", Tail::Sha256, 14 + 64, KEEP, Growth::PerJob, "Queued WeCom company-label fetch (CGI 453) for one application."),
+    kind("openim-labels-fetched:", Tail::Sha256, 22 + 64, KEEP, Growth::PerEntity, "When the last WeCom company-label fetch for one application ran, so reads don't repeat it within 30 minutes."),
     kind("openim-refresh:", Tail::Sha256, 15 + 64, KEEP, Growth::PerJob, "Queued WeCom contact or group lookup (CGI 881 or 407)."),
     kind("incoming-group-pending:", Tail::Sha256, 23 + 64, KEEP, Growth::PerJob, "Sealed group refresh job."),
     kind("metadata-hydrated:", Tail::Text, ID, KEEP, Growth::PerJob, "Catalog hydration in progress for a metadata receipt."),

@@ -5,6 +5,17 @@
 use super::*;
 use crate::operations::SyncStage;
 
+/// A reliable-sync stream staged beside the message journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReliableStream {
+    /// The contact drain (CGI 8674), stream `contact`.
+    #[serde(rename = "contact")]
+    Contact,
+    /// WeCom contact sync (CGI 15031), stream `openim`.
+    #[serde(rename = "openim")]
+    OpenIm,
+}
+
 impl Store {
     pub fn stage_contact_sync(
         &self,
@@ -25,14 +36,32 @@ impl Store {
 
     /// Pending pages of the contact drain and the WeCom reliable sync, as
     /// (stream, id, sealed payload), oldest first.
-    pub fn pending_reliable_sync(&self, account: &str) -> Result<Vec<(String, String, Vec<u8>)>> {
+    pub fn pending_reliable_sync(
+        &self,
+        account: &str,
+    ) -> Result<Vec<(ReliableStream, String, Vec<u8>)>> {
         self.control(account, |db| {
             let mut q = db.prepare(concat!(
                 "SELECT stream,id,payload FROM apply_intents WHERE stream IN ('contact','openim') ",
                 "AND state='pending' ORDER BY created_at,id LIMIT 100",
             ))?;
-            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+            let rows = q.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (stream, id, payload) = row?;
+                let stream = match stream.as_str() {
+                    "openim" => ReliableStream::OpenIm,
+                    _ => ReliableStream::Contact,
+                };
+                out.push((stream, id, payload));
+            }
+            Ok(out)
         })
     }
     /// Stage one WeCom reliable-sync reply (CGI 15031) with its received

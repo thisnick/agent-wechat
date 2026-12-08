@@ -621,3 +621,37 @@ fn contact_reads_carry_gender_for_everyone() {
     let contact = core.catalog_item("one", "contacts", "peer").unwrap();
     assert!(contact.get("gender").is_some_and(Value::is_null));
 }
+
+#[tokio::test]
+async fn a_card_add_settles_at_its_last_step_when_sync_delivers_the_contact() {
+    let (_temp, mut core) = super::super::super::groups::tests::fixture();
+    let server = serve(&mut core, WecomServer::default());
+    let action = send(reference(&core, "card-d@openim", "card-ticket", 17), None);
+    let (op, _) = core
+        .admit_contact("one", action, "wecom-card-added")
+        .unwrap();
+    execute(&core, &op).await.unwrap();
+    assert_eq!(
+        calls(&server),
+        ["881 card-d@openim room=- ticket=card-ticket", "667"]
+    );
+    let record = stored(&core, &op);
+    assert_eq!(record.step, 1);
+    assert_eq!(
+        record.operation.result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    // Sync delivers the saved contact (command 400, flag bit 0).
+    let friend = wechat_protocol::wire::SyncCommand {
+        id: 400,
+        payload: p::message(&[p::bytes(1, b"card-d@openim"), p::uint(3, 1)]).unwrap(),
+    };
+    core.apply_openim_command("one", &friend, "openim-card-d:0", "live")
+        .unwrap();
+    let record = stored(&core, &op);
+    assert_eq!(
+        (record.operation.state.as_str(), record.step),
+        ("succeeded", 1)
+    );
+    assert_eq!(record.operation.result["profileProjection"], "complete");
+}

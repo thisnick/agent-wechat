@@ -42,7 +42,7 @@ pub(crate) mod openim_contacts;
 #[path = "openim_projection.rs"]
 mod openim_projection;
 #[path = "openim_sync.rs"]
-mod openim_sync;
+pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
 #[path = "transfer_actions.rs"]

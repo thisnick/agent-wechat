@@ -27,6 +27,7 @@ const MAX_ATTEMPTS: u8 = 8;
 const JOBS_PER_PASS: usize = 10;
 const LOOKUP_PREFIX: &str = "openim-refresh:";
 const LABEL_PREFIX: &str = "openim-labels:";
+const LABEL_FETCHED_PREFIX: &str = "openim-labels-fetched:";
 const LOOKUP_RECEIPT: &str = "openim-lookup-receipt";
 const RESOURCE_RECEIPT: &str = "openim-resource-receipt";
 
@@ -152,8 +153,14 @@ impl Core {
                 ("saved", record.username)
             }
             OpenImCommand::Refresh(username) => {
-                self.queue_openim_lookup(account, &username, None)?;
-                ("refresh_queued", username)
+                // Linux looks up only `@openim` (CGI 881) and `@im.chatroom`
+                // (CGI 407) names; a customer-service ID is left alone.
+                if username.ends_with("@openim") || username.ends_with("@im.chatroom") {
+                    self.queue_openim_lookup(account, &username, None)?;
+                    ("refresh_queued", username)
+                } else {
+                    ("refresh_skipped", username)
+                }
             }
         };
         self.store.append_event_once(
@@ -255,6 +262,17 @@ impl Core {
         {
             return Ok(());
         }
+        // A fetch that ran recently and still left the label out is not
+        // repeated on every read.
+        let fetched = self
+            .store
+            .runtime(account, &job_key(LABEL_FETCHED_PREFIX, app_id))?;
+        let fetched_at = fetched
+            .and_then(|raw| String::from_utf8(raw).ok())
+            .and_then(|text| text.parse::<i64>().ok());
+        if fetched_at.is_some_and(|time| now - time < LABEL_REFRESH_SECONDS) {
+            return Ok(());
+        }
         self.queue_openim_labels(account, app_id, wording_id)
     }
 
@@ -288,8 +306,16 @@ impl Core {
         let now = chrono::Utc::now().timestamp();
         let mut done = 0;
         for (key, sealed) in jobs.into_iter().take(JOBS_PER_PASS) {
-            let mut job: OpenImJob =
-                serde_json::from_slice(&self.vault.open_record(account, &key, &sealed)?)?;
+            let Ok(mut job) = self.open_openim_job(account, &key, &sealed) else {
+                // A record this build can't read never blocks the queue.
+                self.store.clear_runtime(account, &key)?;
+                self.store.append_event(
+                    account,
+                    "contacts.openim_job",
+                    &json!({"state":"unreadable"}),
+                )?;
+                continue;
+            };
             if job.epoch != self.store.runtime(account, "logout-epoch")? {
                 // Queued under an earlier authorization; never use it after logout.
                 self.store.clear_runtime(account, &key)?;
@@ -298,28 +324,55 @@ impl Core {
             if job.not_before > now {
                 continue;
             }
-            match self.run_openim_work(account, &job.work) {
-                Ok(()) => {
-                    self.store.clear_runtime(account, &key)?;
-                    done += 1;
-                }
-                Err(_) => {
-                    job.attempts = job.attempts.saturating_add(1);
-                    if job.attempts >= MAX_ATTEMPTS {
-                        self.store.clear_runtime(account, &key)?;
-                    } else {
-                        job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
-                        self.store.put_runtime(
-                            account,
-                            &key,
-                            &self.vault.seal(account, &key, &serde_json::to_vec(&job)?)?,
-                        )?;
-                    }
-                    break;
-                }
+            let result = self.run_openim_work(account, &job.work);
+            // A newer change merged into this job while it ran keeps it queued.
+            if self.store.runtime(account, &key)?.as_deref() != Some(sealed.as_slice()) {
+                continue;
             }
+            job.attempts = job.attempts.saturating_add(u8::from(result.is_err()));
+            if result.is_ok() || job.attempts >= MAX_ATTEMPTS {
+                self.finish_openim_job(account, &key, &job.work, now)?;
+                done += usize::from(result.is_ok());
+                continue;
+            }
+            job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
+            // Re-queue at the back, so jobs waiting out a delay don't keep
+            // newer ones out of the shared read window.
+            self.store.clear_runtime(account, &key)?;
+            self.store.put_runtime(
+                account,
+                &key,
+                &self.vault.seal(account, &key, &serde_json::to_vec(&job)?)?,
+            )?;
+            break;
         }
         Ok(done)
+    }
+
+    fn open_openim_job(&self, account: &str, key: &str, sealed: &[u8]) -> Result<OpenImJob> {
+        Ok(serde_json::from_slice(
+            &self.vault.open_record(account, key, sealed)?,
+        )?)
+    }
+
+    /// Remove a finished or abandoned job. A label fetch also records when it
+    /// ran, so reads don't queue it again within Linux's 30-minute refresh.
+    fn finish_openim_job(
+        &self,
+        account: &str,
+        key: &str,
+        work: &OpenImWork,
+        now: i64,
+    ) -> Result<()> {
+        self.store.clear_runtime(account, key)?;
+        if let OpenImWork::Labels { app_id, .. } = work {
+            self.store.put_runtime(
+                account,
+                &job_key(LABEL_FETCHED_PREFIX, app_id),
+                now.to_string().as_bytes(),
+            )?;
+        }
+        Ok(())
     }
 
     fn run_openim_work(&self, account: &str, work: &OpenImWork) -> Result<()> {

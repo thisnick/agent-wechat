@@ -131,7 +131,7 @@ impl Core {
             let raw = self
                 .vault
                 .open_record(account, &format!("apply:{id}"), &sealed)?;
-            if stream == "openim" {
+            if stream == wechat_store::ReliableStream::OpenIm {
                 if let Some(report) = self.project_openim_page(account, &id, &raw)? {
                     if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
                         held.push(report);
@@ -188,14 +188,19 @@ impl Core {
         let Some(received) = self.store.runtime(account, "contact-received-cursor")? else {
             return Ok(());
         };
-        // Both streams append to `rs_config`; finish an interrupted WeCom
-        // publication first so its journal still matches the file.
+        // Both streams append to `rs_config`, and a journal binds the file as
+        // it was. Never start a publication while the WeCom stream's journal
+        // waits: that would make it stale. Its next pass finishes it first.
         if self
             .store
-            .runtime(account, "openim-cursor-publication")?
-            .is_some()
+            .runtime(account, "contact-cursor-publication")?
+            .is_none()
+            && self
+                .store
+                .runtime(account, "openim-cursor-publication")?
+                .is_some()
         {
-            self.publish_openim_checkpoint(account, fence)?;
+            return Ok(());
         }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "contact-cursor-publication";

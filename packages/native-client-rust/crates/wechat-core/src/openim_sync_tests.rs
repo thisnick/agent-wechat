@@ -360,3 +360,126 @@ fn a_refresh_command_queues_a_lookup_that_saves_the_current_record() {
         wechat_protocol::openim::request(USER, None, None).unwrap()
     );
 }
+
+#[test]
+fn a_refresh_for_a_customer_service_id_queues_nothing() {
+    let (_dir, store, core, _fence) = fixture(WeCom::answer(vec![]));
+    let refresh = SyncCommand {
+        id: 404,
+        payload: p::bytes(1, b"desk@kefu.openim"),
+    };
+    core.apply_openim_command("one", &refresh, "openim-k:0", "live")
+        .unwrap();
+    assert!(store.runtime("one", "openim-k:0").unwrap().is_some());
+    assert!(store
+        .runtime_prefix("one", "openim-refresh:", 10)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn an_unreadable_job_is_dropped_instead_of_blocking_the_queue() {
+    let (_dir, store, core, _fence) = fixture(WeCom::answer(vec![]));
+    let key = format!("openim-refresh:{}", "0".repeat(64));
+    store.put_runtime("one", &key, b"not a sealed job").unwrap();
+    core.refresh_contact_remarks("one", true).unwrap();
+    assert!(store.runtime("one", &key).unwrap().is_none());
+}
+
+#[test]
+fn a_label_fetch_that_left_the_label_out_is_not_repeated_on_every_read() {
+    // The 453 reply carries no wording for w01.
+    let (_dir, store, core, _fence) = fixture(WeCom::answer(vec![(453, ok())]));
+    let contact = SyncCommand {
+        id: 400,
+        payload: record(),
+    };
+    core.apply_openim_command("one", &contact, "openim-l:0", "live")
+        .unwrap();
+    assert_eq!(labels_queued(&core), 1);
+    core.refresh_contact_remarks("one", true).unwrap();
+    assert_eq!(labels_queued(&core), 0);
+    let metadata = wechat_profile::PeerOpenImMetadata {
+        app_id: Some("wx01".into()),
+        wording_id: Some("w01".into()),
+        wordings: Vec::new(),
+        applications: Vec::new(),
+    };
+    let reader = core.profile_reader_owned("one").unwrap();
+    core.refresh_stale_openim_label("one", &reader, &metadata)
+        .unwrap();
+    assert_eq!(labels_queued(&core), 0, "fetched within 30 minutes");
+    assert!(
+        store
+            .runtime_prefix("one", "openim-labels-fetched:", 10)
+            .unwrap()
+            .len()
+            == 1
+    );
+}
+
+#[test]
+fn a_waiting_contact_journal_defers_the_wecom_publication() {
+    let (_dir, store, core, fence) = fixture(WeCom::answer(vec![]));
+    let page = openim_sync::OpenImPage {
+        commands: Vec::new(),
+        raw: b"reply".to_vec(),
+    };
+    let plain = serde_json::to_vec(&page).unwrap();
+    store
+        .stage_openim_sync(
+            "one",
+            "openim-contact:deferred",
+            &core
+                .vault
+                .seal("one", "apply:openim-contact:deferred", &plain)
+                .unwrap(),
+            &core
+                .vault
+                .seal("one", "openim-received-cursor", b"b7")
+                .unwrap(),
+        )
+        .unwrap();
+    core.project_contact_pending("one").unwrap();
+    // An interrupted contact publication: appending sync_12 now would make
+    // its journal stale, so nothing is published or journaled.
+    store
+        .put_runtime("one", "contact-cursor-publication", b"waiting")
+        .unwrap();
+    core.publish_openim_checkpoint("one", &fence).unwrap();
+    assert!(core.profile_openim_buffer("one").unwrap().is_empty());
+    assert!(store
+        .runtime("one", "openim-cursor-publication")
+        .unwrap()
+        .is_none());
+    store
+        .clear_runtime("one", "contact-cursor-publication")
+        .unwrap();
+    core.publish_openim_checkpoint("one", &fence).unwrap();
+    assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b7");
+}
+
+#[test]
+fn journal_entries_keep_the_wecom_marker_and_old_entries_read_as_newsync() {
+    let batch = SyncBatch {
+        code: 0,
+        flags: 0,
+        cursor: key(&[(1, 1)]),
+        commands: vec![SyncCommand {
+            id: 400,
+            payload: record(),
+        }],
+        continuation: false,
+    };
+    // An entry written before this build: a plain SyncBatch.
+    let old: JournalBatch = serde_json::from_slice(&serde_json::to_vec(&batch).unwrap()).unwrap();
+    assert!(!old.openim);
+    let marked = JournalBatch {
+        batch,
+        openim: true,
+    };
+    let again: JournalBatch =
+        serde_json::from_slice(&serde_json::to_vec(&marked).unwrap()).unwrap();
+    assert!(again.openim);
+    assert_eq!(again.batch.commands[0].payload, record());
+}

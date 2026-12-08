@@ -42,9 +42,12 @@ impl Store {
     /// both queues, so an idle worker pass costs no extra statement.
     pub fn queued_lookups(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.control(account, |db| {
-            let mut q = db.prepare(
-                "SELECT key,value FROM runtime WHERE key GLOB 'contact-remark-refresh:*' OR key GLOB 'openim-refresh:*' OR key GLOB 'openim-labels:*' ORDER BY rowid LIMIT 24",
-            )?;
+            let mut q = db.prepare(concat!(
+                "SELECT key,value FROM runtime WHERE key GLOB 'contact-remark-refresh:*' ",
+                "OR key GLOB 'openim-refresh:*' OR key GLOB 'openim-labels:*' ",
+                // Remark lookups first, so WeCom jobs never crowd them out.
+                "ORDER BY key GLOB 'contact-remark-refresh:*' DESC, rowid LIMIT 24",
+            ))?;
             let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
