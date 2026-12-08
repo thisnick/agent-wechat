@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, and read and organize your Favorites.
+description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -245,3 +245,39 @@ The token needs `admin` scope. Each result says whether WeChat `applied` the cha
 - A change is sent once and never retried on its own. If the reply is lost, the result is `favorite_change_uncertain`, and the next sync shows what WeChat holds. Sending the same change again is safe: a removed favorite is then not found, adding or removing an existing tag again changes nothing, and before creating a tag the daemon checks WeChat's tag list, so a tag an earlier lost request created is reused rather than created twice.
 - Only favorites and tags already read from WeChat can be changed. Favorites can't be added or edited from here.
 </Aside>
+
+## Read Moments
+
+List the Moments feed, or one person's album, newest first. Each post shows its text, photos or video, shared link, likes and comments.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+1. List the feed, or an album with `--author`:
+
+   ```bash
+   wx moments list --limit 10
+   wx moments list --author WXID
+   ```
+
+2. Pass the page's `next` value as `--before` to read older posts. Save a photo or video with its post ID and position:
+
+   ```bash
+   wx moments media POST_ID 0 -o photo.jpg
+   ```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments?limit=10"
+curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
+  "$WX/accounts/$ACCOUNT/moments/POST_ID/media/0/content"
+```
+
+Add `author=WXID` for an album and `before=NEXT` for older posts.
+
+</TabItem>
+</Tabs>
+
+The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. Liking, commenting and posting are not available yet.

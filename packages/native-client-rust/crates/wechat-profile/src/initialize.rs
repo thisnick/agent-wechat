@@ -39,6 +39,7 @@ pub(crate) const LAYOUTS: &[(&str, &str)] = &[
         "head_image/head_image.db",
         include_str!("layout/head_image.db.sql"),
     ),
+    ("sns/sns.db", crate::sns::SNS_LAYOUT),
     (
         "favorite/favorite.db",
         include_str!("layout/favorite.db.sql"),

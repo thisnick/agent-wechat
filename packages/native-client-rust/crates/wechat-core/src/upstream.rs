@@ -1,6 +1,7 @@
 //! Simulation and bootstrap dispatch. NativeClient owns live account state;
 //! Core retains daemon permissions, journals and official-profile integration.
 use crate::async_bridge::block_on;
+use crate::moments_upstream::{MomentsReply, MomentsRequest};
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     path::Path,
@@ -284,6 +285,14 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteBatch> {
         bail!(unavailable(self.kind()))
     }
+    /// Read Moments: a feed or album page, or one post (CGI 211, 212, 210).
+    fn moments(
+        &self,
+        _state: &mut AccountState,
+        _request: &MomentsRequest,
+    ) -> Result<MomentsReply> {
+        bail!(unavailable(self.kind()))
+    }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
     fn favorites_delete(
@@ -318,14 +327,7 @@ pub trait Upstream: Send + Sync {
         bail!(unavailable(self.kind()))
     }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
-        bail!(
-            "{}",
-            if self.kind() == UpstreamKind::Simulator {
-                "unsupported_simulator_operation"
-            } else {
-                "account_runtime_required"
-            }
-        )
+        bail!(unavailable(self.kind()))
     }
     fn send_text(
         &self,

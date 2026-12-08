@@ -731,6 +731,20 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
+wx moments | - | Read the Moments feed, albums and posts, and save their photos and videos
+wx moments get | - | Show one Moments post with its likes and comments
+wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
+wx moments get <ID> | position 1, required | Post ID from wx moments list
+wx moments list | - | List the Moments feed, or one person's album, newest first
+wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
+wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
+wx moments list --limit | takes <LIMIT> | Return at most this many posts (1-100, default 20)
+wx moments list --refresh | switch | Read this page from WeChat again even when its posts are stored (the first page always is)
+wx moments media | - | Save one photo or video of a post to a new file
+wx moments media --output | required, takes <OUTPUT>, short -o | File to create; an existing file is never replaced
+wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
+wx moments media <ID> | position 1, required | Post ID from wx moments list
+wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

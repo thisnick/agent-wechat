@@ -32,6 +32,7 @@ mod job_commands;
 use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
 mod login;
 mod messages_send_args;
+mod moments_cli;
 mod outcome;
 mod output;
 mod parent_watch;
@@ -257,6 +258,11 @@ enum Command {
         /// Continue from the next-page cursor of the previous result.
         #[arg(long)]
         cursor: Option<String>,
+    },
+    /// Read the Moments feed, albums and posts, and save their photos and videos.
+    Moments {
+        #[command(subcommand)]
+        command: moments_cli::MomentsCommand,
     },
     /// Read or send messages and retrieve their attachments.
     Messages {

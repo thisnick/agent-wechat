@@ -36,6 +36,7 @@ base64.workspace = true
 openssl.workspace = true
 quick-xml.workspace = true
 roxmltree = "0.21"
+url = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 libc.workspace = true

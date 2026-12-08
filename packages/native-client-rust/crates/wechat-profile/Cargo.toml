@@ -36,6 +36,7 @@ aes = "0.8"
 cipher = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 quick-xml.workspace = true
+roxmltree = "0.21"
 libc.workspace = true
 
 openssl.workspace = true

@@ -12,9 +12,6 @@
 /// Number of leading video bytes covered by the keystream.
 pub const CHANNELS_PREFIX_BYTES: usize = 128 * 1024;
 
-const MASK_GOLDEN: u64 = 0x9e37_79b9_7f4a_7c13;
-const WORDS: usize = 256;
-
 /// The complete prefix keystream for one decode key.
 pub struct ChannelsPrefixStream(Box<[u8; CHANNELS_PREFIX_BYTES]>);
 
@@ -37,93 +34,13 @@ impl std::fmt::Debug for ChannelsPrefixStream {
     }
 }
 
-fn mix(v: &mut [u64; 8]) {
-    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *v;
-    a = a.wrapping_sub(e);
-    f ^= h >> 9;
-    h = h.wrapping_add(a);
-    b = b.wrapping_sub(f);
-    g ^= a << 9;
-    a = a.wrapping_add(b);
-    c = c.wrapping_sub(g);
-    h ^= b >> 23;
-    b = b.wrapping_add(c);
-    d = d.wrapping_sub(h);
-    a ^= c << 15;
-    c = c.wrapping_add(d);
-    e = e.wrapping_sub(a);
-    b ^= d >> 14;
-    d = d.wrapping_add(e);
-    f = f.wrapping_sub(b);
-    c ^= e << 20;
-    e = e.wrapping_add(f);
-    g = g.wrapping_sub(c);
-    d ^= f >> 17;
-    f = f.wrapping_add(g);
-    h = h.wrapping_sub(d);
-    e ^= g << 14;
-    g = g.wrapping_add(h);
-    *v = [a, b, c, d, e, f, g, h];
-}
-
 /// Derive the full prefix keystream for a Channels `decode_key`.
 ///
-/// The seed occupies the first result word; the remaining 255 words start at
-/// zero. Result words are consumed in descending order and emitted big-endian.
+/// This is the first [`CHANNELS_PREFIX_BYTES`] bytes of the
+/// [`Isaac64Keystream`](crate::isaac64::Isaac64Keystream) for that key.
 pub fn channels_prefix_keystream(seed: u64) -> ChannelsPrefixStream {
-    let mut result = [0u64; WORDS];
-    result[0] = seed;
-    let mut memory = [0u64; WORDS];
-    let mut state = [MASK_GOLDEN; 8];
-    for _ in 0..4 {
-        mix(&mut state);
-    }
-    for pass in 0..2 {
-        for start in (0..WORDS).step_by(8) {
-            for (j, word) in state.iter_mut().enumerate() {
-                let source = if pass == 0 {
-                    result[start + j]
-                } else {
-                    memory[start + j]
-                };
-                *word = word.wrapping_add(source);
-            }
-            mix(&mut state);
-            memory[start..start + 8].copy_from_slice(&state);
-        }
-    }
-    let (mut aa, mut bb, mut cc) = (0u64, 0u64, 0u64);
     let mut output = Box::new([0u8; CHANNELS_PREFIX_BYTES]);
-    let mut written = 0;
-    while written < CHANNELS_PREFIX_BYTES {
-        cc = cc.wrapping_add(1);
-        bb = bb.wrapping_add(cc);
-        for i in 0..WORDS {
-            let x = memory[i];
-            let transformed = match i % 4 {
-                0 => !(aa ^ (aa << 21)),
-                1 => aa ^ (aa >> 5),
-                2 => aa ^ (aa << 12),
-                _ => aa ^ (aa >> 33),
-            };
-            aa = transformed.wrapping_add(memory[(i + 128) % WORDS]);
-            let y = memory[((x >> 3) & 255) as usize]
-                .wrapping_add(aa)
-                .wrapping_add(bb);
-            memory[i] = y;
-            bb = memory[((y >> 11) & 255) as usize].wrapping_add(x);
-            result[i] = bb;
-        }
-        for word in result.iter().rev() {
-            if written == CHANNELS_PREFIX_BYTES {
-                break;
-            }
-            output[written..written + 8].copy_from_slice(&word.to_be_bytes());
-            written += 8;
-        }
-    }
-    result.fill(0);
-    memory.fill(0);
+    crate::isaac64::Isaac64Keystream::new(seed).fill(&mut output[..]);
     ChannelsPrefixStream(output)
 }
 

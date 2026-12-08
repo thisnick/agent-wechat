@@ -204,6 +204,8 @@ pub struct CoreShared {
     pub(crate) message_downloads: Mutex<crate::downloads::DownloadRegistry>,
     /// What the upload-notice rule remembers, in memory only as the official client does.
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
+    /// Moments page hashes and session, in memory as the official client keeps the hashes.
+    pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
     /// Favorites sync runs and the latest usage, in memory only.
     pub(crate) favorite_runs: Mutex<favorites::FavoritesMemory>,
 }
@@ -470,6 +472,7 @@ impl Core {
                 card_avatars: Mutex::new(Default::default()),
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
+                moments: Mutex::new(Default::default()),
                 favorite_runs: Mutex::new(Default::default()),
             }),
         });
@@ -2386,6 +2389,8 @@ impl Core {
                 &serde_json::to_vec(&binding)?,
             )?,
         )?;
+        // A newly bound profile has its own Moments rows.
+        self.forget_moments(account);
         self.store.retry_blocked(account)
     }
     #[cfg(test)]
@@ -5664,7 +5669,7 @@ pub(crate) mod tests {
         core.install_login_state("fresh", &accepted, None).unwrap();
         let created = core.ensure_managed_profile("fresh", &accepted).unwrap();
         assert_eq!(created["state"], "created");
-        assert_eq!(created["databases"], 10);
+        assert_eq!(created["databases"], 11);
         assert!(store
             .runtime("fresh", "profile-bootstrap")
             .unwrap()

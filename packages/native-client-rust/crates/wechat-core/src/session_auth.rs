@@ -84,7 +84,7 @@ impl Core {
         Ok(())
     }
 
-    pub(super) async fn session_request<T, F, Fut>(
+    pub(crate) async fn session_request<T, F, Fut>(
         self: &Arc<Self>,
         account: &str,
         source: &str,
