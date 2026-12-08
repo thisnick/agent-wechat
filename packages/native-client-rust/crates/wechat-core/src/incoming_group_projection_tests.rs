@@ -138,7 +138,7 @@ async fn group_refresh_projection_attempts_do_not_scale_with_unrelated_backlog()
             assert!(core.store.runtime("one", &source).unwrap().is_some());
             assert_eq!(core.store.pending_sync_count("one").unwrap(), backlog);
             assert!(core.store.pending_sync("one").unwrap().is_empty());
-            assert!(core.store.pending_contact_sync("one").unwrap().is_empty());
+            assert!(core.store.pending_reliable_sync("one").unwrap().is_empty());
             assert_eq!(
                 core.group_info("one", ROOM).unwrap()["name"],
                 "Fresh phone title"
@@ -208,7 +208,7 @@ fn group_updates_finish_on_arrival_and_the_refresh_never_replays_them() {
                 "Fresh phone title"
             );
             assert!(core.store.pending_sync("one").unwrap().is_empty());
-            assert!(core.store.pending_contact_sync("one").unwrap().is_empty());
+            assert!(core.store.pending_reliable_sync("one").unwrap().is_empty());
         }
     }
 }

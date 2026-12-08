@@ -59,6 +59,8 @@ mod login_storage;
 mod media;
 mod mmkv;
 mod model;
+mod openim;
+pub use openim::*;
 mod owned_reader;
 mod pats;
 mod payments;

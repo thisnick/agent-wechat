@@ -18,6 +18,11 @@ pub struct NativeContact {
     pub remark: Option<String>,
     /// The custom WeChat ID the contact chose, which they can change. Null when none is saved.
     pub alias: Option<String>,
+    /// The contact's gender, as their profile shows it: from the saved profile details, or the
+    /// saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the
+    /// value is neither male nor female.
+    #[serde(default)]
+    pub gender: Option<wechat_core::ContactGender>,
     /// Relationship evidence: `friend` when membership is established, `non_contact` when
     /// known flags do not establish membership, or `unknown` when flags are unavailable.
     pub relation: String,
@@ -55,9 +60,6 @@ pub struct NativeContact {
     /// (deleted, or not fetched yet) is left out, as the official client does.
     #[serde(default)]
     pub labels: Vec<NativeContactLabelRef>,
-    /// The contact's gender, as their profile shows it. Null when they don't show one.
-    #[serde(default)]
-    pub gender: Option<wechat_core::ContactGender>,
     /// Where the contact says they are, as WeChat sent it. Null when not set.
     #[serde(default)]
     pub region: Option<wechat_core::ContactRegion>,

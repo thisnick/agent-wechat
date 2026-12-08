@@ -1,6 +1,8 @@
+use super::openim_sync::OpenImTrigger;
 use super::*;
 use wechat_error::codes;
 use wechat_protocol::favorites::FavoriteSyncScene;
+use wechat_protocol::openim::{ContactSyncScene, OPENIM_SELECTOR};
 use wechat_protocol::wire::{Heartbeat, SyncBatch};
 
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
@@ -148,7 +150,23 @@ impl Core {
         connection = self
             .drain_push_sync(account, connection, &fence, 6, "catchup")
             .await?;
+        // Linux's post-login order: NewSync, then WeCom 810, the contact
+        // drain, then WeCom 15031 (scene 7).
+        let login = self
+            .run_openim_sync(account, &fence, OpenImTrigger::Login)
+            .await;
+        self.openim_outcome(account, login)?;
         self.drain_contact_sync(account, &fence).await?;
+        let login = self
+            .drain_openim_contact_sync(
+                account,
+                &fence,
+                ContactSyncScene::Login,
+                0,
+                OpenImTrigger::Login,
+            )
+            .await;
+        self.openim_outcome(account, login)?;
         ready.store(true, Ordering::Release);
         // The push request itself returns only when the connection ends.
         self.session_accepted(account, &fence, "push");
@@ -206,6 +224,12 @@ impl Core {
                         .drain_push_sync(account, connection, &fence, 7, "heartbeat")
                         .await?;
                 }
+                if result.1.selector & OPENIM_SELECTOR != 0 {
+                    let run = self
+                        .run_openim_sync(account, &fence, OpenImTrigger::Heartbeat)
+                        .await;
+                    self.openim_outcome(account, run)?;
+                }
             }
             let pieces = mailbox.clone();
             let result = blocking(move || {
@@ -225,6 +249,23 @@ impl Core {
                 self.store.append_event(account,"account.push",&json!({"state":"notified","command":notification.command,"selector":notification.selector}))?;
                 if notification.command == 356 {
                     self.drain_contact_sync(account, &fence).await?;
+                } else if notification.is_openim_contact_notice() {
+                    let notify = u64::from(notification.selector);
+                    let run = self
+                        .drain_openim_contact_sync(
+                            account,
+                            &fence,
+                            ContactSyncScene::Notified,
+                            notify,
+                            OpenImTrigger::Notified,
+                        )
+                        .await;
+                    self.openim_outcome(account, run)?;
+                } else if notification.is_openim_sync_notice() {
+                    let run = self
+                        .run_openim_sync(account, &fence, OpenImTrigger::Push)
+                        .await;
+                    self.openim_outcome(account, run)?;
                 } else if notification.is_favorites_notice() {
                     // Every notice runs the whole sync, as the official client
                     // does, whatever stream it names.
@@ -245,6 +286,7 @@ impl Core {
         scene: u32,
         trigger: &str,
     ) -> Result<Box<dyn crate::upstream::PushConnection>> {
+        let mut openim_wanted = false;
         for _ in 0..8 {
             let replay = self.lock_sync_replay(account).await?;
             let guard = self.lock_account(account).await?;
@@ -252,7 +294,7 @@ impl Core {
             let owned = account.to_owned();
             let active = fence.clone();
             let trigger = trigger.to_owned();
-            let (next, continuation) = blocking(move || {
+            let (next, continuation, openim) = blocking(move || {
                 let _replay = replay;
                 let mut permit = crate::account_network::AccountNetworkPermit {
                     guard: Some(guard),
@@ -269,6 +311,9 @@ impl Core {
                 })?;
                 core.save_push_state(&owned, &state, &expected, &active)?;
                 let continuation = batch.continuation;
+                // Linux runs WeCom sync (CGI 810) when a NewSync continue flag
+                // has its bit.
+                let openim = batch.flags & OPENIM_SELECTOR != 0;
                 let replay_fence = core.session_fence(&owned)?;
                 core.commit_sync_batch_with_yield(
                     &owned,
@@ -282,11 +327,18 @@ impl Core {
                         core.push_state(&owned, &replay_fence).map(|_| ())
                     }),
                 )?;
-                Ok((connection, continuation))
+                Ok((connection, continuation, openim))
             })
             .await?;
             connection = next;
+            openim_wanted |= openim;
             if !continuation {
+                if openim_wanted {
+                    let run = self
+                        .run_openim_sync(account, fence, OpenImTrigger::NewSyncFlag)
+                        .await;
+                    self.openim_outcome(account, run)?;
+                }
                 return Ok(connection);
             }
         }

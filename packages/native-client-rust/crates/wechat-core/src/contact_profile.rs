@@ -2,19 +2,10 @@
 //! they were added), read from the contact's saved `extra_buffer`, where the
 //! official Linux 4.1.13.26 client keeps them. Values are returned as WeChat
 //! sent them; the official client's names for region codes are not shipped.
+use crate::ContactGender;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
-
-/// A contact's gender, as their profile shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ContactGender {
-    /// The profile shows the male icon.
-    Male,
-    /// The profile shows the female icon.
-    Female,
-}
 
 /// Where a contact says they are, as WeChat sent it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -85,16 +76,16 @@ pub struct ContactSource {
 /// The profile fields a contact read carries, from the saved row. A row this
 /// daemon saved before it kept these details, a missing row and an
 /// `extra_buffer` this build can't read all give nulls: like labels, these
-/// details never fail the read that wants them.
+/// details never fail the read that wants them. A WeCom row keeps another
+/// format in `extra_buffer`, so it gives nulls here too.
 pub(crate) fn add_profile_fields(item: &mut Value, contact: Option<&wechat_profile::Contact>) {
     let profile = contact
+        .filter(|contact| !crate::peer_classification::openim_peer(&contact.username))
         .and_then(|contact| wechat_profile::contact_profile(contact).ok())
         .unwrap_or_default();
-    let gender = match profile.sex {
-        1 => Some(ContactGender::Male),
-        2 => Some(ContactGender::Female),
-        _ => None,
-    };
+    let gender = u32::try_from(profile.sex)
+        .ok()
+        .and_then(ContactGender::from_code);
     let region =
         (profile.country.is_some() || profile.province.is_some() || profile.city.is_some())
             .then_some(ContactRegion {

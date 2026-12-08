@@ -1817,7 +1817,9 @@ isSelf?: boolean,
  */
 avatarAvailable?: boolean,
 /**
- * Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+ * Account-bound opaque handle accepted by `POST /contact-requests` for adding the
+ * person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message
+ * reads when the card carries a friend-request ticket.
  */
 recipientRef?: string, } | { "kind": "call",
 /**
@@ -2115,6 +2117,52 @@ accountTypeId: string | null,
  * itself is not returned.
  */
 accountTypeCached: boolean, };
+export type PeerOpenImAction = {
+/**
+ * The action number WeCom gives the line. Null when only its details are saved.
+ */
+type: number | null,
+/**
+ * Web address to open. Null when none is saved.
+ */
+url: string | null,
+/**
+ * Phone number to call. Null when none is saved.
+ */
+tel: string | null,
+/**
+ * Email address to write to. Null when none is saved.
+ */
+mailTo: string | null,
+/**
+ * Name of the Mini Program or account to open. Null when none is saved.
+ */
+name: string | null,
+/**
+ * Page to open in that Mini Program. Null when none is saved.
+ */
+pagePath: string | null, };
+export type PeerOpenImCustomInfo = {
+/**
+ * The line's title.
+ */
+title: string,
+/**
+ * The line's text. A company wording the profile has saved replaces its ID.
+ */
+text: string,
+/**
+ * The line's icon. Null when none is saved.
+ */
+iconUrl: string | null,
+/**
+ * What tapping the line does. Absent when the line has no action.
+ */
+action?: PeerOpenImAction,
+/**
+ * Images shown with the line.
+ */
+imageUrls: Array<string>, };
 export type PeerOpenIm = {
 /**
  * ID of the WeCom application the peer belongs to. Null when none is saved.
@@ -2131,7 +2179,17 @@ wordings: Array<PeerWording>,
 /**
  * Account type references, one per language.
  */
-applications: Array<PeerApplication>, };
+applications: Array<PeerApplication>,
+/**
+ * The custom lines the peer's company shows on their profile, in order. Empty when none are
+ * saved.
+ */
+customInfo: Array<PeerOpenImCustomInfo>,
+/**
+ * The peer's Channels username. Null when none is saved.
+ */
+channelsUsername: string | null, };
+export type ContactGender = "male" | "female";
 export type PeerClassification = { category: PeerCategory, namespace: PeerNamespace,
 /**
  * Numeric service type saved for a business account: 0 official account, 1 service account, 2
@@ -2296,6 +2354,11 @@ remark: string | null,
  * The custom WeChat ID the contact chose, which they can change. Null when none is saved.
  */
 alias: string | null,
+/**
+ * The contact's gender from their saved details. Null when nothing is saved or the value
+ * is neither male nor female. Filled for WeCom (`@openim`) contacts.
+ */
+gender: ContactGender | null,
 /**
  * Relationship evidence: `friend` when membership is established, `non_contact` when
  * known flags do not establish membership, or `unknown` when flags are unavailable.
@@ -2522,9 +2585,17 @@ members: Array<string>,
 name?: string, };
 export type NativeContactSearchRequest = {
 /**
- * Exact WeChat ID query. Phone lookup has not been verified.
+ * Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup
+ * has not been verified.
  */
-query: string, };
+query: string,
+/**
+ * The `@chatroom` group a WeCom person is a member of, to find them there as the official
+ * client does when their member card opens. Only for an `@openim` query: without it, an
+ * `@openim` query uses the ticket saved for that person, and fails with
+ * `wecom_context_required` when none is saved.
+ */
+groupId?: string, };
 export type NativeContactSearch = {
 /**
  * Display query for the discovered identity.
@@ -2539,7 +2610,7 @@ recipientRef: string | null,
  */
 expiresAt: number,
 /**
- * Always `wechat` for this endpoint.
+ * `wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.
  */
 source: string,
 /**
@@ -4074,7 +4145,9 @@ kind: MomentKind,
  */
 media: Array<MomentMediaItem>,
 /**
- * The shared link, article or Channels post, for a post that shares one.
+ * What the post shares, for a post that shares something: a link, an
+ * article, a Channels post or live stream, a song, a Ting item, a Mini
+ * Program, a LiteApp or a note.
  */
 share: MomentShare | null,
 /**
@@ -4093,7 +4166,7 @@ comments: Array<MomentComment>,
  * Whether this account likes the post, read from the like list.
  */
 likedByMe: boolean, };
-export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note" | "other";
 export type MomentMediaItem = {
 /**
  * Position in the post, used in the content route.
@@ -4122,7 +4195,7 @@ export type MomentShare = {
  */
 kind: MomentShareKind,
 /**
- * Title, or the Channels post's text.
+ * Title, or the Channels post's or live stream's text.
  */
 title: string,
 /**
@@ -4130,11 +4203,42 @@ title: string,
  */
 source: string | null,
 /**
- * The page address; article addresses keep only their public parameters.
- * Absent for Channels posts.
+ * The page address, http or https; article addresses keep only their
+ * public parameters. Absent for Channels posts and live streams, Ting
+ * items and notes, which open in WeChat rather than at an address.
  */
-url: string | null, };
-export type MomentShareKind = "link" | "article" | "channels";
+url: string | null,
+/**
+ * A second line: a song's singer, or the shared item's description.
+ */
+subtitle?: string,
+/**
+ * A song's album.
+ */
+album?: string,
+/**
+ * A song's audio address, http or https.
+ */
+audioUrl?: string,
+/**
+ * A song's low-bandwidth audio address, http or https.
+ */
+lowAudioUrl?: string,
+/**
+ * A cover image address given by the card itself, http or https. Photos
+ * stored with the post are served by the media route instead.
+ */
+coverUrl?: string,
+/**
+ * The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+ */
+appId?: string,
+/**
+ * The shared item's ID: a Ting item or category ID, or a Channels live
+ * stream ID.
+ */
+itemId?: string, };
+export type MomentShareKind = "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note";
 export type MomentLocation = {
 /**
  * Place name.

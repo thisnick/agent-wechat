@@ -1,7 +1,30 @@
-//! Read one exact OpenIM contact through the supported native contact operation.
+//! WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them:
+//! the exact contact lookup (CGI 881), the full contact record, company labels
+//! (CGI 453), the two contact sync streams (CGI 810 and 15031) and the requests
+//! that add or accept a WeCom contact (CGI 667, 243 and 853).
+//!
+//! Request builders other than the 881 lookup return a [`crate::ContactRpc`];
+//! submit it with [`NativeClient::contact_rpc_raw`](crate::NativeClient::contact_rpc_raw)
+//! and decode the reply with the matching `decode_*` function.
 use crate::protobuf as p;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
+
+#[path = "openim_chatroom.rs"]
+mod chatroom;
+pub use chatroom::*;
+#[path = "openim_record.rs"]
+mod record;
+pub use record::*;
+#[path = "openim_requests.rs"]
+mod requests;
+pub use requests::*;
+#[path = "openim_resource.rs"]
+mod resource;
+pub use resource::*;
+#[path = "openim_sync.rs"]
+mod sync;
+pub use sync::*;
 
 pub(crate) const CGI: u16 = 881;
 pub(crate) const PATH: &str = "/cgi-bin/micromsg-bin/getopenimcontact";
@@ -86,8 +109,8 @@ fn optional_text(fields: &[p::Field], number: u32, max: usize) -> Result<Option<
         .transpose()
 }
 
-/// Decode an authenticated OpenIM response and require the exact requested contact identity.
-pub fn decode_response(bytes: &[u8], requested_username: &str) -> Result<OpenImContact> {
+/// The contact message of an accepted 881 reply for the requested identity.
+fn reply_contact(bytes: &[u8], requested_username: &str) -> Result<Vec<p::Field>> {
     ensure!(
         identity(requested_username, "@openim"),
         "Invalid OpenIM identity"
@@ -104,7 +127,12 @@ pub fn decode_response(bytes: &[u8], requested_username: &str) -> Result<OpenImC
     if service_code != 0 {
         return Err(OpenImServiceError { service_code }.into());
     }
-    let contact = p::decode(raw_contact.ok_or_else(|| anyhow::anyhow!("Missing OpenIM contact"))?)?;
+    p::decode(raw_contact.ok_or_else(|| anyhow::anyhow!("Missing OpenIM contact"))?)
+}
+
+/// Decode an authenticated OpenIM response and require the exact requested contact identity.
+pub fn decode_response(bytes: &[u8], requested_username: &str) -> Result<OpenImContact> {
+    let contact = reply_contact(bytes, requested_username)?;
     let username = optional_text(&contact, 1, MAX_ID_BYTES)?
         .ok_or_else(|| anyhow::anyhow!("Missing OpenIM contact identity"))?;
     ensure!(

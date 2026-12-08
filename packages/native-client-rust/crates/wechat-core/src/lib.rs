@@ -11,7 +11,7 @@ mod catalog_search;
 mod contact_cards;
 mod contact_profile;
 pub use contact_cards::ContactCardSendRequest;
-pub use contact_profile::{ContactGender, ContactRegion, ContactSource, ContactSourceKind};
+pub use contact_profile::{ContactRegion, ContactSource, ContactSourceKind};
 mod contact_sort;
 pub mod downloads;
 pub use downloads::{
@@ -74,8 +74,8 @@ mod peer_classification;
 #[cfg(test)]
 mod peer_classification_tests;
 pub use peer_classification::{
-    PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification, PeerNamespace, PeerOpenIm,
-    PeerWording,
+    ContactGender, PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification,
+    PeerNamespace, PeerOpenIm, PeerOpenImAction, PeerOpenImCustomInfo, PeerWording,
 };
 mod profile;
 mod profile_databases;

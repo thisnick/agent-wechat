@@ -265,7 +265,7 @@ impl Core {
     }
 
     /// Add what a contact read carries besides the catalog row: relationship
-    /// privacy, saved labels and profile details.
+    /// privacy, saved labels, gender and the other profile details.
     pub(crate) fn annotate_contacts(
         &self,
         account: &str,
@@ -295,12 +295,17 @@ impl Core {
         }
         let names = saved_label_names(reader);
         for item in contacts.iter_mut() {
-            let Some(id) = item["id"].as_str() else {
+            let Some(id) = item["id"].as_str().map(str::to_owned) else {
                 continue;
             };
-            let ids = match reader.contact(id) {
+            let ids = match reader.contact(&id) {
                 Ok(contact) => {
                     crate::contact_profile::add_profile_fields(item, Some(&contact));
+                    if crate::peer_classification::openim_peer(&id) {
+                        // A WeCom contact's gender is in its saved WeCom details.
+                        item["gender"] =
+                            json!(crate::peer_classification::saved_gender(reader, &id));
+                    }
                     saved_label_ids(&contact)
                 }
                 Err(_) => {
