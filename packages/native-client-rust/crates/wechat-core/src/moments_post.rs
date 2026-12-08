@@ -45,14 +45,6 @@ use wechat_store::{
 /// deletion.
 const POST_INTENT: &str = "moments-post";
 
-/// The receipt kept once WeChat accepts the deletion of this account's own
-/// post: WeChat refuses a later lookup of the post, and the official profile
-/// keeps no row a lookup by ID finds, so reads answer `moment_not_found` from
-/// it without asking. Retention removes it after 30 days.
-fn deleted_key(id: u64) -> String {
-    format!("moment-deleted:{id}")
-}
-
 /// What a post job runs from, sealed in the sidecar.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -259,7 +251,7 @@ fn session_refused(error: &anyhow::Error) -> bool {
 }
 
 /// A refusal from the Moments service itself, with its code.
-fn moments_refusal(error: &anyhow::Error) -> Option<i32> {
+pub(super) fn moments_refusal(error: &anyhow::Error) -> Option<i32> {
     wechat_protocol::ServiceRejected::find(error)
         .filter(|r| matches!(r.service, wechat_protocol::Service::Moments))
         .map(|r| r.code)
@@ -639,15 +631,6 @@ impl Core {
         self.delete_moment_uncoded(account, id).await.map_err(coded)
     }
 
-    /// Whether WeChat accepted this account's deletion of the post.
-    pub(crate) async fn moment_deleted(self: &Arc<Self>, account: &str, id: u64) -> Result<bool> {
-        let owned = account.to_owned();
-        self.read(account, move |core| {
-            Ok(core.store.runtime(&owned, &deleted_key(id))?.is_some())
-        })
-        .await
-    }
-
     async fn delete_moment_uncoded(
         self: &Arc<Self>,
         account: &str,
@@ -661,10 +644,17 @@ impl Core {
                 profile_error: None,
             });
         }
-        let post = self.moment_post(account, tid, false).await?;
+        let read = self.moment_post(account, tid, false).await?;
         let (core, owned) = (self.clone(), account.to_owned());
         let own = work(move || Ok(core.account_state(&owned)?.own_username.clone())).await?;
-        ensure!(post.username == own, codes::MOMENT_NOT_OWN);
+        ensure!(read.post.username == own, codes::MOMENT_NOT_OWN);
+        // WeChat says it is already deleted; deleting it again changes nothing.
+        if read.deleted {
+            return Ok(MomentDeletion {
+                id: tid.to_string(),
+                profile_error: None,
+            });
+        }
         let sent = Arc::new(AtomicBool::new(false));
         let marker = sent.clone();
         let result = self
@@ -733,9 +723,11 @@ impl Core {
             .moment_fenced_write(account, &fence, move |core, account| {
                 // The receipt first: the profile write below may fail.
                 let stamp = chrono::Utc::now().timestamp().to_string();
-                let kept = core
-                    .store
-                    .put_runtime(account, &deleted_key(tid), stamp.as_bytes());
+                let kept = core.store.put_runtime(
+                    account,
+                    &super::read::deleted_key(tid),
+                    stamp.as_bytes(),
+                );
                 let written = (|| {
                     let (location, keys) = core.profile_location_keys(account)?;
                     let options = core.write_options(account, POST_INTENT)?;

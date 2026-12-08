@@ -86,6 +86,9 @@ struct AlbumReply {
 struct Refreshed {
     found: bool,
     notice: Option<String>,
+    /// For one post read by ID: WeChat returned it with its own
+    /// `DeleteFlag` set. See `moments_read.rs`.
+    deleted: bool,
 }
 
 /// A row that keeps whatever is stored for this post.
@@ -468,6 +471,7 @@ impl Core {
             return Ok(Refreshed {
                 found: true,
                 notice: None,
+                deleted: false,
             });
         };
         let request = match (detail, timeline) {
@@ -498,12 +502,16 @@ impl Core {
                 return Ok(Refreshed {
                     found: false,
                     notice: None,
+                    deleted: false,
                 });
             };
             wechat_profile::apply_moment(&location, &keys, row, &options)?;
             return Ok(Refreshed {
                 found,
                 notice: None,
+                deleted: objects
+                    .iter()
+                    .any(|o| o.id == row.tid && o.delete_flag != 0),
             });
         }
         // A post that could not be read and has no ID cannot be told apart
@@ -553,7 +561,11 @@ impl Core {
             }
             _ => None,
         };
-        Ok(Refreshed { found, notice })
+        Ok(Refreshed {
+            found,
+            notice,
+            deleted: false,
+        })
     }
 
     /// Read one page (or one post, with `detail`) from the server and store it.
@@ -689,8 +701,14 @@ impl Core {
             let mut last = None;
             let mut ended = false;
             for row in rows {
+                // This account's post deleted within the last 30 days can
+                // stay in its album until the album's next read drops it;
+                // lists never show it.
                 if let Some(post) = &row.post {
-                    items.push(moments_view::moment(post, own.as_deref()));
+                    let mine = own.as_deref() == Some(post.username.as_str());
+                    if !(mine && core.has_deletion_receipt(&a, row.tid)?) {
+                        items.push(moments_view::moment(post, own.as_deref()));
+                    }
                 }
                 let gap = row.break_flag != 0;
                 last = Some((row.tid, gap));
@@ -714,78 +732,13 @@ impl Core {
         })
         .await
     }
-
-    async fn stored_moment(self: &Arc<Self>, account: &str, id: u64) -> Result<Option<MomentPost>> {
-        let a = account.to_owned();
-        self.read(account, move |core| {
-            Ok(core.profile_reader_owned(&a)?.moment(id)?)
-        })
-        .await
-    }
-
-    /// The stored post, read from the server first when it is not stored or
-    /// `refresh` asks for it.
-    pub(crate) async fn moment_post(
-        self: &Arc<Self>,
-        account: &str,
-        id: u64,
-        refresh: bool,
-    ) -> Result<MomentPost> {
-        // A post this account deleted is gone, also on WeChat.
-        if self.moment_deleted(account, id).await? {
-            bail!(codes::MOMENT_NOT_FOUND);
-        }
-        if !refresh {
-            if let Some(post) = self.stored_moment(account, id).await? {
-                return Ok(post);
-            }
-        }
-        if !self
-            .refresh_moments(account, MomentTimeline::Feed, 0, Some(id))
-            .await?
-            .found
-        {
-            bail!(codes::MOMENT_NOT_FOUND);
-        }
-        self.stored_moment(account, id)
-            .await?
-            .context(codes::MOMENT_NOT_FOUND)
-    }
-
-    /// One post by its decimal ID.
-    pub async fn moment(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-        refresh: bool,
-    ) -> Result<Moment> {
-        parse_id(id)?;
-        // An unknown account keeps the store's own error.
-        self.store.account(account)?;
-        self.moment_uncoded(account, id, refresh)
-            .await
-            .map_err(coded)
-    }
-
-    async fn moment_uncoded(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-        refresh: bool,
-    ) -> Result<Moment> {
-        let id = parse_id(id)?;
-        let post = self.moment_post(account, id, refresh).await?;
-        let a = account.to_owned();
-        self.read(account, move |core| {
-            let own = core.profile_username(&a)?;
-            Ok(moments_view::moment(&post, own.as_deref()))
-        })
-        .await
-    }
 }
 
 #[path = "moments_post.rs"]
 mod post;
+// Crate-visible: `moment_post` returns its `ReadMoment` to other modules.
+#[path = "moments_read.rs"]
+pub(crate) mod read;
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;

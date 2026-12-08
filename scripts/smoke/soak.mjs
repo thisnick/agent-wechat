@@ -291,8 +291,8 @@ async function racedGroupChange(index) {
   return last;
 }
 // Posts a text Moment only this account sees, then deletes it: two
-// operations. The post runs as a job; a deleted post then reads as not found
-// without asking the simulator.
+// operations. The post runs as a job; a deleted post then reads back marked
+// deleted, without asking the simulator.
 async function postAndDeleteMoment(index) {
   const content = { kind: "text", text: `Soak moment ${seed}.${index}` };
   const job = await a.postMoment(account, { content, visibility: { kind: "only_me" } }, `soak-moment-${seed}-${index}`);
@@ -301,7 +301,9 @@ async function postAndDeleteMoment(index) {
   assert.ok(momentId, `Moments post without an ID: ${JSON.stringify(posted.result)}`);
   const deleted = await a.deleteMoment(account, momentId);
   assert.equal(deleted.profileError, null, `Moments delete: ${JSON.stringify(deleted)}`);
-  await assert.rejects(a.moment(account, momentId), (error) => error.code === "moment_not_found");
+  const before = (await requests()).moments ?? 0;
+  assert.equal((await a.moment(account, momentId)).deleted, true, "a deleted Moment reads as deleted");
+  assert.equal((await requests()).moments ?? 0, before, "reading a deleted Moment asked the simulator");
   totals.moments += 1;
   totals.operations += 1;
 }

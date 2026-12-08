@@ -260,6 +260,7 @@ pub(crate) fn moment(post: &MomentPost, own: Option<&str>) -> Moment {
         share,
         location,
         liked_by_me: own.is_some_and(|own| extra.likes.iter().any(|l| l.username == own)),
+        deleted: false,
         likes,
         comments,
     }

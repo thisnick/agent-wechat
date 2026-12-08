@@ -19,11 +19,26 @@ enum Answer {
     Lose,
 }
 
+/// How the test server answers a read of one post (CGI 210).
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Detail {
+    /// No such post.
+    #[default]
+    Missing,
+    /// Refused with this code.
+    Refuse(i32),
+    /// The account's own post, with this `DeleteFlag`.
+    Return(u32),
+}
+
 #[derive(Default)]
 struct Server {
     post: Mutex<Answer>,
     delete: Mutex<Answer>,
     upload: Mutex<Answer>,
+    detail: Mutex<Detail>,
+    /// Refuse: an album read fails.
+    album: Mutex<Answer>,
     asked: Mutex<Vec<MomentsRequest>>,
     uploads: Mutex<Vec<wechat_protocol::moments::SnsUpload>>,
     /// The post as the server stored it, which the feed then returns.
@@ -133,14 +148,25 @@ impl crate::upstream::Upstream for Server {
                     ..Default::default()
                 },
             )),
+            MomentsRequest::UserPage(_) if *self.album.lock().unwrap() == Answer::Refuse => {
+                Err(refused())
+            }
             MomentsRequest::UserPage(_) => Ok(MomentsReply::UserPage(
                 wechat_protocol::moments::UserPage::default(),
             )),
-            // WeChat refuses a lookup of a deleted post.
-            MomentsRequest::ObjectDetail(_) if *self.delete.lock().unwrap() == Answer::Accept => {
-                Err(refused())
-            }
-            MomentsRequest::ObjectDetail(_) => Ok(MomentsReply::ObjectDetail(None)),
+            MomentsRequest::ObjectDetail(id) => match *self.detail.lock().unwrap() {
+                Detail::Missing => Ok(MomentsReply::ObjectDetail(None)),
+                Detail::Refuse(code) => Err(wechat_protocol::ServiceRejected::new(
+                    wechat_protocol::Service::Moments,
+                    code,
+                )
+                .into()),
+                Detail::Return(delete_flag) => {
+                    let mut stored = object(*id, SELF, "mine");
+                    stored.delete_flag = delete_flag;
+                    Ok(MomentsReply::ObjectDetail(Some(Box::new(stored))))
+                }
+            },
             MomentsRequest::CdnConfig => Ok(MomentsReply::CdnConfig(Box::new(cdn()))),
         }
     }
@@ -411,22 +437,30 @@ async fn invalid_posts_are_refused_before_admission() {
 
 /// Store this account's post as the feed's newest row.
 fn store_own_post(core: &Core, tid: u64, author: &str) {
+    store_page(core, &MomentTimeline::Feed, &[(tid, author)]);
+}
+
+fn staged(tid: u64, author: &str) -> wechat_profile::StagedMoment {
+    let object = object(tid, author, "mine");
+    wechat_profile::stage_moment(&crate::moments_view::object_input(&object), true).unwrap()
+}
+
+/// Store a first page of the feed or an album.
+fn store_page(core: &Core, timeline: &MomentTimeline, posts: &[(u64, &str)]) {
     let (location, keys) = core.profile_location_keys("one").unwrap();
     let options = core.write_options("one", "moments-fixture").unwrap();
-    let row = wechat_profile::stage_moment(
-        &crate::moments_view::object_input(&object(tid, author, "mine")),
-        true,
-    )
-    .unwrap();
-    wechat_profile::apply_moments_page(
-        &location,
-        &keys,
-        &MomentTimeline::Feed,
-        0,
-        &[row],
-        &options,
-    )
-    .unwrap();
+    let rows: Vec<_> = posts
+        .iter()
+        .map(|(tid, author)| staged(*tid, author))
+        .collect();
+    wechat_profile::apply_moments_page(&location, &keys, timeline, 0, &rows, &options).unwrap();
+}
+
+/// Store a post as a read by ID does, with no feed or album row.
+fn store_unlisted(core: &Core, tid: u64, author: &str) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    wechat_profile::apply_moment(&location, &keys, &staged(tid, author), &options).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -451,16 +485,17 @@ async fn deleting_an_own_post_removes_it_and_others_are_refused() {
     assert!(asked
         .iter()
         .any(|r| matches!(r, MomentsRequest::UserPage(p) if p.username == SELF && p.max_id == 0)));
-    // The post reads as not found, with or without refresh, without asking
-    // WeChat (which refuses a lookup of a deleted post), and so do its media.
+    // Its stored row stays, as the official client leaves it: the post
+    // reads as deleted, with or without refresh, without asking WeChat
+    // (which refuses a lookup of a deleted post). Its media are not served.
     let before = server.asked.lock().unwrap().len();
     for refresh in [false, true] {
-        let error = core
+        let read = core
             .moment("one", &(BIG + 1).to_string(), refresh)
             .await
-            .err()
             .unwrap();
-        assert!(codes::MOMENT_NOT_FOUND.is(&error), "{error:#}");
+        assert!(read.deleted);
+        assert_eq!(read.text, "mine");
     }
     let error = core
         .moment_media("one", &(BIG + 1).to_string(), 0, false)
@@ -777,4 +812,122 @@ async fn photos_post_without_an_image_key_and_skip_their_cache_copies() {
     let job = post(&core, "photos", photos(&core, &[(64, 64), (32, 32)])).await;
     assert_eq!(job.result.phase, MomentPostPhase::Done);
     assert_eq!(job.result.profile_error, None);
+}
+
+fn details(server: &Server) -> usize {
+    server
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| matches!(r, MomentsRequest::ObjectDetail(_)))
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    core.moments_page("one", MomentQuery::new(None, None, None).unwrap())
+        .await
+        .unwrap();
+    store_own_post(&core, BIG + 1, SELF);
+    core.delete_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    // As retention does after 30 days. The post stays stored but is listed
+    // nowhere.
+    core.store
+        .clear_runtime("one", &format!("moment-deleted:{}", BIG + 1))
+        .unwrap();
+    let id = (BIG + 1).to_string();
+    let read = |refresh| core.moment("one", &id, refresh);
+    // A refusal whose code does not say "deleted" keeps its error.
+    *server.detail.lock().unwrap() = Detail::Refuse(201);
+    let error = read(false).await.err().unwrap();
+    assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
+    assert_eq!(details(&server), 1);
+    // WeChat refuses a read of a deleted own post with -2 (observed live):
+    // the stored post reads as deleted, with or without refresh.
+    *server.detail.lock().unwrap() = Detail::Refuse(-2);
+    for refresh in [false, true] {
+        let deleted = read(refresh).await.unwrap();
+        assert!(deleted.deleted);
+        assert_eq!(deleted.text, "mine");
+    }
+    assert_eq!(details(&server), 3);
+    // WeChat returns the post with its own deletion flag: deleted.
+    *server.detail.lock().unwrap() = Detail::Return(1);
+    assert!(read(false).await.unwrap().deleted);
+    assert_eq!(details(&server), 4);
+    // WeChat returns the post: it is not deleted, and is stored again.
+    *server.detail.lock().unwrap() = Detail::Return(0);
+    let live = read(false).await.unwrap();
+    assert!(!live.deleted);
+    assert_eq!(details(&server), 5);
+    // Not being listed alone marks nothing: each plain read asks again.
+    assert!(!read(false).await.unwrap().deleted);
+    assert_eq!(details(&server), 6);
+    // A listed own post, and someone else's unlisted one, are read from the
+    // profile without asking.
+    store_own_post(&core, BIG + 2, SELF);
+    store_unlisted(&core, BIG + 3, "wxid_friend");
+    for id in [BIG + 2, BIG + 3] {
+        assert!(
+            !core
+                .moment("one", &id.to_string(), false)
+                .await
+                .unwrap()
+                .deleted
+        );
+    }
+    assert_eq!(details(&server), 6);
+    // Anywhere else -2 is only a refusal: a refreshed listed own post, a
+    // friend's post, a post not stored.
+    *server.detail.lock().unwrap() = Detail::Refuse(-2);
+    for id in [BIG + 2, BIG + 3, BIG + 9] {
+        let error = core
+            .moment("one", &id.to_string(), true)
+            .await
+            .err()
+            .unwrap();
+        assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
+    }
+    assert_eq!(details(&server), 9);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lists_leave_out_a_deleted_post_the_album_still_holds() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    core.moments_page("one", MomentQuery::new(None, None, None).unwrap())
+        .await
+        .unwrap();
+    let album = MomentTimeline::Album(SELF.into());
+    store_page(&core, &album, &[(BIG + 5, SELF), (BIG + 4, SELF)]);
+    // The album read after the deletion fails, so its row stays.
+    *server.album.lock().unwrap() = Answer::Refuse;
+    core.delete_moment("one", &(BIG + 4).to_string())
+        .await
+        .unwrap();
+    let below = (BIG + 5).to_string();
+    let page = core
+        .moments_page(
+            "one",
+            MomentQuery::new(Some(SELF), Some(&below), None).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        page.items.is_empty(),
+        "{:?}",
+        page.items.iter().map(|m| &m.id).collect::<Vec<_>>()
+    );
+    // Read by ID, it is there, marked deleted.
+    assert!(
+        core.moment("one", &(BIG + 4).to_string(), false)
+            .await
+            .unwrap()
+            .deleted
+    );
 }

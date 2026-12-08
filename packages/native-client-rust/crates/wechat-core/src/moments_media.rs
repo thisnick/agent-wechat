@@ -4,7 +4,7 @@
 use crate::moments::{coded, parse_id, INTENT};
 use crate::runtime::SessionFence;
 use crate::Core;
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use std::sync::Arc;
 use wechat_error::codes;
 use wechat_profile::{MomentMediaVariant, MomentPost, ProfileError};
@@ -45,7 +45,10 @@ impl Core {
         thumb: bool,
     ) -> Result<wechat_profile::CachedBytes> {
         let id = parse_id(id)?;
-        let post = self.moment_post(account, id, false).await?;
+        let read = self.moment_post(account, id, false).await?;
+        // A deleted post's media are not served.
+        ensure!(!read.deleted, codes::MOMENT_NOT_FOUND);
+        let post = read.post;
         let media = post
             .media
             .get(index)
