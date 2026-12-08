@@ -103,6 +103,7 @@ const CALLS = {
   syncGroups: (c) => c.syncGroups(A),
   messages: (c) => c.messages(A, "t"),
   message: (c) => c.message(A, "m"),
+  messageArticle: (c) => c.messageArticle(A, "m"),
   searchMessages: (c) => c.searchMessages(A, { query: "q" }),
   sendText: (c) => c.sendText(A, "t", "hi", KEY),
   send: (c) => c.send(A, "s"),
@@ -177,7 +178,6 @@ const CALLS = {
   moments: (c) => c.moments(A, { author: "u", limit: 5 }),
   moment: (c) => c.moment(A, "123", { refresh: true }),
   momentMediaContent: (c) => c.momentMediaContent(A, "123", 0, { variant: "thumb" }),
-  resolveWebA8Key: (c) => c.resolveWebA8Key(A, { url: "https://example.invalid/article" }),
 };
 
 /** The calls media socket is opened by `NativeCallMediaClient`, not a client method. */

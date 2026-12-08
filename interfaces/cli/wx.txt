@@ -633,6 +633,8 @@ wx media-jobs retry --reuse-completed-upload | switch | Reuse a completed file u
 wx media-jobs retry <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
 wx media-jobs status | hidden alias | Alias of wx media-jobs get
 wx messages | - | Read or send messages and retrieve their attachments
+wx messages article | - | Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
+wx messages article <ID> | position 1, required | Message ID from wx messages list (the id field)
 wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
 wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
 wx messages download --detach | switch | Return as soon as the download bundle is created instead of waiting or saving
@@ -974,9 +976,3 @@ wx transfers | - | List transfers still waiting for their receiver
 wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
 wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
 wx version | - | Show the CLI version, build target and API capabilities
-wx webview | - | Authorize web links for the WeChat WebViewer (`geta8key`)
-wx webview resolve | - | Authorize an HTTP or HTTPS URL for the selected account (`geta8key`)
-wx webview resolve --reason | takes <REASON> | Optional WeChat WebView trigger reason (default `1`)
-wx webview resolve --scene | takes <SCENE> | Optional WeChat WebView entry scene (default `2`)
-wx webview resolve --username | takes <USERNAME> | Optional peer or chat username associated with the link
-wx webview resolve <URL> | position 1, required | Target HTTP or HTTPS URL

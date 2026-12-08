@@ -18,6 +18,7 @@ mod cli_help;
 mod client_actions;
 mod media_cli;
 use media_cli::private_media_output;
+mod article_cli;
 mod completions;
 mod config;
 mod connection;
@@ -50,7 +51,6 @@ mod settings;
 mod stickers_cli;
 mod transfer_commands;
 mod wait;
-mod webview_cli;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
 use output::Output;
@@ -266,11 +266,6 @@ enum Command {
     Moments {
         #[command(subcommand)]
         command: moments_cli::MomentsCommand,
-    },
-    /// Authorize web links for the WeChat WebViewer (`geta8key`).
-    Webview {
-        #[command(subcommand)]
-        command: webview_cli::WebviewCommand,
     },
     /// Read or send messages and retrieve their attachments.
     Messages {
@@ -932,6 +927,11 @@ enum MessageCommand {
         thread_or_id: String,
         /// Message ID from wx messages list, checked to belong to the chat.
         id: Option<String>,
+    },
+    /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
+    Article {
+        /// Message ID from wx messages list (the id field).
+        id: String,
     },
     /// Send text, a URL share, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),

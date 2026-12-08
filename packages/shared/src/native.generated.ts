@@ -4164,82 +4164,32 @@ next: string | null,
  * a limit on what the author shows; null otherwise.
  */
 notice: string | null, };
-export type WebA8KeyResolveRequest = {
+export type MessageArticle = {
 /**
- * Target HTTP or HTTPS URL to authorize.
+ * The article's address as the message carries it.
  */
 url: string,
 /**
- * Optional WeChat WebView entry scene (defaults to `2`).
+ * Article title. Empty when the page has none.
  */
-scene?: number,
+title: string,
 /**
- * Optional WeChat WebView trigger reason (defaults to `1`).
+ * Author named on the article. Omitted when the page names none.
  */
-reason?: number,
+author?: string,
 /**
- * Optional operation code (`2` standard open, `5` minor mode; defaults to `2`).
+ * Name of the Official Account that published the article. Omitted when the page
+ * names none.
  */
-opCode?: number,
+accountName?: string,
 /**
- * Optional peer or group username associated with the link.
+ * When the article was published, as an RFC 3339 time. Omitted when the page does
+ * not say.
  */
-friendUsername?: string,
+publishedAt?: string,
 /**
- * Optional HTTP referer URL.
+ * The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,
+ * code blocks, simple tables and images by address. Scripts, styles and embedded
+ * players are left out.
  */
-referer?: string,
-/**
- * Optional client platform (`ios`, `macos`, `windows`, or `linux`; defaults to the host OS).
- */
-platform?: string, };
-export type WebA8KeyHttpHeader = {
-/**
- * HTTP header name.
- */
-name: string,
-/**
- * HTTP header value.
- */
-value: string, };
-export type WebA8KeyResolution = {
-/**
- * Authorized URL to load (or the validated input URL if WeChat returned none).
- */
-resolvedUrl: string,
-/**
- * Optional canonical share URL.
- */
-shareUrl?: string,
-/**
- * Optional page title.
- */
-title?: string,
-/**
- * Server action code (`0` for normal load).
- */
-actionCode: number,
-/**
- * Request headers to attach when loading `resolved_url`.
- */
-httpHeaders: Array<WebA8KeyHttpHeader>,
-/**
- * User-Agent string matching the WeChat client.
- */
-userAgent: string,
-/**
- * CGI route name used (`mp-geta8key`, `geta8key`, etc.).
- */
-cgiName: string,
-/**
- * Signed-in account username.
- */
-accountUsername: string,
-/**
- * Hex-formatted client version (`8` uppercase hex digits).
- */
-clientVersionHex: string,
-/**
- * Whether WeChat returned auth tokens/headers or an upgraded URL.
- */
-authenticated: boolean, };
+markdown: string, };

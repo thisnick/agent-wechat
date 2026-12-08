@@ -20,6 +20,11 @@ mod recorded;
 
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
+    // Reading a message's article: the message has no Official Account article link; the
+    // page could not be fetched or has no article; WeChat refused to authorize the page.
+    ("article_link_required", StatusCode::CONFLICT),
+    ("article_unavailable", StatusCode::BAD_GATEWAY),
+    ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),

@@ -527,6 +527,10 @@ async fn messages(
             output.message(&message)?;
             return Ok(None);
         }
+        MessageCommand::Article { id } => {
+            article_cli::run(r, &id, output).await?;
+            return Ok(None);
+        }
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;
             *count_send = !replayed;
@@ -658,7 +662,6 @@ pub(crate) async fn dispatch(
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
         Command::Moments { command } => moments_cli::run(r, command).await?,
-        Command::Webview { command } => webview_cli::run(r, command).await?,
         Command::Favorites { command } => favorites_cli::run(r, command).await?,
         Command::Contacts {
             command,

@@ -1032,8 +1032,8 @@ pub fn typescript() -> String {
     ];
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
     let moments = crate::moments::declarations();
-    let webview = crate::webview::declarations();
-    for declaration in declarations.into_iter().chain(moments).chain(webview) {
+    let article = crate::article::declarations();
+    for declaration in declarations.into_iter().chain(moments).chain(article) {
         output.push_str("export ");
         output.push_str(&declaration);
         output.push('\n');

@@ -843,16 +843,6 @@
     "sharedLink": "Shared link",
     "wechatChannels": "WeChat Channels"
   },
-  "webViewer": {
-    "authenticated": "Signed in",
-    "authorizing": "Opening with your WeChat session…",
-    "close": "Close",
-    "copied": "Copied",
-    "copyLink": "Copy link",
-    "fallbackNotice": "Loaded direct URL without WeChat session upgrade.",
-    "openInBrowser": "Open in browser",
-    "reload": "Reload"
-  },
   "threadNotifications": {
     "muteNotifications": "Mute notifications",
     "notificationStateUnavailable": "Notification state unavailable",

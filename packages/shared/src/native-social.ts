@@ -1,9 +1,18 @@
-import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation, WebA8KeyResolution, WebA8KeyResolveRequest } from "./native.generated.js";
+import type {
+  MessageArticle,
+  Moment,
+  MomentMediaQuery,
+  MomentPage,
+  MomentQuery,
+  MomentsQuery,
+  NativeContactLabelList,
+  NativeOperation,
+} from "./native.generated.js";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
 
-/** Contact labels (tags) and Moments. */
+/** Contact labels (tags), Moments and Official Account articles. */
 export class NativeSocialMethods extends NativeImageMethods {
   /** List the account's contact labels as saved in the profile, without asking WeChat. */
   contactLabels(accountId: string, signal?: AbortSignal): Promise<NativeContactLabelList> {
@@ -55,13 +64,13 @@ export class NativeSocialMethods extends NativeImageMethods {
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
   }
-  /** Authorize an HTTP or HTTPS URL for the built-in WeChat web viewer (`geta8key`). */
-  resolveWebA8Key(accountId: string, request: WebA8KeyResolveRequest, signal?: AbortSignal): Promise<WebA8KeyResolution> {
-    return this.request(`v1/accounts/${id(accountId)}/webview/a8key`, {
-      method: "POST",
-      body: JSON.stringify(request),
-      signal,
-    });
+  /**
+   * Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page
+   * with the account's web session and stores nothing. A message without an `mp.weixin.qq.com` link fails
+   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   */
+  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, { signal });
   }
 }
 

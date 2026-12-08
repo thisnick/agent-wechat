@@ -25,7 +25,6 @@ import type { PendingSend } from "./session.ts";
 import { SharedLink } from "./shared-link.tsx";
 import { SystemNotice } from "./system-notice.tsx";
 import { Button, ErrorNotice, Icon } from "./ui.tsx";
-import { openWeChatWebLink } from "./wechat-web-viewer.ts";
 
 export function SearchResults({
   connection,
@@ -287,13 +286,7 @@ export function Message({
               <div className="bubble">
                 <p>
                   {textLink ? (
-                    <a
-                      href={textLink.href}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        void openWeChatWebLink(connection, m.accountId, textLink.href, textLink.host);
-                      }}
-                    >
+                    <a href={textLink.href} target="_blank" rel="noopener noreferrer">
                       {m.body}
                     </a>
                   ) : (

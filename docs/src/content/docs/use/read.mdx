@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
+description: List and search chats and messages, read shared articles, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -87,6 +87,49 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 </Tabs>
 
 Search ignores letter case, and every word must match, so `invoice march` finds messages containing both words.
+
+## Read a shared article
+
+When a message carries a link to an Official Account article (`mp.weixin.qq.com`), you can read the article itself as Markdown. Use the message ID from `wx messages list --json`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages article MESSAGE_ID
+```
+
+```text
+# Weekend opening hours
+
+Book Club News · 2026-01-01T00:00:00+00:00
+
+We are open on **Saturday** from 10:00.
+
+![](https://mmbiz.qpic.cn/…)
+```
+
+Add `--json` for the title, author, account name, publish time and Markdown as separate fields.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+```
+
+The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName` and `publishedAt` when the page gives them. The token needs `read` scope.
+
+</TabItem>
+</Tabs>
+
+The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept; pictures appear as image links; videos, audio and Mini Program cards are left out. Nothing is saved, so each request fetches the page again.
+
+<Aside title="Good to know">
+- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
+- **A page with no article answers `article_unavailable` (HTTP 502):** a deleted article, a page that asks for verification, or a site that can't be reached. `article_upstream_rejected` means WeChat refused to open the page for this account.
+- **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
+</Aside>
 
 ## Pin chats
 

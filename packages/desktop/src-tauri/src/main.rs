@@ -12,7 +12,6 @@ mod notification_sound;
 mod notifications;
 mod transport;
 mod updates;
-mod webview;
 
 use anyhow::{bail, Context, Result};
 use config::{Config, Connection};
@@ -1680,7 +1679,6 @@ fn main() {
             files::desktop_save_download,
             files::desktop_save_file,
             files::desktop_export_key,
-            webview::desktop_open_wechat_webview,
             transport::http_body_begin,
             transport::http_body_chunk,
             transport::http_request,
@@ -1698,6 +1696,8 @@ fn main() {
                     request_quit(app.clone());
                 }
             }
+            // Reached without ExitRequested when the system ends the app, as
+            // macOS does for Quit from the Dock, logging out or shutting down.
             tauri::RunEvent::Exit => {
                 let desktop = app.state::<Desktop>();
                 desktop.calls.cancel_now();

@@ -23,7 +23,6 @@ import type { IncomingMedia } from "./media-inbox.ts";
 import { canAutoRetrieve, canRetrieve, downloadAsset } from "./media-variants.ts";
 import { AssetContent, MediaDownload } from "./media.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
-import { openWeChatWebLink } from "./wechat-web-viewer.ts";
 import { Icon } from "./ui.tsx";
 import { useVisible } from "./visible.tsx";
 import "./chat-history.css";
@@ -165,7 +164,7 @@ export function ChatHistoryViewer({
         </button>
       </div>
       {level.kind === "history" ? (
-        <HistoryItems key={levels.length} list={list} items={level.items} truncated={level.truncated} media={media} connection={connection} accountId={message.accountId} open={push} />
+        <HistoryItems key={levels.length} list={list} items={level.items} truncated={level.truncated} media={media} connection={connection} open={push} />
       ) : (
         <LargeMedia key={level.item.id} item={level.item} model={media(level.item)} connection={connection} />
       )}
@@ -180,7 +179,6 @@ function HistoryItems({
   truncated,
   media,
   connection,
-  accountId,
   open,
 }: {
   list: RefObject<HTMLOListElement | null>;
@@ -190,7 +188,6 @@ function HistoryItems({
   truncated: boolean;
   media: (item: ChatHistoryItem) => IncomingMedia;
   connection: Connection;
-  accountId: string;
   open: (level: Level) => void;
 }) {
   const dates = historyDates(items);
@@ -210,7 +207,7 @@ function HistoryItems({
                 <b>{emojiText(item.senderName?.trim() || t("chatHistory.unknownSender"))}</b>
                 <time dateTime={item.sentAt}>{itemTime(item, withDate)}</time>
               </div>
-              <ItemContent item={item} media={media} connection={connection} accountId={accountId} open={open} />
+              <ItemContent item={item} media={media} connection={connection} open={open} />
             </div>
           </li>
         ))}
@@ -229,13 +226,11 @@ function ItemContent({
   item,
   media,
   connection,
-  accountId,
   open,
 }: {
   item: ChatHistoryItem;
   media: (item: ChatHistoryItem) => IncomingMedia;
   connection: Connection;
-  accountId: string;
   open: (level: Level) => void;
 }) {
   switch (item.kind) {
@@ -250,7 +245,7 @@ function ItemContent({
     case "chat_history":
       return <NestedHistory item={item} open={open} />;
     case "link":
-      return <ItemLink item={item} connection={connection} accountId={accountId} />;
+      return <ItemLink item={item} />;
     default:
       return <LabelledItem item={item} />;
   }
@@ -459,17 +454,13 @@ function NestedHistory({ item, open }: { item: ChatHistoryItem; open: (level: Le
   );
 }
 
-function ItemLink({ item, connection, accountId }: { item: ChatHistoryItem; connection: Connection; accountId: string }) {
+function ItemLink({ item }: { item: ChatHistoryItem }) {
   const target = sharedLinkTarget(item.url ?? null);
   const content = <RowContent icon={<Link2 size={17} />} label={itemKindName("link")} title={item.title} detail={item.text} host={target?.host} />;
   return target ? (
-    <button
-      type="button"
-      className="chat-history-row is-interactive"
-      onClick={() => void openWeChatWebLink(connection, accountId, target.href, item.title ?? target.host)}
-    >
+    <a className="chat-history-row is-interactive" href={target.href} target="_blank" rel="noopener noreferrer">
       {content}
-    </button>
+    </a>
   ) : (
     <div className="chat-history-row">{content}</div>
   );
