@@ -32,6 +32,14 @@ fn music_cards_expose_their_song_details() {
         // The music-video tags are read from a music-video card only.
         assert_eq!(song.mv_object_id.is_some(), subtype == 76);
     }
+    // The thumbnail address stays private, as on every card, even as the cover's fallback.
+    let thumb_only = received(3).replace("songalbumurl>", "thumburl>");
+    let link = app_message(&thumb_only).unwrap().link.unwrap();
+    assert!(matches!(
+        link.thumbnail,
+        Some(crate::links::LinkThumbnail::Http(_))
+    ));
+    assert!(link.card.music.unwrap().cover_url.is_none());
     // A plain link and a video card have no song details.
     for subtype in [4, 5] {
         let link = app_message(&received(subtype)).unwrap().link.unwrap();
@@ -45,7 +53,10 @@ fn a_music_card_title_and_address_fall_back_like_the_official_client() {
                <musicShareItem><mvAlbumName>Album</mvAlbumName></musicShareItem></appmsg></msg>";
     let link = app_message(xml).unwrap().link.unwrap();
     assert_eq!(link.card.title.as_deref(), Some("Album"));
-    assert_eq!(link.card.url.as_deref(), Some("https://example.invalid/low"));
+    assert_eq!(
+        link.card.url.as_deref(),
+        Some("https://example.invalid/low")
+    );
     // A link card keeps reading `title` and `url` only.
     let link = app_message(&xml.replace("<type>3</type>", "<type>5</type>"));
     assert!(link.and_then(|app| app.link).is_none());

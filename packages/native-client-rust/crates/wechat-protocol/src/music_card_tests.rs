@@ -206,9 +206,10 @@ fn reads_a_received_song_card() {
     assert_eq!(card.singer.as_deref(), Some("Item Singer"));
     assert_eq!(card.album.as_deref(), Some("Item Album"));
     // `songalbumurl` is the cover; `mvCoverUrl` is not read for it.
+    assert_eq!(card.cover(), Some("https://example.invalid/album.jpg"));
     assert_eq!(
-        card.cover_url.as_deref(),
-        Some("https://example.invalid/album.jpg")
+        card.thumbnail_url.as_deref(),
+        Some("https://example.invalid/thumb.jpg")
     );
     assert_eq!(
         card.data_url.as_deref(),
@@ -249,10 +250,8 @@ fn reading_falls_back_as_the_official_client_does() {
         card.url.as_deref(),
         Some("https://example.invalid/low-page")
     );
-    assert_eq!(
-        card.cover_url.as_deref(),
-        Some("https://example.invalid/thumb.jpg")
-    );
+    assert_eq!(card.cover_url, None);
+    assert_eq!(card.cover(), Some("https://example.invalid/thumb.jpg"));
     assert_eq!(card.app_name.as_deref(), Some("Display Name"));
     // `streamdataurl` is not part of a chat card.
     assert_eq!(card.data_url, None);

@@ -3,8 +3,8 @@
 //! a card's addresses.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use wechat_protocol::music_card::{self, MusicCard, MusicCardDraft, SUBTYPE_MUSIC};
 pub use wechat_protocol::music_card::SUBTYPE_MUSIC_VIDEO;
+use wechat_protocol::music_card::{self, MusicCard, MusicCardDraft, SUBTYPE_MUSIC};
 
 /// True for the app message subtype of a music-video card (`76`).
 pub(crate) fn is_music_video(subtype: i32) -> bool {
@@ -138,7 +138,8 @@ pub struct LinkMusic {
     pub singer: Option<String>,
     /// Album name.
     pub album: Option<String>,
-    /// Cover image address: the song cover, else the card's thumbnail address.
+    /// Song cover address. When the card has none, the official client shows the card's
+    /// thumbnail instead, which comes with the message's media like any link card's.
     pub cover_url: Option<String>,
     /// Audio stream address: the stream, else the lower-bitrate stream.
     pub data_url: Option<String>,

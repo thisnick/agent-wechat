@@ -43,8 +43,11 @@ pub struct MusicCard {
     pub singer: Option<String>,
     /// Album name (`musicShareItem/mvAlbumName`).
     pub album: Option<String>,
-    /// Cover image address: `songalbumurl`, else `thumburl`.
+    /// Song cover address (`songalbumurl`). [`MusicCard::cover`] applies the official fallback.
     pub cover_url: Option<String>,
+    /// The card's thumbnail address (`thumburl`), which may be signed. The official client shows it
+    /// as the cover when `cover_url` is missing, and downloads the message thumbnail from it.
+    pub thumbnail_url: Option<String>,
     /// Audio stream address: `dataurl`, else `lowdataurl`.
     pub data_url: Option<String>,
     /// Lower-bitrate audio address as the card states it (`lowdataurl`).
@@ -134,7 +137,8 @@ pub fn parse_music_card(content: &str) -> Option<MusicCard> {
         title: text(app, "title", MAX_TEXT).or_else(|| album.clone()),
         singer: from_item("mvSingerName", MAX_TEXT).or_else(|| text(app, "des", MAX_TEXT)),
         album,
-        cover_url: web(app, "songalbumurl").or_else(|| web(app, "thumburl")),
+        cover_url: web(app, "songalbumurl"),
+        thumbnail_url: web(app, "thumburl"),
         data_url: web(app, "dataurl").or_else(|| web(app, "lowdataurl")),
         low_data_url: web(app, "lowdataurl"),
         url: web(app, "url").or_else(|| web(app, "lowurl")),
@@ -163,8 +167,15 @@ pub fn parse_music_card(content: &str) -> Option<MusicCard> {
         || card.singer.is_some()
         || card.url.is_some()
         || card.data_url.is_some()
-        || card.cover_url.is_some())
+        || card.cover().is_some())
     .then_some(card)
+}
+
+impl MusicCard {
+    /// The cover the official client shows: `cover_url`, else `thumbnail_url`.
+    pub fn cover(&self) -> Option<&str> {
+        self.cover_url.as_deref().or(self.thumbnail_url.as_deref())
+    }
 }
 
 /// A music card to send. Only `subtype`, `title` and `url` are required; the `mv_` fields belong
