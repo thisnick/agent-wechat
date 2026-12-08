@@ -1,7 +1,7 @@
 ---
 title: wx 如何与微信通信
 description: wx serve 与微信服务器之间的登录、接收、发送、媒体和已读状态。
-sourceHash: "9f18822e489c"
+sourceHash: "10283569b321"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -12,7 +12,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 登录时，微信会签发与设备标识绑定的凭据。Daemon 把它们加密保存在数据目录中，并按微信的要求发送心跳来保持连接。重启后，它会用已保存的凭据重新连接，绝不会自行发起新的二维码登录。
 
-如果微信表示登录已失效，Daemon 会在本地退出登录并停止重连。你的 Profile 和聊天记录保持原样。账号状态随后会显示 `authenticated: false`。运行 `wx auth login` 重新登录，参见[连接你的账号](/start/connect/)。暂时的网络故障不会导致退出登录。
+如果微信不再接受当前会话，Daemon 会用已保存的凭据请求一次新的会话，若微信签发了新会话，就继续运行。如果登录已失效（例如你在另一台电脑上登录过），微信会拒绝。此时 Daemon 会在本地退出登录并停止重连，因此它绝不会把账号从那台电脑手里抢回来。你的 Profile 和聊天记录保持原样。账号状态随后会显示 `authenticated: false`。运行 `wx auth login` 重新登录，参见[连接你的账号](/start/connect/)。暂时的网络故障不会导致退出登录。
 
 ## 2. 接收 \{#2-receiving}
 
