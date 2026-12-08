@@ -1,5 +1,6 @@
-//! Account-owned Moments reads (CGI 211, 212 and 210). Each is a read; a lost
-//! reply can be requested again.
+//! Account-owned Moments requests: the reads (CGI 211, 212 and 210), which
+//! can be requested again after a lost reply, and posting (CGI 209) and
+//! deleting a post (CGI 218), which are sent once.
 use super::*;
 use crate::moments;
 
@@ -53,6 +54,40 @@ impl NativeClient {
                 ))
             },
             move |_, raw| moments::decode_object_detail(&raw, id),
+        )
+        .await
+    }
+
+    /// Post to Moments, once. Returns the post as the server stored it, with
+    /// its ID. A lost or unreadable reply leaves the outcome unknown: the
+    /// post may have been created, so it is not sent again.
+    pub async fn moments_post(&self, request: &moments::PostRequest) -> Result<moments::SnsObject> {
+        let request = request.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::POST_CGI,
+                    Cow::Borrowed(moments::POST_PATH),
+                    moments::post_request(state, &request)?,
+                ))
+            },
+            |_, raw| moments::decode_post(&raw),
+        )
+        .await
+    }
+
+    /// Run one post operation, such as deleting this account's own post,
+    /// once.
+    pub async fn moments_object_op(&self, id: u64, op: moments::ObjectOp) -> Result<()> {
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::OBJECT_OP_CGI,
+                    Cow::Borrowed(moments::OBJECT_OP_PATH),
+                    moments::object_op_request(state, id, op)?,
+                ))
+            },
+            |_, raw| moments::decode_object_op(&raw),
         )
         .await
     }
