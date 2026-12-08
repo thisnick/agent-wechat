@@ -1177,7 +1177,7 @@ field wechat_protocol::moments::UserPageRequest::username | alloc::string::Strin
 field wechat_protocol::music_card::MusicCard::album | core::option::Option<alloc::string::String> | Album name (`musicShareItem/mvAlbumName`).
 field wechat_protocol::music_card::MusicCard::app_id | core::option::Option<alloc::string::String> | App ID (`appmsg@appid`). WeChat shows the icon and name registered under it below the card.
 field wechat_protocol::music_card::MusicCard::app_name | core::option::Option<alloc::string::String> | App name as the card states it: `appinfo/appname`, else `sourcedisplayname`. WeChat doesn't show it.
-field wechat_protocol::music_card::MusicCard::cover_url | core::option::Option<alloc::string::String> | Cover image address: `songalbumurl`, else `thumburl`.
+field wechat_protocol::music_card::MusicCard::cover_url | core::option::Option<alloc::string::String> | Song cover address (`songalbumurl`). [`MusicCard::cover`] applies the official fallback.
 field wechat_protocol::music_card::MusicCard::data_url | core::option::Option<alloc::string::String> | Audio stream address: `dataurl`, else `lowdataurl`.
 field wechat_protocol::music_card::MusicCard::duration | core::option::Option<u32> | Song length as written in `musicShareItem/musicDuration`. WeChat passes the number on unchanged; the source app sets its unit, which has not been verified.
 field wechat_protocol::music_card::MusicCard::low_data_url | core::option::Option<alloc::string::String> | Lower-bitrate audio address as the card states it (`lowdataurl`).
@@ -1191,6 +1191,7 @@ field wechat_protocol::music_card::MusicCard::mv_object_id | core::option::Optio
 field wechat_protocol::music_card::MusicCard::mv_operation_url | core::option::Option<alloc::string::String> | Address that operates the music video (`musicShareItem/mvOperationUrl`). Music-video cards only.
 field wechat_protocol::music_card::MusicCard::singer | core::option::Option<alloc::string::String> | Singer: `musicShareItem/mvSingerName`, else `des`.
 field wechat_protocol::music_card::MusicCard::subtype | u32 | `3` for a song card, `76` for a music-video card.
+field wechat_protocol::music_card::MusicCard::thumbnail_url | core::option::Option<alloc::string::String> | The card's thumbnail address (`thumburl`), which may be signed. The official client shows it as the cover when `cover_url` is missing, and downloads the message thumbnail from it.
 field wechat_protocol::music_card::MusicCard::title | core::option::Option<alloc::string::String> | Card title: `title`, else `musicShareItem/mvAlbumName`.
 field wechat_protocol::music_card::MusicCard::url | core::option::Option<alloc::string::String> | Page the card opens: `url`, else `lowurl`.
 field wechat_protocol::music_card::MusicCardDraft::album | core::option::Option<alloc::string::String> | Album name (`musicShareItem/mvAlbumName`).
@@ -2049,6 +2050,7 @@ fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
+fn wechat_protocol::music_card::MusicCard::cover | fn(&self) -> core::option::Option<&str> | The cover the official client shows: `cover_url`, else `thumbnail_url`.
 fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the wire XML of a song or music-video card: `<appmsg>…</appmsg>` followed by `<fromusername>`, with no outer `<msg>`. Send it with AppMsg type `draft.subtype`, and store the account's own copy wrapped in `<msg>`.
 fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.

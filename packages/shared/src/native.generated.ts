@@ -1616,7 +1616,8 @@ singer: string | null,
  */
 album: string | null,
 /**
- * Cover image address: the song cover, else the card's thumbnail address.
+ * Song cover address. When the card has none, the official client shows the card's
+ * thumbnail instead, which comes with the message's media like any link card's.
  */
 coverUrl: string | null,
 /**

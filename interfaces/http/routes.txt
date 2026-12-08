@@ -1133,7 +1133,7 @@ response NativeMessage.link.music | object, nullable | Song details of a music c
 response NativeMessage.link.music.album | string, required, nullable | Album name.
 response NativeMessage.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
 response NativeMessage.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
-response NativeMessage.link.music.coverUrl | string, required, nullable | Cover image address: the song cover, else the card's thumbnail address.
+response NativeMessage.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
 response NativeMessage.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
 response NativeMessage.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
 response NativeMessage.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
@@ -1177,7 +1177,7 @@ response NativeMessage.quote.embeddedLink.music | object, nullable | Song detail
 response NativeMessage.quote.embeddedLink.music.album | string, required, nullable | Album name.
 response NativeMessage.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
 response NativeMessage.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
-response NativeMessage.quote.embeddedLink.music.coverUrl | string, required, nullable | Cover image address: the song cover, else the card's thumbnail address.
+response NativeMessage.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
 response NativeMessage.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
 response NativeMessage.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
 response NativeMessage.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
@@ -1367,7 +1367,7 @@ response NativeMessagePage.items[]<NativeMessage>.link.music | object, nullable 
 response NativeMessagePage.items[]<NativeMessage>.link.music.album | string, required, nullable | Album name.
 response NativeMessagePage.items[]<NativeMessage>.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
 response NativeMessagePage.items[]<NativeMessage>.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
-response NativeMessagePage.items[]<NativeMessage>.link.music.coverUrl | string, required, nullable | Cover image address: the song cover, else the card's thumbnail address.
+response NativeMessagePage.items[]<NativeMessage>.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
 response NativeMessagePage.items[]<NativeMessage>.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
 response NativeMessagePage.items[]<NativeMessage>.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
 response NativeMessagePage.items[]<NativeMessage>.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
@@ -1411,7 +1411,7 @@ response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music | obj
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.album | string, required, nullable | Album name.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
-response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.coverUrl | string, required, nullable | Cover image address: the song cover, else the card's thumbnail address.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
@@ -1847,7 +1847,7 @@ response NativeTransferPage.items[].message.link.music | object, nullable | Song
 response NativeTransferPage.items[].message.link.music.album | string, required, nullable | Album name.
 response NativeTransferPage.items[].message.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
 response NativeTransferPage.items[].message.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
-response NativeTransferPage.items[].message.link.music.coverUrl | string, required, nullable | Cover image address: the song cover, else the card's thumbnail address.
+response NativeTransferPage.items[].message.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
 response NativeTransferPage.items[].message.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
 response NativeTransferPage.items[].message.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
 response NativeTransferPage.items[].message.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
@@ -1891,7 +1891,7 @@ response NativeTransferPage.items[].message.quote.embeddedLink.music | object, n
 response NativeTransferPage.items[].message.quote.embeddedLink.music.album | string, required, nullable | Album name.
 response NativeTransferPage.items[].message.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
 response NativeTransferPage.items[].message.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
-response NativeTransferPage.items[].message.quote.embeddedLink.music.coverUrl | string, required, nullable | Cover image address: the song cover, else the card's thumbnail address.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
 response NativeTransferPage.items[].message.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
 response NativeTransferPage.items[].message.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
 response NativeTransferPage.items[].message.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
