@@ -102,10 +102,7 @@ mod notice;
 pub mod openim;
 pub mod pat;
 pub mod payments;
-pub use openim::{
-    OpenImContact, OpenImContactDetail, OpenImCustomField, OpenImResourceWording,
-    OpenImServiceError, OpenImSyncPage,
-};
+pub use openim::{OpenImContact, OpenImServiceError};
 pub mod protobuf;
 pub mod push;
 pub mod quote_send;

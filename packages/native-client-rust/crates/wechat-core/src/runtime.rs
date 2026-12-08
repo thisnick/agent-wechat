@@ -37,6 +37,8 @@ mod incoming_groups;
 mod logout;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
+#[path = "openim_contacts.rs"]
+pub(crate) mod openim_contacts;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
 #[path = "transfer_actions.rs"]
