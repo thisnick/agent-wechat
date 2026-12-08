@@ -120,22 +120,27 @@ const test = base.extend({
  * argosScreenshot pauses GIFs before each screenshot, but it recognises one only by a `.gif` or
  * `data:image/gif` URL, or by `data-image-type="gif"`. The UI shows stickers and other
  * media from `blob:` URLs, so each GIF among those is marked here by its file header.
+ * Returns the labels of the images it marked this time.
  */
 async function markBlobGifs(page) {
-  await page.evaluate(() =>
+  const marked = await page.evaluate(() =>
     Promise.all(
       [...document.images].map(async (image) => {
         const source = image.currentSrc || image.src;
-        if (!source.startsWith("blob:") || image.getAttribute("data-image-type") === "gif") return;
+        if (!source.startsWith("blob:") || image.getAttribute("data-image-type") === "gif") return null;
         try {
           const header = await (await fetch(source)).blob().then((blob) => blob.slice(0, 6).text());
-          if (header === "GIF87a" || header === "GIF89a") image.setAttribute("data-image-type", "gif");
+          if (header !== "GIF87a" && header !== "GIF89a") return null;
+          image.setAttribute("data-image-type", "gif");
+          return image.alt || source;
         } catch {
           // A revoked URL can no longer be read; leave that image unmarked.
+          return null;
         }
       }),
     ),
   );
+  return marked.filter((label) => label !== null);
 }
 
 for (const scene of scenes) {
@@ -179,6 +184,9 @@ for (const scene of scenes) {
             mask: scene.mask?.(page, world) ?? [],
             maskColor: "#000000",
           });
+          // A GIF unmarked until now was in the screenshot showing whichever frame was
+          // playing: settle() did not wait for it to load.
+          expect(await markBlobGifs(page), "GIFs that loaded after the page settled").toEqual([]);
           // Keep a copy outside Playwright's result folders for looking at locally.
           const png = attachments.find((attachment) => attachment.contentType === "image/png");
           if (png) {

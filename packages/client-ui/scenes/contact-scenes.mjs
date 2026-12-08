@@ -345,6 +345,14 @@ export const contactScenes = [
         await expect(others.locator("[cmdk-item]")).toHaveCount(2);
         await expect(messages.locator("time")).toHaveAttribute("datetime", "2023-11-14T20:03:00.000Z");
         await expect(messages.locator("time")).toHaveText(/Nov 14, 2023.*8:03 PM/);
+        // The WeChat lookup answers 600 ms after typing and adds a section at the end. A click
+        // scrolls its target into view only when it isn't visible, so clicking before that
+        // section arrives left the list at another position.
+        await expect(section("Add someone on WeChat").locator("[cmdk-item]")).toHaveCount(1);
+        await expect(search.locator("[cmdk-list]")).not.toHaveAttribute("aria-busy", "true");
+        // The list highlights whichever result appeared first; Home selects the first row.
+        await search.getByRole("combobox").press("Home");
+        await expect(friends.locator("[cmdk-item]").first()).toHaveAttribute("aria-selected", "true");
         const otherReads = reads.filter((read) => read.resource !== "contacts").length;
         await friends.getByRole("button", { name: "Load more Friends", exact: true }).click();
         await expect(friends.locator("[cmdk-item]")).toHaveCount(2);
