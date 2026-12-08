@@ -67,6 +67,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_moment_post", StatusCode::BAD_REQUEST),
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),
     ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
@@ -76,8 +77,15 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
+    // A post deletion was sent but its outcome is unknown; repeating it is
+    // harmless.
+    ("moment_delete_uncertain", StatusCode::BAD_GATEWAY),
     ("moment_media_unavailable", StatusCode::NOT_FOUND),
     ("moment_not_found", StatusCode::NOT_FOUND),
+    ("moment_not_own", StatusCode::FORBIDDEN),
+    ("moment_post_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
+    ("moment_post_media_unsupported", StatusCode::BAD_REQUEST),
+    ("moment_post_video_duration", StatusCode::BAD_REQUEST),
     ("moments_media_download_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_integrity_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_key_missing", StatusCode::BAD_GATEWAY),

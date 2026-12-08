@@ -166,7 +166,7 @@ fn downgrade_to_embedded_payloads(dir: &tempfile::TempDir) {
         let _ = cleared;
     }
     db.execute_batch(
-        "UPDATE media_assets SET profile_key=NULL;ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=12;",
+        "UPDATE media_assets SET profile_key=NULL;ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;DROP TABLE moment_posts;PRAGMA user_version=12;",
     )
     .unwrap();
 }
