@@ -4,12 +4,14 @@ use super::*;
 use wechat_error::codes;
 use wechat_protocol::contact_sync::{self, ContactSyncBatch};
 
+/// A sealed `rs_config` publication journal: the original MMKV files and the
+/// value to append. The WeCom stream (`sync_12`) uses the same shape.
 #[derive(Serialize, Deserialize)]
-struct Publication {
-    username: String,
-    data: Vec<u8>,
-    metadata: Vec<u8>,
-    cursor: Vec<u8>,
+pub(super) struct Publication {
+    pub(super) username: String,
+    pub(super) data: Vec<u8>,
+    pub(super) metadata: Vec<u8>,
+    pub(super) cursor: Vec<u8>,
 }
 
 impl Drop for Publication {
@@ -21,7 +23,7 @@ impl Drop for Publication {
     }
 }
 impl Core {
-    fn contact_store(
+    pub(super) fn contact_store(
         &self,
         account: &str,
     ) -> Result<(
@@ -166,13 +168,26 @@ impl Core {
         }
         Ok(held)
     }
-    fn publish_contact_checkpoint(&self, account: &str, fence: &SessionFence) -> Result<()> {
+    pub(super) fn publish_contact_checkpoint(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+    ) -> Result<()> {
         if self.store.pending_contact_sync_count(account)? != 0 {
             return Ok(());
         }
         let Some(received) = self.store.runtime(account, "contact-received-cursor")? else {
             return Ok(());
         };
+        // Both streams append to `rs_config`; finish an interrupted WeCom
+        // publication first so its journal still matches the file.
+        if self
+            .store
+            .runtime(account, "openim-cursor-publication")?
+            .is_some()
+        {
+            self.publish_openim_checkpoint(account, fence)?;
+        }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "contact-cursor-publication";
         let journal: Publication = match self.store.runtime(account, purpose)? {

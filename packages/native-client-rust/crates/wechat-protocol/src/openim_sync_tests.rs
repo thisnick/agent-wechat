@@ -170,7 +170,7 @@ fn commands_decode_by_id_and_unknown_ids_are_skipped() {
         403,
         concat!(
             "0a0d6740696d2e63686174726f6f6d", // 1: "g@im.chatroom"
-            "1a030a0154",                     // 3: {1: "T"}
+            "1a032a0154",                     // 3: {5: "T"} (the group name)
             "4001",                           // 8: 1
             "4804",                           // 9: 4
             "520477783031",                   // 10: "wx01"
@@ -180,7 +180,7 @@ fn commands_decode_by_id_and_unknown_ids_are_skipped() {
         panic!("not a group");
     };
     assert_eq!(room.username, "g@im.chatroom");
-    assert_eq!(room.data, hex("0a0154"));
+    assert_eq!(room.nickname, "T");
     assert_eq!(
         (room.flag, room.ext_flag, room.app_id.as_str()),
         (1, 4, "wx01")

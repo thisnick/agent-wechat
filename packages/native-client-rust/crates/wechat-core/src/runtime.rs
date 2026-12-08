@@ -39,6 +39,10 @@ mod logout;
 pub(crate) mod metadata;
 #[path = "openim_contacts.rs"]
 pub(crate) mod openim_contacts;
+#[path = "openim_projection.rs"]
+mod openim_projection;
+#[path = "openim_sync.rs"]
+mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
 #[path = "transfer_actions.rs"]
@@ -2224,6 +2228,7 @@ impl Core {
         // The `projection.blocked` event is written once per batch and the
         // event log is trimmed, so each replay also returns what it left held.
         let mut held = self.project_contact_pending(account)?;
+        held.extend(self.project_openim_pending(account)?);
         self.reconcile_recall_markers(account)?;
         let sent = self.recover_text_projections(account)?;
         let pending = self.store.pending_sync(account)?;
@@ -2244,7 +2249,8 @@ impl Core {
             Ok(())
         };
         for (batch_id, encrypted) in pending {
-            let batch = self.load_sync_batch(account, &batch_id, &encrypted)?;
+            let journal = self.load_sync_batch(account, &batch_id, &encrypted)?;
+            let (batch, openim) = (journal.batch, journal.openim);
             let origin = self.sync_batch_origin(account, &batch_id)?;
             // A notice is dropped when a file in its own batch names it.
             self.begin_upload_batch(account, &batch.commands, &state.own_username);
@@ -2257,7 +2263,9 @@ impl Core {
                     continue;
                 }
                 count_work()?;
-                let outcome = if download_voice {
+                let outcome = if openim {
+                    self.apply_openim_command(account, command, &receipt, &origin)
+                } else if download_voice {
                     self.apply_received_sync_command(account, command, &receipt, &origin)
                 } else {
                     self.apply_sync_command(account, command, &receipt, &origin)
@@ -2299,7 +2307,7 @@ impl Core {
         account: &str,
         id: &str,
         encrypted: &[u8],
-    ) -> Result<wechat_protocol::wire::SyncBatch> {
+    ) -> Result<openim_sync::JournalBatch> {
         let plain = self
             .vault
             .open_record(account, &format!("apply:{id}"), encrypted)?;
@@ -2316,7 +2324,12 @@ impl Core {
         // Open the reader on demand and drop it before native replay writes or yields.
         let mut reader = None;
         for (id, encrypted) in pending {
-            let batch = self.load_sync_batch(account, id, encrypted)?;
+            let journal = self.load_sync_batch(account, id, encrypted)?;
+            if journal.openim {
+                // WeCom contact commands carry no message to mask.
+                continue;
+            }
+            let batch = journal.batch;
             let origin = self.sync_batch_origin(account, id)?;
             for (index, command) in batch.commands.iter().enumerate() {
                 self.mask_sync_recall_before_yield(
@@ -2583,6 +2596,9 @@ impl Core {
                     )?;
                 }
                 core.refresh_contact_remarks(&owned, true)?;
+                // Queued WeCom lookups and label fetches keep their own retry
+                // delays; a failure never stops the tick.
+                let _ = core.run_openim_jobs(&owned);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));

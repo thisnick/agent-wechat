@@ -10,6 +10,9 @@ use crate::protobuf as p;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
+#[path = "openim_chatroom.rs"]
+mod chatroom;
+pub use chatroom::*;
 #[path = "openim_record.rs"]
 mod record;
 pub use record::*;

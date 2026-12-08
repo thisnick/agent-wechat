@@ -12,7 +12,10 @@
 //!
 //! Both deliver commands 400 (save a contact), 402 (delete a contact), 403
 //! (save a WeCom group) and 404 (refresh one contact or group).
-use super::{decode_contact_record, openim_username, OpenImContactRecord};
+use super::{
+    decode_chatroom_record, decode_contact_record, openim_username, OpenImChatroomRecord,
+    OpenImContactRecord,
+};
 use crate::{protobuf as p, wire, AccountState, ContactRpc, Service, ServiceRejected};
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -258,31 +261,7 @@ pub enum OpenImCommand {
     Refresh(String),
 }
 
-/// The fields of command 403 (`micromsg.OpenIMChatRoomContact`) that Linux
-/// writes to the group's `contact` row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenImChatroomRecord {
-    /// Field 1: the `@im.chatroom` username.
-    pub username: String,
-    /// Field 3 (`OpenIMChatRoomData`), kept as received.
-    pub data: Vec<u8>,
-    /// Field 8: flags; bit 0 marks a group saved to contacts.
-    pub flag: u32,
-    /// Field 9: the bitmask Linux copies to `ContactExtData` field 10.
-    pub ext_flag: u32,
-    /// Field 10: WeCom application ID.
-    pub app_id: String,
-}
-
-impl OpenImChatroomRecord {
-    /// The `contact.local_type` Linux stores: 1 for a group saved to
-    /// contacts, 2 otherwise.
-    pub fn local_type(&self) -> u32 {
-        2 - (self.flag & 1)
-    }
-}
-
-fn username_only(payload: &[u8]) -> Result<String> {
+pub(super) fn username_only(payload: &[u8]) -> Result<String> {
     let fields = p::decode(payload)?;
     let username = std::str::from_utf8(p::data(&fields, 1)?)?.to_owned();
     ensure!(
@@ -290,29 +269,6 @@ fn username_only(payload: &[u8]) -> Result<String> {
         "Invalid OpenIM command identity"
     );
     Ok(username)
-}
-
-fn chatroom(payload: &[u8]) -> Result<OpenImChatroomRecord> {
-    let fields = p::decode(payload)?;
-    let username = username_only(payload)?;
-    ensure!(
-        username.ends_with("@im.chatroom"),
-        "Invalid OpenIM group identity"
-    );
-    let small = |number| -> Result<u32> {
-        match p::optional(&fields, number)? {
-            None => Ok(0),
-            Some(p::Value::Varint(value)) => Ok(u32::try_from(*value)?),
-            Some(_) => bail!("Invalid OpenIM group field {number}"),
-        }
-    };
-    Ok(OpenImChatroomRecord {
-        username,
-        data: p::optional_data(&fields, 3)?.unwrap_or_default().to_vec(),
-        flag: small(8)?,
-        ext_flag: small(9)?,
-        app_id: std::str::from_utf8(p::optional_data(&fields, 10)?.unwrap_or_default())?.to_owned(),
-    })
 }
 
 /// Decode one command from either stream. Unknown command IDs (Linux skips
@@ -325,7 +281,9 @@ pub fn decode_command(command: &wire::SyncCommand) -> Result<Option<OpenImComman
             ensure!(openim_username(&username), "Invalid OpenIM identity");
             OpenImCommand::DelContact(username)
         }
-        MOD_CHATROOM_COMMAND => OpenImCommand::ModChatroom(chatroom(&command.payload)?),
+        MOD_CHATROOM_COMMAND => {
+            OpenImCommand::ModChatroom(decode_chatroom_record(&command.payload)?)
+        }
         REFRESH_COMMAND => {
             let username = username_only(&command.payload)?;
             ensure!(

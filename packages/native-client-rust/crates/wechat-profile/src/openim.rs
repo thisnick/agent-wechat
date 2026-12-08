@@ -215,6 +215,8 @@ pub struct OpenImCustomLine {
 /// The WeCom details saved in one contact's `extra_buffer`, for display.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenImContactDetails {
+    /// The row's `local_type`: 5 for a saved WeCom contact, 6 otherwise.
+    pub local_type: u32,
     /// Field 5: sex, 1 male and 2 female.
     pub sex: u32,
     /// Field 9: Channels (Finder) username.

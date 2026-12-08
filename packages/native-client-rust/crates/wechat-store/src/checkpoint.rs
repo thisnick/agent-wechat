@@ -9,13 +9,33 @@ impl Store {
     }
     pub fn pending_cursor_projection(&self, account: &str) -> Result<bool> {
         self.control(account, |db| {
-            let (pending, received, generation, projected): (bool, Option<Vec<u8>>, Option<Vec<u8>>, bool) = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key IN ('cursor-projection-needed','cursor-publication','contact-cursor-publication')), (SELECT value FROM runtime WHERE key='contact-received-cursor'), (SELECT value FROM runtime WHERE key='contact-projected-received-generation'), EXISTS(SELECT 1 FROM runtime WHERE key='contact-projected-cursor' AND length(value)>0)",
-                [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            let pending: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key IN ('cursor-projection-needed','cursor-publication','contact-cursor-publication','openim-cursor-publication'))",
+                [],
+                |row| row.get(0),
             )?;
-            Ok(pending || received.is_some_and(|received| {
-                !projected || generation.as_deref() != Some(format!("{:x}", Sha256::digest(received)).as_bytes())
-            }))
+            if pending {
+                return Ok(true);
+            }
+            for stream in ["contact", "openim"] {
+                let (received, generation, projected): (Option<Vec<u8>>, Option<Vec<u8>>, bool) = db.query_row(
+                    "SELECT (SELECT value FROM runtime WHERE key=?1), (SELECT value FROM runtime WHERE key=?2), EXISTS(SELECT 1 FROM runtime WHERE key=?3 AND length(value)>0)",
+                    params![
+                        format!("{stream}-received-cursor"),
+                        format!("{stream}-projected-received-generation"),
+                        format!("{stream}-projected-cursor"),
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                if received.is_some_and(|received| {
+                    !projected
+                        || generation.as_deref()
+                            != Some(format!("{:x}", Sha256::digest(received)).as_bytes())
+                }) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         })
     }
     /// Retire the contact publication with the exact received-generation receipt.
@@ -25,20 +45,65 @@ impl Store {
         expected_received: &[u8],
         projected: &[u8],
     ) -> Result<()> {
+        self.finish_stream_cursor_projection(account, "contact", expected_received, projected)
+    }
+    /// Retire the WeCom reliable-sync (`sync_12`) publication, as
+    /// [`Self::finish_contact_cursor_projection`] does for the contact drain.
+    pub fn finish_openim_cursor_projection(
+        &self,
+        account: &str,
+        expected_received: &[u8],
+        projected: &[u8],
+    ) -> Result<()> {
+        self.finish_stream_cursor_projection(account, "openim", expected_received, projected)
+    }
+    /// `stream` is both the `apply_intents` stream and the prefix of its
+    /// runtime keys (`{stream}-received-cursor` and the rest).
+    fn finish_stream_cursor_projection(
+        &self,
+        account: &str,
+        stream: &str,
+        expected_received: &[u8],
+        projected: &[u8],
+    ) -> Result<()> {
         anyhow::ensure!(
             !expected_received.is_empty() && !projected.is_empty(),
-            "invalid contact cursor publication"
+            "invalid {stream} cursor publication"
         );
         self.control(account, |db| {
             let tx = db.transaction()?;
-            let received: Option<Vec<u8>> = tx.query_row("SELECT value FROM runtime WHERE key='contact-received-cursor'", [], |row| row.get(0)).optional()?;
-            let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM apply_intents WHERE stream='contact' AND state!='projected')", [], |row| row.get(0))?;
-            anyhow::ensure!(!pending && received.as_deref() == Some(expected_received), "contact cursor generation changed or commands remain pending");
+            let received: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT value FROM runtime WHERE key=?1",
+                    [format!("{stream}-received-cursor")],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let pending: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM apply_intents WHERE stream=?1 AND state!='projected')",
+                [stream],
+                |row| row.get(0),
+            )?;
+            anyhow::ensure!(
+                !pending && received.as_deref() == Some(expected_received),
+                "{stream} cursor generation changed or commands remain pending"
+            );
             let generation = format!("{:x}", Sha256::digest(expected_received));
-            for (key, value) in [("contact-projected-cursor", projected), ("contact-projected-received-generation", generation.as_bytes())] {
-                tx.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])?;
+            let projected_key = format!("{stream}-projected-cursor");
+            let generation_key = format!("{stream}-projected-received-generation");
+            for (key, value) in [
+                (projected_key.as_str(), projected),
+                (generation_key.as_str(), generation.as_bytes()),
+            ] {
+                tx.execute(
+                    "INSERT INTO runtime(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![key, value],
+                )?;
             }
-            tx.execute("DELETE FROM runtime WHERE key='contact-cursor-publication'", [])?;
+            tx.execute(
+                "DELETE FROM runtime WHERE key=?1",
+                [format!("{stream}-cursor-publication")],
+            )?;
             tx.commit()?;
             Ok(())
         })

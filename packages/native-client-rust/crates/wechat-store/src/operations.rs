@@ -794,10 +794,10 @@ impl Store {
             stream,
             origin,
         } = staged;
-        let cursor_key = if stream == "contact" {
-            "contact-received-cursor"
-        } else {
-            "received-cursor"
+        let cursor_key = match stream {
+            "contact" => "contact-received-cursor",
+            "openim" => "openim-received-cursor",
+            _ => "received-cursor",
         };
         self.control(account,|db|{
         let tx=db.transaction()?;let fresh=tx.execute("INSERT OR IGNORE INTO apply_intents(id,payload,state,created_at,stream) VALUES(?1,?2,'pending',?3,?4)",params![id,payload,chrono::Utc::now().to_rfc3339(),stream])? == 1;
@@ -882,6 +882,36 @@ impl Store {
     }
     pub fn pending_contact_sync(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.pending_sync_stream(account, "contact")
+    }
+    /// Stage one WeCom reliable-sync reply (CGI 15031) with its received
+    /// `sync_12` buffer, the same way [`Self::stage_contact_sync`] does.
+    pub fn stage_openim_sync(
+        &self,
+        account: &str,
+        id: &str,
+        payload: &[u8],
+        received_cursor: &[u8],
+    ) -> Result<()> {
+        let staged = SyncStage {
+            id,
+            payload,
+            received_cursor,
+            stream: "openim",
+            origin: None,
+        };
+        self.stage_sync_stream(account, staged).map(|_| ())
+    }
+    pub fn pending_openim_sync(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        self.pending_sync_stream(account, "openim")
+    }
+    pub fn pending_openim_sync_count(&self, account: &str) -> Result<usize> {
+        self.control(account, |db| {
+            Ok(db.query_row(
+                "SELECT count(*) FROM apply_intents WHERE stream='openim' AND state!='projected'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )? as usize)
+        })
     }
     pub fn pending_contact_sync_count(&self, account: &str) -> Result<usize> {
         self.control(account, |db| {
