@@ -102,13 +102,17 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 "addTags": tag_names(remote, &add_tags).await?,
                 "removeTags": tag_names(remote, &remove_tags).await?,
             });
-            change(
+            let value = change(
                 remote,
                 reqwest::Method::PATCH,
                 &format!("favorites/{id}"),
                 Some(body),
             )
-            .await
+            .await?;
+            if let Some(exit) = tags_exit(&value)? {
+                outcome::set_exit(exit);
+            }
+            Ok(value)
         }
         FavoriteCommand::Remove { ids } => remove(remote, &ids).await,
         FavoriteCommand::Tags { command } => run_tags(remote, command).await,
@@ -120,7 +124,7 @@ async fn run_tags(remote: &Remote, command: FavoriteTagCommand) -> Result<Value>
         FavoriteTagCommand::List => remote.get(&remote.path("favorite-tags")?).await,
         FavoriteTagCommand::Rename { id, name } => {
             let body = json!({ "name": name });
-            change(
+            single(
                 remote,
                 reqwest::Method::PATCH,
                 &format!("favorite-tags/{id}"),
@@ -129,7 +133,7 @@ async fn run_tags(remote: &Remote, command: FavoriteTagCommand) -> Result<Value>
             .await
         }
         FavoriteTagCommand::Remove { id } => {
-            change(
+            single(
                 remote,
                 reqwest::Method::DELETE,
                 &format!("favorite-tags/{id}"),
@@ -138,6 +142,21 @@ async fn run_tags(remote: &Remote, command: FavoriteTagCommand) -> Result<Value>
             .await
         }
     }
+}
+
+/// Send one change to one favorite or tag and exit as `removal_exit` says
+/// when WeChat did not apply it.
+async fn single(
+    remote: &Remote,
+    method: reqwest::Method,
+    suffix: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let value = change(remote, method, suffix, body).await?;
+    if let Some(exit) = removal_exit(&value)? {
+        outcome::set_exit(exit);
+    }
+    Ok(value)
 }
 
 /// Send one change. It is sent once; after an unknown outcome, check the
@@ -184,11 +203,28 @@ async fn remove(remote: &Remote, ids: &[u32]) -> Result<Value> {
 /// when it refused, 8 when it did not say, as for failed and unknown results.
 fn removal_exit(value: &Value) -> Result<Option<i32>> {
     let change: wechat_core::FavoriteChange = serde_json::from_value(value.clone())?;
-    Ok(match change.outcome {
+    Ok(outcome_exit(change.outcome))
+}
+
+/// The exit status for a tag change: the most serious outcome among its
+/// tags, refused before unconfirmed; none when every tag was applied.
+fn tags_exit(value: &Value) -> Result<Option<i32>> {
+    let change: wechat_core::FavoriteTagsChange = serde_json::from_value(value.clone())?;
+    Ok(change
+        .tags
+        .iter()
+        .filter_map(|tag| outcome_exit(tag.outcome))
+        .max())
+}
+
+/// 9 when WeChat refused, 8 when it did not say, as for failed and unknown
+/// results; none when it applied the change.
+fn outcome_exit(outcome: wechat_core::FavoriteChangeOutcome) -> Option<i32> {
+    match outcome {
         wechat_core::FavoriteChangeOutcome::Applied => None,
         wechat_core::FavoriteChangeOutcome::Refused => Some(9),
         wechat_core::FavoriteChangeOutcome::Unconfirmed => Some(8),
-    })
+    }
 }
 
 /// A failed removal's error, naming the favorites handled before it when
@@ -250,6 +286,29 @@ mod tests {
         assert_eq!(removal_exit(&result("refused")).unwrap(), Some(9));
         assert_eq!(removal_exit(&result("unconfirmed")).unwrap(), Some(8));
         assert!(removal_exit(&json!({"id": 5})).is_err());
+    }
+
+    #[test]
+    fn a_tag_change_exits_with_its_most_serious_tag_outcome() {
+        let tags = |outcomes: &[&str]| {
+            json!({
+                "id": 7,
+                "profileError": null,
+                "tags": outcomes.iter().map(|outcome| json!({
+                    "id": 3, "name": "Work", "action": "add", "outcome": outcome,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        assert_eq!(tags_exit(&tags(&["applied", "applied"])).unwrap(), None);
+        assert_eq!(
+            tags_exit(&tags(&["applied", "unconfirmed"])).unwrap(),
+            Some(8)
+        );
+        assert_eq!(
+            tags_exit(&tags(&["unconfirmed", "refused"])).unwrap(),
+            Some(9)
+        );
+        assert!(tags_exit(&json!({"id": 7})).is_err());
     }
 
     #[test]
