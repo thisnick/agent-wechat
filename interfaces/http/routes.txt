@@ -133,8 +133,10 @@ request NativeGroupMembersRequest | object, rejects unknown fields | Members to 
 request NativeGroupMembersRequest.members | array of string, required | IDs of the contacts, from 1 to 40, without repeats and without this account's own ID.
 request NativeGroupMyNameRequest | object, rejects unknown fields | Request to change this account's display name in a group.
 request NativeGroupMyNameRequest.displayName | string, required | The new display name, up to 512 bytes.
-request NativeGroupNameRequest | object, rejects unknown fields | Request to rename a group.
-request NativeGroupNameRequest.name | string, required | The new group name. It must not be blank and can be up to 512 bytes.
+request NativeGroupUpdate | object, rejects unknown fields | Change one setting of a group: its shared name, your private remark for it, or whether it is saved to Contacts. Send exactly one field.
+request NativeGroupUpdate.name | string, nullable | New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
+request NativeGroupUpdate.remark | string, nullable | Your private name for the group, which only this account sees, up to 256 bytes with no outer whitespace. A remark can be set or changed but not cleared.
+request NativeGroupUpdate.savedToContacts | boolean, nullable | True to show the group under Contacts → Groups in WeChat, false to hide it there. Membership is unchanged either way.
 request NativeMediaBatchRequest | object, rejects unknown fields | Messages whose attachments to list without downloading anything.
 request NativeMediaBatchRequest.messageIds | array of string, required | IDs of the messages to look up, from 1 to 40 per request.
 request NativeMediaJobRetryRequest | object, rejects unknown fields | Options for retrying a media job.
@@ -620,6 +622,10 @@ response NativeContact.classification.openIm.wordings[].languageId | integer, re
 response NativeContact.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContact.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
 response NativeContact.id | string, required | Contact ID. It is the same as `username`.
+response NativeContact.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved.
+response NativeContact.labels[] | object | A label on one contact.
+response NativeContact.labels[].id | integer, required, min 0, format uint32 | Label ID, as in `GET /contact-labels`.
+response NativeContact.labels[].name | string, required, nullable | Label name. Null until the account's label list includes this ID (a refresh is queued when a contact names an unknown label).
 response NativeContact.nickname | string, required, nullable | The name the contact chose for themselves. Null when none is saved.
 response NativeContact.privacy | object, nullable | Current relationship settings, when available for this friend.
 response NativeContact.privacy.chatsOnly | boolean, required | Restrict this relationship to chats.
@@ -632,6 +638,13 @@ response NativeContact.relation | string, required | Relationship evidence: `fri
 response NativeContact.remark | string, required, nullable | Your private name for the contact. Null when none is saved.
 response NativeContact.remarkPending | boolean, nullable | True while the remark is being fetched from WeChat after it changed, from this account or another device. Edits are still accepted meanwhile.
 response NativeContact.username | string, required | The contact's WeChat username.
+response NativeContactLabelList | object | The account's contact labels, read from the profile without asking WeChat.
+response NativeContactLabelList.items | array of object, required | Every label, in `sortOrder` order.
+response NativeContactLabelList.items[] | object | One of the account's contact labels (tags), as saved in the profile.
+response NativeContactLabelList.items[].id | integer, required, min 0, format uint32 | Label ID assigned by WeChat.
+response NativeContactLabelList.items[].name | string, required | Label name.
+response NativeContactLabelList.items[].sortOrder | integer, required, format int64 | Position in the list WeChat last returned, from 0.
+response NativeContactLabelList.refreshPending | boolean, required | True while a fetch from WeChat is queued: after the daemon starts, or when a contact names a label not in this list. It runs once the account is connected. WeChat doesn't announce label changes made on other devices; `POST /contact-labels/refresh` fetches them.
 response NativeContactPage | object | One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other fields describe the saved data the list was read from.
 response NativeContactPage.asOfEventCursor | string, required, nullable | Event cursor that was current when the list was first read. Resume the event stream from it to catch changes made after the read.
 response NativeContactPage.coverage | any, required | Which saved databases the read covered, as `partial` (true when some could not be read) and `databases` (each one with its state). It describes local data, not completeness on WeChat's servers.
@@ -658,6 +671,10 @@ response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContactPage.items[]<NativeContact>.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
 response NativeContactPage.items[]<NativeContact>.id | string, required | Contact ID. It is the same as `username`.
+response NativeContactPage.items[]<NativeContact>.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved.
+response NativeContactPage.items[]<NativeContact>.labels[] | object | A label on one contact.
+response NativeContactPage.items[]<NativeContact>.labels[].id | integer, required, min 0, format uint32 | Label ID, as in `GET /contact-labels`.
+response NativeContactPage.items[]<NativeContact>.labels[].name | string, required, nullable | Label name. Null until the account's label list includes this ID (a refresh is queued when a contact names an unknown label).
 response NativeContactPage.items[]<NativeContact>.nickname | string, required, nullable | The name the contact chose for themselves. Null when none is saved.
 response NativeContactPage.items[]<NativeContact>.privacy | object, nullable | Current relationship settings, when available for this friend.
 response NativeContactPage.items[]<NativeContact>.privacy.chatsOnly | boolean, required | Restrict this relationship to chats.
@@ -784,6 +801,7 @@ response NativeGroup.name | string, required, nullable | The group's own shared 
 response NativeGroup.ownerId | string, required, nullable | ID of the member who owns the group. Null when the saved data does not say.
 response NativeGroup.remark | string, required, nullable | Your private name for the group. Null when none is saved.
 response NativeGroup.roomId | string, required | Group ID, the same as `id`.
+response NativeGroup.savedToContacts | boolean, required, nullable | True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and false when it is not. Null when the saved data does not say.
 response NativeGroupMemberLookup | object | Result of looking up one person in a group's saved member list.
 response NativeGroupMemberLookup.coverage | string, required | How the answer was obtained. It is currently always `cached`, meaning saved data only.
 response NativeGroupMemberLookup.groupId | string, required | ID of the group that was searched.
@@ -886,6 +904,7 @@ response NativeGroupPage.items[]<NativeGroup>.name | string, required, nullable 
 response NativeGroupPage.items[]<NativeGroup>.ownerId | string, required, nullable | ID of the member who owns the group. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeGroup>.remark | string, required, nullable | Your private name for the group. Null when none is saved.
 response NativeGroupPage.items[]<NativeGroup>.roomId | string, required | Group ID, the same as `id`.
+response NativeGroupPage.items[]<NativeGroup>.savedToContacts | boolean, required, nullable | True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and false when it is not. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeTombstone> | object | Stands in for a resource that was in the list when it was first read but is no longer in the saved profile. It keeps the resource's place in the list.
 response NativeGroupPage.items[]<NativeTombstone>.deleted | boolean, required | Always true, marking the resource as removed.
 response NativeGroupPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
@@ -1940,6 +1959,7 @@ route GET /v1/accounts/{a}/calls/current | scope calls, response CallSnapshot, s
 route GET /v1/accounts/{a}/calls/socket | scope calls, upgrade websocket, socket control | Open the call control WebSocket for commands and events. See calls-websocket.txt.
 route GET /v1/accounts/{a}/calls/{call}/media | scope calls, upgrade websocket, socket media | Open the call media WebSocket that carries binary audio and video for a call you own. See calls-websocket.txt.
 route GET /v1/accounts/{a}/capabilities | scope read, response untyped | List what this daemon can do for the account, such as media limits and group changes.
+route GET /v1/accounts/{a}/contact-labels | scope read, response NativeContactLabelList, sdk response NativeContactLabelList | List the account's contact labels as saved in the profile, without asking WeChat.
 route GET /v1/accounts/{a}/contact-mutations/by-idempotency-key | scope admin, query ContactMutationKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a contact operation using its original idempotency key.
 route GET /v1/accounts/{a}/contact-requests | scope read, query NativeContactRequestQuery, response NativeContactRequestPage, sdk response NativeContactRequestPage | List saved incoming and outgoing request conversations.
 route GET /v1/accounts/{a}/contact-requests/{id} | scope read, response NativeContactRequest, sdk response NativeContactRequest | Read a request conversation and its current version.
@@ -1992,7 +2012,7 @@ route GET /v1/tokens | scope owner token, response untyped | List the API tokens
 route PATCH /v1/accounts/{a} | scope admin, request UpdateAccountRequest, response untyped | Change an account alias or whether it connects automatically when the daemon starts.
 route PATCH /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key required, request NativeContactUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change relationship privacy or the remark against the inspected version.
 route PATCH /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, request MoveCustomStickerRequest, response MediaJob, status 202, sdk request MoveCustomStickerRequest, sdk response MediaJob | Change Saved placement using If-Match and a relative anchor.
-route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key required, request NativeGroupNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Rename a group.
+route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key required, request NativeGroupUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts.
 route PATCH /v1/accounts/{a}/settings | scope media, request AccountSettings, response AccountSettings, sdk request AccountSettings, sdk response AccountSettings | Replace the account settings, such as the largest file to download automatically.
 route POST /v1/accounts | scope admin, request CreateAccountRequest, response untyped, status 201 | Register a new account, optionally with an ID and alias. The token must cover every account.
 route POST /v1/accounts/{a}/auth/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.
@@ -2002,6 +2022,7 @@ route POST /v1/accounts/{a}/avatars/{id}/refresh | scope media and read, request
 route POST /v1/accounts/{a}/calls/tickets | scope calls, request CallTicketRequest, response CallTicketResponse, sdk request CallTicketRequest, sdk response CallTicketResponse | Issue a short-lived single-use ticket for opening a call WebSocket from a browser.
 route POST /v1/accounts/{a}/connect | scope login, response untyped, status 202, sdk response NativeOperation | Connect the signed-in account to WeChat. Poll the returned operation.
 route POST /v1/accounts/{a}/consumers/{consumer}/ack | scope read, request EventAckRequest, response untyped | Record how far a named consumer has read the event stream. It never marks messages read.
+route POST /v1/accounts/{a}/contact-labels/refresh | scope read, response NativeOperation, status 202, sdk response NativeOperation | Fetch the account's contact labels from WeChat and save them in the profile. Poll the returned operation.
 route POST /v1/accounts/{a}/contact-requests | scope admin, idempotency key required, request NativeContactRequestSend, response NativeOperation, status 202, sdk response NativeOperation | Send one friend request with an account-bound discovery reference.
 route POST /v1/accounts/{a}/contact-requests/{id}/accept | scope admin, idempotency key required, request NativeContactRequestAccept, response NativeOperation, status 202, sdk response NativeOperation | Accept the exact inspected incoming request.
 route POST /v1/accounts/{a}/contact-sync | scope read, response untyped, status 202, sdk response NativeOperation | Start syncing the contact catalog from WeChat. Poll the returned operation.

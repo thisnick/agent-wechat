@@ -69,7 +69,13 @@ fn label(username: &str) -> &str {
 pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<Vec<u8>> {
     let group = username.ends_with("@chatroom");
     let is_self = username == super::own(account);
-    let (remark, privacy) = if group || is_self {
+    let (remark, privacy) = if group {
+        db.query_row(
+            "SELECT remark,saved FROM groups WHERE account=?1 AND room=?2",
+            params![account, username],
+            |r| Ok((r.get(0)?, u64::from(r.get::<_, bool>(1)?))),
+        )?
+    } else if is_self {
         (String::new(), 0)
     } else {
         super::contacts::settings(db, account, username)?
@@ -88,7 +94,7 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
         p::uint(
             8,
             (if group {
-                2
+                2 | privacy
             } else if username == "filehelper" || is_self {
                 0
             } else {
@@ -323,9 +329,10 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                     }
                     let flag = p::scalar(&payload, 8)?;
                     let group = room.ends_with("@chatroom");
+                    // A group's bit 0x1 is its save-to-contacts setting.
+                    let allowed = 0x200 | 0x800 | super::contacts::PRIVACY_MASKS | u64::from(group);
                     ensure!(
-                        flag & !(0x200 | 0x800 | super::contacts::PRIVACY_MASKS)
-                            == if group { 2 } else { 1 },
+                        flag & !allowed == if group { 2 } else { 1 },
                         "invalid_simulator_contact_flags"
                     );
                     if group
@@ -338,6 +345,13 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                         );
                     }
                     tx.execute("INSERT INTO thread_pins VALUES(?1,?2,?3) ON CONFLICT(account,username) DO UPDATE SET pinned=excluded.pinned",params![session.account,room,flag &0x800!=0])?;
+                    if group {
+                        // The full record carries the remark and the saved bit.
+                        tx.execute(
+                            "UPDATE groups SET remark=?3,saved=?4 WHERE account=?1 AND room=?2",
+                            params![session.account, room, sk(&payload, 10)?, flag & 1 != 0],
+                        )?;
+                    }
                     if !group {
                         tx.execute("INSERT INTO contact_notifications VALUES(?1,?2,?3) ON CONFLICT(account,username) DO UPDATE SET muted=excluded.muted", params![session.account,room,flag & 0x200 != 0])?;
                     }

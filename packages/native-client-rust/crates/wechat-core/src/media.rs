@@ -1391,7 +1391,7 @@ impl Core {
                 codes::UNSUPPORTED_MEDIA
             );
             let bytes = payload.bytes().context(codes::UNSUPPORTED_MEDIA)?;
-            Some(self.cache_wxgf_preview(account, id, bytes)?)
+            self.cache_wxgf_preview(account, id, bytes).ok()
         } else {
             None
         };

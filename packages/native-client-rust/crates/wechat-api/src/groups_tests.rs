@@ -203,6 +203,29 @@ fn cases() -> Vec<Case> {
         case("PATCH", &room(""), named(), k, changed),
         case("PATCH", "groups/peer", named(), k, changed),
         case("PATCH", &room(""), named(), None, [NO_KEY; 3]),
+        case(
+            "PATCH",
+            &room(""),
+            Some(json!({"remark":"Hikes"})),
+            k,
+            changed,
+        ),
+        case(
+            "PATCH",
+            &room(""),
+            Some(json!({"savedToContacts":true})),
+            k,
+            changed,
+        ),
+        // Exactly one setting per request; none or two is refused first.
+        case("PATCH", &room(""), Some(json!({})), k, [INVALID; 3]),
+        case(
+            "PATCH",
+            &room(""),
+            Some(json!({"name":"New","remark":"Hikes"})),
+            k,
+            [INVALID; 3],
+        ),
         case("POST", &room("/leave"), None, k, changed),
         case("POST", &room("/members"), members(), k, changed),
         case("DELETE", &room("/members"), members(), k, changed),
@@ -437,7 +460,11 @@ async fn every_group_change_during_shutdown_reports_service_stopping() {
     for account in ["nobody", "one"] {
         for case in cases()
             .into_iter()
-            .filter(|case| case.method != "GET" && case.key.is_some())
+            // A body with no setting or two is refused before the shutdown
+            // check, since sending it again can never succeed.
+            .filter(|case| {
+                case.method != "GET" && case.key.is_some() && case.expected[BARE] != INVALID
+            })
         {
             let uri = format!("/v1/accounts/{account}/{}", case.tail);
             let (status, _, body) = send(&app, case.method, &uri, case.body, case.key).await;
@@ -453,6 +480,6 @@ async fn every_group_change_during_shutdown_reports_service_stopping() {
             ));
         }
     }
-    assert_eq!(expected.len(), 24);
+    assert_eq!(expected.len(), 28);
     assert_eq!(actual, expected);
 }
