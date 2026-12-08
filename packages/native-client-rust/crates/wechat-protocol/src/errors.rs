@@ -171,6 +171,34 @@ impl std::fmt::Display for ServiceRejected {
 
 impl std::error::Error for ServiceRejected {}
 
+/// The CDN answered a request with an HTTP status other than 200.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CdnHttpStatus {
+    /// The HTTP status.
+    pub status: u16,
+}
+
+impl CdnHttpStatus {
+    /// Find this error anywhere in an error and its causes.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        find(error)
+    }
+
+    /// True for a status from 400 to 499: the CDN refused the request without
+    /// acting on it.
+    pub fn is_refusal(&self) -> bool {
+        (400..500).contains(&self.status)
+    }
+}
+
+impl std::fmt::Display for CdnHttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CDN HTTP status {}", self.status)
+    }
+}
+
+impl std::error::Error for CdnHttpStatus {}
+
 /// True when the error shows that the service no longer accepts the account's
 /// session: a [`ServiceRejected`] for which
 /// [`ServiceRejected::is_session_rejected`] holds, or an

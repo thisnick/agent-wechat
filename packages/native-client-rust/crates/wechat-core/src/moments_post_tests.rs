@@ -37,6 +37,8 @@ struct Server {
     delete: Mutex<Answer>,
     upload: Mutex<Answer>,
     detail: Mutex<Detail>,
+    /// Set: the CDN answers uploads with this HTTP status.
+    upload_status: Mutex<Option<u16>>,
     /// Refuse: an album read fails.
     album: Mutex<Answer>,
     asked: Mutex<Vec<MomentsRequest>>,
@@ -180,6 +182,10 @@ impl crate::upstream::Upstream for Server {
             uploads.push(upload.clone());
             uploads.len()
         };
+        if let Some(status) = *self.upload_status.lock().unwrap() {
+            let error = anyhow::Error::new(wechat_protocol::CdnHttpStatus { status });
+            return Err(error.context("Moments upload failed"));
+        }
         match *self.upload.lock().unwrap() {
             Answer::Accept => Ok(wechat_protocol::moments::SnsUploaded {
                 url: format!("http://mmsns.example.qpic.cn/mmsns/item{index}/0"),
@@ -630,6 +636,34 @@ async fn a_refused_upload_fails_and_a_lost_one_needs_review_without_posting() {
     core.run_moment_post("one", &lost.operation.id)
         .await
         .unwrap();
+    assert_eq!(uploads(&server).len(), 2);
+    assert!(posts(&server).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cdn_4xx_is_a_refusal_and_a_5xx_needs_review() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    // The CDN refuses the request without storing anything: nothing can have
+    // been posted, so the job fails.
+    *server.upload_status.lock().unwrap() = Some(400);
+    let refused = post(&core, "bad-request", photos(&core, &[(64, 64)])).await;
+    assert_eq!(
+        (refused.result.phase, refused.result.remote_outcome),
+        (MomentPostPhase::Failed, MomentPostOutcome::Rejected)
+    );
+    assert_eq!(
+        refused.result.code.as_deref(),
+        Some("moment_upload_rejected")
+    );
+    // A server error may come after the CDN stored the file.
+    *server.upload_status.lock().unwrap() = Some(503);
+    let unknown = post(&core, "server-error", photos(&core, &[(64, 64)])).await;
+    assert_eq!(unknown.result.phase, MomentPostPhase::NeedsReview);
+    assert_eq!(
+        unknown.result.code.as_deref(),
+        Some("moment_upload_uncertain")
+    );
     assert_eq!(uploads(&server).len(), 2);
     assert!(posts(&server).is_empty());
 }

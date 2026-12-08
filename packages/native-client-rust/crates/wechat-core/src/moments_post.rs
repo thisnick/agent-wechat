@@ -305,8 +305,17 @@ fn ended(error: &anyhow::Error, sent: bool, mut result: MomentPostResult) -> Mom
     result
 }
 
-/// The CDN refused an upload request.
+/// The CDN refused an upload request: with a refusal code in its reply, or
+/// with an HTTP status from 400 to 499, which it answers without storing
+/// anything. Any other status (a 5xx) leaves the outcome unknown.
 fn cdn_refusal(error: &anyhow::Error) -> bool {
+    if let Some(refused) = wechat_protocol::CdnHttpStatus::find(error).filter(|s| s.is_refusal()) {
+        eprintln!(
+            "[wechat-moments] upload refused with HTTP status {}",
+            refused.status
+        );
+        return true;
+    }
     wechat_protocol::ServiceRejected::find(error)
         .is_some_and(|r| matches!(r.service, wechat_protocol::Service::CdnUpload))
 }

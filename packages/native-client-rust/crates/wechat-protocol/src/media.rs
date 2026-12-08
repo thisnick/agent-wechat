@@ -874,7 +874,7 @@ async fn post_cdn_once(
             })?;
     let status = response.status;
     if status != 200 {
-        let error = anyhow::anyhow!("CDN HTTP status {status}");
+        let error = anyhow::Error::new(crate::CdnHttpStatus { status });
         return if is_retryable_http_status(status) {
             Err(PostAttemptError::Retryable {
                 error,
