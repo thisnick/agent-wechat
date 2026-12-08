@@ -5,6 +5,7 @@ export * from "./native-calls.ts";
 /** Native v1 HTTP transport. This does not start a daemon or use the legacy API. */
 import type {
   NativeContactSearch,
+  NativeContactSearchRequest,
   NativeContactRequestPage,
   NativeContactRequest,
   NativeContactRequestSend,
@@ -260,9 +261,13 @@ export class NativeWeChatClient extends NativeSocialMethods {
   ): Promise<{ items: Array<{ id: string; username: string; displayName: string }>; results: number[] }> {
     return this.request(`v1/accounts/${id(accountId)}/contacts/lookup`, { method: "POST", body: JSON.stringify({ ids }), signal });
   }
-  /** Search WeChat once. Returned recipient references are private and account/session bound. */
-  searchContacts(accountId: string, query: string, signal?: AbortSignal): Promise<NativeContactSearch> {
-    return this.request(`v1/accounts/${id(accountId)}/search/contacts`, { method: "POST", body: JSON.stringify({ query }), signal });
+  /**
+   * Search WeChat once. Returned recipient references are private and account/session bound.
+   * Pass `{ query, groupId }` to find a WeCom (`@openim`) person in an `@chatroom` group they are in.
+   */
+  searchContacts(accountId: string, query: string | NativeContactSearchRequest, signal?: AbortSignal): Promise<NativeContactSearch> {
+    const body: NativeContactSearchRequest = typeof query === "string" ? { query } : query;
+    return this.request(`v1/accounts/${id(accountId)}/search/contacts`, { method: "POST", body: JSON.stringify(body), signal });
   }
   /** Read incoming and outgoing request history from the official profile. */
   contactRequests(

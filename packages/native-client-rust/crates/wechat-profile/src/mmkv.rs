@@ -613,6 +613,25 @@ pub fn stage_account_contact_sync_key(
         &[("sync_11".into(), Some(mmkv_string_value(cursor)?.to_vec()))],
     )
 }
+/// Stage the WeCom reliable-sync buffer (`sync_12`, CGI 15031). Linux keeps it
+/// in the same `config/rs_config` store as the contact drain's `sync_11`.
+pub fn stage_account_openim_sync_buffer(
+    data: &[u8],
+    metadata: &[u8],
+    username: &str,
+    buffer: &[u8],
+) -> Result<StagedMmkv> {
+    if buffer.len() > 65536 {
+        return Err(ProfileError::ResourceLimit);
+    }
+    let key = account_mmkv_key(username)?;
+    stage_mmkv_values(
+        data,
+        metadata,
+        &key,
+        &[("sync_12".into(), Some(mmkv_string_value(buffer)?.to_vec()))],
+    )
+}
 /// Read the desktop cursor from a caller-confirmed stopped/coherent account.
 /// The binary cursor is independent of saved-login and business-session keys.
 pub fn read_account_sync_key(

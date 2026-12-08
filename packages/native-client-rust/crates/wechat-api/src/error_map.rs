@@ -124,6 +124,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
     ),
     ("upload_in_use", StatusCode::CONFLICT),
+    // WeCom (`@openim`) contacts: a group is given for someone who isn't a
+    // WeCom person, no group or saved ticket says where to find them, or a
+    // privacy option WeCom requests don't offer was chosen.
+    ("wecom_contact_required", StatusCode::BAD_REQUEST),
+    ("wecom_context_required", StatusCode::BAD_REQUEST),
+    ("wecom_privacy_unsupported", StatusCode::BAD_REQUEST),
     ("mention_all_forbidden", StatusCode::FORBIDDEN),
     (
         "unsupported_simulator_operation",

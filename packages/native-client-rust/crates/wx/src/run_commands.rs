@@ -62,9 +62,12 @@ async fn contacts(
             .await;
     };
     match command {
-        ContactCommand::Search { query } => {
-            r.post(&r.path("search/contacts")?, json!({"query":query}))
-                .await
+        ContactCommand::Search { query, group } => {
+            let mut body = json!({"query":query});
+            if let Some(group) = group {
+                body["groupId"] = json!(group);
+            }
+            r.post(&r.path("search/contacts")?, body).await
         }
         ContactCommand::Requests { command } => {
             contact_requests_cli::requests(r, settings, command).await

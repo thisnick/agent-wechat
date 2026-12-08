@@ -199,7 +199,9 @@ pub enum MessageSummary {
         #[ts(optional)]
         #[serde(rename = "avatarAvailable")]
         avatar_available: Option<bool>,
-        /// Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+        /// Account-bound opaque handle accepted by `POST /contact-requests` for adding the
+        /// person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message
+        /// reads when the card carries a friend-request ticket.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         #[serde(rename = "recipientRef")]

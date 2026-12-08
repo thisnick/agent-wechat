@@ -1306,6 +1306,13 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::VOICE_CANCELLED, 410, "voice_cancelled"),
     (codes::VOICE_DECODE_FAILED, 500, "operation_failed"),
     (codes::VOICE_DURATION_LIMIT, 500, "operation_failed"),
+    (codes::WECOM_CONTACT_REQUIRED, 400, "wecom_contact_required"),
+    (codes::WECOM_CONTEXT_REQUIRED, 400, "wecom_context_required"),
+    (
+        codes::WECOM_PRIVACY_UNSUPPORTED,
+        400,
+        "wecom_privacy_unsupported",
+    ),
     (codes::ZIP_ARCHIVE_TOO_LARGE, 500, "operation_failed"),
     (codes::ZIP_CRC_MISMATCH, 500, "operation_failed"),
 ];

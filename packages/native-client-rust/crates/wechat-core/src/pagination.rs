@@ -65,7 +65,7 @@ impl Core {
             .into_iter()
             .find(|m| m["username"] == username);
         if let Some(member) = member.as_mut() {
-            self.classify_peers(std::slice::from_mut(member), &reader)?;
+            self.classify_peers(account, std::slice::from_mut(member), &reader)?;
         }
         // A cached roster can be incomplete. Absence is never an authoritative
         // server assertion that this person is not a member.
@@ -134,7 +134,7 @@ impl Core {
                 own.as_deref(),
             )?;
         } else {
-            self.classify_peers(std::slice::from_mut(&mut item), &reader)?;
+            self.classify_peers(account, std::slice::from_mut(&mut item), &reader)?;
         }
         if kind == "contacts" {
             self.annotate_contacts(
@@ -285,6 +285,7 @@ impl Core {
             )?;
         } else if matches!(kind, "contacts" | "groups" | "members") {
             self.classify_peers(
+                account,
                 page["items"].as_array_mut().context("invalid page")?,
                 &reader,
             )?;

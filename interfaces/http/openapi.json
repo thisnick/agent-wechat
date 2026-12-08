@@ -1365,6 +1365,21 @@
         ],
         "type": "object"
       },
+      "ContactGender": {
+        "description": "A contact's gender, as their saved details give it.",
+        "oneOf": [
+          {
+            "const": "male",
+            "description": "Saved as 1.",
+            "type": "string"
+          },
+          {
+            "const": "female",
+            "description": "Saved as 2.",
+            "type": "string"
+          }
+        ]
+      },
       "ContactLookupRequest": {
         "additionalProperties": false,
         "description": "Request to look up one or two contacts live on WeChat.",
@@ -4224,7 +4239,7 @@
                 ]
               },
               "recipientRef": {
-                "description": "Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.",
+                "description": "Account-bound opaque handle accepted by `POST /contact-requests` for adding the\nperson on an unsaved personal or WeCom (`@openim`) card. Populated on single-message\nreads when the card carries a friend-request ticket.",
                 "type": [
                   "string",
                   "null"
@@ -5329,6 +5344,17 @@
               "null"
             ]
           },
+          "gender": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactGender"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The contact's gender from their saved details. Null when nothing is saved or the value\nis neither male nor female. Filled for WeCom (`@openim`) contacts."
+          },
           "id": {
             "description": "Contact ID. It is the same as `username`.",
             "type": "string"
@@ -5410,6 +5436,7 @@
           "nickname",
           "remark",
           "alias",
+          "gender",
           "relation",
           "labels"
         ],
@@ -5859,7 +5886,7 @@
             "description": "Existing request conversation for the resolved identity, when retained locally."
           },
           "source": {
-            "description": "Always `wechat` for this endpoint.",
+            "description": "`wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.",
             "type": "string"
           }
         },
@@ -5877,8 +5904,15 @@
         "additionalProperties": false,
         "description": "Live WeChat contact discovery input. Email and broad nickname search are not supported.",
         "properties": {
+          "groupId": {
+            "description": "The `@chatroom` group a WeCom person is a member of, to find them there as the official\nclient does when their member card opens. Only for an `@openim` query: without it, an\n`@openim` query uses the ticket saved for that person, and fails with\n`wecom_context_required` when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "query": {
-            "description": "Exact WeChat ID query. Phone lookup has not been verified.",
+            "description": "Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup\nhas not been verified.",
             "type": "string"
           }
         },
@@ -7945,6 +7979,20 @@
             },
             "type": "array"
           },
+          "channelsUsername": {
+            "description": "The peer's Channels username. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customInfo": {
+            "description": "The custom lines the peer's company shows on their profile, in order. Empty when none are\nsaved.",
+            "items": {
+              "$ref": "#/components/schemas/PeerOpenImCustomInfo"
+            },
+            "type": "array"
+          },
           "wordingId": {
             "description": "ID of the set of labels in `wordings`. Null when none is saved.",
             "type": [
@@ -7964,7 +8012,111 @@
           "appId",
           "wordingId",
           "wordings",
-          "applications"
+          "applications",
+          "customInfo",
+          "channelsUsername"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImAction": {
+        "description": "What tapping a WeCom custom profile line does.",
+        "properties": {
+          "mailTo": {
+            "description": "Email address to write to. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name of the Mini Program or account to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pagePath": {
+            "description": "Page to open in that Mini Program. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tel": {
+            "description": "Phone number to call. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "The action number WeCom gives the line. Null when only its details are saved.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Web address to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "tel",
+          "mailTo",
+          "name",
+          "pagePath"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImCustomInfo": {
+        "description": "One custom line a WeCom contact's company shows on their profile, such as a job title or a\nphone number.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerOpenImAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What tapping the line does. Absent when the line has no action."
+          },
+          "iconUrl": {
+            "description": "The line's icon. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageUrls": {
+            "description": "Images shown with the line.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "The line's text. A company wording the profile has saved replaces its ID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The line's title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "iconUrl",
+          "imageUrls"
         ],
         "type": "object"
       },
