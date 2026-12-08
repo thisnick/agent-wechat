@@ -1,4 +1,5 @@
 //! Received shared cards keep their text independent of optional thumbnail bytes.
+use crate::music_cards::{LinkMusic, MusicSendRequest};
 use crate::quotes::{child, leaf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -33,81 +34,6 @@ pub enum ShareSendRequest {
     /// Send a music card to a chat: a song (subtype 3) or a music video (subtype 76). Nothing is
     /// fetched from the addresses.
     Music(Box<MusicSendRequest>),
-}
-/// A music card to send. Only `threadId`, `title` and `url` are required.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MusicSendRequest {
-    /// ID of the chat to send to.
-    pub thread_id: String,
-    /// `3` for a song card (the default) or `76` for a music-video card.
-    #[serde(default)]
-    #[ts(optional)]
-    pub subtype: Option<u32>,
-    /// Card title. It must not be blank.
-    pub title: String,
-    /// Address the card opens. It must be an http or https address.
-    pub url: String,
-    /// Singer. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub singer: Option<String>,
-    /// Album name. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub album: Option<String>,
-    /// Cover image address. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub cover_url: Option<String>,
-    /// Audio stream the card plays. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub data_url: Option<String>,
-    /// Lower-bitrate audio stream. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub low_data_url: Option<String>,
-    /// Lower-bandwidth page address. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub low_url: Option<String>,
-    /// Source app ID: letters, digits, `_` and `-`. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub app_id: Option<String>,
-    /// Source app name shown under the card. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub app_name: Option<String>,
-    /// Song ID in the source app. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub mid: Option<String>,
-    /// Song length in milliseconds. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub duration_ms: Option<u32>,
-    /// Lyrics. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub lyric: Option<String>,
-    /// Channels object ID of a music video. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub mv_object_id: Option<String>,
-    /// Channels nonce ID of a music video. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub mv_nonce_id: Option<String>,
-    /// Channels nickname of the music video's maker. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub mv_maker_nickname: Option<String>,
-    /// Address that operates the music video. Optional.
-    #[serde(default)]
-    #[ts(optional)]
-    pub mv_operation_url: Option<String>,
 }
 impl ShareSendRequest {
     pub fn destination(&self) -> &str {
@@ -144,27 +70,36 @@ impl ShareSendRequest {
                 description.as_deref(),
                 thumbnail_url.as_deref(),
             ),
-            Self::Music(m) => wechat_protocol::music_card::music_card_xml(
-                sender,
-                &wechat_protocol::music_card::MusicCardDraft {
-                    subtype: m.subtype.unwrap_or(0),
-                    title: m.title.clone(),
-                    url: m.url.clone(),
-                    singer: m.singer.clone(),
-                    album: m.album.clone(),
-                    cover_url: m.cover_url.clone(),
-                    data_url: m.data_url.clone(),
-                    low_data_url: m.low_data_url.clone(),
-                    low_url: m.low_url.clone(),
-                    app_id: m.app_id.clone(),
-                    app_name: m.app_name.clone(),
-                    mid: m.mid.clone(),
-                    duration_ms: m.duration_ms,
-                    lyric: m.lyric.clone(),
-                    mv_object_id: m.mv_object_id.clone(),
-                    mv_nonce_id: m.mv_nonce_id.clone(),
-                    mv_maker_nickname: m.mv_maker_nickname.clone(),
-                    mv_operation_url: m.mv_operation_url.clone(),
+            Self::Music(music) => music.xml(sender),
+        }
+    }
+    /// Submit this card's wire XML (from [`Self::xml`]) once over CGI 222 to `destination` with
+    /// `client_id`. A link card goes out with AppMsg type 5; a music card goes out with its own
+    /// subtype through the app message request, as the official client forwards one.
+    pub(crate) fn submit(
+        &self,
+        native: &dyn crate::upstream::Upstream,
+        state: &mut wechat_protocol::AccountState,
+        destination: &str,
+        client_id: &str,
+        created_at: u32,
+        xml: String,
+    ) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> {
+        match self {
+            Self::Share { .. } => {
+                native.send_share(state, destination, client_id, created_at, &xml)
+            }
+            Self::Music(music) => native.send_app_msg(
+                state,
+                &wechat_protocol::forward::AppMsgSendParams {
+                    destination: destination.to_owned(),
+                    client_id: client_id.to_owned(),
+                    created_at,
+                    subtype: music.subtype(),
+                    content_xml: xml,
+                    md5: None,
+                    file_type: None,
+                    msg_forward_type: 2,
                 },
             ),
         }
@@ -194,66 +129,6 @@ pub struct LinkCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub music: Option<LinkMusic>,
-}
-/// The song details of a received music card. Addresses are http or https only; nothing is
-/// fetched from them.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct LinkMusic {
-    /// `3` for a song card, `76` for a music-video card.
-    pub subtype: u32,
-    /// Singer.
-    pub singer: Option<String>,
-    /// Album name.
-    pub album: Option<String>,
-    /// Cover image address.
-    pub cover_url: Option<String>,
-    /// Audio stream address.
-    pub data_url: Option<String>,
-    /// Lower-bitrate audio stream address.
-    pub low_data_url: Option<String>,
-    /// Lower-bandwidth page address.
-    pub low_url: Option<String>,
-    /// Source app ID.
-    pub app_id: Option<String>,
-    /// Source app name.
-    pub app_name: Option<String>,
-    /// Song ID in the source app.
-    pub mid: Option<String>,
-    /// Song length in milliseconds.
-    pub duration_ms: Option<u32>,
-    /// Lyrics.
-    pub lyric: Option<String>,
-    /// Channels object ID of a music video.
-    pub mv_object_id: Option<String>,
-    /// Channels nonce ID of a music video.
-    pub mv_nonce_id: Option<String>,
-    /// Channels nickname of the music video's maker.
-    pub mv_maker_nickname: Option<String>,
-    /// Address that operates the music video.
-    pub mv_operation_url: Option<String>,
-}
-impl From<wechat_protocol::music_card::MusicCard> for LinkMusic {
-    fn from(card: wechat_protocol::music_card::MusicCard) -> Self {
-        Self {
-            subtype: card.subtype,
-            singer: card.singer,
-            album: card.album,
-            cover_url: card.cover_url,
-            data_url: card.data_url,
-            low_data_url: card.low_data_url,
-            low_url: card.low_url,
-            app_id: card.app_id,
-            app_name: card.app_name,
-            mid: card.mid,
-            duration_ms: card.duration_ms,
-            lyric: card.lyric,
-            mv_object_id: card.mv_object_id,
-            mv_nonce_id: card.mv_nonce_id,
-            mv_maker_nickname: card.mv_maker_nickname,
-            mv_operation_url: card.mv_operation_url,
-        }
-    }
 }
 impl LinkCard {
     fn link_body(&self) -> String {
@@ -342,20 +217,23 @@ pub(crate) fn parse(
     subtype: i32,
 ) -> Option<ParsedLink> {
     match subtype {
-        3..=5 | 76 => {}
+        3..=5 => {}
         51 => return parse_channels(content, app),
+        _ if crate::music_cards::is_music_video(subtype) => {}
         _ => return None,
     }
+    let music = wechat_protocol::music_card::parse_music_card(content);
     let card = LinkCard {
-        title: text(app, "title", 16384),
+        // A music card's title and address fall back to its album name and low-bandwidth page,
+        // as the official client reads them.
+        title: text(app, "title", 16384).or_else(|| music.as_ref()?.title.clone()),
         description: text(app, "des", 16384),
         url: text(app, "url", 8192)
-            .filter(|s| wechat_protocol::media::validate_shared_link_url(s).is_ok()),
+            .filter(|s| wechat_protocol::media::validate_shared_link_url(s).is_ok())
+            .or_else(|| music.as_ref()?.url.clone()),
         source_name: text(app, "sourcedisplayname", 1024),
         duration_seconds: None,
-        music: wechat_protocol::music_card::parse_music_card(content)
-            .filter(|_| matches!(subtype, 3 | 76))
-            .map(Into::into),
+        music: music.map(LinkMusic::from),
     };
     if card.title.is_none() && card.description.is_none() && card.url.is_none() {
         return None;
@@ -715,68 +593,5 @@ mod tests {
         ] {
             assert!(app_message(&xml).and_then(|app| app.link).is_none());
         }
-    }
-
-    fn music(subtype: u32) -> String {
-        format!(
-            "<msg><appmsg appid=\"wx_app\"><title>Song</title><des>Singer</des><type>{subtype}</type>\
-             <url>https://example.invalid/s</url><dataurl>https://example.invalid/a.mp3</dataurl>\
-             <songalbumurl>https://example.invalid/c.jpg</songalbumurl>\
-             <musicShareItem><mid>m1</mid><musicDuration>1000</musicDuration></musicShareItem>\
-             </appmsg><fromusername>wxid_a</fromusername></msg>"
-        )
-    }
-
-    #[test]
-    fn music_cards_expose_their_song_details() {
-        for subtype in [3, 76] {
-            let link = app_message(&music(subtype)).unwrap().link.unwrap();
-            let song = link.card.music.expect("music details");
-            assert_eq!(song.subtype, subtype);
-            assert_eq!(song.singer.as_deref(), Some("Singer"));
-            assert_eq!(
-                song.data_url.as_deref(),
-                Some("https://example.invalid/a.mp3")
-            );
-            assert_eq!(song.mid.as_deref(), Some("m1"));
-            assert_eq!(song.duration_ms, Some(1000));
-        }
-        // A plain link and a video card have no song details.
-        for subtype in [4, 5] {
-            let link = app_message(&music(subtype)).unwrap().link.unwrap();
-            assert!(link.card.music.is_none());
-        }
-    }
-
-    #[test]
-    fn music_send_requests_validate_and_round_trip() {
-        let request: ShareSendRequest = serde_json::from_value(serde_json::json!({
-            "kind": "music", "threadId": "peer", "title": "Song",
-            "url": "https://example.invalid/s", "singer": "Singer",
-            "dataUrl": "https://example.invalid/a.mp3", "durationMs": 1000
-        }))
-        .unwrap();
-        request.validate().unwrap();
-        assert_eq!(request.destination(), "peer");
-        let xml = request.xml("wxid_a").unwrap();
-        assert!(xml.contains("<type>3</type>"));
-        let card =
-            wechat_protocol::music_card::parse_music_card(&format!("<msg>{xml}</msg>")).unwrap();
-        assert_eq!(card.singer.as_deref(), Some("Singer"));
-        for bad in [
-            serde_json::json!({"kind":"music","threadId":"peer","title":"S","url":"javascript:x"}),
-            serde_json::json!({"kind":"music","threadId":"peer","title":"S","url":"https://example.invalid/","subtype":5}),
-            serde_json::json!({"kind":"music","threadId":"","title":"S","url":"https://example.invalid/"}),
-        ] {
-            let request: ShareSendRequest = serde_json::from_value(bad).unwrap();
-            assert!(request.validate().is_err());
-        }
-        assert!(
-            serde_json::from_value::<ShareSendRequest>(serde_json::json!({
-                "kind": "music", "threadId": "peer", "title": "S",
-                "url": "https://example.invalid/", "unknown": 1
-            }))
-            .is_err()
-        );
     }
 }
