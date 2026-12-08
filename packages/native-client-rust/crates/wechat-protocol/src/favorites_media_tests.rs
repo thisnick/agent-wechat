@@ -157,3 +157,38 @@ fn a_stored_picture_reads_back_and_drops_refused_files() {
     all.clear_files(&[]);
     assert!(all.data.is_none() && all.thumb.is_none());
 }
+
+// Written by hand, not by our encoder: a video favorite as a server copy may
+// hold it, with its children in another order, an element this parser does
+// not read, server-added tag lists and an escaped key.
+#[test]
+fn stored_media_reads_a_hand_written_video_item() {
+    let xml = "<favitem type=\"4\"><version>2</version><ctrlflag>0</ctrlflag>\
+        <source sourcetype=\"21\" sourceid=\"9\"><createtime>1800000123</createtime>\
+        <fromusr>wxid_peer</fromusr></source><datalist count=\"1\">\
+        <dataitem dataid=\"d1\" datatype=\"4\" datasourceid=\"9\"><duration>7</duration>\
+        <fullsize>2048</fullsize><fullmd5>ffff</fullmd5><cdn_datakey>k&amp;1</cdn_datakey>\
+        <cdn_dataurl>file-a</cdn_dataurl><head256md5>eeee</head256md5>\
+        <unknownfield>x</unknownfield><thumbfullsize>12</thumbfullsize>\
+        <cdn_thumburl>thumb-a</cdn_thumburl><cdn_thumbkey>tk</cdn_thumbkey>\
+        <thumbfullmd5>bbbb</thumbfullmd5><thumbhead256md5>aaaa</thumbhead256md5>\
+        </dataitem></datalist><taglist/><tagidlist/></favitem>";
+    let stored = stored_favorite_media(xml).unwrap();
+    assert_eq!(stored.created_at, 1_800_000_123);
+    let FavoriteMessageContent::Video(media) = stored.content else {
+        panic!("not a video");
+    };
+    assert_eq!((media.data_id.as_str(), media.duration), ("d1", 7));
+    let data = media.data.unwrap();
+    assert_eq!((data.url.as_str(), data.key.as_str()), ("file-a", "k&1"));
+    assert_eq!(
+        (data.digest.head256md5.as_str(), data.digest.full_md5.as_str(), data.digest.size),
+        ("eeee", "ffff", 2048)
+    );
+    let thumb = media.thumb.unwrap();
+    assert_eq!((thumb.url.as_str(), thumb.key.as_str()), ("thumb-a", "tk"));
+    assert_eq!(
+        (thumb.digest.head256md5.as_str(), thumb.digest.full_md5.as_str(), thumb.digest.size),
+        ("aaaa", "bbbb", 12)
+    );
+}

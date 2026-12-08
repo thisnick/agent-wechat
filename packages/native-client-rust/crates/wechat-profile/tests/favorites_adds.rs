@@ -338,6 +338,41 @@ fn pending_content_and_source_ids_can_be_repaired() {
 }
 
 #[test]
+fn source_repair_reaches_rows_after_many_it_cannot_repair() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    let db = raw(&location);
+    // More rows than one page holds name an empty source ID, before the one
+    // row whose XML names a real one.
+    for id in 10..460 {
+        db.execute(
+            "INSERT INTO fav_db_item(server_id,type,content,source_id) \
+             VALUES(?1,1,'<favitem type=\"1\"><source sourceid=\"\"/></favitem>','')",
+            [id],
+        )
+        .unwrap();
+    }
+    let content: String = db
+        .query_row("SELECT content FROM fav_db_item WHERE server_id=0", [], |r| r.get(0))
+        .unwrap();
+    db.execute("DELETE FROM fav_db_item WHERE server_id=0", []).unwrap();
+    db.execute(
+        "INSERT INTO fav_db_item(server_id,type,content,source_id) VALUES(900,1,?1,'')",
+        [content],
+    )
+    .unwrap();
+    assert_eq!(
+        apply_favorite_source_repair(&location, &keys, &o).unwrap(),
+        1
+    );
+    let rows = reader(&location, &keys)
+        .favorite_source_rows(SOURCE)
+        .unwrap();
+    assert_eq!((rows.len(), rows[0].id), (1, 900));
+}
+
+#[test]
 fn new_items_need_ids_and_ownership() {
     let (_d, location, keys) = fixture();
     let unowned = WriteOptions {

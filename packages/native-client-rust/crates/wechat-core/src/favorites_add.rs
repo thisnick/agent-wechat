@@ -195,6 +195,26 @@ fn done(id: Option<u32>, outcome: FavoriteChangeOutcome) -> FavoriteAdd {
     }
 }
 
+/// Run `repair` for a profile the first time it succeeds in this process.
+fn repair_sources_once(
+    location: &wechat_profile::ProfileLocation,
+    repair: impl FnOnce() -> std::result::Result<(), wechat_profile::ProfileError>,
+) -> Result<()> {
+    static REPAIRED: std::sync::OnceLock<Mutex<std::collections::HashSet<std::path::PathBuf>>> =
+        std::sync::OnceLock::new();
+    let repaired = REPAIRED.get_or_init(Default::default);
+    let key = location.root().to_path_buf();
+    if repaired.lock().map_err(|_| anyhow::anyhow!("Favorites repair state is poisoned"))?.contains(&key) {
+        return Ok(());
+    }
+    repair()?;
+    repaired
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Favorites repair state is poisoned"))?
+        .insert(key);
+    Ok(())
+}
+
 /// The current time in milliseconds.
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -230,13 +250,31 @@ impl Core {
             .await
     }
 
+    /// Run one add as a task of its own. When the caller stops waiting (a
+    /// client that disconnects or gives up), the add still finishes and holds
+    /// the add lock until it has, so a repeat never runs beside it: the
+    /// uploads and the request run in blocking work that dropping a future
+    /// would not stop.
     async fn add_favorite_from(
         self: &Arc<Self>,
         account: &str,
         source: AddSource,
     ) -> Result<FavoriteAdd> {
-        // One add at a time per account, held across the uploads and the
-        // request, so a message is never added twice at once.
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::spawn(async move { core.run_favorite_add(&account, source).await })
+            .await
+            .map_err(|error| anyhow::anyhow!("Favorites add stopped: {error}"))?
+    }
+
+    async fn run_favorite_add(
+        self: &Arc<Self>,
+        account: &str,
+        source: AddSource,
+    ) -> Result<FavoriteAdd> {
+        // One add at a time per account, held across the uploads, the
+        // request and the sync that confirms it, so a message is never added
+        // twice at once.
         let _adding = self.lock_operation(account, "favorite_add").await?;
         let sent = Arc::new(AtomicBool::new(false));
         let synced = Arc::new(AtomicBool::new(false));
@@ -440,8 +478,11 @@ impl Core {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
         // Favorites earlier builds synced without their source ID are found
-        // by it once it is filled in from their XML.
-        wechat_profile::apply_favorite_source_repair(&location, &keys, &options)?;
+        // by it once it is filled in from their XML, once per profile and
+        // process.
+        repair_sources_once(&location, || {
+            wechat_profile::apply_favorite_source_repair(&location, &keys, &options).map(|_| ())
+        })?;
         let rows = self
             .profile_reader(account)?
             .favorite_source_rows(&draft.source_id)?;

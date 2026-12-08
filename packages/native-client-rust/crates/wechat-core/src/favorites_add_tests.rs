@@ -36,6 +36,29 @@ enum Answer {
     Lost,
     /// The request stops before it is handed to transport.
     NotSubmitted,
+    /// The server holds the request until the gate opens, then adds it as 5.
+    Wait(Arc<Gate>),
+}
+
+/// A gate the scripted server waits at until the test opens it.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    fn wait(&self) {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.opened.wait(open).unwrap();
+        }
+    }
+
+    fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
 }
 
 #[derive(Default)]
@@ -86,9 +109,14 @@ impl crate::upstream::Upstream for Server {
         request: &FavoriteAddRequest,
     ) -> Result<FavoriteAddReply> {
         self.sent.lock().unwrap().push(Sent::Add(request.clone()));
-        match self.answers.lock().unwrap().pop_front() {
+        let answer = self.answers.lock().unwrap().pop_front();
+        match answer {
             // Added as favorite 5.
             None => Ok(add_reply(0, 5)),
+            Some(Answer::Wait(gate)) => {
+                gate.wait();
+                Ok(add_reply(0, 5))
+            }
             Some(Answer::Refused(ret, id)) => Ok(add_reply(ret, id)),
             Some(Answer::Lost) => bail!("synthetic reply lost"),
             Some(Answer::NotSubmitted) => Err(anyhow::anyhow!("synthetic stop")
@@ -641,4 +669,36 @@ async fn empty_text_or_text_with_nul_is_refused_before_anything_is_sent() {
         assert!(codes::INVALID_FAVORITE_TEXT.is(&error), "{error:#}");
     }
     assert!(server.sent().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_add_the_caller_stops_waiting_for_still_holds_the_add_lock() {
+    let gate = Arc::new(Gate::default());
+    let (_temporary, core, server) = fixture(vec![Answer::Wait(gate.clone())]);
+    let id = message(&core, 1, "peer", OWN, "hello", 700);
+    let add = |core: Arc<Core>, id: String| {
+        tokio::spawn(async move { core.add_favorite("one", &id).await })
+    };
+    let first = add(core.clone(), id.clone());
+    // The first add's request has reached the server, which holds it.
+    while server.adds().is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // The caller stops waiting, as a client that disconnects does.
+    first.abort();
+    let _ = first.await;
+    let second = add(core.clone(), id.clone());
+    // Give a second add the chance to run beside the first, as it would if
+    // the lock had been let go.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(server.adds().len(), 1);
+    gate.open();
+    let second = second.await.unwrap().unwrap();
+    assert_eq!(
+        (second.id, second.outcome),
+        (Some(5), FavoriteChangeOutcome::Applied)
+    );
+    assert_eq!(server.adds().len(), 1);
+    assert_eq!(server.sent().last(), Some(&Sent::Touch(5)));
+    assert_eq!(source_rows(&core, "700").len(), 1);
 }

@@ -8,8 +8,8 @@ use super::{
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
-/// Most rows one source ID repair reads.
-const MAX_REPAIR: usize = 10_000;
+/// Rows one page of a source ID repair reads, in one transaction.
+const REPAIR_PAGE: usize = 200;
 
 /// A favorite about to be sent to the server, from
 /// [`apply_favorite_new_item`].
@@ -254,38 +254,47 @@ pub fn apply_favorite_pending_content(
 /// `<source><sourceid>` element, while the official client writes it as an
 /// attribute of `<source>`, so items they synced have an empty source ID and
 /// a message already in Favorites was not found by it. Only rows with a
-/// server ID, content and no source ID are read; rows whose XML has none stay
-/// as they are. Returns how many rows were repaired.
+/// server ID, no source ID and XML that names one are read, in row order and
+/// a page per transaction, so every such row is reached; rows whose XML has
+/// no source ID stay as they are. Returns how many rows were repaired.
 pub fn apply_favorite_source_repair(
     location: &ProfileLocation,
     keys: &KeyFile,
     options: &WriteOptions,
 ) -> Result<usize> {
     let mut db = open(location, keys, options)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let rows: Vec<(i64, String)> = tx
-        .prepare(
-            "SELECT local_id,content FROM fav_db_item WHERE COALESCE(source_id,'')='' \
-             AND COALESCE(server_id,0)!=0 AND COALESCE(content,'')!='' LIMIT ?1",
-        )?
-        .query_map([MAX_REPAIR as i64], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut repaired = 0;
-    for (local, content) in rows {
-        let Some(source_id) = (content.len() <= MAX_XML)
-            .then(|| super::xml::parse(&content).ok())
-            .flatten()
-            .map(|fields| fields.source_id)
-            .filter(|id| !id.is_empty())
-        else {
-            continue;
-        };
-        tx.execute(
-            "UPDATE fav_db_item SET source_id=?2 WHERE local_id=?1",
-            params![local, source_id],
-        )?;
-        repaired += 1;
+    let (mut after, mut repaired) = (0_i64, 0);
+    loop {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String)> = tx
+            .prepare(
+                "SELECT local_id,content FROM fav_db_item WHERE local_id>?1 \
+                 AND COALESCE(source_id,'')='' AND COALESCE(server_id,0)!=0 \
+                 AND instr(content,'sourceid')>0 ORDER BY local_id LIMIT ?2",
+            )?
+            .query_map(params![after, REPAIR_PAGE as i64], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (local, content) in &rows {
+            after = *local;
+            let Some(source_id) = (content.len() <= MAX_XML)
+                .then(|| super::xml::parse(content).ok())
+                .flatten()
+                .map(|fields| fields.source_id)
+                .filter(|id| !id.is_empty())
+            else {
+                continue;
+            };
+            tx.execute(
+                "UPDATE fav_db_item SET source_id=?2 WHERE local_id=?1",
+                params![local, source_id],
+            )?;
+            repaired += 1;
+        }
+        tx.commit()?;
+        if rows.len() < REPAIR_PAGE {
+            return Ok(repaired);
+        }
     }
-    tx.commit()?;
-    Ok(repaired)
 }
