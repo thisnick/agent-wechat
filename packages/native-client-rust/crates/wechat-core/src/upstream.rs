@@ -295,7 +295,8 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteBatch> {
         bail!(unavailable(self.kind()))
     }
-    /// Read Moments: a feed or album page, or one post (CGI 211, 212, 210).
+    /// Moments: a feed or album page, one post (CGI 211, 212, 210), a new
+    /// post (CGI 209) or a post operation (CGI 218).
     fn moments(
         &self,
         _state: &mut AccountState,

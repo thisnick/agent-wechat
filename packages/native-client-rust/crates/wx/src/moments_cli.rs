@@ -1,6 +1,7 @@
-//! `wx moments`: list the feed or one person's album, read one post and save a
-//! post's photo or video.
+//! `wx moments`: list the feed or one person's album, read one post, save a
+//! post's photo or video, publish a post and delete your own post.
 use super::*;
+use sha2::{Digest, Sha256};
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
@@ -41,13 +42,95 @@ pub enum MomentsCommand {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Publish a post. It is sent once: when its outcome is unknown it is
+    /// not sent again; check your album before posting again.
+    Post(Box<PostArgs>),
+    /// Delete one of your own posts. Deleting it again leaves it deleted.
+    Delete {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+}
+
+/// What to post and who may see it.
+#[derive(clap::Args)]
+pub struct PostArgs {
+    /// The post text.
+    #[arg(long, value_name = "TEXT")]
+    text: String,
+    /// Show the post only to you.
+    #[arg(long, conflicts_with_all = ["visible_to", "visible_to_label", "hidden_from", "hidden_from_label", "mention"])]
+    only_me: bool,
+    /// Show the post only to this WeChat ID; repeat for more people.
+    #[arg(long, value_name = "WXID", conflicts_with_all = ["hidden_from", "hidden_from_label"])]
+    visible_to: Vec<String>,
+    /// Show the post only to contacts with this label ID (from wx labels); repeat for more labels.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["hidden_from", "hidden_from_label"])]
+    visible_to_label: Vec<u32>,
+    /// Hide the post from this WeChat ID; repeat for more people.
+    #[arg(long, value_name = "WXID")]
+    hidden_from: Vec<String>,
+    /// Hide the post from contacts with this label ID (from wx labels); repeat for more labels.
+    #[arg(long, value_name = "ID")]
+    hidden_from_label: Vec<u32>,
+    /// Mention this WeChat ID; repeat for up to 10 people.
+    #[arg(long, value_name = "WXID")]
+    mention: Vec<String>,
+    /// Reuse this key when retrying so the daemon publishes the post only once.
+    #[arg(long, value_name = "KEY")]
+    idempotency_key: Option<String>,
+    /// Return as soon as the post job is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for the post job; it keeps running after the wait ends.
+    #[arg(
+        long,
+        default_value_t = 60,
+        conflicts_with = "detach",
+        value_name = "SECONDS"
+    )]
+    wait: u64,
+}
+
+impl PostArgs {
+    /// The request body: content, visibility and mentions.
+    fn body(&self) -> Value {
+        let visibility = if self.only_me {
+            json!({"kind": "only_me"})
+        } else if !self.visible_to.is_empty() || !self.visible_to_label.is_empty() {
+            json!({"kind": "visible_to", "users": self.visible_to, "labelIds": self.visible_to_label})
+        } else if !self.hidden_from.is_empty() || !self.hidden_from_label.is_empty() {
+            json!({"kind": "hidden_from", "users": self.hidden_from, "labelIds": self.hidden_from_label})
+        } else {
+            json!({"kind": "everyone"})
+        };
+        json!({
+            "content": {"kind": "text", "text": self.text},
+            "visibility": visibility,
+            "mentions": self.mention,
+        })
+    }
 }
 
 /// Largest Moments file saved: the daemon's video limit.
 const MAX_MEDIA_BYTES: usize = 512 * 1024 * 1024;
 
-pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
+pub(super) async fn run(
+    r: &Remote,
+    settings: &settings::File,
+    command: MomentsCommand,
+) -> Result<Value> {
     match command {
+        MomentsCommand::Post(args) => post(r, settings, *args).await,
+        MomentsCommand::Delete { id } => {
+            r.request(
+                reqwest::Method::DELETE,
+                &r.path(&format!("moments/{}", encode(&id)))?,
+                None,
+                None,
+            )
+            .await
+        }
         MomentsCommand::List {
             author,
             before,
@@ -106,6 +189,144 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
             private_media_output(&output, response, MAX_MEDIA_BYTES, size, digest.as_deref())
                 .await?;
             Ok(json!({"output": output, "byteLength": size, "mediaType": media_type}))
+        }
+    }
+}
+
+/// Publish a post with a receipt beside the client config, as other sends
+/// do: a retry with the same key and body returns the same job.
+async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<Value> {
+    if args.wait > 900 {
+        bail!("wait must be at most 900 seconds");
+    }
+    let body = args.body();
+    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&body)?));
+    let key = args
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(|| format!("moment-{}", uuid::Uuid::new_v4()));
+    let (path, mut saved) =
+        client_actions::receipt(settings, r, "moments", "moment_post", &hash, &key, None)?;
+    eprintln!("Moments post receipt: {}", path.display());
+    let job = if let Some(id) = saved["operationId"].as_str() {
+        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
+            .await?
+    } else {
+        saved["state"] = json!("submitting");
+        client_actions::write_replace(&path, &saved)?;
+        let job = r
+            .request(
+                reqwest::Method::POST,
+                &r.path("moments")?,
+                Some(body),
+                Some(&key),
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "post response unavailable; retry with the same text and --idempotency-key {key} (receipt {})",
+                    path.display()
+                )
+            })?;
+        check_job(r, &job, None)?;
+        saved["operationId"] = job["id"].clone();
+        saved["state"] = json!("accepted_by_daemon");
+        client_actions::write_replace(&path, &saved)?;
+        job
+    };
+    let id = saved["operationId"]
+        .as_str()
+        .context("invalid Moments post receipt")?
+        .to_owned();
+    let wait = if args.detach { 0 } else { args.wait };
+    let mut result =
+        wait_operation_checked(r, job, wait, |value| check_job(r, value, Some(&id))).await?;
+    result["receiptPath"] = json!(path);
+    Ok(result)
+}
+
+/// The daemon returned this account's post job, the one expected.
+fn check_job(r: &Remote, job: &Value, expected: Option<&str>) -> Result<()> {
+    if job["accountId"].as_str() != Some(r.account()?)
+        || job["kind"] != "moment_post"
+        || job["id"].as_str().is_none_or(str::is_empty)
+        || expected.is_some_and(|id| job["id"].as_str() != Some(id))
+    {
+        bail!("daemon returned an unexpected Moments post job");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post_args(args: &[&str]) -> PostArgs {
+        let mut argv = vec!["wx", "moments", "post"];
+        argv.extend(args);
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::Moments {
+                command: MomentsCommand::Post(args),
+            } => *args,
+            _ => panic!("moments post expected"),
+        }
+    }
+
+    #[test]
+    fn post_flags_build_the_request_body() {
+        let body = post_args(&["--text", "hi", "--only-me"]).body();
+        assert_eq!(body["visibility"], json!({"kind": "only_me"}));
+        assert_eq!(body["content"], json!({"kind": "text", "text": "hi"}));
+        let body = post_args(&[
+            "--text",
+            "hi",
+            "--visible-to",
+            "wxid_a",
+            "--visible-to-label",
+            "3",
+            "--mention",
+            "wxid_m",
+        ])
+        .body();
+        assert_eq!(
+            body["visibility"],
+            json!({"kind": "visible_to", "users": ["wxid_a"], "labelIds": [3]})
+        );
+        assert_eq!(body["mentions"], json!(["wxid_m"]));
+        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"]).body();
+        assert_eq!(
+            body["visibility"],
+            json!({"kind": "hidden_from", "users": [], "labelIds": [7]})
+        );
+        assert_eq!(
+            post_args(&["--text", "hi"]).body()["visibility"]["kind"],
+            "everyone"
+        );
+        // Only me takes no list or mention, and the two lists exclude each other.
+        for argv in [
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--text",
+                "x",
+                "--only-me",
+                "--mention",
+                "wxid_m",
+            ],
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--text",
+                "x",
+                "--visible-to",
+                "a",
+                "--hidden-from",
+                "b",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(argv).is_err());
         }
     }
 }

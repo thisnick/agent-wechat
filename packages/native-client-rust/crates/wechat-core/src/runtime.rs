@@ -489,6 +489,7 @@ impl Core {
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
+            core.store.recover_moment_posts(&account.id)?;
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;

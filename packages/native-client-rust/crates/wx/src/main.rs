@@ -261,7 +261,7 @@ enum Command {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Read the Moments feed, albums and posts, and save their photos and videos.
+    /// Read the Moments feed, albums and posts, save their photos and videos, post and delete your own posts.
     Moments {
         #[command(subcommand)]
         command: moments_cli::MomentsCommand,

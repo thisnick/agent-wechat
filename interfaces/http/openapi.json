@@ -4774,6 +4774,46 @@
         ],
         "type": "object"
       },
+      "MomentContent": {
+        "additionalProperties": false,
+        "description": "What a post holds. More kinds may be added; a client must accept them in\nreplies it reads back.",
+        "properties": {
+          "kind": {
+            "const": "text",
+            "type": "string"
+          },
+          "text": {
+            "description": "The post text; not empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "type": "object"
+      },
+      "MomentDeletion": {
+        "description": "The outcome of deleting this account's own post.",
+        "properties": {
+          "id": {
+            "description": "The deleted post's ID.",
+            "type": "string"
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat deleted the post;\nnull when it was. The next album read updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "profileError"
+        ],
+        "type": "object"
+      },
       "MomentKind": {
         "description": "What a Moments post holds.",
         "oneOf": [
@@ -5020,6 +5060,246 @@
         ],
         "type": "object"
       },
+      "MomentPostJob": {
+        "description": "A Moments post job as the API returns it: its operation, typed.",
+        "properties": {
+          "accountId": {
+            "description": "The account posting.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it was created, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Operation ID; `GET /account-operations/{id}` reads the job again.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Always `moment_post`.",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/MomentPostResult",
+            "description": "What it reports."
+          },
+          "state": {
+            "$ref": "#/components/schemas/MomentPostState",
+            "description": "Where the job stands."
+          },
+          "updatedAt": {
+            "description": "When it last changed, as an RFC 3339 time.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "state",
+          "result",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MomentPostOutcome": {
+        "description": "Whether WeChat may have the post.",
+        "oneOf": [
+          {
+            "const": "not_attempted",
+            "description": "The post request was not sent.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "WeChat refused an upload or the post.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "The post request, or an upload, was sent and its outcome is unknown.",
+            "type": "string"
+          },
+          {
+            "const": "accepted",
+            "description": "WeChat accepted the post.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentPostPhase": {
+        "description": "Where a Moments post job stands.",
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "Admitted; nothing has been sent.",
+            "type": "string"
+          },
+          {
+            "const": "uploading",
+            "description": "Uploading the photos or video.",
+            "type": "string"
+          },
+          {
+            "const": "posting",
+            "description": "The post request was handed to WeChat; the outcome is not known yet.",
+            "type": "string"
+          },
+          {
+            "const": "done",
+            "description": "WeChat accepted the post; `momentId` is its ID.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "Nothing was posted: the job stopped before the post request, or WeChat\nrefused it.",
+            "type": "string"
+          },
+          {
+            "const": "needs_review",
+            "description": "WeChat may have the post or one of its uploads, but the outcome is\nunknown. Nothing is sent again; check the album before posting again.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentPostRequest": {
+        "additionalProperties": false,
+        "description": "A post to publish to Moments.",
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/MomentContent",
+            "description": "What the post holds."
+          },
+          "mentions": {
+            "default": [],
+            "description": "WeChat IDs of up to 10 people to mention. Not allowed with `only_me`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Who may see it; everyone when absent, as the official composer starts."
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "MomentPostResult": {
+        "description": "What a Moments post job reports (`result` of its operation).",
+        "properties": {
+          "code": {
+            "description": "Why the job failed or needs review.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "media": {
+            "description": "Photos or video the post holds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "momentId": {
+            "description": "The new post's ID, an unsigned 64-bit number in decimal, once WeChat\naccepted it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/MomentPostPhase",
+            "description": "Where the job stands."
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat accepted the post;\nthe next feed read updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remoteOutcome": {
+            "$ref": "#/components/schemas/MomentPostOutcome",
+            "description": "Whether WeChat may have the post."
+          },
+          "reviewExpired": {
+            "description": "True once an unknown outcome expired from review.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused the post.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "uploaded": {
+            "description": "Photos or video uploaded so far.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "phase",
+          "uploaded",
+          "media",
+          "remoteOutcome"
+        ],
+        "type": "object"
+      },
+      "MomentPostState": {
+        "description": "The operation state of a Moments post job (`state` of its operation).",
+        "oneOf": [
+          {
+            "const": "queued",
+            "description": "Admitted, not started.",
+            "type": "string"
+          },
+          {
+            "const": "running",
+            "description": "Uploading or posting.",
+            "type": "string"
+          },
+          {
+            "const": "succeeded",
+            "description": "Posted.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "Not posted.",
+            "type": "string"
+          },
+          {
+            "const": "needs_review",
+            "description": "The outcome is unknown.",
+            "type": "string"
+          },
+          {
+            "const": "expired",
+            "description": "An unknown outcome that was kept for review long enough; its sealed\nrequest was dropped.",
+            "type": "string"
+          }
+        ]
+      },
       "MomentQuery": {
         "additionalProperties": false,
         "description": "How to read one post.",
@@ -5138,6 +5418,103 @@
           "height"
         ],
         "type": "object"
+      },
+      "MomentVisibility": {
+        "description": "Who may see a post: the official composer's four choices.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Everyone who may see this account's Moments.",
+            "properties": {
+              "kind": {
+                "const": "everyone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Only this account.",
+            "properties": {
+              "kind": {
+                "const": "only_me",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Only these people and the contacts with these labels.",
+            "properties": {
+              "kind": {
+                "const": "visible_to",
+                "type": "string"
+              },
+              "labelIds": {
+                "default": [],
+                "description": "Contact label IDs, from `GET /contact-labels`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "WeChat IDs.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Everyone but these people and the contacts with these labels.",
+            "properties": {
+              "kind": {
+                "const": "hidden_from",
+                "type": "string"
+              },
+              "labelIds": {
+                "default": [],
+                "description": "Contact label IDs, from `GET /contact-labels`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "WeChat IDs.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "MomentsQuery": {
         "additionalProperties": false,
@@ -9410,7 +9787,7 @@
     },
     "/v1/accounts/{a}/account-operations/{id}": {
       "delete": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelAccountOperation",
         "parameters": [
           {
@@ -9467,7 +9844,7 @@
         ]
       },
       "get": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getAccountOperation",
         "parameters": [
           {
@@ -9512,7 +9889,7 @@
             "bearer": []
           }
         ],
-        "summary": "Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair.",
+        "summary": "Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, Moments post, contact or group change, or media writeback repair.",
         "tags": [
           "accounts"
         ],
@@ -15548,9 +15925,135 @@
             "$ref": "#/components/schemas/MomentPage"
           }
         ]
+      },
+      "post": {
+        "operationId": "postMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentPostRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentPostJob"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Publish a post as a job: the same key returns the same job, and a post whose outcome is unknown is never sent again.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentPostJob"
+          }
+        ]
       }
     },
     "/v1/accounts/{a}/moments/{id}": {
+      "delete": {
+        "operationId": "deleteMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentDeletion"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Delete this account's own post; deleting it again leaves it deleted.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentDeletion"
+          }
+        ]
+      },
       "get": {
         "operationId": "getMoment",
         "parameters": [
@@ -15696,7 +16199,7 @@
     "/v1/accounts/{a}/operations/{id}": {
       "delete": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelOperation",
         "parameters": [
           {
@@ -15754,7 +16257,7 @@
       },
       "get": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getOperation",
         "parameters": [
           {
@@ -15799,7 +16302,7 @@
             "bearer": []
           }
         ],
-        "summary": "Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair.",
+        "summary": "Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, Moments post, contact or group change, or media writeback repair.",
         "tags": [
           "accounts"
         ],

@@ -177,6 +177,8 @@ const CALLS = {
   moments: (c) => c.moments(A, { author: "u", limit: 5 }),
   moment: (c) => c.moment(A, "123", { refresh: true }),
   momentMediaContent: (c) => c.momentMediaContent(A, "123", 0, { variant: "thumb" }),
+  postMoment: (c) => c.postMoment(A, { content: { kind: "text", text: "hi" } }, KEY),
+  deleteMoment: (c) => c.deleteMoment(A, "123"),
 };
 
 /** The calls media socket is opened by `NativeCallMediaClient`, not a client method. */

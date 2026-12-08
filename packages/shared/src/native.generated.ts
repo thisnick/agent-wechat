@@ -3969,6 +3969,122 @@ sha256: string,
  * When the upload was stored, as an RFC 3339 time.
  */
 createdAt: string, };
+export type MomentPostRequest = {
+/**
+ * What the post holds.
+ */
+content: MomentContent,
+/**
+ * Who may see it; everyone when absent, as the official composer starts.
+ */
+visibility?: MomentVisibility,
+/**
+ * WeChat IDs of up to 10 people to mention. Not allowed with `only_me`.
+ */
+mentions?: Array<string>, };
+export type MomentContent = { "Text": {
+/**
+ * The post text; not empty.
+ */
+text: string, } };
+export type MomentVisibility = "Everyone" | "OnlyMe" | { "VisibleTo": {
+/**
+ * WeChat IDs.
+ */
+users: Array<string>,
+/**
+ * Contact label IDs, from `GET /contact-labels`.
+ */
+labelIds: Array<number>, } } | { "HiddenFrom": {
+/**
+ * WeChat IDs.
+ */
+users: Array<string>,
+/**
+ * Contact label IDs, from `GET /contact-labels`.
+ */
+labelIds: Array<number>, } };
+export type MomentDeletion = {
+/**
+ * The deleted post's ID.
+ */
+id: string,
+/**
+ * Why the profile could not be updated after WeChat deleted the post;
+ * null when it was. The next album read updates it.
+ */
+profileError: string | null, };
+export type MomentPostJob = {
+/**
+ * Operation ID; `GET /account-operations/{id}` reads the job again.
+ */
+id: string,
+/**
+ * The account posting.
+ */
+accountId: string,
+/**
+ * Always `moment_post`.
+ */
+kind: string,
+/**
+ * Where the job stands.
+ */
+state: MomentPostState,
+/**
+ * What it reports.
+ */
+result: MomentPostResult,
+/**
+ * When it was created, as an RFC 3339 time.
+ */
+createdAt: string,
+/**
+ * When it last changed, as an RFC 3339 time.
+ */
+updatedAt: string, };
+export type MomentPostState = "queued" | "running" | "succeeded" | "failed" | "needs_review" | "expired";
+export type MomentPostResult = {
+/**
+ * Where the job stands.
+ */
+phase: MomentPostPhase,
+/**
+ * The new post's ID, an unsigned 64-bit number in decimal, once WeChat
+ * accepted it.
+ */
+momentId?: string,
+/**
+ * Photos or video uploaded so far.
+ */
+uploaded: number,
+/**
+ * Photos or video the post holds.
+ */
+media: number,
+/**
+ * Whether WeChat may have the post.
+ */
+remoteOutcome: MomentPostOutcome,
+/**
+ * Why the job failed or needs review.
+ */
+code?: string,
+/**
+ * WeChat's result code when it refused the post.
+ */
+serviceCode?: number,
+/**
+ * Why the profile could not be updated after WeChat accepted the post;
+ * the next feed read updates it.
+ */
+profileError?: string,
+/**
+ * True once an unknown outcome expired from review.
+ */
+reviewExpired?: boolean, };
+export type MomentPostPhase = "pending" | "uploading" | "posting" | "done" | "failed" | "needs_review";
+export type MomentPostOutcome = "not_attempted" | "rejected" | "unknown" | "accepted";
 export type Moment = {
 /**
  * Post ID, an unsigned 64-bit number written in decimal.

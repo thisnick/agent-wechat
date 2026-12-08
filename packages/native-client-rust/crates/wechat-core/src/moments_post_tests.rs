@@ -1,0 +1,407 @@
+//! Posting and deleting through a test upstream that answers Moments
+//! requests and records them.
+use super::*;
+use crate::moments_post_types::{MomentContent, MomentPostRequest, MomentVisibility};
+use crate::moments_upstream::{MomentsReply, MomentsRequest};
+use std::sync::Mutex;
+use wechat_store::{MomentPostOutcome, MomentPostPhase, Store};
+
+const BIG: u64 = 1 << 63;
+const NEW_POST: u64 = BIG + 77;
+const SELF: &str = "wxid_self";
+
+/// How the test server answers a post or a deletion.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Answer {
+    #[default]
+    Accept,
+    Refuse,
+    Lose,
+}
+
+#[derive(Default)]
+struct Server {
+    post: Mutex<Answer>,
+    delete: Mutex<Answer>,
+    asked: Mutex<Vec<MomentsRequest>>,
+}
+
+fn object(id: u64, author: &str, text: &str) -> SnsObject {
+    let xml = format!(
+        "<TimelineObject><id>{id}</id><username>{author}</username><createTime>1790000000</createTime>\
+         <contentDesc>{text}</contentDesc><ContentObject><contentStyle>2</contentStyle>\
+         <mediaList/></ContentObject></TimelineObject>"
+    );
+    SnsObject {
+        id,
+        username: author.into(),
+        create_time: 1_790_000_000,
+        object_desc: xml.into_bytes(),
+        ..Default::default()
+    }
+}
+
+fn refused() -> anyhow::Error {
+    wechat_protocol::ServiceRejected::new(wechat_protocol::Service::Moments, 201).into()
+}
+
+impl crate::upstream::Upstream for Server {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn moments(&self, _: &mut AccountState, request: &MomentsRequest) -> Result<MomentsReply> {
+        self.asked.lock().unwrap().push(request.clone());
+        match request {
+            MomentsRequest::Post(post) => match *self.post.lock().unwrap() {
+                Answer::Accept => Ok(MomentsReply::Posted(Box::new(object(
+                    NEW_POST,
+                    SELF,
+                    &post.object.text,
+                )))),
+                Answer::Refuse => Err(refused()),
+                Answer::Lose => bail!("reply lost"),
+            },
+            MomentsRequest::ObjectOp(..) => match *self.delete.lock().unwrap() {
+                Answer::Accept => Ok(MomentsReply::ObjectOpDone),
+                Answer::Refuse => Err(refused()),
+                Answer::Lose => bail!("reply lost"),
+            },
+            // The feed's first page holds the new post once it is accepted.
+            MomentsRequest::Timeline(_) => {
+                let posted = self
+                    .asked
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|r| matches!(r, MomentsRequest::Post(_)))
+                    && *self.post.lock().unwrap() == Answer::Accept;
+                Ok(MomentsReply::Timeline(
+                    wechat_protocol::moments::TimelinePage {
+                        objects: if posted {
+                            vec![object(NEW_POST, SELF, "posted text")]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                ))
+            }
+            MomentsRequest::UserPage(_) => Ok(MomentsReply::UserPage(
+                wechat_protocol::moments::UserPage::default(),
+            )),
+            MomentsRequest::ObjectDetail(_) => Ok(MomentsReply::ObjectDetail(None)),
+        }
+    }
+}
+
+fn login_state() -> AccountState {
+    let mut state = crate::runtime::tests::state();
+    state.device.device_id = vec![b'A'; 16];
+    state.uin = 7;
+    state.own_username = SELF.into();
+    state.cookie = vec![1; 15];
+    state.auto_auth_key = wechat_protocol::protobuf::message(&[
+        wechat_protocol::protobuf::bytes(1, &wechat_protocol::protobuf::buffer(b"synthetic-a")),
+        wechat_protocol::protobuf::bytes(2, &wechat_protocol::protobuf::buffer(b"synthetic-b")),
+    ])
+    .unwrap();
+    state.key_info = vec![4; 180];
+    state.database_password = vec![42; 32];
+    state
+}
+
+/// A connected account this daemon validated, on `server`.
+fn fixture(server: Arc<Server>) -> (tempfile::TempDir, Arc<Core>) {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::with_upstream(store.clone(), None, server).unwrap();
+    core.test_managed_profile("one", &login_state()).unwrap();
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    store
+        .mark_validated_if_active("one", &core.ownership_generation)
+        .unwrap();
+    let sealed = store.runtime("one", "account-state").unwrap().unwrap();
+    let generation = format!("{:x}", Sha256::digest(&sealed));
+    store
+        .put_runtime(
+            "one",
+            "saved-login-accepted-state-generation",
+            generation.as_bytes(),
+        )
+        .unwrap();
+    (temporary, core)
+}
+
+fn text(value: &str) -> MomentPostRequest {
+    MomentPostRequest {
+        content: MomentContent::Text { text: value.into() },
+        visibility: Some(MomentVisibility::OnlyMe),
+        mentions: vec![],
+    }
+}
+
+fn posts(server: &Server) -> Vec<PostRequest> {
+    server
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r {
+            MomentsRequest::Post(post) => Some((**post).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Admit and run one job to its end, as `post_moment` does in the background.
+async fn post(core: &Arc<Core>, key: &str, request: MomentPostRequest) -> StoredMomentPost {
+    let (job, _) = core.admit_moment_post("one", key, request).unwrap();
+    core.run_moment_post("one", &job.operation.id)
+        .await
+        .unwrap();
+    core.store.moment_post("one", &job.operation.id).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_post_is_sent_once_and_the_feed_is_read_again() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let job = post(&core, "key-1", text("hello moments")).await;
+    assert_eq!(job.result.phase, MomentPostPhase::Done);
+    assert_eq!(job.result.remote_outcome, MomentPostOutcome::Accepted);
+    assert_eq!(job.result.moment_id, Some(NEW_POST.to_string()));
+    assert_eq!(job.result.profile_error, None);
+    let sent = posts(&server);
+    let [request] = sent.as_slice() else {
+        panic!("one post request expected");
+    };
+    assert_eq!(request.object.username, SELF);
+    assert_eq!(request.object.text, "hello moments");
+    assert_eq!(request.visibility, PostVisibility::OnlyMe);
+    // The client ID is fixed before sending and kept with the job.
+    assert_eq!(
+        request.client_id,
+        post_client_id(request.object.create_time, &PostContent::Text)
+    );
+    assert_eq!(job.client_id, request.client_id);
+    // The feed's first page was read again, without the old first-page hash,
+    // and stored the new post.
+    let asked = server.asked.lock().unwrap().clone();
+    let feed = asked.iter().find_map(|r| match r {
+        MomentsRequest::Timeline(t) => Some(t.clone()),
+        _ => None,
+    });
+    let feed = feed.expect("a feed read after the post");
+    assert_eq!((feed.max_id, feed.first_page_md5.as_str()), (0, ""));
+    let stored = core
+        .moment("one", &NEW_POST.to_string(), false)
+        .await
+        .unwrap();
+    assert_eq!(stored.text, "posted text");
+    // Running the job again sends nothing.
+    core.run_moment_post("one", &job.operation.id)
+        .await
+        .unwrap();
+    assert_eq!(posts(&server).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_key_returns_the_same_job_and_another_body_conflicts() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let first = core.post_moment("one", "key", text("one")).await.unwrap();
+    let again = core.post_moment("one", "key", text("one")).await.unwrap();
+    assert_eq!(first.id, again.id);
+    let error = core
+        .post_moment("one", "key", text("two"))
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::IDEMPOTENCY_CONFLICT.is(&error), "{error:#}");
+    // The background job ends; only one post was sent.
+    for _ in 0..200 {
+        if core
+            .store
+            .moment_post("one", &first.id)
+            .unwrap()
+            .phase
+            .finished()
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        core.store.moment_post("one", &first.id).unwrap().phase,
+        MomentPostPhase::Done
+    );
+    assert_eq!(posts(&server).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_post_fails_and_a_lost_reply_needs_review() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    *server.post.lock().unwrap() = Answer::Refuse;
+    let refused = post(&core, "refused", text("spam")).await;
+    assert_eq!(refused.result.phase, MomentPostPhase::Failed);
+    assert_eq!(refused.result.remote_outcome, MomentPostOutcome::Rejected);
+    assert_eq!(refused.result.service_code, Some(201));
+    assert_eq!(refused.result.code.as_deref(), Some("moments_rejected"));
+    *server.post.lock().unwrap() = Answer::Lose;
+    let lost = post(&core, "lost", text("lost")).await;
+    assert_eq!(lost.result.phase, MomentPostPhase::NeedsReview);
+    assert_eq!(lost.result.remote_outcome, MomentPostOutcome::Unknown);
+    assert_eq!(lost.result.code.as_deref(), Some("moment_post_uncertain"));
+    // Neither is sent again, and no feed read follows a post that did not
+    // succeed.
+    core.run_moment_post("one", &lost.operation.id)
+        .await
+        .unwrap();
+    assert_eq!(posts(&server).len(), 2);
+    assert!(!server
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|r| matches!(r, MomentsRequest::Timeline(_))));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_post_interrupted_after_sending_needs_review_after_a_restart() {
+    let server = Arc::new(Server::default());
+    let (temporary, core) = fixture(server.clone());
+    let (job, _) = core.admit_moment_post("one", "key", text("crash")).unwrap();
+    // As if the daemon stopped right after handing the request over.
+    let sealed = core.store.runtime("one", "account-state").unwrap().unwrap();
+    let epoch = core.store.runtime("one", "logout-epoch").unwrap();
+    assert!(core
+        .store
+        .begin_moment_post_step(
+            "one",
+            &job.operation.id,
+            MomentPostPhase::Posting,
+            &wechat_store::MomentPostFence {
+                expected: &sealed,
+                epoch: epoch.as_deref(),
+                owner: &core.ownership_generation,
+            },
+        )
+        .unwrap());
+    let store = core.store.clone();
+    drop(core);
+    let restarted = Core::with_upstream(store, None, server.clone()).unwrap();
+    let recovered = restarted
+        .store
+        .moment_post("one", &job.operation.id)
+        .unwrap();
+    assert_eq!(recovered.result.phase, MomentPostPhase::NeedsReview);
+    restarted
+        .run_moment_post("one", &job.operation.id)
+        .await
+        .unwrap();
+    assert!(posts(&server).is_empty());
+    drop(temporary);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invalid_posts_are_refused_before_admission() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let mentioned = MomentPostRequest {
+        mentions: vec!["wxid_friend".into()],
+        ..text("hi")
+    };
+    let crowd = MomentPostRequest {
+        visibility: None,
+        mentions: (0..11).map(|n| format!("wxid_{n}")).collect(),
+        ..text("hi")
+    };
+    let empty_list = MomentPostRequest {
+        visibility: Some(MomentVisibility::VisibleTo {
+            users: vec![],
+            label_ids: vec![],
+        }),
+        ..text("hi")
+    };
+    for request in [text(""), text("bell\u{7}"), mentioned, crowd, empty_list] {
+        let error = core.post_moment("one", "key", request).await.err().unwrap();
+        assert!(codes::INVALID_MOMENT_POST.is(&error), "{error:#}");
+    }
+    assert!(posts(&server).is_empty());
+}
+
+/// Store this account's post as the feed's newest row.
+fn store_own_post(core: &Core, tid: u64, author: &str) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    let row = wechat_profile::stage_moment(
+        &crate::moments_view::object_input(&object(tid, author, "mine")),
+        true,
+    )
+    .unwrap();
+    wechat_profile::apply_moments_page(
+        &location,
+        &keys,
+        &MomentTimeline::Feed,
+        0,
+        &[row],
+        &options,
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_an_own_post_removes_it_and_others_are_refused() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    // Creates sns.db as a read would.
+    core.moments_page("one", MomentQuery::new(None, None, None).unwrap())
+        .await
+        .unwrap();
+    store_own_post(&core, BIG + 1, SELF);
+    let deleted = core
+        .delete_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    assert_eq!(deleted.profile_error, None);
+    let asked = server.asked.lock().unwrap().clone();
+    assert!(asked
+        .iter()
+        .any(|r| matches!(r, MomentsRequest::ObjectOp(id, ObjectOp::Delete) if *id == BIG + 1)));
+    // Then the own album's first page is read again.
+    assert!(asked
+        .iter()
+        .any(|r| matches!(r, MomentsRequest::UserPage(p) if p.username == SELF && p.max_id == 0)));
+    // The post is no longer served; WeChat has no such post either.
+    let error = core
+        .moment("one", &(BIG + 1).to_string(), false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_NOT_FOUND.is(&error), "{error:#}");
+    // Someone else's post is refused without a request.
+    store_own_post(&core, BIG + 2, "wxid_friend");
+    let before = server.asked.lock().unwrap().len();
+    let error = core
+        .delete_moment("one", &(BIG + 2).to_string())
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_NOT_OWN.is(&error), "{error:#}");
+    assert_eq!(server.asked.lock().unwrap().len(), before);
+    // A lost reply leaves the outcome unknown; the post stays stored.
+    store_own_post(&core, BIG + 3, SELF);
+    *server.delete.lock().unwrap() = Answer::Lose;
+    let error = core
+        .delete_moment("one", &(BIG + 3).to_string())
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_DELETE_UNCERTAIN.is(&error), "{error:#}");
+    assert!(core
+        .moment("one", &(BIG + 3).to_string(), false)
+        .await
+        .is_ok());
+}

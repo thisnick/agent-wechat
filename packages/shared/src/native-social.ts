@@ -1,4 +1,15 @@
-import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation } from "./native.generated.js";
+import type {
+  Moment,
+  MomentDeletion,
+  MomentMediaQuery,
+  MomentPage,
+  MomentPostJob,
+  MomentPostRequest,
+  MomentQuery,
+  MomentsQuery,
+  NativeContactLabelList,
+  NativeOperation,
+} from "./native.generated.js";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -54,6 +65,24 @@ export class NativeSocialMethods extends NativeImageMethods {
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+  }
+  /**
+   * Publish a post. It runs as a job: poll it with `operation()`. Retry with the same `idempotencyKey` and request
+   * to get the same job; the daemon never sends a post twice, and a post whose outcome is unknown ends as
+   * `needs_review`.
+   */
+  postMoment(accountId: string, request: MomentPostRequest, idempotencyKey: string): Promise<MomentPostJob> {
+    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
+      throw new Error("An idempotency key is required");
+    return this.request(`v1/accounts/${id(accountId)}/moments`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(request),
+    });
+  }
+  /** Delete one of the account's own posts. Deleting it again leaves it deleted. */
+  deleteMoment(accountId: string, postId: string): Promise<MomentDeletion> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
   }
 }
 

@@ -781,6 +781,8 @@ impl Core {
     }
 }
 
+#[path = "moments_post.rs"]
+mod post;
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;

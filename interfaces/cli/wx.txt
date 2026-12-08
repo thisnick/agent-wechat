@@ -741,7 +741,9 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx moments | - | Read the Moments feed, albums and posts, and save their photos and videos
+wx moments | - | Read the Moments feed, albums and posts, save their photos and videos, post and delete your own posts
+wx moments delete | - | Delete one of your own posts. Deleting it again leaves it deleted
+wx moments delete <ID> | position 1, required | Post ID from wx moments list
 wx moments get | - | Show one Moments post with its likes and comments
 wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
 wx moments get <ID> | position 1, required | Post ID from wx moments list
@@ -755,6 +757,17 @@ wx moments media --output | required, takes <OUTPUT>, short -o | File to create;
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
 wx moments media <ID> | position 1, required | Post ID from wx moments list
 wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
+wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
+wx moments post --detach | switch | Return as soon as the post job is queued instead of waiting for it
+wx moments post --hidden-from | takes <WXID>, repeatable | Hide the post from this WeChat ID; repeat for more people
+wx moments post --hidden-from-label | takes <ID>, repeatable | Hide the post from contacts with this label ID (from wx labels); repeat for more labels
+wx moments post --idempotency-key | takes <KEY> | Reuse this key when retrying so the daemon publishes the post only once
+wx moments post --mention | takes <WXID>, repeatable | Mention this WeChat ID; repeat for up to 10 people
+wx moments post --only-me | switch | Show the post only to you
+wx moments post --text | required, takes <TEXT> | The post text
+wx moments post --visible-to | takes <WXID>, repeatable | Show the post only to this WeChat ID; repeat for more people
+wx moments post --visible-to-label | takes <ID>, repeatable | Show the post only to contacts with this label ID (from wx labels); repeat for more labels
+wx moments post --wait | takes <SECONDS>, default 60 | Seconds to wait for the post job; it keeps running after the wait ends
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

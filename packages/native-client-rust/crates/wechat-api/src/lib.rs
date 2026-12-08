@@ -452,7 +452,7 @@ fn require_operation_scope(claims: &Claims, account: &str, kind: &str) -> ApiRes
         match kind {
             "login" | "logout" | "forget_credentials" => "login",
             "media-writeback" => "media",
-            "message_recall" => "send",
+            "message_recall" | "moment_post" => "send",
             "sync" | "metadata" => "read",
             _ => "admin",
         },
