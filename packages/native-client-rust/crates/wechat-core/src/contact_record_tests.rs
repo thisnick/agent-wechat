@@ -174,6 +174,27 @@ fn a_wecom_record_replaces_the_columns_and_keeps_its_extra_buffer() {
 }
 
 #[test]
+fn fields_with_another_wire_type_read_as_absent_like_the_official_parser() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    // {1: {1: "peer"}, 84: {1: 0}, 89: {1: 0}}: field 84's text field 1 came
+    // as a varint, and the official client stored f36 as empty text; an empty
+    // field 89 list it stored as f43 = 08 00.
+    core.apply_sync_command(
+        "one",
+        &command(2, "0a060a0470656572a205020800ca05020800"),
+        "wire",
+        "live",
+    )
+    .unwrap();
+    let encoded: String = extra(&saved(&core, "peer"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert!(encoded.contains("a20200"), "{encoded}");
+    assert!(encoded.ends_with("da02020800"), "{encoded}");
+}
+
+#[test]
 fn contact_types_follow_the_flag_bits_and_username() {
     assert_eq!(local_type("peer", 1, false), 1);
     assert_eq!(local_type("peer@openim", 1, false), 5);

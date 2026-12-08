@@ -323,7 +323,11 @@ async fn a_held_command_adds_no_store_work_to_later_worker_passes() {
     // The batch below catches the account up; its one-time contact profile
     // lookup is already done, so no pass runs it.
     held.store
-        .put_runtime("one", super::super::contact_profile_backfill::DONE_KEY, b"1")
+        .put_runtime(
+            "one",
+            super::super::contact_profile_backfill::DONE_KEY,
+            b"1",
+        )
         .unwrap();
     // A location the projection can't parse holds its batch (see
     // `each_replay_reports_the_batch_it_left_held`).

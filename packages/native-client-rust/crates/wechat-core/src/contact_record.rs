@@ -89,16 +89,22 @@ const UINT_COLUMNS: [(u32, &str); 5] = [
     (56, "chat_room_type"),
 ];
 
-fn varint(fields: &[p::Field], number: u32) -> Result<u64> {
-    match p::optional(fields, number)? {
-        None => Ok(0),
-        Some(p::Value::Varint(value)) => Ok(*value),
-        Some(_) => bail!(codes::INVALID_CONTACT_RECORD),
-    }
+/// A varint field as the official client's protobuf parser reads it: the
+/// last occurrence wins, and one with another wire type is an unknown field,
+/// so the field reads as absent.
+fn varint(fields: &[p::Field], number: u32) -> Option<u64> {
+    fields.iter().rev().find_map(|field| match &field.value {
+        p::Value::Varint(value) if field.number == number => Some(*value),
+        _ => None,
+    })
 }
 
-fn data(fields: &[p::Field], number: u32) -> Result<Option<&[u8]>> {
-    p::optional_data(fields, number).context(codes::INVALID_CONTACT_RECORD)
+/// A length-delimited field, read like [`varint`].
+fn data(fields: &[p::Field], number: u32) -> Option<&[u8]> {
+    fields.iter().rev().find_map(|field| match &field.value {
+        p::Value::Bytes(value) if field.number == number => Some(value.as_slice()),
+        _ => None,
+    })
 }
 
 fn text(bytes: &[u8]) -> Result<SqlValue> {
@@ -115,9 +121,13 @@ fn integer(value: impl ToString) -> SqlValue {
 
 /// The flag column a record sets: mask & value, with bit 1 added for the
 /// account itself (`MergeAccountInfoToSelfContact`).
-fn flag(fields: &[p::Field], own: bool) -> Result<u32> {
-    let flag = (varint(fields, FLAG_MASK)? & varint(fields, FLAG_VALUE)?) as u32;
-    Ok(if own { flag | 1 } else { flag })
+fn flag(fields: &[p::Field], own: bool) -> u32 {
+    let flag = (varint(fields, FLAG_MASK).unwrap_or(0) & varint(fields, FLAG_VALUE).unwrap_or(0)) as u32;
+    if own {
+        flag | 1
+    } else {
+        flag
+    }
 }
 
 /// The contact type Linux derives from the record's flag bits and username:
@@ -154,9 +164,9 @@ fn local_type(username: &str, flag: u32, own: bool) -> i64 {
 fn record_columns(record: &ContactRecord, fields: &[p::Field], own: bool) -> Result<RawFields> {
     let mut out = RawFields::new();
     for (number, column) in NAME_COLUMNS {
-        let value = match data(fields, number)? {
+        let value = match data(fields, number) {
             Some(nested) => p::decode(nested)
-                .and_then(|nested| Ok(p::optional_data(&nested, 1)?.unwrap_or_default().to_vec()))
+                .map(|nested| data(&nested, 1).unwrap_or_default().to_vec())
                 .context(codes::INVALID_CONTACT_RECORD)?,
             None => Vec::new(),
         };
@@ -165,13 +175,13 @@ fn record_columns(record: &ContactRecord, fields: &[p::Field], own: bool) -> Res
     for (number, column) in TEXT_COLUMNS {
         out.insert(
             column.into(),
-            text(data(fields, number)?.unwrap_or_default())?,
+            text(data(fields, number).unwrap_or_default())?,
         );
     }
     for (number, column) in UINT_COLUMNS {
-        out.insert(column.into(), integer(varint(fields, number)? as u32));
+        out.insert(column.into(), integer(varint(fields, number).unwrap_or(0) as u32));
     }
-    let flag = flag(fields, own)?;
+    let flag = flag(fields, own);
     out.insert("flag".into(), integer(flag));
     out.insert(
         "local_type".into(),
@@ -185,7 +195,7 @@ fn record_columns(record: &ContactRecord, fields: &[p::Field], own: bool) -> Res
 fn record_extra(fields: &[p::Field]) -> Result<Vec<ContactExtField>> {
     let mut out = Vec::new();
     for (number, source) in UINT_FIELDS {
-        let value = varint(fields, source)? as u32;
+        let value = varint(fields, source).unwrap_or(0) as u32;
         let value = if INT32_FIELDS.contains(&number) {
             i64::from(value as i32) as u64
         } else {
@@ -194,34 +204,31 @@ fn record_extra(fields: &[p::Field]) -> Result<Vec<ContactExtField>> {
         out.push(ContactExtField::varint(number, value));
     }
     for (number, source) in TEXT_FIELDS {
-        let value = data(fields, source)?.unwrap_or_default().to_vec();
+        let value = data(fields, source).unwrap_or_default().to_vec();
         out.push(ContactExtField::bytes(number, value));
     }
     for (number, source) in PRESENT_FIELDS {
-        if let Some(value) = data(fields, source)? {
+        if let Some(value) = data(fields, source) {
             out.push(ContactExtField::bytes(number, value.to_vec()));
         }
     }
     // Moments details (37) only when present and not empty.
-    if let Some(value) = data(fields, 37)?.filter(|value| !value.is_empty()) {
+    if let Some(value) = data(fields, 37).filter(|value| !value.is_empty()) {
         out.push(ContactExtField::bytes(27, value.to_vec()));
     }
-    if let Some(nested) = data(fields, 84)? {
+    if let Some(nested) = data(fields, 84) {
         let nested = p::decode(nested).context(codes::INVALID_CONTACT_RECORD)?;
-        let value = data(&nested, 1)?.unwrap_or_default().to_vec();
+        let value = data(&nested, 1).unwrap_or_default().to_vec();
         out.push(ContactExtField::bytes(36, value));
     }
-    let mask = varint(fields, 82)?;
+    let mask = varint(fields, 82).unwrap_or(0);
     out.push(ContactExtField::varint(
         37,
-        u64::from((mask & varint(fields, 83)?) as u32),
+        u64::from((mask & varint(fields, 83).unwrap_or(0)) as u32),
     ));
     out.push(ContactExtField::varint(38, u64::from(mask as u32)));
-    if p::optional(fields, 87)?.is_some() {
-        out.push(ContactExtField::varint(
-            41,
-            u64::from(varint(fields, 87)? as u32),
-        ));
+    if let Some(added) = varint(fields, 87) {
+        out.push(ContactExtField::varint(41, u64::from(added as u32)));
     }
     Ok(out)
 }

@@ -480,12 +480,9 @@ fn rebuilt_extra(
             }
         }
     }
-    if let Some(stored) = input
-        .plan
-        .stored
-        .as_ref()
-        .filter(|stored| !stored.is_empty())
-    {
+    // A record with field 89 saves its list even when empty ({1: 0}), as
+    // Linux does; one without clears it.
+    if let Some(stored) = input.plan.stored.as_ref() {
         let mut list = Vec::new();
         var_out(1 << 3, &mut list);
         var_out(stored.len() as u64, &mut list);

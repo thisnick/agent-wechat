@@ -98,7 +98,7 @@ pub(crate) fn add_profile_fields(item: &mut Value, contact: Option<&wechat_profi
     let region = (profile.country.is_some()
         || profile.province.is_some()
         || profile.city.is_some())
-    .then(|| ContactRegion {
+    .then_some(ContactRegion {
         country: profile.country,
         province: profile.province,
         city: profile.city,

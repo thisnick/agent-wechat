@@ -555,7 +555,9 @@ fn every_friend_record_marks_privacy_until_its_row_is_written() {
     group.username = "room@chatroom".into();
     core.invalidate_contact_privacy("one", &group, "group")
         .unwrap();
-    assert!(core.contact_privacy_resolved("one", "room@chatroom").unwrap());
+    assert!(core
+        .contact_privacy_resolved("one", "room@chatroom")
+        .unwrap());
 }
 #[test]
 fn contact_privacy_read_uses_profile_identity_without_network_authorization() {

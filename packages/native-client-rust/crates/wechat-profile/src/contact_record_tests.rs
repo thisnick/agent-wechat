@@ -249,6 +249,15 @@ fn a_control_that_is_not_newer_keeps_the_saved_values_it_covers() {
         saved_extra(&location, &keys, "peer"),
         bytes("100250016804f20100ba02027b7d9203020801")
     );
+
+    // A record whose field 89 is an empty list saves an empty list: the
+    // official client stored f43 = 08 00 for such a record.
+    let input = record(&location, &keys, &options, "peer", Some(&[]));
+    apply_contact_record(&location, &keys, &input, None, &options).unwrap();
+    assert_eq!(
+        saved_extra(&location, &keys, "peer"),
+        bytes("100250016804f20100ba02027b7dda020208009203020801")
+    );
 }
 
 #[test]

@@ -811,8 +811,13 @@ fn an_older_flag_version_keeps_the_saved_flag_and_the_mute_stays_known() {
     let (_temp, core) = super::super::groups::tests::fixture();
     let all = u64::from(u32::MAX);
     // The first version seen for the group is accepted.
-    core.apply_sync_command("one", &direct_contact(all, 259 | 0x200, true), "v14", "live")
-        .unwrap();
+    core.apply_sync_command(
+        "one",
+        &direct_contact(all, 259 | 0x200, true),
+        "v14",
+        "live",
+    )
+    .unwrap();
     assert_eq!(direct_muted(&core), true);
     // The same version again keeps the saved flag; the state is still known.
     core.apply_sync_command("one", &direct_contact(all, 259, true), "v14-again", "live")
