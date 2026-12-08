@@ -86,6 +86,41 @@ pub fn comment_client_id(id: u64, create_time: u32, sequence: u64, reply: Option
     out
 }
 
+/// Check a like or comment request as [`comment_request`] does, without
+/// building it: a nonzero post ID, ordinary WeChat IDs for `own` (this
+/// account) and the author, names, text and client ID within their limits, a
+/// like without text or reply target, and a comment with text. A caller that
+/// must not start a request it cannot send checks it first.
+pub fn check_comment_request(own: &str, request: &CommentRequest) -> Result<()> {
+    ensure!(request.id != 0, "Missing Moments object ID");
+    crate::ordinary_identity(&request.author)?;
+    crate::ordinary_identity(own)?;
+    ensure!(
+        request.own_nickname.len() <= MAX_NAME_BYTES
+            && request.content.len() <= MAX_COMMENT_BYTES
+            && request.client_id.starts_with("sns_comment:")
+            && request.client_id.len() <= MAX_NAME_BYTES,
+        "Invalid Moments comment request"
+    );
+    match (request.kind, &request.reply) {
+        (CommentKind::Like, None) => {
+            ensure!(request.content.is_empty(), "A Moments like has no text")
+        }
+        (CommentKind::Like, Some(_)) => anyhow::bail!("A Moments like cannot reply"),
+        (CommentKind::Comment, reply) => {
+            ensure!(!request.content.is_empty(), "Missing Moments comment text");
+            if let Some(reply) = reply {
+                ensure!(
+                    reply.username.len() <= MAX_NAME_BYTES
+                        && reply.nickname.len() <= MAX_NAME_BYTES,
+                    "Invalid Moments reply target"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Build a like or comment request. The action sets fields 1 to 8 and 23
 /// (`FromUsername` this account, `ToUsername` and `ToNickname` the post's
 /// author, `FromNickname`, `Type`, `Source` 0, `CreateTime`, `Content` (sent
@@ -95,23 +130,10 @@ pub fn comment_client_id(id: u64, create_time: u32, sequence: u64, reply: Option
 /// client ID and `ObjectCreateTime` are not set; the client ID goes in the
 /// request's field 3.
 pub fn comment_request(state: &AccountState, request: &CommentRequest) -> Result<Vec<u8>> {
-    ensure!(request.id != 0, "Missing Moments object ID");
-    crate::ordinary_identity(&request.author)?;
-    crate::ordinary_identity(&state.own_username)?;
-    ensure!(
-        request.own_nickname.len() <= MAX_NAME_BYTES
-            && request.content.len() <= MAX_COMMENT_BYTES
-            && request.client_id.starts_with("sns_comment:")
-            && request.client_id.len() <= MAX_NAME_BYTES,
-        "Invalid Moments comment request"
-    );
-    let reply = match (request.kind, &request.reply) {
-        (CommentKind::Like, None) => None,
-        (CommentKind::Like, Some(_)) => anyhow::bail!("A Moments like cannot reply"),
-        (CommentKind::Comment, reply) => {
-            ensure!(!request.content.is_empty(), "Missing Moments comment text");
-            reply.as_ref()
-        }
+    check_comment_request(&state.own_username, request)?;
+    let reply = match request.kind {
+        CommentKind::Like => None,
+        CommentKind::Comment => request.reply.as_ref(),
     };
     let kind = match request.kind {
         CommentKind::Like => 1,
@@ -140,10 +162,6 @@ pub fn comment_request(state: &AccountState, request: &CommentRequest) -> Result
     action.push(p::uint(23, 0));
     let mut group = vec![p::uint(1, request.id), p::bytes(3, &p::message(&action)?)];
     if let Some(reply) = reply {
-        ensure!(
-            reply.username.len() <= MAX_NAME_BYTES && reply.nickname.len() <= MAX_NAME_BYTES,
-            "Invalid Moments reply target"
-        );
         group.push(p::bytes(
             4,
             &p::message(&[
@@ -164,21 +182,22 @@ pub fn comment_request(state: &AccountState, request: &CommentRequest) -> Result
 /// Decode a like or comment reply (`SnsCommentResponse`): the post as the
 /// server now has it (field 2), or `None` when the reply carries none. A
 /// nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected)
-/// error; a reply that cannot be decoded, or whose post has another ID, is
-/// raised with the code `moments_reply_invalid`.
+/// error, and a reply without a readable `BaseResponse` is raised with the
+/// code `moments_reply_invalid`. Once the code is 0 WeChat has accepted the
+/// request, so a post that cannot be decoded, or has another ID, gives `None`
+/// as well: the caller reads the post again.
 pub fn decode_comment(raw: &[u8], id: u64) -> Result<Option<SnsObject>> {
     let m = Message::decode(raw, "SnsCommentResponse").context(REPLY_INVALID)?;
     let code = super::pages::base_code(&m).context(REPLY_INVALID)?;
     crate::ServiceRejected::check(crate::Service::Moments, code)?;
-    let post = || -> Result<Option<SnsObject>> {
-        let Some(object) = m.bytes(2).filter(|raw| !raw.is_empty()) else {
-            return Ok(None);
-        };
-        let object = SnsObject::decode_at(object, format!("{}.SnsObject", m.path()))?;
-        ensure!(object.id == id, "Moments reply target mismatch");
-        Ok(Some(object))
+    let Some(object) = m.bytes(2).filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
     };
-    post().context(REPLY_INVALID)
+    Ok(
+        SnsObject::decode_at(object, format!("{}.SnsObject", m.path()))
+            .ok()
+            .filter(|object| object.id == id),
+    )
 }
 
 /// One post operation the official client sends with CGI 218.

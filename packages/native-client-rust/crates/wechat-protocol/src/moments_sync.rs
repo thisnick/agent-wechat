@@ -272,6 +272,18 @@ impl SnsActionGroup {
     }
 }
 
+impl crate::wire::Heartbeat {
+    /// Whether this heartbeat's selector asks for message work: bit 1, 2 or 4.
+    pub fn requests_message_sync(&self) -> bool {
+        self.selector & 7 != 0
+    }
+    /// Whether this heartbeat's selector has the Moments sync bit,
+    /// [`SYNC_SELECTOR`], as the official client's periodic check reads it.
+    pub fn requests_moments_sync(&self) -> bool {
+        self.selector & SYNC_SELECTOR != 0
+    }
+}
+
 impl crate::wire::SyncBatch {
     /// Whether this NewSync reply's continue flag (`flags`, its field 3, every
     /// bit as received) asks for a Moments sync, as the official client reads

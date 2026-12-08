@@ -318,13 +318,20 @@ fn a_reply_request_addresses_the_author_and_carries_the_target() {
     let mut expected = p::bytes(2, &hex(&group));
     expected.extend(p::bytes(3, request.client_id.as_bytes()));
     assert_eq!(after_base(&raw), expected);
-    // A like never replies, and a comment needs text.
+    // A like never replies, and a comment needs text; both are checked
+    // without building the request too.
     let mut bad = request.clone();
     bad.kind = CommentKind::Like;
     assert!(comment_request(&state(), &bad).is_err());
-    bad = request;
+    assert!(check_comment_request("synthetic_self", &bad).is_err());
+    bad = request.clone();
     bad.content.clear();
     assert!(comment_request(&state(), &bad).is_err());
+    assert!(check_comment_request("synthetic_self", &bad).is_err());
+    bad = request.clone();
+    bad.author = "bad id".into();
+    assert!(check_comment_request("synthetic_self", &bad).is_err());
+    assert!(check_comment_request("synthetic_self", &request).is_ok());
 }
 
 #[test]
@@ -350,7 +357,17 @@ fn a_comment_reply_returns_the_post_and_a_refusal_is_a_rejection() {
         ),
         (42, 7)
     );
-    assert!(decode_comment(&accepted, ID + 1).is_err());
+    // Accepted, so a post with another ID or one that does not decode is
+    // read again by the caller rather than failing the request.
+    assert!(decode_comment(&accepted, ID + 1).unwrap().is_none());
+    assert!(decode_comment(&hex("0a02080012020801"), ID)
+        .unwrap()
+        .is_none());
+    // No readable BaseResponse: the outcome is unknown.
+    assert_eq!(
+        decode_comment(&hex("1801"), ID).err().unwrap().to_string(),
+        "moments_reply_invalid"
+    );
     assert!(decode_comment(&hex("0a020800"), ID).unwrap().is_none());
     // 1 BaseResponse {1 Ret -1}
     let refused = hex(&format!("0a0b08ffffffffffffffffff01{object}"));
@@ -394,4 +411,23 @@ fn object_operations_set_the_linux_fields() {
         decode_object_op(&hex("1801")).unwrap_err().to_string(),
         "moments_reply_invalid"
     );
+}
+
+#[test]
+fn heartbeats_and_newsync_replies_say_which_sync_they_ask_for() {
+    let beat = |selector| crate::wire::Heartbeat {
+        next_interval: 30,
+        selector,
+    };
+    assert!(beat(0x100).requests_moments_sync() && !beat(0x100).requests_message_sync());
+    assert!(beat(0x102).requests_moments_sync() && beat(0x102).requests_message_sync());
+    assert!(!beat(6).requests_moments_sync() && beat(6).requests_message_sync());
+    let batch = |flags| crate::wire::SyncBatch {
+        code: 0,
+        flags,
+        cursor: vec![],
+        commands: vec![],
+        continuation: false,
+    };
+    assert!(batch(0x101).requests_moments_sync() && !batch(1).requests_moments_sync());
 }
