@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use wechat_error::{codes, ErrorCode};
 use wechat_profile::{
-    MomentActionGroupInput, MomentActionInput, MomentSyncWrite, MomentTimeline,
+    MomentActionGroupInput, MomentActionInput, MomentSyncWrite, MomentTimeline, ProfileError,
     MOMENT_COMMENT_FLAG_MUTED,
 };
 use wechat_protocol::moments::{
@@ -64,6 +64,11 @@ enum Skipped {
     Advertising,
     /// A notice type the official client does not handle.
     UnknownAction,
+    /// A write the profile refuses for good: over a bound, or an `sns.db`
+    /// layout this build doesn't write.
+    Unwritable,
+    /// A staged reply this build can't read back.
+    UnreadableReply,
 }
 
 impl Skipped {
@@ -76,21 +81,36 @@ impl Skipped {
                 "moments_advertising_out_of_scope",
             ),
             Self::UnknownAction => ("moments_unknown_action", "unsupported_moments_action"),
+            Self::Unwritable => ("moments_unwritable_command", "moments_profile_refused"),
+            Self::UnreadableReply => ("moments_unreadable_reply", "invalid_moments_reply"),
         }
     }
+}
+
+/// Whether the profile refused a write for good: something over one of its
+/// bounds, or an `sns.db` layout this build doesn't write. Writing it again
+/// would fail again, so its command is skipped as handled. Any other failure
+/// (a busy or unowned profile, a file error) may pass later.
+fn refused_for_good(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ProfileError>(),
+        Some(ProfileError::ResourceLimit | ProfileError::UnsupportedSchema(_))
+    )
 }
 
 /// Whether a failed single-post read stops applying a staged reply, which
 /// is then applied again later, rather than leaving that post's notices out.
 /// Only a definite answer from WeChat (a refusal, no such post, or a reply it
-/// accepted but that cannot be read) leaves them out, as the official client
-/// does when its read fails; a transport failure, an unavailable session or
-/// an unwritable profile stops the apply, so an outage never drops notices.
+/// accepted but that cannot be read) or a post the profile refuses for good
+/// leaves them out, as the official client does when its read fails; a
+/// transport failure, an unavailable session or an unwritable profile stops
+/// the apply, so an outage never drops notices.
 fn stops_apply(error: &anyhow::Error) -> bool {
-    !matches!(
-        ErrorCode::of(error),
-        Some(codes::MOMENTS_REJECTED | codes::MOMENTS_REPLY_INVALID | codes::MOMENT_NOT_FOUND)
-    )
+    !refused_for_good(error)
+        && !matches!(
+            ErrorCode::of(error),
+            Some(codes::MOMENTS_REJECTED | codes::MOMENTS_REPLY_INVALID | codes::MOMENT_NOT_FOUND)
+        )
 }
 
 /// The code to log for a failed Moments step.
@@ -293,7 +313,11 @@ impl Core {
     }
 
     /// Apply every staged reply, oldest first, then publish the profile
-    /// checkpoint when no sync work is left.
+    /// checkpoint when no sync work is left. A reply that fails in transport,
+    /// or on a session or profile that may come back, stays staged and is
+    /// applied again later. What can never be applied (a command the profile
+    /// refuses for good, a staged reply this build can't read) is skipped as
+    /// handled with its raw bytes kept, so it never holds the checkpoint back.
     pub(crate) async fn apply_staged_moments(self: &Arc<Self>, account: &str) -> Result<()> {
         let _apply = self.lock_operation(account, "moments_apply").await?;
         let pending = self.store.pending_moments_sync(account)?;
@@ -304,8 +328,19 @@ impl Core {
             let raw = self
                 .vault
                 .open_record(account, &format!("apply:{id}"), &sealed)?;
-            let reply: SyncReply = serde_json::from_slice(&raw)?;
-            self.apply_moments_reply(account, &id, reply).await?;
+            match serde_json::from_slice::<SyncReply>(&raw) {
+                Ok(reply) => self.apply_moments_reply(account, &id, reply).await?,
+                Err(_) => {
+                    let receipt = format!("moments:{id}");
+                    self.skip_moments_receipt(
+                        account,
+                        &receipt,
+                        None,
+                        &raw,
+                        Skipped::UnreadableReply,
+                    )?;
+                }
+            }
             self.store.finish_sync(account, &id)?;
         }
         let guard = self.lock_account(account).await?;
@@ -336,13 +371,16 @@ impl Core {
         let own = self
             .profile_username(account)?
             .context(codes::AUTH_REQUIRED)?;
+        // Posts and notices, each with its command's index in the reply.
         let mut objects = Vec::new();
+        let mut object_commands = Vec::new();
         let mut groups = Vec::new();
         for (index, item) in reply.commands.iter().enumerate() {
             let skipped = match item.id {
                 SYNC_CMD_OBJECT => match SnsObject::decode(&item.payload) {
                     Ok(object) => {
                         objects.push(object);
+                        object_commands.push(index);
                         None
                     }
                     Err(_) => Some(Skipped::Undecodable),
@@ -351,7 +389,7 @@ impl Core {
                     Ok(group) => match group.current.action_kind() {
                         Some(kind) if kind.is_advertising() => Some(Skipped::Advertising),
                         Some(_) => {
-                            groups.push(group);
+                            groups.push((index, group));
                             None
                         }
                         None => Some(Skipped::UnknownAction),
@@ -364,17 +402,21 @@ impl Core {
                 self.skip_moments_command(account, id, index, item, skipped)?;
             }
         }
-        if let Some(top) = newest_friend_post(&objects, &own) {
-            self.write_moments(account, vec![top]).await?;
+        if let Some((position, top)) = newest_friend_post(&objects, &own) {
+            let index = object_commands[position];
+            self.write_commands(account, id, &reply, vec![(index, top)])
+                .await?;
         }
-        groups.sort_by_key(|group| group.object_create_time);
+        groups.sort_by_key(|(_, group)| group.object_create_time);
         let mut read: BTreeMap<u64, bool> = BTreeMap::new();
         let mut later = Vec::new();
-        for group in &groups {
+        for (index, group) in &groups {
+            let index = *index;
             let kind = group.current.action_kind();
             if kind == Some(SnsActionKind::DeletePost) {
                 let delete = MomentSyncWrite::DeletePost { tid: group.id };
-                self.write_moments(account, vec![delete]).await?;
+                self.write_commands(account, id, &reply, vec![(index, delete)])
+                    .await?;
                 continue;
             }
             let stored = match read.get(&group.id) {
@@ -389,11 +431,12 @@ impl Core {
                 continue;
             }
             if kind == Some(SnsActionKind::DeleteComment) {
-                later.push(MomentSyncWrite::RetractComment {
+                let retract = MomentSyncWrite::RetractComment {
                     feed_id: group.id,
                     comment_id: group.current.comment_id,
                     comment64_id: group.current.comment_id2,
-                });
+                };
+                later.push((index, retract));
                 continue;
             }
             let muted = group.current.comment_flag & MOMENT_COMMENT_FLAG_MUTED != 0;
@@ -401,15 +444,48 @@ impl Core {
                 tid: group.id,
                 muted,
             };
-            self.write_moments(account, vec![mute]).await?;
+            self.write_commands(account, id, &reply, vec![(index, mute)])
+                .await?;
             let notice = wechat_profile::stage_moment_notice(&action_input(group), &own);
-            later.push(MomentSyncWrite::Notice(notice));
+            later.push((index, MomentSyncWrite::Notice(notice)));
         }
-        // Deleted comments first, then new notices, as the official client
-        // writes them after reading every post.
-        later.sort_by_key(|write| !matches!(write, MomentSyncWrite::RetractComment { .. }));
-        if !later.is_empty() {
-            self.write_moments(account, later).await?;
+        // New notices first, then deleted comments, as the official client
+        // writes them after reading every post: it collects deleted comments
+        // and marks them after its loop, so a comment and its deletion in one
+        // reply end deleted.
+        later.sort_by_key(|(_, write)| matches!(write, MomentSyncWrite::RetractComment { .. }));
+        self.write_commands(account, id, &reply, later).await
+    }
+
+    /// Write changes from the reply's commands, each paired with its
+    /// command's index, in one transaction. When the profile refuses them for
+    /// good, each is written alone and a refused one's command is skipped as
+    /// handled, its raw bytes kept as for any command this build can't apply:
+    /// one command never holds the reply, and the profile checkpoint, back.
+    /// Any other failure is returned, and the reply is applied again later.
+    async fn write_commands(
+        self: &Arc<Self>,
+        account: &str,
+        batch: &str,
+        reply: &SyncReply,
+        writes: Vec<(usize, MomentSyncWrite)>,
+    ) -> Result<()> {
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let all = writes.iter().map(|(_, write)| write.clone()).collect();
+        match self.write_moments(account, all).await {
+            Err(error) if refused_for_good(&error) => {}
+            other => return other,
+        }
+        for (index, write) in writes {
+            match self.write_moments(account, vec![write]).await {
+                Err(error) if refused_for_good(&error) => {
+                    let item = &reply.commands[index];
+                    self.skip_moments_command(account, batch, index, item, Skipped::Unwritable)?;
+                }
+                other => other?,
+            }
         }
         Ok(())
     }
@@ -466,14 +542,27 @@ impl Core {
         skipped: Skipped,
     ) -> Result<()> {
         let receipt = format!("moments:{batch}:{index}");
+        self.skip_moments_receipt(account, &receipt, Some(item.id), &item.payload, skipped)
+    }
+
+    /// Keep what can't be applied under `receipt`: a command (`command` its
+    /// ID) or, with none, a whole staged reply.
+    fn skip_moments_receipt(
+        &self,
+        account: &str,
+        receipt: &str,
+        command: Option<i32>,
+        raw: &[u8],
+        skipped: Skipped,
+    ) -> Result<()> {
         let key = format!("sync-control:{receipt}");
         if self.store.runtime(account, &key)?.is_none() {
-            let sealed = self.vault.seal(account, &key, &item.payload)?;
+            let sealed = self.vault.seal(account, &key, raw)?;
             self.store.put_runtime(account, &key, &sealed)?;
         }
         let (classification, reason) = skipped.label();
         let label = serde_json::json!({
-            "commandId": item.id,
+            "commandId": command,
             "classification": classification,
             "reason": reason,
         });
@@ -492,12 +581,12 @@ impl Core {
     }
 }
 
-/// The red-dot row for a reply's posts: the newest by creation time among
-/// those another account wrote (the post XML's author), as the official
-/// client picks it.
-fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<MomentSyncWrite> {
-    let mut newest: Option<(&SnsObject, String)> = None;
-    for object in objects {
+/// The red-dot row for a reply's posts, with the post's position in
+/// `objects`: the newest by creation time among those another account wrote
+/// (the post XML's author), as the official client picks it.
+fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<(usize, MomentSyncWrite)> {
+    let mut newest: Option<(usize, &SnsObject, String)> = None;
+    for (position, object) in objects.iter().enumerate() {
         let author = wechat_profile::stage_moment(&moments_view::object_input(object), false)
             .map(|row| row.user_name)
             .unwrap_or_else(|_| object.username.clone());
@@ -506,15 +595,18 @@ fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<MomentSyncWrit
         }
         if newest
             .as_ref()
-            .is_none_or(|(best, _)| object.create_time > best.create_time)
+            .is_none_or(|(_, best, _)| object.create_time > best.create_time)
         {
-            newest = Some((object, author));
+            newest = Some((position, object, author));
         }
     }
-    newest.map(|(object, username)| MomentSyncWrite::TopItem {
-        tid: object.id,
-        username,
-        create_time: object.create_time,
+    newest.map(|(position, object, username)| {
+        let top = MomentSyncWrite::TopItem {
+            tid: object.id,
+            username,
+            create_time: object.create_time,
+        };
+        (position, top)
     })
 }
 

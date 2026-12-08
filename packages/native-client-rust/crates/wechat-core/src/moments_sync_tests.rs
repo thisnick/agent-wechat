@@ -420,18 +420,21 @@ fn the_red_dot_row_takes_the_newest_post_another_account_wrote() {
     new.create_time = 500;
     let mut tie = post(BIG + 13, "wxid_friend");
     tie.create_time = 500;
-    let Some(MomentSyncWrite::TopItem {
-        tid,
-        username,
-        create_time,
-    }) = newest_friend_post(&[own_post.clone(), old, new, tie], OWN)
+    let Some((
+        position,
+        MomentSyncWrite::TopItem {
+            tid,
+            username,
+            create_time,
+        },
+    )) = newest_friend_post(&[own_post.clone(), old, new, tie], OWN)
     else {
         panic!("a top item expected");
     };
     // The first of equal times wins, as the official strict comparison does.
     assert_eq!(
-        (tid, username.as_str(), create_time),
-        (BIG + 12, "wxid_other", 500)
+        (position, tid, username.as_str(), create_time),
+        (2, BIG + 12, "wxid_other", 500)
     );
     assert!(newest_friend_post(&[own_post], OWN).is_none());
 }
@@ -494,6 +497,114 @@ async fn deletions_unlist_the_post_and_mark_the_comment_notices() {
         .moment(BIG + 1)
         .unwrap()
         .is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comment_and_its_deletion_in_one_reply_end_deleted_also_when_applied_again() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    // Notices without client IDs: a comment, its deletion and a like.
+    let reply = SyncReply {
+        commands: vec![
+            item(SYNC_CMD_ACTION_GROUP, group(BIG + 1, 2, "", 12, 0, 1)),
+            item(SYNC_CMD_ACTION_GROUP, group(BIG + 1, 9, "", 12, 0, 1)),
+            item(SYNC_CMD_ACTION_GROUP, group(BIG + 1, 1, "", 0, 0, 1)),
+        ],
+        ..Default::default()
+    };
+    let kinds = |core: &Core| notices(core).iter().map(|n| n.kind).collect::<Vec<_>>();
+    core.apply_moments_reply("one", "replayed", reply.clone())
+        .await
+        .unwrap();
+    assert_eq!(kinds(&core), [1]);
+    // Applied again, as after a restart before the reply was retired: the
+    // comment stays deleted and the like is not added twice.
+    core.apply_moments_reply("one", "replayed", reply)
+        .await
+        .unwrap();
+    assert_eq!(kinds(&core), [1]);
+}
+
+/// Whether a receipt's raw bytes and skip label are both kept.
+fn kept_as_skipped(core: &Core, receipt: &str) -> bool {
+    let runtime = |key: String| core.store.runtime("one", &key).unwrap().is_some();
+    runtime(format!("sync-control:{receipt}")) && runtime(format!("skipped-control:{receipt}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_the_profile_refuses_for_good_is_skipped_and_the_rest_applied() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    core.restore_cursor("one", &key(&[(1, 100)])).unwrap();
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    // A comment at the protocol's text limit: it decodes, but its action
+    // bytes are over what the profile stores in a notice.
+    let action = p::message(&[
+        p::bytes(1, b"wxid_friend"),
+        p::bytes(2, OWN.as_bytes()),
+        p::uint(5, 2),
+        p::bytes(8, &vec![b'a'; 1024 * 1024]),
+        p::int32(10, 13),
+    ])
+    .unwrap();
+    let oversized = p::message(&[
+        p::uint(1, BIG + 1),
+        p::bytes(3, &action),
+        p::bytes(5, b"big"),
+    ])
+    .unwrap();
+    let reply = SyncReply {
+        commands: vec![
+            item(SYNC_CMD_ACTION_GROUP, group(BIG + 1, 2, "ok", 12, 0, 1)),
+            item(SYNC_CMD_ACTION_GROUP, oversized),
+        ],
+        key: key(&[(201, 5)]),
+        ..Default::default()
+    };
+    core.stage_moments_reply("one", &reply).unwrap();
+    core.apply_staged_moments("one").await.unwrap();
+    // The other notice is in, the reply is retired and the checkpoint moves.
+    let stored = notices(&core);
+    assert_eq!(
+        stored.iter().map(|n| n.comment_id).collect::<Vec<_>>(),
+        [12]
+    );
+    assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
+    assert!(core
+        .store
+        .runtime("one", "projected-cursor")
+        .unwrap()
+        .is_some());
+    let batch = format!(
+        "moments-{:x}",
+        Sha256::digest(serde_json::to_vec(&reply).unwrap())
+    );
+    assert!(kept_as_skipped(&core, &format!("moments:{batch}:1")));
+    assert!(!kept_as_skipped(&core, &format!("moments:{batch}:0")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_staged_reply_that_cannot_be_read_back_is_kept_and_retired() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    let sealed = core
+        .vault
+        .seal("one", "apply:moments-unreadable", b"not a staged reply")
+        .unwrap();
+    core.store
+        .stage_moments_sync("one", "moments-unreadable", &sealed, None, &[])
+        .unwrap();
+    assert_eq!(core.store.pending_sync_count("one").unwrap(), 1);
+    core.apply_staged_moments("one").await.unwrap();
+    assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
+    assert!(kept_as_skipped(&core, "moments:moments-unreadable"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
