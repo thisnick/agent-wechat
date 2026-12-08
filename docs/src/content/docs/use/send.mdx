@@ -291,13 +291,13 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/moments/POST_ID/comments"
 ```
 
-`DELETE …/like` takes the like back and `DELETE …/comments/COMMENT_ID` deletes a comment; both, like the like itself, return the post and need no idempotency key. A comment returns `202` with an operation to poll. The token needs `send` scope.
+`DELETE …/like` takes the like back and `DELETE …/comments/COMMENT_ID` deletes a comment; both, like the like itself, return the post and need no idempotency key. A comment returns `202` with an operation to poll; once it succeeds, the operation's result holds the new comment's `commentId`, and `GET …/moments/POST_ID` returns the comment itself. The token needs `send` scope.
 
 </TabItem>
 </Tabs>
 
 <Aside title="Good to know">
-- **A comment is sent once.** If the daemon can't tell whether WeChat got it, the operation stops at `needs_review` instead of sending it again. Retry only with the same idempotency key; `wx` prints the key it used.
+- **A comment is sent once.** If the daemon can't tell whether WeChat got it, the operation stops at `needs_review` instead of sending it again. Retry only with the same idempotency key; `wx` prints the key it used. `wx moments comment` shows the new comment's ID; `wx moments get POST_ID` shows the comment.
 - **You can reply only to a friend's comment**, as in the official client.
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
