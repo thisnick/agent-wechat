@@ -514,7 +514,8 @@ fn write_finder_mega_video(x: &mut Xml, f: Src<'_, '_>) {
 /// A Channels live stream, stored as `<finderLive>` or `<finderLiveInvite>`
 /// after the name the server used. The official reader reads `<finderLive>`
 /// and then `<finderLiveInvite>`, which replaces it, so an invite wins when
-/// the server sends both. Each name has its own extra children.
+/// the server sends both. Each name has its own extra children, read and
+/// written under the same names.
 fn write_finder_live(x: &mut Xml, c: Src<'_, '_>) {
     let invite = c.child("finderLiveInvite").present();
     let tag = if invite {
@@ -527,8 +528,9 @@ fn write_finder_live(x: &mut Xml, c: Src<'_, '_>) {
         return;
     }
     // One stored field fills `<coverUrl>` and, under `<finderLive>`,
-    // `<media><coverUrl>`; the reader takes `<media><coverUrl>` over
-    // `<coverUrl>` there.
+    // `<media><coverUrl>`. The reader takes `<coverUrl>`, then, for
+    // `<finderLive>` only, `<media><coverUrl>` whenever that element exists,
+    // even empty.
     let media = f.child("media");
     let cover = if !invite && media.child("coverUrl").present() {
         media.str("coverUrl")
@@ -552,11 +554,12 @@ fn write_finder_live(x: &mut Xml, c: Src<'_, '_>) {
         texts_if(x, f, &["liveMicId", "liveMicSdkUserId"]);
     } else {
         texts_if(x, f, &["liveStatus", "authIconUrl", "authIconTypeStr"]);
-        // Always written, with the two sizes.
+        // Always written, with the two sizes, which are read as signed and
+        // written as unsigned numbers.
         x.open("media");
         x.text_if("coverUrl", cover);
-        x.number("width", as_u32(media.str("width")));
-        x.number("height", as_u32(media.str("height")));
+        x.number("width", as_i32(media.str("width")) as u32);
+        x.number("height", as_i32(media.str("height")) as u32);
         x.close("media");
     }
     x.close(tag);

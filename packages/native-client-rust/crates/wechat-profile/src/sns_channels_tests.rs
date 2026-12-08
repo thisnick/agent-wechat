@@ -99,6 +99,50 @@ fn finder_live_always_has_its_media_element() {
 }
 
 #[test]
+fn a_media_cover_replaces_the_direct_cover_whenever_it_is_there() {
+    let live = |inner: &str| {
+        stored(&format!(
+            "<contentStyle>34</contentStyle><finderLive><finderLiveID>1</finderLiveID>\
+             <coverUrl>https://finder.invalid/direct.jpg</coverUrl>{inner}</finderLive>"
+        ))
+    };
+    // Both given: `<media><coverUrl>` fills the one stored field. Sizes are
+    // read as signed numbers and written as unsigned ones.
+    let row = live(
+        "<media><coverUrl>https://finder.invalid/media.jpg</coverUrl>\
+         <width>-1</width><height>1280</height></media>",
+    );
+    assert!(
+        row.contains(
+            "<finderLive><finderLiveID>1</finderLiveID><coverUrl>https://finder.invalid/media.jpg</coverUrl>\
+             <media><coverUrl>https://finder.invalid/media.jpg</coverUrl><width>4294967295</width>\
+             <height>1280</height></media></finderLive>"
+        ),
+        "{row}"
+    );
+    assert_eq!(card(&row).cover_url, "https://finder.invalid/media.jpg");
+    // An empty `<media><coverUrl/>` still replaces it, leaving no cover.
+    let row = live("<media><coverUrl/></media>");
+    assert!(
+        row.contains(
+            "<finderLive><finderLiveID>1</finderLiveID>\
+             <media><width>0</width><height>0</height></media></finderLive>"
+        ),
+        "{row}"
+    );
+    assert_eq!(card(&row).cover_url, "");
+    // `<media>` without a cover leaves the direct one.
+    let row = live("<media><width>720</width></media>");
+    assert!(
+        row.contains(
+            "<coverUrl>https://finder.invalid/direct.jpg</coverUrl><media>\
+             <coverUrl>https://finder.invalid/direct.jpg</coverUrl><width>720</width><height>0</height></media>"
+        ),
+        "{row}"
+    );
+}
+
+#[test]
 fn a_live_stream_sent_as_an_invite_keeps_that_form() {
     let content = concat!(
         "<contentStyle>34</contentStyle><finderLiveInvite><finderLiveID>14539281726354910283</finderLiveID>",
@@ -106,11 +150,13 @@ fn a_live_stream_sent_as_an_invite_keeps_that_form() {
         "<finderNonceID>n</finderNonceID><coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
         "<nickname>Host</nickname><headUrl>https://finder.invalid/head.jpg</headUrl><desc>Live now</desc>",
         "<liveStatus>1</liveStatus><authIconUrl>https://finder.invalid/auth.png</authIconUrl>",
-        "<authIconTypeStr>1</authIconTypeStr><media><width>720</width><height>1280</height></media>",
+        "<authIconTypeStr>1</authIconTypeStr><media><coverUrl>https://finder.invalid/other.jpg</coverUrl>",
+        "<width>720</width><height>1280</height></media>",
         "<liveMicSdkUserId>sdk_user</liveMicSdkUserId><liveMicId>mic_1</liveMicId></finderLiveInvite>",
     );
     // The common children, then the invite's own (`liveMicId`,
-    // `liveMicSdkUserId`); `<finderLive>`'s are not written here.
+    // `liveMicSdkUserId`); `<finderLive>`'s are not written here, and an
+    // invite's `<media>` is not read, so its cover stays the direct one.
     let expected = concat!(
         "<ContentObject><type>34</type><contentSubStyle>0</contentSubStyle><mediaList/>",
         "<finderLiveInvite><finderLiveID>14539281726354910283</finderLiveID>",
