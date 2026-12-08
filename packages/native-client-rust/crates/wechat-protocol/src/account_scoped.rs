@@ -364,6 +364,18 @@ impl AsyncAccountRequest {
         /// Return the authenticated OpenIM reply bytes for caller-owned receipt storage.
         lookup_openim_contact_raw(username: &str, room: Option<&str>, ticket: Option<&str>) -> Vec<u8>);
     scoped!(
+        /// Read full OpenIM contact details (including `app_id`, `desc_wording_id`, sex, and custom info).
+        lookup_openim_contact_detail(username: &str, room: Option<&str>, ticket: Option<&str>) -> crate::OpenImContactDetail);
+    scoped!(
+        /// Fetch OpenIM enterprise resource wordings (`GetOpenIMResource`, CGI `453`) for an `app_id`.
+        lookup_openim_resource(language: &str, app_id: &str, wording_ids: &[&str]) -> crate::OpenImResourceWording);
+    scoped!(
+        /// Sync one page of OpenIM contacts via `OpenIMSync` (CGI `810`).
+        sync_openim_contacts(cursor: &[u8]) -> crate::OpenImSyncPage);
+    scoped!(
+        /// Sync one page of OpenIM contacts via `ReliableSync` (`openimcontactsync`, CGI `15031`).
+        sync_openim_contact_stream(cursor: &[u8], message_cursor: &[u8], continuation: bool) -> crate::OpenImSyncPage);
+    scoped!(
         /// Read one group's member roster.
         lookup_room(room: &str, version: u32) -> crate::RoomRoster);
     scoped!(
