@@ -10,7 +10,7 @@ impl NativeClient {
         request: &webview_a8key::WebA8KeyRequest,
     ) -> Result<webview_a8key::WebA8KeyResponse> {
         let request = request.clone();
-        let route = webview_a8key::select_route(&request.url, request.op_code)?;
+        let route = webview_a8key::select_route(&request.url, request.reason)?;
         self.account_single_rpc(
             move |state| {
                 let (route, body) = webview_a8key::encode_get_a8key_request(state, &request)?;

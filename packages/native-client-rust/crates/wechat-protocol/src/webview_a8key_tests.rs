@@ -11,7 +11,7 @@ fn reply(parts: &[Vec<u8>]) -> Vec<u8> {
 
 #[test]
 fn routes_follow_the_linux_client() {
-    let r = |u: &str, op| select_route(u, op).unwrap();
+    let r = |u: &str, reason| select_route(u, reason).unwrap();
     assert_eq!(r("https://mp.weixin.qq.com/s/abc", 2), A8KeyRoute::Mp);
     assert_eq!(r("https://open.weixin.qq.com/x", 2), A8KeyRoute::Mp);
     assert_eq!(r("https://MP.weixinbridge.com/x", 2), A8KeyRoute::Mp);
@@ -36,7 +36,7 @@ fn routes_follow_the_linux_client() {
     assert_eq!(r("https://url.cn/x", 2), A8KeyRoute::WeChat);
     assert_eq!(r("https://notqq.com/", 2), A8KeyRoute::ThirdParty);
     assert_eq!(r("https://example.com/", 2), A8KeyRoute::ThirdParty);
-    assert_eq!(r("https://example.com/", OP_MINOR), A8KeyRoute::Minor);
+    assert_eq!(r("https://example.com/", REASON_MINOR), A8KeyRoute::Minor);
     assert_eq!(
         [812, 238, 835, 233, 226],
         [
@@ -71,15 +71,13 @@ fn invalid_addresses_are_rejected() {
 }
 
 /// The expected bytes are written out by hand from the protobuf wire format (tag, then
-/// varint or length and bytes) for the field list a live `mp-geta8key` request was accepted
-/// with; this crate's encoder did not produce them.
+/// varint or length and bytes) for the field list of the official client's request, which a
+/// live `mp-geta8key` request was also accepted with; this crate's encoder did not produce
+/// them.
 #[test]
 fn a_chat_request_encodes_the_accepted_field_list() {
     let request = WebA8KeyRequest::from_chat(ARTICLE);
-    assert_eq!(
-        (request.scene, request.reason, request.op_code),
-        (SCENE_CHAT, 0, OP_OPEN)
-    );
+    assert_eq!((request.scene, request.reason), (SCENE_CHAT, REASON_OPEN));
     // A stand-in base request: field 2, varint 9.
     let (route, body) = encode_fields(&[0x10, 0x09], &request, 7).unwrap();
     assert_eq!(route, A8KeyRoute::Mp);
@@ -91,14 +89,11 @@ fn a_chat_request_encodes_the_accepted_field_list() {
     expected.extend_from_slice(ARTICLE.as_bytes());
     expected.extend_from_slice(&[
         0x50, 0x01, // 10: scene 1
-        0x70, 0x64, // 14: 100
-        0x78, 0x00, // 15: 0
-        0x80, 0x01, 0x00, // 16: reason 0
-        0x8a, 0x01, 0x04, b'W', b'I', b'F', b'I', // 17
+        0x70, 0x00, // 14: reason 0
+        0x80, 0x01, 0x00, // 16: 0
         0x90, 0x01, 0x00, // 18: 0
         0x98, 0x01, 0x00, // 19: 0
         0xa0, 0x01, 0x07, // 20: account number
-        0xc8, 0x01, 0x00, // 25: 0
         0x88, 0x02, 0x00, // 33: 0
         0x90, 0x02, 0x00, // 34: 0
         0xba, 0x02, 0x05, b'z', b'h', b'_', b'C', b'N', // 39

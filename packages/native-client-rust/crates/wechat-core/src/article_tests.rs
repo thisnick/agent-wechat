@@ -63,7 +63,7 @@ impl Upstream for Account {
         _: &mut AccountState,
         request: &WebA8KeyRequest,
     ) -> Result<WebA8KeyResponse> {
-        assert_eq!((request.scene, request.op_code), (1, 2));
+        assert_eq!((request.scene, request.reason), (1, 0));
         self.0.authorized.lock().unwrap().push(request.url.clone());
         match self.0.failure {
             Some(Failure::Refused) => {

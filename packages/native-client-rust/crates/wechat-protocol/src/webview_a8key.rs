@@ -19,14 +19,14 @@ const MAX_URL_BYTES: usize = 8192;
 const MAX_HEADERS: usize = 64;
 const MAX_HEADER_NAME_BYTES: usize = 256;
 const MAX_HEADER_BYTES: usize = 8192;
-const FONT_SCALE: u64 = 100;
-const NET_TYPE: &[u8] = b"WIFI";
 const DEFAULT_LANGUAGE: &str = "zh_CN";
 
-/// Operation code for opening a page.
-pub const OP_OPEN: u32 = 2;
-/// Operation code that selects the minor-mode CGI.
-pub const OP_MINOR: u32 = 5;
+/// Operation code for opening a page. Every route sends it.
+const OP_OPEN: u64 = 2;
+/// Reason for a first load of a page.
+pub const REASON_OPEN: u32 = 0;
+/// Reason that selects the minor-mode CGI.
+pub const REASON_MINOR: u32 = 5;
 /// Scene of a link opened from a chat message.
 pub const SCENE_CHAT: u32 = 1;
 /// Scene of a link opened from Favorites.
@@ -99,11 +99,11 @@ fn checked_url(raw: &str) -> Result<url::Url> {
 }
 
 /// Pick the CGI for an http or https address, in the Linux client's order: the minor
-/// operation code first, then the three Official Account hosts by exact name, then a
+/// reason first, then the three Official Account hosts by exact name, then a
 /// `wechat_pay` fragment, then the WeChat-owned domains and their subdomains.
-pub fn select_route(raw_url: &str, op_code: u32) -> Result<A8KeyRoute> {
+pub fn select_route(raw_url: &str, reason: u32) -> Result<A8KeyRoute> {
     let parsed = checked_url(raw_url)?;
-    if op_code == OP_MINOR {
+    if reason == REASON_MINOR {
         return Ok(A8KeyRoute::Minor);
     }
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
@@ -134,10 +134,9 @@ pub struct WebA8KeyRequest {
     pub url: String,
     /// Where the link was opened from: [`SCENE_CHAT`] or [`SCENE_FAVORITES`].
     pub scene: u32,
-    /// Why the page is loading. The Linux client's values are not mapped; `0` is accepted.
+    /// Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for
+    /// minor mode.
     pub reason: u32,
-    /// [`OP_OPEN`], or [`OP_MINOR`] for minor mode.
-    pub op_code: u32,
     /// Client language tag, such as `zh_CN`.
     pub language: String,
 }
@@ -148,8 +147,7 @@ impl WebA8KeyRequest {
         Self {
             url: url.into(),
             scene: SCENE_CHAT,
-            reason: 0,
-            op_code: OP_OPEN,
+            reason: REASON_OPEN,
             language: DEFAULT_LANGUAGE.to_owned(),
         }
     }
@@ -243,22 +241,19 @@ pub fn encode_fields(
     request: &WebA8KeyRequest,
     request_id: u32,
 ) -> Result<(A8KeyRoute, Vec<u8>)> {
-    let route = select_route(&request.url, request.op_code)?;
+    let route = select_route(&request.url, request.reason)?;
     let language = normalized_language(&request.language);
     let body = p::message(&[
         p::bytes(1, base_request),
-        p::uint(2, u64::from(request.op_code)),
+        p::uint(2, OP_OPEN),
         // The address is a nested string message, not raw bytes.
         p::bytes(7, &p::message(&[p::bytes(1, request.url.as_bytes())])?),
         p::uint(10, u64::from(request.scene)),
-        p::uint(14, FONT_SCALE),
-        p::uint(15, 0),
-        p::uint(16, u64::from(request.reason)),
-        p::bytes(17, NET_TYPE),
+        p::uint(14, u64::from(request.reason)),
+        p::uint(16, 0),
         p::uint(18, 0),
         p::uint(19, 0),
         p::uint(20, u64::from(request_id)),
-        p::uint(25, 0),
         p::uint(33, 0),
         p::uint(34, 0),
         p::bytes(39, language.as_bytes()),
