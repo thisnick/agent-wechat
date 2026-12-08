@@ -25,8 +25,9 @@ pub enum MomentsReply {
     Timeline(TimelinePage),
     /// An album page.
     UserPage(UserPage),
-    /// The post, or `None` when the server has none with that ID.
-    ObjectDetail(Option<SnsObject>),
+    /// The post, or `None` when the server has none with that ID. Boxed:
+    /// a post is much larger than a page reply.
+    ObjectDetail(Option<Box<SnsObject>>),
 }
 
 const MISMATCHED: &str = "Moments upstream answered a different request";
@@ -38,7 +39,7 @@ impl MomentsRequest {
             Self::Timeline(read) => MomentsReply::Timeline(request.moments_timeline(read).await?),
             Self::UserPage(read) => MomentsReply::UserPage(request.moments_user_page(read).await?),
             Self::ObjectDetail(id) => {
-                MomentsReply::ObjectDetail(request.moments_object_detail(*id).await?)
+                MomentsReply::ObjectDetail(request.moments_object_detail(*id).await?.map(Box::new))
             }
         })
     }
@@ -59,7 +60,7 @@ impl MomentsReply {
     }
     pub(crate) fn object_detail(self) -> Result<Option<SnsObject>> {
         match self {
-            Self::ObjectDetail(object) => Ok(object),
+            Self::ObjectDetail(object) => Ok(object.map(|object| *object)),
             _ => bail!(MISMATCHED),
         }
     }
