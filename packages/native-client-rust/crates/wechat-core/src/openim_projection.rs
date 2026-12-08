@@ -330,6 +330,9 @@ impl Core {
                 continue;
             }
             job.attempts = job.attempts.saturating_add(u8::from(result.is_err()));
+            if let Err(error) = &result {
+                self.record_openim_job_failure(account, &job, error)?;
+            }
             if result.is_ok() || job.attempts >= MAX_ATTEMPTS {
                 self.finish_openim_job(account, &key, &job.work, now)?;
                 done += usize::from(result.is_ok());
@@ -347,6 +350,38 @@ impl Core {
             break;
         }
         Ok(done)
+    }
+
+    /// Record a failed WeCom job with its kind and WeChat's code, never the
+    /// person, so a stuck lookup or label fetch can be seen.
+    fn record_openim_job_failure(
+        &self,
+        account: &str,
+        job: &OpenImJob,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let kind = match job.work {
+            OpenImWork::Lookup { .. } => "lookup",
+            OpenImWork::Labels { .. } => "labels",
+        };
+        let code = wechat_protocol::ServiceRejected::find(error)
+            .map(|failure| failure.code)
+            .or_else(|| {
+                error
+                    .downcast_ref::<wechat_protocol::OpenImServiceError>()
+                    .map(|failure| failure.service_code)
+            });
+        let state = if job.attempts >= MAX_ATTEMPTS {
+            "dropped"
+        } else {
+            "retrying"
+        };
+        self.store.append_event(
+            account,
+            "contacts.openim_job",
+            &json!({"work":kind,"state":state,"attempts":job.attempts,"serviceCode":code,"error":wechat_error::ErrorCode::of(error).map(|code| code.to_string())}),
+        )?;
+        Ok(())
     }
 
     fn open_openim_job(&self, account: &str, key: &str, sealed: &[u8]) -> Result<OpenImJob> {

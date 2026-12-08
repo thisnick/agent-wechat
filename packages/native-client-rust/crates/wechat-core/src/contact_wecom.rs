@@ -208,7 +208,8 @@ impl Core {
             &row,
             &self.write_options(account, intent)?,
         )?;
-        Ok(())
+        // Linux fetches the person's company label after every 881 reply.
+        self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)
     }
 
     /// Find a WeCom person with CGI 881: in `group`, or with the ticket saved
