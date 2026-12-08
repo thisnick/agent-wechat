@@ -21,7 +21,9 @@ pub struct Moment {
     /// Photos or the video, in post order. Their content is at
     /// `/moments/{id}/media/{index}/content`.
     pub media: Vec<MomentMediaItem>,
-    /// The shared link, article or Channels post, for a post that shares one.
+    /// What the post shares, for a post that shares something: a link, an
+    /// article, a Channels post or live stream, a song, a Ting item, a Mini
+    /// Program, a LiteApp or a note.
     pub share: Option<MomentShare>,
     /// Where the post was made, when it names a place or city.
     pub location: Option<MomentLocation>,
@@ -49,21 +51,19 @@ pub enum MomentKind {
     Article,
     /// A shared Channels post.
     Channels,
-    /// A shared song or music-video card.
+    /// A shared song.
     Music,
-    /// A shared Ting listen item.
+    /// A shared Ting audio item.
     TingListen,
     /// A shared Ting category or playlist.
     TingCategory,
-    /// A shared Channels live stream or invite.
+    /// A shared Channels live stream.
     ChannelsLive,
-    /// A shared Channels mega video.
-    ChannelsMegaVideo,
     /// A shared Mini Program card.
     MiniProgram,
     /// A shared LiteApp card.
     LiteApp,
-    /// A shared WeChat Note card.
+    /// A shared note from Favorites.
     Note,
     /// Another kind of post; its text, media and share card are shown when present.
     Other,
@@ -95,81 +95,75 @@ pub enum MomentMediaKind {
     Video,
 }
 
-/// A shared link, article, music, Ting, Channels, Mini Program, LiteApp, or Note card.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema)]
+/// What a post shares: a link, an article, a Channels post or another card.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentShare {
     /// What is shared.
     pub kind: MomentShareKind,
-    /// Title, or the Channels post's text.
+    /// Title, or the Channels post's or live stream's text.
     pub title: String,
     /// The account or Channels author it comes from, when given.
     pub source: Option<String>,
-    /// The page address; article addresses keep only their public parameters.
-    /// Absent for Channels posts.
+    /// The page address, http or https; article addresses keep only their
+    /// public parameters. Absent for Channels posts and live streams, Ting
+    /// items and notes, which open in WeChat rather than at an address.
     pub url: Option<String>,
-    /// Optional subtitle, singer, or path.
+    /// A second line: a song's singer, or the shared item's description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub subtitle: Option<String>,
-    /// Optional album name.
+    /// A song's album.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub album: Option<String>,
-    /// Optional audio or media stream URL.
+    /// A song's audio address, http or https.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub audio_url: Option<String>,
-    /// Optional low-bandwidth audio URL.
+    /// A song's low-bandwidth audio address, http or https.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub low_audio_url: Option<String>,
-    /// Optional cover image URL.
+    /// A cover image address given by the card itself, http or https. Photos
+    /// stored with the post are served by the media route instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cover_url: Option<String>,
-    /// Optional source app ID.
+    /// The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub app_id: Option<String>,
-    /// Optional song duration in milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub duration_ms: Option<u32>,
-    /// Optional item identifier (song ID, Ting ID, or Channels live/object ID).
+    /// The shared item's ID: a Ting item or category ID, or a Channels live
+    /// stream ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub item_id: Option<String>,
 }
 
 /// What a post shares.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MomentShareKind {
     /// A web page.
-    #[default]
     Link,
     /// An Official Account article.
     Article,
     /// A Channels post.
     Channels,
-    /// A music or music-video card.
+    /// A song.
     Music,
-    /// A Ting listen item.
+    /// A Ting audio item.
     TingListen,
     /// A Ting category or playlist.
     TingCategory,
-    /// A Channels live stream or invite.
+    /// A Channels live stream.
     ChannelsLive,
-    /// A Channels mega video.
-    ChannelsMegaVideo,
     /// A Mini Program card.
     MiniProgram,
     /// A LiteApp card.
     LiteApp,
-    /// A WeChat Note card.
+    /// A note from Favorites.
     Note,
 }
 
