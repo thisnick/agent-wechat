@@ -25,6 +25,12 @@ pub struct MomentRow {
 
 impl ProfileReader {
     fn sns(&self) -> Result<Option<ReadConnection<'_>>> {
+        self.open_sns(false)
+    }
+
+    /// The profile's `sns.db` with its timeline tables checked, and with
+    /// `notices` its notice tables too, or `None` when it has none.
+    pub(super) fn open_sns(&self, notices: bool) -> Result<Option<ReadConnection<'_>>> {
         let databases: Vec<_> = self
             .inventory()
             .iter()
@@ -35,6 +41,9 @@ impl ProfileReader {
             [one] => {
                 let db = self.snapshot.open(&one.relative_path)?;
                 check_schema(&db, &one.relative_path)?;
+                if notices {
+                    super::sync::check_notice_schema(&db, &one.relative_path)?;
+                }
                 Ok(Some(db))
             }
             _ => Err(ProfileError::UnsupportedSchema("sns.db".into())),
@@ -183,8 +192,9 @@ impl ProfileReader {
         }))
     }
 
-    /// One stored post by ID, or `None` when it is not stored or unreadable.
-    pub fn moment(&self, tid: u64) -> Result<Option<MomentPost>> {
+    /// One stored post's `SnsTimeLine.content` as stored, or `None` when it
+    /// is not stored. [`stage_moment_edit`](crate::stage_moment_edit) reads it.
+    pub fn moment_content(&self, tid: u64) -> Result<Option<String>> {
         let Some(db) = self.sns()? else {
             return Ok(None);
         };
@@ -195,6 +205,13 @@ impl ProfileReader {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(content.flatten().and_then(|c| MomentPost::parse(&c).ok()))
+        Ok(content.flatten())
+    }
+
+    /// One stored post by ID, or `None` when it is not stored or unreadable.
+    pub fn moment(&self, tid: u64) -> Result<Option<MomentPost>> {
+        Ok(self
+            .moment_content(tid)?
+            .and_then(|c| MomentPost::parse(&c).ok()))
     }
 }

@@ -11,6 +11,10 @@
 //!   break flag: 1 when older posts below that row have not been read.
 //! - Photos are cached as V2 `.dat` files encrypted with the account's image
 //!   key, videos as plain MP4 files (see [`moment_media_path`]).
+//! - A Moments sync reply writes the feed's red-dot row, the interaction
+//!   notices and the muted posts (see [`apply_moments_sync`]); a like,
+//!   comment, unlike or comment deletion rewrites the post's row (see
+//!   [`stage_moment_edit`]).
 use crate::{ProfileError, Result};
 
 #[path = "sns_db.rs"]
@@ -19,12 +23,19 @@ mod db;
 mod media;
 #[path = "sns_model.rs"]
 mod model;
+#[path = "sns_notices.rs"]
+mod notices;
 #[path = "sns_post.rs"]
 mod post;
 #[path = "sns_reader.rs"]
 mod reader;
 #[path = "sns_xml.rs"]
 mod sns_xml;
+#[path = "sns_sync.rs"]
+mod sync;
+#[cfg(test)]
+#[path = "sns_sync_tests.rs"]
+mod sync_tests;
 #[cfg(test)]
 #[path = "sns_tests.rs"]
 mod tests;
@@ -34,8 +45,10 @@ mod timeline_xml;
 pub use db::*;
 pub use media::*;
 pub use model::*;
+pub use notices::*;
 pub use post::*;
 pub use reader::*;
+pub use sync::*;
 
 use sns_xml::{Src, Xml};
 use timeline_xml::{write_timeline, TimelineOverlay};
@@ -152,19 +165,63 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
     })
 }
 
-/// Write a stored row again from its own values, as the official client does
-/// when it rewrites a row it already holds.
-#[cfg(test)]
-fn restage_stored(content: &str) -> Result<String> {
+/// A change to a stored post's likes or comments after an unlike or a
+/// comment deletion the server accepted. Its reply carries no post, so the
+/// official client removes the entry from the post it holds and writes the
+/// row again; `like_flag` is left as it is (it stays set after an unlike).
+#[derive(Clone, PartialEq, Eq)]
+pub enum MomentEdit {
+    /// Remove every like by this WeChat ID.
+    RemoveLike(String),
+    /// Remove every comment with this 32-bit comment ID. Nothing marks it
+    /// deleted: the entry is gone.
+    RemoveComment(i32),
+}
+
+/// Prepare a stored row again with `edit` applied, as the official client
+/// writes a row it already holds: the stored `<TimelineObject>` and
+/// `<LocalExtraInfo>` are read and written again with the official rules.
+/// Content that is not an `<SnsDataItem>` (or a bare `<TimelineObject>`) is
+/// refused.
+pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<StagedMoment> {
+    restage(content, |extra| match edit {
+        MomentEdit::RemoveLike(username) => extra.likes.retain(|l| &l.username != username),
+        MomentEdit::RemoveComment(id) => extra.comments.retain(|c| c.comment_id != *id),
+    })
+}
+
+fn restage(content: &str, edit: impl FnOnce(&mut MomentLocalExtra)) -> Result<StagedMoment> {
+    if content.len() > MAX_MOMENT_CONTENT_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
     let (content, controls) = sns_xml::parseable(content, true);
     let doc = roxmltree::Document::parse(&content).map_err(|_| ProfileError::InvalidMetadata)?;
     let (timeline, local) = split_item(&doc)?;
     let overlay = TimelineOverlay::from_stored(timeline);
-    Ok(write_item(
-        timeline,
-        &overlay,
-        &MomentLocalExtra::parse(local),
-        controls,
-        controls,
-    ))
+    if overlay.id == 0 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut extra = MomentLocalExtra::parse(local);
+    edit(&mut extra);
+    let written = write_item(timeline, &overlay, &extra, controls, controls);
+    if written.len() > MAX_MOMENT_CONTENT_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
+    let user_name = timeline.str("username");
+    Ok(StagedMoment {
+        tid: overlay.id,
+        user_name: if controls {
+            sns_xml::with_controls(user_name)
+        } else {
+            user_name.to_owned()
+        },
+        content: Some(written),
+    })
+}
+
+/// Write a stored row again from its own values, as the official client does
+/// when it rewrites a row it already holds.
+#[cfg(test)]
+fn restage_stored(content: &str) -> Result<String> {
+    Ok(restage(content, |_| {})?.content.unwrap_or_default())
 }
