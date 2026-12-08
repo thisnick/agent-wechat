@@ -47,7 +47,7 @@ pub use large_cdn_config::{decode_large_cdn_config, LargeCdnRoute};
 mod avatar;
 pub use avatar::*;
 #[path = "link_thumbnail.rs"]
-mod link_thumbnail;
+pub(crate) mod link_thumbnail;
 pub use link_thumbnail::*;
 #[path = "channels_video.rs"]
 mod channels_video;
