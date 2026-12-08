@@ -59,8 +59,9 @@ const ADD_INTENT: &str = "favorites-add";
 /// Most bytes of message XML read for a link.
 const MAX_APP_XML: usize = 256 * 1024;
 /// Most bytes of text added on its own. The official client sets no limit;
-/// this keeps the item well within the size the profile stores.
-const MAX_TEXT: usize = 1024 * 1024;
+/// this keeps the item within the XML size the protocol accepts even when
+/// every character is escaped (at most five bytes each).
+const MAX_TEXT: usize = 512 * 1024;
 
 /// The outcome of adding a chat message to Favorites.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]

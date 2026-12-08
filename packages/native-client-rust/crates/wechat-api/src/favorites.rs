@@ -38,7 +38,7 @@ pub(crate) struct FavoriteAddInput {
     #[serde(default)]
     message_id: Option<String>,
     /// Text to save as a text favorite of its own, from no chat, as the
-    /// official client saves such text (at most 1 MiB). Adding the same text
+    /// official client saves such text (at most 512 KiB). Adding the same text
     /// again moves its favorite to the top.
     #[serde(default)]
     text: Option<String>,
@@ -195,3 +195,7 @@ async fn delete_tag(
     let id = path_id(&id, codes::FAVORITE_TAG_NOT_FOUND)?;
     Ok(Json(app.core.delete_favorite_tag(&a, id).await?))
 }
+
+#[cfg(test)]
+#[path = "favorites_tests.rs"]
+mod tests;
