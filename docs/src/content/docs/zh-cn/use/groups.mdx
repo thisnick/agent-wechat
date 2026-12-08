@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 读取和刷新群聊，修改群名称、成员和通知设置，以及 @ 提醒群成员。
-sourceHash: "0fd7c1a415d1"
+sourceHash: "2f3c569870b7"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -63,6 +63,7 @@ wx groups rename '123456@chatroom' '读书俱乐部' --idempotency-key group-nam
 wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
 wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
 wx groups my-name '123456@chatroom' 'Sam'
+wx groups announce '123456@chatroom' '周六爬山，9 点集合' --idempotency-key group-announce-001
 wx groups clear-announcement '123456@chatroom'
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
@@ -90,15 +91,26 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-
 
 ### 备注与通讯录 \{#remark-and-contacts}
 
-备注是你为群聊设置的私人名称。只有你的账号能看到它，微信会用它代替共享的群名称显示。备注可以设置或修改，但不能清除。把群聊保存到通讯录后，它会列在微信的**通讯录 → 群聊**中，即使群聊已不在聊天列表里，也便于找到。无论群聊是否保存，你都仍是群成员；`wx groups get` 会以 `savedToContacts` 显示该设置。
+备注是你为群聊设置的私人名称。只有你的账号能看到它，微信会用它代替共享的群名称显示。若要清除备注，请使用 `--clear`；通过 HTTP 时，将备注设为空字符串即可。把群聊保存到通讯录后，它会列在微信的**通讯录 → 群聊**中，即使群聊已不在聊天列表里，也便于找到。无论群聊是否保存，你都仍是群成员；`wx groups get` 会以 `savedToContacts` 显示该设置。
 
 ```bash
 wx groups remark '123456@chatroom' 'Weekend hikes'
+wx groups remark '123456@chatroom' --clear
 wx groups save-to-contacts '123456@chatroom'
 wx groups remove-from-contacts '123456@chatroom'
 ```
 
 通过 HTTP 时，发送 `PATCH /accounts/$ACCOUNT/groups/GROUP_ID`，请求体中只能包含 `{"name": ...}`、`{"remark": ...}` 或 `{"savedToContacts": true}` 之一（设为 `false` 则从通讯录中移除）。
+
+### 邀请二维码 \{#invite-qr-code}
+
+群聊的邀请二维码可让任何用微信扫码的人加入该群。二维码约 7 天内有效。守护进程每次都会从微信获取新的二维码，且不会保存它，与官方桌面客户端的做法一致。
+
+```bash
+wx groups qr-code '123456@chatroom' --output group-qr.png
+```
+
+通过 HTTP 时，`GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` 会返回图片（通常为 PNG），其类型在 `Content-Type` 中。微信返回二维码的文本内容时，`X-QR-Code-Url` 响应头会携带该文本。
 
 ### 消息免打扰 \{#notifications}
 
