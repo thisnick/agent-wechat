@@ -146,17 +146,17 @@ impl Core {
         request: WebA8KeyResolveRequest,
     ) -> Result<WebA8KeyResolution> {
         let op_code = request.op_code.unwrap_or(2);
-        select_route(&request.url, op_code)?;
+        select_route(&request.url, op_code).map_err(|e| e.context(codes::INVALID_REQUEST))?;
         if let Some(referer) = &request.referer {
             ensure!(
                 referer.len() <= 8192 && !referer.chars().any(char::is_control),
-                "web_url_invalid"
+                codes::INVALID_REQUEST
             );
         }
         if let Some(peer) = &request.friend_username {
             ensure!(
                 !peer.is_empty() && peer.len() <= 128 && !peer.chars().any(char::is_control),
-                "web_peer_invalid"
+                codes::INVALID_REQUEST
             );
         }
         let platform = request
@@ -327,6 +327,6 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("web_url_invalid"));
+        assert!(codes::INVALID_REQUEST.is(&err));
     }
 }

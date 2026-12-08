@@ -25,6 +25,17 @@ export function WeChatWebViewerDialog() {
     }
   };
 
+  const sameOrigin = (() => {
+    try {
+      return typeof window !== "undefined" && new URL(state.url).origin === window.location.origin;
+    } catch {
+      return true;
+    }
+  })();
+  const frameSandbox = sameOrigin
+    ? "allow-scripts allow-forms allow-popups"
+    : "allow-scripts allow-same-origin allow-forms allow-popups";
+
   return (
     <div className="wechat-webviewer-backdrop" role="dialog" aria-modal="true" aria-label={state.title}>
       <div className="wechat-webviewer-sheet">
@@ -92,7 +103,7 @@ export function WeChatWebViewerDialog() {
               className="wechat-webviewer-frame"
               src={state.url}
               title={state.title}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              sandbox={frameSandbox}
               referrerPolicy="no-referrer"
             />
           )}

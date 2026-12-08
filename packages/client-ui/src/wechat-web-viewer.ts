@@ -118,12 +118,16 @@ export async function openWeChatWebLink(
     const openNative =
       deps.openNativeWebview ??
       ((payload) => invoke<void>("desktop_open_wechat_webview", { request: payload }));
-    await openNative({
-      url: resolvedUrl,
-      title: resolvedTitle,
-      userAgent,
-    });
-    return true;
+    try {
+      await openNative({
+        url: resolvedUrl,
+        title: resolvedTitle,
+        userAgent,
+      });
+      return true;
+    } catch (error) {
+      resolutionError = error instanceof Error ? error.message : String(error);
+    }
   }
 
   const finalTarget = sharedLinkTarget(resolvedUrl) ?? target;
