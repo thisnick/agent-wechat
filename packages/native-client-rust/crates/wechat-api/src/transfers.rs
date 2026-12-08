@@ -36,9 +36,6 @@ async fn act(
     action: TransferAction,
 ) -> ApiResult<Json<wechat_core::TransferActionResult>> {
     c.require(Some(&a), "admin")?;
-    let result = app
-        .core
-        .act_on_transfer(&a, &id, action)
-        .await?;
+    let result = app.core.act_on_transfer(&a, &id, action).await?;
     Ok(Json(result))
 }

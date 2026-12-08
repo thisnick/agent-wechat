@@ -47,10 +47,7 @@ pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mu
             "{total_review} item(s) in needs_review ({})",
             kinds.join(", ")
         ));
-        next.push(
-            "Check the chat on your phone before retrying anything in needs_review."
-                .into(),
-        );
+        next.push("Check the chat on your phone before retrying anything in needs_review.".into());
     }
 
     if !warnings.is_empty() {

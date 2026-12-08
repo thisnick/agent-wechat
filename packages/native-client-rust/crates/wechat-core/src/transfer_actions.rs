@@ -287,7 +287,14 @@ impl Core {
             }
         }
         if let Some(saved) = saved {
-            self.announce_transfer(account, &saved, None, &target.own, &intent, "transfer_action")?;
+            self.announce_transfer(
+                account,
+                &saved,
+                None,
+                &target.own,
+                &intent,
+                "transfer_action",
+            )?;
         }
         Ok(())
     }

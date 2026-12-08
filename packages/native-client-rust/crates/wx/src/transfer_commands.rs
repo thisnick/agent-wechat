@@ -45,4 +45,3 @@ pub(crate) async fn run(r: &Remote, command: TransferCommand) -> Result<Value> {
     }
     Ok(result)
 }
-
