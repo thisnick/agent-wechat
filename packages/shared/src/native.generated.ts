@@ -4164,3 +4164,451 @@ next: string | null,
  * a limit on what the author shows; null otherwise.
  */
 notice: string | null, };
+export type MomentPostRequest = {
+/**
+ * Post caption text (`contentDesc`).
+ */
+caption: string | null,
+/**
+ * Content card to publish.
+ */
+content: MomentPostContent,
+/**
+ * Optional location attached to the post.
+ */
+location: MomentPostLocation | null,
+/**
+ * Post visibility; defaults to public.
+ */
+visibility: MomentPostVisibility | null,
+/**
+ * Friend WeChat IDs to mention (`WithUserList`).
+ */
+mentions: Array<string> | null,
+/**
+ * Client deduplication ID; generated automatically when omitted.
+ */
+clientId: string | null, };
+export type MomentPostVisibility = { "kind": "public" } | { "kind": "private" } | { "kind": "include",
+/**
+ * Allowed friend WeChat IDs.
+ */
+users: Array<string>,
+/**
+ * Allowed contact tag IDs.
+ */
+tagIds: Array<number>, } | { "kind": "exclude",
+/**
+ * Blocked friend WeChat IDs.
+ */
+users: Array<string>,
+/**
+ * Blocked contact tag IDs.
+ */
+tagIds: Array<number>, };
+export type MomentPostLocation = {
+/**
+ * City name.
+ */
+city: string | null,
+/**
+ * Place name (`poiName`).
+ */
+name: string | null,
+/**
+ * Place address (`poiAddress`).
+ */
+address: string | null,
+/**
+ * Latitude.
+ */
+latitude: number | null,
+/**
+ * Longitude.
+ */
+longitude: number | null,
+/**
+ * Country name.
+ */
+country: string | null, };
+export type MomentPostContent = { "kind": "link",
+/**
+ * Link title.
+ */
+title: string,
+/**
+ * Optional description.
+ */
+description: string | null,
+/**
+ * Target HTTP/HTTPS URL.
+ */
+url: string,
+/**
+ * Optional thumbnail URL.
+ */
+thumbUrl: string | null,
+/**
+ * Optional source account display name.
+ */
+sourceName: string | null, } | { "kind": "article",
+/**
+ * Article title.
+ */
+title: string,
+/**
+ * Optional digest or summary.
+ */
+digest: string | null,
+/**
+ * Article URL.
+ */
+url: string,
+/**
+ * Optional cover image URL.
+ */
+coverUrl: string | null,
+/**
+ * Optional Official Account username (`gh_...` or `wxid_...`).
+ */
+sourceUsername: string | null,
+/**
+ * Optional Official Account display name.
+ */
+sourceName: string | null, } | { "kind": "video_link",
+/**
+ * Video title.
+ */
+title: string,
+/**
+ * Optional description.
+ */
+description: string | null,
+/**
+ * Target HTTP/HTTPS URL.
+ */
+url: string,
+/**
+ * Optional thumbnail URL.
+ */
+thumbUrl: string | null, } | { "kind": "channels_video",
+/**
+ * Channels object ID (`objectId`).
+ */
+objectId: string,
+/**
+ * Channels object nonce ID (`objectNonceId`).
+ */
+objectNonceId: string,
+/**
+ * Channels author nickname.
+ */
+nickname: string | null,
+/**
+ * Channels author username.
+ */
+username: string | null,
+/**
+ * Channels author avatar URL.
+ */
+avatar: string | null,
+/**
+ * Channels post description.
+ */
+desc: string | null,
+/**
+ * Cover image URL.
+ */
+coverUrl: string | null,
+/**
+ * Media URL.
+ */
+mediaUrl: string | null,
+/**
+ * Media width in pixels.
+ */
+width: number | null,
+/**
+ * Media height in pixels.
+ */
+height: number | null,
+/**
+ * Video duration in seconds.
+ */
+duration: number | null, } | { "kind": "channels_mega_video",
+/**
+ * Mega-video object ID (`objectId`).
+ */
+objectId: string,
+/**
+ * Mega-video object nonce ID (`objectNonceId`).
+ */
+objectNonceId: string,
+/**
+ * Author nickname.
+ */
+nickname: string | null,
+/**
+ * Author username.
+ */
+username: string | null,
+/**
+ * Author avatar URL.
+ */
+avatar: string | null,
+/**
+ * Description.
+ */
+desc: string | null,
+/**
+ * Cover image URL.
+ */
+coverUrl: string | null,
+/**
+ * Media URL.
+ */
+mediaUrl: string | null, } | { "kind": "channels_live",
+/**
+ * Live ID (`finderLiveID`).
+ */
+liveId: string,
+/**
+ * Channels object ID (`finderObjectID`).
+ */
+objectId: string,
+/**
+ * Channels object nonce ID (`finderNonceID`).
+ */
+nonceId: string,
+/**
+ * Channels host username (`finderUsername`).
+ */
+finderUsername: string,
+/**
+ * Host nickname.
+ */
+nickname: string | null,
+/**
+ * Host avatar URL.
+ */
+headUrl: string | null,
+/**
+ * Live description.
+ */
+desc: string | null,
+/**
+ * Cover image URL.
+ */
+coverUrl: string | null,
+/**
+ * Emit `<finderLiveInvite>` instead of `<finderLive>` when true.
+ */
+asInvite: boolean, } | { "kind": "music",
+/**
+ * Song title.
+ */
+title: string,
+/**
+ * Singer or artist name.
+ */
+singer: string | null,
+/**
+ * Web page URL.
+ */
+webUrl: string | null,
+/**
+ * Audio stream URL.
+ */
+dataUrl: string | null,
+/**
+ * Low-bandwidth audio stream URL.
+ */
+lowBandUrl: string | null,
+/**
+ * Cover image URL.
+ */
+coverUrl: string | null,
+/**
+ * Source app ID.
+ */
+appId: string | null, } | { "kind": "music_share",
+/**
+ * Song title.
+ */
+title: string,
+/**
+ * Singer name.
+ */
+singer: string | null,
+/**
+ * Album name.
+ */
+album: string | null,
+/**
+ * Web page URL.
+ */
+webUrl: string | null,
+/**
+ * Audio stream URL.
+ */
+dataUrl: string | null,
+/**
+ * Cover image URL.
+ */
+coverUrl: string | null,
+/**
+ * Music ID (`mid`).
+ */
+mid: string | null,
+/**
+ * MV Channels object ID (`mvObjectId`).
+ */
+mvObjectId: string | null,
+/**
+ * MV Channels nonce ID (`mvNonceId`).
+ */
+mvNonceId: string | null,
+/**
+ * Song duration (`musicDuration`).
+ */
+duration: number | null,
+/**
+ * App ID for source display (`appIdForSourceDisplay`).
+ */
+appId: string | null, } | { "kind": "ting_listen",
+/**
+ * Listen ID (`listenId`).
+ */
+listenId: string,
+/**
+ * Serialized `listenItem` payload.
+ */
+listenItem: string | null,
+/**
+ * Ting item type (`type`).
+ */
+itemType: number | null,
+/**
+ * Optional display title.
+ */
+title: string | null,
+/**
+ * Optional web URL.
+ */
+url: string | null, } | { "kind": "ting_category",
+/**
+ * Category ID (`categoryId`).
+ */
+categoryId: string,
+/**
+ * Serialized `categoryItem` payload.
+ */
+categoryItem: string | null,
+/**
+ * Ting category type (`type`).
+ */
+itemType: number | null,
+/**
+ * Optional display title.
+ */
+title: string | null,
+/**
+ * Optional web URL.
+ */
+url: string | null, } | { "kind": "note",
+/**
+ * Note title.
+ */
+title: string,
+/**
+ * Note description.
+ */
+description: string | null,
+/**
+ * Note author.
+ */
+author: string | null,
+/**
+ * Validated `<dataitem>` XML elements.
+ */
+dataItemsXml: string | null,
+/**
+ * Item count in `<datalist>`.
+ */
+itemCount: bigint | null, } | { "kind": "mini_program",
+/**
+ * Card title.
+ */
+title: string,
+/**
+ * Card description.
+ */
+description: string | null,
+/**
+ * Fallback web URL.
+ */
+url: string | null,
+/**
+ * Mini Program username (`gh_...@app`).
+ */
+appUsername: string,
+/**
+ * Target page path.
+ */
+pagePath: string | null,
+/**
+ * Mini Program version.
+ */
+version: number | null,
+/**
+ * Thumbnail URL.
+ */
+thumbUrl: string | null, } | { "kind": "lite_app",
+/**
+ * Card title.
+ */
+title: string,
+/**
+ * Card description.
+ */
+description: string | null,
+/**
+ * Fallback web URL.
+ */
+url: string | null,
+/**
+ * LiteApp ID.
+ */
+appId: string,
+/**
+ * Target path.
+ */
+path: string | null,
+/**
+ * Query string.
+ */
+query: string | null,
+/**
+ * Thumbnail URL.
+ */
+thumbUrl: string | null, } | { "kind": "chatbot_history",
+/**
+ * Card title.
+ */
+title: string,
+/**
+ * Card summary.
+ */
+summary: string | null,
+/**
+ * File ID.
+ */
+fileId: string,
+/**
+ * AES key.
+ */
+aesKey: string | null,
+/**
+ * File MD5.
+ */
+md5: string | null, };

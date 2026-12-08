@@ -477,6 +477,12 @@ fn build_post_content(command: MomentsPostCommand) -> (MomentPostCommonArgs, Val
                 "asInvite": invite,
             }),
         ),
+        other => build_post_audio_content(other),
+    }
+}
+
+fn build_post_audio_content(command: MomentsPostCommand) -> (MomentPostCommonArgs, Value) {
+    match command {
         MomentsPostCommand::Music {
             title,
             singer,
@@ -565,7 +571,7 @@ fn build_post_content(command: MomentsPostCommand) -> (MomentPostCommonArgs, Val
                 "url": url,
             }),
         ),
-        MomentsPostCommand::Raw { .. } => unreachable!(),
+        _ => unreachable!(),
     }
 }
 

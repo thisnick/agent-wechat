@@ -16638,6 +16638,11 @@
         "summary": "Publish a Moments post (link, article, Channels, music, or other official content card).",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
         ]
       }
     },

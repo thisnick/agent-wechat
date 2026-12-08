@@ -1,4 +1,4 @@
-import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation } from "./native.generated.js";
+import type { Moment, MomentMediaQuery, MomentPage, MomentPostRequest, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation } from "./native.generated.js";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -33,6 +33,10 @@ export class NativeSocialMethods extends NativeImageMethods {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return this.request(`v1/accounts/${id(accountId)}/moments${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Publish a Moments post: text, photos, a video, or a link, article, Channels, music or other official card. */
+  postMoment(accountId: string, request: MomentPostRequest): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments`, { method: "POST", body: JSON.stringify(request) });
   }
   /** Read one post from the profile, or from WeChat when it is not stored or `refresh` is set. */
   moment(accountId: string, postId: string, options: MomentQuery & { signal?: AbortSignal } = {}): Promise<Moment> {

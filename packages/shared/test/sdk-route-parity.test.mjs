@@ -175,6 +175,7 @@ const CALLS = {
   renameContactLabel: (c) => c.renameContactLabel(A, 7, "Family"),
   deleteContactLabel: (c) => c.deleteContactLabel(A, 7),
   moments: (c) => c.moments(A, { author: "u", limit: 5 }),
+  postMoment: (c) => c.postMoment(A, { content: { kind: "link", title: "t", description: null, url: "https://example.invalid/", thumbUrl: null, sourceName: null } }),
   moment: (c) => c.moment(A, "123", { refresh: true }),
   momentMediaContent: (c) => c.momentMediaContent(A, "123", 0, { variant: "thumb" }),
 };
