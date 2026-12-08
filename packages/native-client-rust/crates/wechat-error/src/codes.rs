@@ -83,6 +83,7 @@ codes! {
     FAVORITE_CHANGE_UNCERTAIN = "favorite_change_uncertain",
     FAVORITE_DETAILS_FAILED = "favorite_details_failed",
     FAVORITE_NOT_FOUND = "favorite_not_found",
+    FAVORITE_PROFILE_WRITE_FAILED = "favorite_profile_write_failed",
     FAVORITE_TAG_NOT_FOUND = "favorite_tag_not_found",
     FAVORITES_SECURITY_CHECK_REQUIRED = "favorites_security_check_required",
     FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS = "favorites_sync_cursor_did_not_progress",

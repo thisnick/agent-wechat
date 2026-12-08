@@ -580,7 +580,13 @@ outcome: FavoriteChangeOutcome,
 /**
  * WeChat's result code when it refused the change; null otherwise.
  */
-serviceCode: number | null, };
+serviceCode: number | null,
+/**
+ * Why the profile could not be updated after WeChat applied the change;
+ * null when it was, or when nothing needed storing. The next sync
+ * updates it.
+ */
+profileError: string | null, };
 export type FavoriteTagAction = "add" | "remove";
 export type FavoriteTagEdit = {
 /**
@@ -609,7 +615,12 @@ id: number,
 /**
  * Each tag added or removed, adds first, in request order.
  */
-tags: Array<FavoriteTagEdit>, };
+tags: Array<FavoriteTagEdit>,
+/**
+ * Why the tags WeChat created could not be stored in the profile; null
+ * when they were. The next sync stores them.
+ */
+profileError: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the

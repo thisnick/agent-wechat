@@ -1,6 +1,6 @@
 //! Favorites changes against a scripted server: what is sent, what the profile
-//! keeps, and how a lost reply, a refused request and a logout during the
-//! request are handled. All data is synthetic.
+//! keeps, and how a lost reply, a refused request, a logout during the
+//! request and a failed local write are handled. All data is synthetic.
 use super::*;
 use crate::runtime::sync_projection::encrypted_roundtrip::state;
 use std::collections::VecDeque;
@@ -16,6 +16,8 @@ enum Sent {
     Bind(Vec<FavoriteTagBinding>),
     Rename(Vec<FavoriteTagRename>),
     DeleteTags(Vec<u32>),
+    /// One page of the tag stream was read.
+    TagPage,
 }
 
 /// How the server answers the next request.
@@ -34,12 +36,17 @@ enum Answer {
     NotSubmitted,
     /// The account is logged out while the request is in flight.
     LogoutDuring,
+    /// Profile writes are switched off while the request is in flight, so the
+    /// change is applied but cannot be stored.
+    DropWriteBinding,
 }
 
 #[derive(Default)]
 struct Server {
     sent: Mutex<Vec<Sent>>,
     answers: Mutex<VecDeque<Answer>>,
+    /// Tag stream pages, served in order; then a page with no commands.
+    tag_pages: Mutex<VecDeque<FavoriteSyncPage>>,
     store: Mutex<Option<Arc<Store>>>,
 }
 
@@ -74,6 +81,11 @@ impl Server {
                 store
                     .put_runtime("one", "logout-epoch", b"newer-epoch")
                     .unwrap();
+                (each(Some(0)), vec![])
+            }
+            Answer::DropWriteBinding => {
+                let store = self.store.lock().unwrap().clone().unwrap();
+                store.clear_runtime("one", "profile-write-binding").unwrap();
                 (each(Some(0)), vec![])
             }
         };
@@ -117,6 +129,25 @@ impl crate::upstream::Upstream for Server {
         ids: &[u32],
     ) -> Result<FavoriteChangeReply> {
         self.answer(Sent::DeleteTags(ids.to_vec()), ids)
+    }
+    fn favorites_sync_page(
+        &self,
+        _: &mut AccountState,
+        selector: FavoriteSyncSelector,
+        _: &[u8],
+        _: FavoriteSyncScene,
+    ) -> Result<FavoriteSyncPage> {
+        assert_eq!(selector, FavoriteSyncSelector::Tags);
+        self.sent.lock().unwrap().push(Sent::TagPage);
+        let page = self.tag_pages.lock().unwrap().pop_front();
+        Ok(page.unwrap_or(FavoriteSyncPage {
+            items: vec![],
+            tags: vec![],
+            skipped: vec![],
+            next_key: b"end".to_vec(),
+            more: false,
+            raw: vec![],
+        }))
     }
 }
 
@@ -206,7 +237,30 @@ fn applied(id: u32) -> FavoriteChange {
         id,
         outcome: FavoriteChangeOutcome::Applied,
         service_code: None,
+        profile_error: None,
     }
+}
+
+/// Mark the account connected with a sync already running, so a requested
+/// sync is queued (and visible) instead of started.
+fn hold_sync(core: &Core) {
+    core.push_health
+        .lock()
+        .unwrap()
+        .insert("one".into(), Arc::new(AtomicBool::new(true)));
+    let mut memory = core.favorite_runs.lock().unwrap();
+    memory.accounts.entry("one".into()).or_default().running = true;
+}
+
+/// Take the sync queued since [`hold_sync`], if any.
+fn queued_sync(core: &Core) -> Option<FavoriteSyncScene> {
+    core.favorite_runs
+        .lock()
+        .unwrap()
+        .accounts
+        .get_mut("one")?
+        .queued
+        .take()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -238,6 +292,7 @@ async fn a_refused_or_unanswered_delete_keeps_the_favorite() {
             id: 1,
             outcome: FavoriteChangeOutcome::Refused,
             service_code: Some(-3),
+            profile_error: None,
         }
     );
     let silent = core.delete_favorite("one", 1).await.unwrap();
@@ -314,6 +369,7 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
                 edit(None, "other", Add, Unconfirmed),
                 edit(Some(7), "work", Remove, Applied),
             ],
+            profile_error: None,
         }
     );
     let binding = |tag, text: &str, operation| FavoriteTagBinding {
@@ -322,14 +378,18 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
         name: text.into(),
         operation,
     };
+    // New names are looked up on the tag stream before they are created.
     assert_eq!(
         server.sent(),
-        [Sent::Bind(vec![
-            binding(8, "home", FavoriteTagOperation::Bind),
-            binding(0, "新的", FavoriteTagOperation::Bind),
-            binding(0, "other", FavoriteTagOperation::Bind),
-            binding(7, "work", FavoriteTagOperation::Unbind),
-        ])]
+        [
+            Sent::TagPage,
+            Sent::Bind(vec![
+                binding(8, "home", FavoriteTagOperation::Bind),
+                binding(0, "新的", FavoriteTagOperation::Bind),
+                binding(0, "other", FavoriteTagOperation::Bind),
+                binding(7, "work", FavoriteTagOperation::Unbind),
+            ])
+        ]
     );
     // The created tag is stored now; the item's own tag list follows with
     // the next sync, so its links are unchanged.
@@ -398,7 +458,76 @@ async fn invalid_tag_changes_are_refused_before_anything_is_sent() {
     assert!(codes::INVALID_FAVORITE_TAG.is(&rename));
     let unknown = core.delete_favorite_tag("one", 99).await.unwrap_err();
     assert!(codes::FAVORITE_TAG_NOT_FOUND.is(&unknown));
+    // Another stored tag already has the name.
+    let taken = core
+        .rename_favorite_tag("one", 7, "home".into())
+        .await
+        .unwrap_err();
+    assert!(codes::INVALID_FAVORITE_TAG.is(&taken));
     assert!(server.sent().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_tag_name_created_earlier_is_found_on_the_tag_stream_and_reused() {
+    let (_temporary, core, server) = fixture(vec![]);
+    // An earlier request created tag 9 but its reply was lost.
+    let page = FavoriteSyncPage {
+        items: vec![],
+        tags: vec![FavoriteTagChange {
+            id: 9,
+            name: "新的".into(),
+            deleted: false,
+            seq: 30,
+        }],
+        skipped: vec![],
+        next_key: b"t2".to_vec(),
+        more: false,
+        raw: vec![],
+    };
+    server.tag_pages.lock().unwrap().push_back(page);
+    let change = core
+        .update_favorite_tags("one", 1, vec![name("新的")], vec![])
+        .await
+        .unwrap();
+    assert_eq!(change.tags[0].id, Some(9));
+    assert_eq!(change.tags[0].outcome, FavoriteChangeOutcome::Applied);
+    let bind = FavoriteTagBinding {
+        item: 1,
+        tag: 9,
+        name: "新的".into(),
+        operation: FavoriteTagOperation::Bind,
+    };
+    assert_eq!(server.sent(), [Sent::TagPage, Sent::Bind(vec![bind])]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_applied_change_is_reported_even_when_storing_it_fails() {
+    let (_temporary, core, server) = fixture(vec![Answer::DropWriteBinding]);
+    let change = core.delete_favorite("one", 1).await.unwrap();
+    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(
+        change.profile_error.as_deref(),
+        Some(codes::PROFILE_WRITES_NOT_ENABLED.as_str())
+    );
+    assert!(core.favorite("one", 1).is_ok());
+    // Without profile writes, the next change is refused before it is sent.
+    let refused = core.delete_favorite("one", 2).await.unwrap_err();
+    assert!(codes::PROFILE_WRITES_NOT_ENABLED.is(&refused));
+    assert_eq!(server.sent(), [Sent::Delete(vec![1])]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_request_that_was_sent_starts_a_sync() {
+    let (_temporary, core, _server) = fixture(vec![Answer::NotSubmitted, Answer::Lost]);
+    hold_sync(&core);
+    assert!(core.delete_favorite("one", 99).await.is_err());
+    assert_eq!(queued_sync(&core), None);
+    assert!(core.delete_favorite("one", 1).await.is_err());
+    assert_eq!(queued_sync(&core), None);
+    assert!(core.delete_favorite("one", 1).await.is_err());
+    assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
+    assert!(core.delete_favorite("one", 1).await.is_ok());
+    assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

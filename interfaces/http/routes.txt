@@ -427,6 +427,7 @@ response Favorite.updatedAt | integer, required, min 0, format uint32 | When the
 response FavoriteChange | object | The outcome of deleting a favorite, or renaming or deleting a tag.
 response FavoriteChange.id | integer, required, min 0, format uint32 | Favorite or tag ID.
 response FavoriteChange.outcome | string, required, values applied|refused|unconfirmed | What happened.
+response FavoriteChange.profileError | string, required, nullable | Why the profile could not be updated after WeChat applied the change; null when it was, or when nothing needed storing. The next sync updates it.
 response FavoriteChange.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused the change; null otherwise.
 response FavoriteList | object | One page of favorites, newest change first.
 response FavoriteList.items | array of object, required | Favorites on this page.
@@ -459,6 +460,7 @@ response FavoriteTags.tags[].itemCount | integer, required, min 0, format uint64
 response FavoriteTags.tags[].name | string, required | Tag name.
 response FavoriteTagsChange | object | The outcome of adding and removing a favorite's tags.
 response FavoriteTagsChange.id | integer, required, min 0, format uint32 | Favorite ID.
+response FavoriteTagsChange.profileError | string, required, nullable | Why the tags WeChat created could not be stored in the profile; null when they were. The next sync stores them.
 response FavoriteTagsChange.tags | array of object, required | Each tag added or removed, adds first, in request order.
 response FavoriteTagsChange.tags[] | object | One tag added to or removed from a favorite.
 response FavoriteTagsChange.tags[].action | string, required, values add|remove | Added or removed.

@@ -239,9 +239,9 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 </TabItem>
 </Tabs>
 
-The token needs `admin` scope. Each result says whether WeChat `applied` or `refused` the change. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
+The token needs `admin` scope. Each result says whether WeChat `applied` the change, `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
 
 <Aside title="Good to know">
-- A change is sent once and never retried on its own. If the reply is lost, the result is `favorite_change_uncertain`, and the next sync shows what WeChat holds. Sending the same change again is safe: a removed favorite is then not found, and adding or removing a tag again changes nothing.
+- A change is sent once and never retried on its own. If the reply is lost, the result is `favorite_change_uncertain`, and the next sync shows what WeChat holds. Sending the same change again is safe: a removed favorite is then not found, adding or removing an existing tag again changes nothing, and before creating a tag the daemon checks WeChat's tag list, so a tag an earlier lost request created is reused rather than created twice.
 - Only favorites and tags already read from WeChat can be changed. Favorites can't be added or edited from here.
 </Aside>

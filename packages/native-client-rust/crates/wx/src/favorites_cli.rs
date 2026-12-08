@@ -153,7 +153,8 @@ async fn change(
         .await
 }
 
-/// Remove each favorite in turn, stopping at the first failed request.
+/// Remove each favorite in turn, stopping at the first request that fails
+/// or whose favorite WeChat did not remove.
 async fn remove(remote: &Remote, ids: &[u32]) -> Result<Value> {
     let mut results = vec![];
     for id in ids {
@@ -163,20 +164,41 @@ async fn remove(remote: &Remote, ids: &[u32]) -> Result<Value> {
             &format!("favorites/{id}"),
             None,
         )
-        .await
-        .with_context(|| {
-            format!(
-                "favorites before {id} were handled: {}",
-                Value::Array(results.clone())
-            )
-        })?;
-        results.push(result);
+        .await;
+        let value = result.map_err(|error| after_earlier(error, *id, &results))?;
+        let stop = removal_exit(&value)?;
+        results.push(value);
+        if let Some(exit) = stop {
+            outcome::set_exit(exit);
+            break;
+        }
     }
     Ok(if ids.len() > 1 {
         Value::Array(results)
     } else {
         results.pop().unwrap_or_default()
     })
+}
+
+/// The exit status to stop with when WeChat did not remove the favorite: 9
+/// when it refused, 8 when it did not say, as for failed and unknown results.
+fn removal_exit(value: &Value) -> Result<Option<i32>> {
+    let change: wechat_core::FavoriteChange = serde_json::from_value(value.clone())?;
+    Ok(match change.outcome {
+        wechat_core::FavoriteChangeOutcome::Applied => None,
+        wechat_core::FavoriteChangeOutcome::Refused => Some(9),
+        wechat_core::FavoriteChangeOutcome::Unconfirmed => Some(8),
+    })
+}
+
+/// A failed removal's error, naming the favorites handled before it when
+/// there were any.
+fn after_earlier(error: anyhow::Error, id: u32, earlier: &[Value]) -> anyhow::Error {
+    if earlier.is_empty() {
+        return error;
+    }
+    let handled = Value::Array(earlier.to_vec());
+    error.context(format!("favorites before {id} were handled: {handled}"))
 }
 
 /// Each argument as the API takes it: a stored tag's name as that name, else
@@ -212,4 +234,33 @@ async fn tag_id(remote: &Remote, tag: &str) -> Result<u32> {
     }
     tag.parse()
         .with_context(|| format!("No Favorites tag is named {tag}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn result(outcome: &str) -> Value {
+        json!({"id": 5, "outcome": outcome, "serviceCode": null, "profileError": null})
+    }
+
+    #[test]
+    fn removal_stops_at_a_favorite_wechat_did_not_remove() {
+        assert_eq!(removal_exit(&result("applied")).unwrap(), None);
+        assert_eq!(removal_exit(&result("refused")).unwrap(), Some(9));
+        assert_eq!(removal_exit(&result("unconfirmed")).unwrap(), Some(8));
+        assert!(removal_exit(&json!({"id": 5})).is_err());
+    }
+
+    #[test]
+    fn a_failed_removal_names_earlier_favorites_only_when_there_are_some() {
+        let first = after_earlier(anyhow::anyhow!("daemon request failed"), 5, &[]);
+        assert_eq!(format!("{first:#}"), "daemon request failed");
+        let later = after_earlier(
+            anyhow::anyhow!("daemon request failed"),
+            6,
+            &[result("applied")],
+        );
+        assert!(format!("{later:#}").starts_with("favorites before 6 were handled: [{"));
+    }
 }

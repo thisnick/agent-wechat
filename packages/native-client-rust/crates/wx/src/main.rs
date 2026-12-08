@@ -1675,22 +1675,7 @@ impl Remote {
                 return Box::pin(retry).await;
             }
             let error_code = error["error"]["code"].as_str().unwrap_or("request_failed");
-            let exit = if code.as_u16() == 401 || code.as_u16() == 403 {
-                4
-            } else if matches!(
-                error_code,
-                "auth_required"
-                    | "needs_login"
-                    | "not_authenticated"
-                    | "saved_device_unavailable"
-                    | "upstream_unavailable"
-            ) {
-                5
-            } else if code.is_client_error() {
-                9
-            } else {
-                3
-            };
+            let exit = outcome::daemon_failure_exit(code.as_u16(), error_code);
             return Err(failure(
                 exit,
                 error_code,

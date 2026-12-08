@@ -2029,6 +2029,13 @@
             "$ref": "#/components/schemas/FavoriteChangeOutcome",
             "description": "What happened."
           },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat applied the change;\nnull when it was, or when nothing needed storing. The next sync\nupdates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "serviceCode": {
             "description": "WeChat's result code when it refused the change; null otherwise.",
             "format": "int32",
@@ -2041,7 +2048,8 @@
         "required": [
           "id",
           "outcome",
-          "serviceCode"
+          "serviceCode",
+          "profileError"
         ],
         "type": "object"
       },
@@ -2672,6 +2680,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "profileError": {
+            "description": "Why the tags WeChat created could not be stored in the profile; null\nwhen they were. The next sync stores them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tags": {
             "description": "Each tag added or removed, adds first, in request order.",
             "items": {
@@ -2682,7 +2697,8 @@
         },
         "required": [
           "id",
-          "tags"
+          "tags",
+          "profileError"
         ],
         "type": "object"
       },

@@ -9,7 +9,7 @@
 //! unknown, and the next sync shows what the server holds. After every change
 //! the server announces it on the persistent connection, and the official
 //! client then syncs, which is how the items' tag lists catch up.
-use super::{int32, records, tag_change, uint32, FavoriteTagChange, MAX_TAG_NAME};
+use super::{int32, records, tag_change, FavoriteTagChange, MAX_TAG_NAME};
 use crate::errors::{Service, ServiceRejected};
 use crate::{protobuf as p, wire, AccountState};
 use anyhow::{bail, ensure, Result};
@@ -322,7 +322,9 @@ pub(crate) fn decode_delete(raw: &[u8], ids: &[u32]) -> Result<FavoriteChangeRep
         let Ok(result) = p::decode(record?) else {
             continue;
         };
-        let (Ok(ret), Ok(id)) = (int32(&result, 1), uint32(&result, 2)) else {
+        // The item id is read like the sync stream's: either the plain 32-bit
+        // value or a sign-extended negative int32 is the same id.
+        let (Ok(ret), Ok(id)) = (int32(&result, 1), int32(&result, 2).map(|id| id as u32)) else {
             continue;
         };
         if requested.contains(&id) {

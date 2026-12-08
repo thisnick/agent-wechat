@@ -228,6 +228,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
+    (
+        codes::FAVORITE_PROFILE_WRITE_FAILED,
+        500,
+        "operation_failed",
+    ),
     (codes::FAVORITE_TAG_NOT_FOUND, 404, "favorite_tag_not_found"),
     (
         codes::FAVORITES_SECURITY_CHECK_REQUIRED,

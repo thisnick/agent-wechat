@@ -354,25 +354,7 @@ impl Core {
         for _ in 0..MAX_PAGES {
             let (more, counts) = self
                 .favorites_step(account, fence, move |core, account, call| {
-                    let key = core
-                        .profile_reader(account)?
-                        .favorite_sync_key(profile_key(selector)?)?
-                        .unwrap_or_default();
-                    let page = call.fetch(core, account, |state| {
-                        core.account_upstream(account)?
-                            .favorites_sync_page(state, selector, &key, scene)
-                    })??;
-                    core.retain_favorite_skips(account, selector, &page.skipped)?;
-                    let counts = if page.stores_key() {
-                        Some(core.apply_favorite_page(account, selector, &page)?)
-                    } else {
-                        None
-                    };
-                    ensure!(
-                        !page.continues() || page.next_key != key,
-                        codes::FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS
-                    );
-                    Ok((page.continues(), counts))
+                    core.read_favorite_page(account, call, selector, scene)
                 })
                 .await?;
             if let Some(counts) = counts {
@@ -390,6 +372,37 @@ impl Core {
         }
         report.page_limit_reached = true;
         Ok(())
+    }
+
+    /// Read the next page of one stream from its stored cursor and store it
+    /// with its cursor, within a step. Returns whether the stream continues
+    /// and, when the page was stored, what it changed.
+    fn read_favorite_page(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        selector: FavoriteSyncSelector,
+        scene: FavoriteSyncScene,
+    ) -> Result<(bool, Option<PageCounts>)> {
+        let key = self
+            .profile_reader(account)?
+            .favorite_sync_key(profile_key(selector)?)?
+            .unwrap_or_default();
+        let page = call.fetch(self, account, |state| {
+            self.account_upstream(account)?
+                .favorites_sync_page(state, selector, &key, scene)
+        })??;
+        self.retain_favorite_skips(account, selector, &page.skipped)?;
+        let counts = if page.stores_key() {
+            Some(self.apply_favorite_page(account, selector, &page)?)
+        } else {
+            None
+        };
+        ensure!(
+            !page.continues() || page.next_key != key,
+            codes::FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS
+        );
+        Ok((page.continues(), counts))
     }
 
     /// Store one page and its cursor in `favorite.db`.

@@ -65,6 +65,22 @@ fn delete_reply_matches_results_by_id() {
     assert_eq!(reply.raw, raw);
 }
 
+/// A delete reply for two ids above `i32::MAX`: 0x80000002 sent as a negative,
+/// sign-extended int32 (ten-byte varint), and 0x80000003 as a plain 32-bit
+/// varint. Both are the same ids.
+#[test]
+fn delete_reply_reads_high_ids_in_both_int32_forms() {
+    let raw = hex("0a02 0800
+         1002
+         1a0d 0800 1082808080f8ffffffff01
+         1a08 0807 108380808008");
+    let reply = decode_delete(&raw, &[0x8000_0002, 0x8000_0003]).unwrap();
+    assert_eq!(
+        reply.results,
+        [result(0x8000_0002, Some(0)), result(0x8000_0003, Some(7))]
+    );
+}
+
 #[test]
 fn rejected_change_requests_are_typed() {
     let rejected = hex("0a0b 08ffffffffffffffffff01");
