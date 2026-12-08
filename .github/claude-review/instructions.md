@@ -143,7 +143,10 @@ Cover all of these:
   retention beyond the official client without saying so (`AGENTS.md`, Working
   rules)? Is a new public API shaped well for its callers?
 - **Correctness.** Logic and edge cases; error paths and partial failure; a
-  crash or restart in the middle; retries and idempotency; concurrency, lock
+  crash or restart in the middle; retries and idempotency, including what a
+  repeated identical write does on the server (WeChat deletes a Favorites tag
+  renamed to the name it already has, so an unchanged value must not be sent
+  when the official client doesn't send it); concurrency, lock
   order and cancellation; the order of events and messages; memory or disk held
   per item or per request, unbounded growth, blocking calls in async code.
 - **Security,** where the change touches it: the HTTP API's authentication and
@@ -186,7 +189,7 @@ What a failure looks like differs by kind of file:
 | Workflows and CI scripts | They run pull request code with secrets or write access, leak a secret, or skip a check without saying so |
 | Changesets | Missing for a user-facing change, or the wrong package or bump |
 | UI scenes (`packages/client-ui/scenes/`) | A new scene, or a variant added to a `.map()` list, ends on a screen another scene already captures (the UI screenshots comment lists possible duplicates) and takes its own screenshot instead of `coveredBy`; or `coveredBy` hides a scene whose point is how a state looks; or a change to a route the client calls leaves a scene's or journey's `page.route` pattern matching only the old path, so the request reaches the simulator and the screenshot depends on timing |
-| Protocol code | A field number, wire type or presence rule without independent evidence |
+| Protocol code | A field number, wire type or presence rule without independent evidence; or a record decoder shared between messages (a sync command and a CGI reply) whose field means something different in one of them, for example a flag that is a deletion in one and "newly created" in the other; check each reply's test fixture against the captured shape, not our own encoder |
 
 Check any change that touches these invariants (all from `AGENTS.md`):
 

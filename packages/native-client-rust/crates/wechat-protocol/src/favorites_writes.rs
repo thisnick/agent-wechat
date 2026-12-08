@@ -344,13 +344,19 @@ pub(crate) fn decode_delete(raw: &[u8], ids: &[u32]) -> Result<FavoriteChangeRep
     })
 }
 
-/// Decode a tag binding reply: the tags it created.
+/// Decode a tag binding reply: the tags it created. In these records field 3
+/// is 1 for a tag the request created, not the tag stream's deletion flag, so
+/// none of them is a deletion.
 pub(crate) fn decode_bind_tags(raw: &[u8]) -> Result<FavoriteChangeReply> {
     let fields = p::decode(raw)?;
     ServiceRejected::check(Service::Favorites, p::base_code(&fields)?)?;
+    let mut tags = reply_tags(&fields, 3)?;
+    for tag in &mut tags {
+        tag.deleted = false;
+    }
     Ok(FavoriteChangeReply {
         results: vec![],
-        tags: reply_tags(&fields, 3)?,
+        tags,
         raw: raw.to_vec(),
     })
 }

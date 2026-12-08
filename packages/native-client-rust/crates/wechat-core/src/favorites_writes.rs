@@ -187,7 +187,7 @@ impl Core {
                 core.profile_reader(account)?
                     .favorite_item(id)?
                     .context(codes::FAVORITE_NOT_FOUND)?;
-                Ok(())
+                Ok(Prepared::Send(()))
             },
             move |upstream, state, ()| upstream.favorites_delete(state, &[id]),
             move |core, account, (), reply| {
@@ -221,12 +221,13 @@ impl Core {
             move |core, account, call| {
                 let tags = core.resolve_favorite_tags(account, id, &add, &remove)?;
                 if tags.iter().all(|tag| tag.id != 0) {
-                    return Ok(tags);
+                    return Ok(Prepared::Send(tags));
                 }
                 // A new name may belong to a tag an earlier request created
                 // whose reply was lost: read the tag stream, then look again.
                 core.read_favorite_tag_stream(account, call)?;
                 core.resolve_favorite_tags(account, id, &add, &remove)
+                    .map(Prepared::Send)
             },
             move |upstream, state, tags: &Vec<ResolvedTag>| {
                 let bindings: Vec<_> = tags
@@ -269,15 +270,28 @@ impl Core {
         let rename = FavoriteTagRename { id, name };
         self.favorite_change(
             account,
-            move |core, account, _| {
-                core.stored_favorite_tag(account, id)?;
+            move |core, account, call| {
+                // WeChat deletes a tag renamed to the name it already has, and
+                // the official client sends nothing then, so a repeated rename
+                // is applied without a request. Read the tag stream first so
+                // the name compared is the server's, even after a rename made
+                // elsewhere or one whose reply carried no tag.
+                core.read_favorite_tag_stream(account, call)?;
+                if core.stored_favorite_tag(account, id)?.name == wanted {
+                    return Ok(Prepared::Done(FavoriteChange {
+                        id,
+                        outcome: FavoriteChangeOutcome::Applied,
+                        service_code: None,
+                        profile_error: None,
+                    }));
+                }
                 let taken = core
                     .profile_reader(account)?
                     .favorite_tags()?
                     .iter()
                     .any(|tag| tag.id != id && tag.name == wanted);
                 ensure!(!taken, codes::INVALID_FAVORITE_TAG);
-                Ok(())
+                Ok(Prepared::Send(()))
             },
             move |upstream, state, ()| upstream.favorites_rename_tags(state, &[rename]),
             move |core, account, (), reply| {
@@ -298,7 +312,10 @@ impl Core {
     ) -> Result<FavoriteChange> {
         self.favorite_change(
             account,
-            move |core, account, _| core.stored_favorite_tag(account, id).map(|_| ()),
+            move |core, account, _| {
+                core.stored_favorite_tag(account, id)
+                    .map(|_| Prepared::Send(()))
+            },
             move |upstream, state, ()| upstream.favorites_delete_tags(state, &[id]),
             move |core, account, (), reply| {
                 let mut change = outcome(id, reply.results.first());
@@ -433,13 +450,14 @@ impl Core {
     }
 
     /// Run one change: check that the profile can be written, `prepare` from
-    /// the profile, `submit` once, then `store` what the reply confirms.
+    /// the profile, `submit` once, then `store` what the reply confirms. A
+    /// change `prepare` finds already applied returns without a request.
     /// Starts a sync afterwards when the request was sent, as the server's
     /// notice of a change would.
     async fn favorite_change<P, T>(
         self: &Arc<Self>,
         account: &str,
-        prepare: impl FnOnce(&Core, &str, &mut FavoritesCall) -> Result<P> + Send + 'static,
+        prepare: impl FnOnce(&Core, &str, &mut FavoritesCall) -> Result<Prepared<P, T>> + Send + 'static,
         submit: impl FnOnce(
                 &dyn crate::upstream::Upstream,
                 &mut AccountState,
@@ -465,7 +483,10 @@ impl Core {
                         // before anything is sent.
                         core.profile_location_keys(account)?;
                         core.write_options(account, CHANGE_INTENT)?;
-                        let prepared = prepare(core, account, call)?;
+                        let prepared = match prepare(core, account, call)? {
+                            Prepared::Send(prepared) => prepared,
+                            Prepared::Done(done) => return Ok(done),
+                        };
                         marker.store(true, Ordering::Release);
                         // A failed fence check after the request leaves its
                         // outcome unknown.
@@ -494,6 +515,14 @@ impl Core {
         }
         result
     }
+}
+
+/// What a change's `prepare` step decided.
+enum Prepared<P, T> {
+    /// Send the request built from this.
+    Send(P),
+    /// Nothing needs sending: the change is already applied.
+    Done(T),
 }
 
 /// Each requested tag's outcome: a tag already stored was applied, and a new
