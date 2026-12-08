@@ -7,9 +7,14 @@
 use super::*;
 
 fn stored(content: &str) -> String {
+    stored_with(content, "")
+}
+
+/// The stored row of a post whose `<TimelineObject>` also holds `timeline`.
+fn stored_with(content: &str, timeline: &str) -> String {
     let xml = format!(
         "<TimelineObject><id>1</id><username>wxid_author</username><createTime>5</createTime>\
-         <contentDesc>text</contentDesc><ContentObject>{content}</ContentObject></TimelineObject>"
+         <contentDesc>text</contentDesc><ContentObject>{content}</ContentObject>{timeline}</TimelineObject>"
     );
     let object = MomentObject {
         id: 14_200_000_000_000_000_601,
@@ -198,6 +203,43 @@ fn an_invite_with_no_child_is_written_self_closing() {
         );
         assert_eq!(MomentCard::parse(&row).unwrap(), None);
     }
+}
+
+#[test]
+fn live_and_channels_authors_prefer_the_finder_feed() {
+    let live = "<finderLive><finderLiveID>42</finderLiveID><nickname>Host</nickname></finderLive>";
+    let feed = "<finderFeed><nickname>Author</nickname></finderFeed>";
+    // Types 34 and 28 name `<finderFeed>`'s author when there is one, else
+    // the live stream's.
+    let row = stored(&format!("<contentStyle>34</contentStyle>{live}{feed}"));
+    assert_eq!(card(&row).source, "Author");
+    let row = stored(&format!("<contentStyle>34</contentStyle>{live}"));
+    assert_eq!(card(&row).source, "Host");
+    let row = stored(&format!("<contentStyle>28</contentStyle>{live}"));
+    let author = MomentPost::parse(&row)
+        .unwrap()
+        .finder_feed
+        .unwrap()
+        .nickname;
+    assert_eq!(author, "Host");
+    let row = stored(&format!("<contentStyle>28</contentStyle>{live}{feed}"));
+    let author = MomentPost::parse(&row)
+        .unwrap()
+        .finder_feed
+        .unwrap()
+        .nickname;
+    assert_eq!(author, "Author");
+    // The Channels author replaces the posting app's name; an empty
+    // `<finderFeed>` author leaves it.
+    let app = "<appInfo><appName>App</appName></appInfo>";
+    let row = stored_with(&format!("<contentStyle>34</contentStyle>{live}{feed}"), app);
+    assert_eq!(card(&row).source, "Author");
+    let empty = "<finderFeed><desc>D</desc></finderFeed>";
+    let row = stored_with(
+        &format!("<contentStyle>34</contentStyle>{live}{empty}"),
+        app,
+    );
+    assert_eq!(card(&row).source, "App");
 }
 
 #[test]

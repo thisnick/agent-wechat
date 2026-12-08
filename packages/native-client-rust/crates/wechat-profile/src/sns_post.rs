@@ -96,7 +96,8 @@ pub struct MomentLocation {
 /// post has none.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct MomentFinderFeed {
-    /// Channels author's name.
+    /// Channels author's name: `<finderFeed>`'s, or for a type-28 post
+    /// without one, its live stream's, as the official client names it.
     pub nickname: String,
     /// Channels post text.
     pub desc: String,
@@ -211,6 +212,13 @@ impl MomentPost {
             content_type,
             MOMENT_CONTENT_CHANNELS | MOMENT_CONTENT_CHANNELS_MEGA_VIDEO
         );
+        // For type 28 the official client names the author from
+        // `<finderFeed>` when the post has one, else from its live stream.
+        let author = if finder.present() || content_type != MOMENT_CONTENT_CHANNELS {
+            finder.str("nickname")
+        } else {
+            c.either("finderLiveInvite", "finderLive").str("nickname")
+        };
         let source_nickname = Some(t.str("sourceNickName"))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| t.str("publicPhotoAccountNickName"));
@@ -228,7 +236,7 @@ impl MomentPost {
             media,
             location,
             finder_feed: channels.then(|| MomentFinderFeed {
-                nickname: finder.str("nickname").to_owned(),
+                nickname: author.to_owned(),
                 desc: finder.str("desc").to_owned(),
             }),
             extra: MomentLocalExtra::parse(l),

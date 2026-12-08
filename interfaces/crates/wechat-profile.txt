@@ -367,7 +367,7 @@ field wechat_profile::MomentEmojiData::product_id | alloc::string::String | Stic
 field wechat_profile::MomentEmojiData::thumb_url | alloc::string::String | Thumbnail address.
 field wechat_profile::MomentEmojiData::url | alloc::string::String | Sticker address.
 field wechat_profile::MomentFinderFeed::desc | alloc::string::String | Channels post text.
-field wechat_profile::MomentFinderFeed::nickname | alloc::string::String | Channels author's name.
+field wechat_profile::MomentFinderFeed::nickname | alloc::string::String | Channels author's name: `<finderFeed>`'s, or for a type-28 post without one, its live stream's, as the official client names it.
 field wechat_profile::MomentInteraction::comment_64id | u64 | 64-bit comment ID.
 field wechat_profile::MomentInteraction::comment_flag | i32 | Comment flags.
 field wechat_profile::MomentInteraction::comment_id | i32 | 32-bit comment ID.

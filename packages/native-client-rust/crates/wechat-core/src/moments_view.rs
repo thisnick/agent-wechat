@@ -574,6 +574,32 @@ mod tests {
     }
 
     #[test]
+    fn channels_and_live_sources_prefer_the_finder_feed_author() {
+        let live =
+            "<finderLive><finderLiveID>42</finderLiveID><nickname>Host</nickname></finderLive>";
+        let feed = "<finderFeed><nickname>Author</nickname></finderFeed>";
+        let source = |content: &str| staged(content, "").share.unwrap().source;
+        // Types 28 and 34 name `<finderFeed>`'s author when there is one,
+        // else the live stream's.
+        assert_eq!(
+            source(&format!("<contentStyle>28</contentStyle>{live}")).as_deref(),
+            Some("Host")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>28</contentStyle>{live}{feed}")).as_deref(),
+            Some("Author")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>34</contentStyle>{live}{feed}")).as_deref(),
+            Some("Author")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>34</contentStyle>{live}")).as_deref(),
+            Some("Host")
+        );
+    }
+
+    #[test]
     fn live_streams_read_either_stored_form() {
         for tag in ["finderLive", "finderLiveInvite"] {
             let m = staged(
