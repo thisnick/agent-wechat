@@ -113,6 +113,19 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 The card shows the title you give. Nothing is fetched from the linked page.
 
+## Share a music card
+
+The HTTP API can send a song card. `url` and `title` are required; `dataUrl` is the audio stream the card plays, and `singer`, `album`, `coverUrl`, `appName` and `durationMs` are optional. Set `subtype` to `76` for a music-video card. Nothing is fetched from any address.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: post-music-001" \
+  -d '{"kind": "music", "threadId": "CHAT_ID", "title": "Song", "singer": "Singer", "url": "https://example.com/song", "dataUrl": "https://example.com/song.mp3"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+Received music cards carry the same details in the message's `link.music`.
+
 ## Share a contact card
 
 Send your own card (`self`), a contact (`wxid_...`) or an Official Account (`gh_...`) as a WeChat contact card.
