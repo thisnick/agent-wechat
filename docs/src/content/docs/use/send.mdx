@@ -145,8 +145,9 @@ The card opens the `url` page and plays the audio address. Nothing is fetched fr
 <Aside title="Good to know">
 
 - WeChat shows the icon and name registered for the app ID, and no app line without one. You can't set the app name yourself.
+- The recipient's phone downloads the cover from `--cover-url` (`coverUrl`) itself. Use an address that any client can load directly, with no redirect and no blocking of unknown apps; otherwise the card shows without a cover. The card still plays.
 - The song length (`duration`) is passed on as you give it. Its unit is set by the music app and hasn't been checked.
-- `--music-video` (or `"subtype": 76`) sends a music-video card, with the video's Channels IDs. The official desktop client can't send or show this kind, so how a phone shows it hasn't been checked.
+- `--music-video` (or `"subtype": 76`) sends a music-video card, with the video's Channels IDs. The official desktop client can't send this kind itself; a test card showed as a music card and played on a phone.
 
 </Aside>
 
