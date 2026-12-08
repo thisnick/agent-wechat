@@ -418,6 +418,15 @@ impl AsyncAccountRequest {
         /// Read one contact-sync page.
         contact_sync(cursor: &[u8], message_cursor: &[u8], continuation: bool) -> crate::contact_sync::ContactSyncBatch);
     scoped!(
+        /// Read the account's Favorites storage usage and configuration.
+        favorites_info() -> crate::favorites::FavoritesInfo);
+    scoped!(
+        /// Read one page of a Favorites sync stream from `key`.
+        favorites_sync_page(selector: crate::favorites::FavoriteSyncSelector, key: &[u8], scene: crate::favorites::FavoriteSyncScene) -> crate::favorites::FavoriteSyncPage);
+    scoped!(
+        /// Read the detail of up to [`crate::favorites::BATCH_GET_LIMIT`] Favorites items.
+        favorites_batch_get(ids: &[u32]) -> crate::favorites::FavoriteBatch);
+    scoped!(
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);
     scoped!(

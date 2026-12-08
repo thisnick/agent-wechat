@@ -323,6 +323,249 @@ export type StickerSyncRequest = {
  */
 scope: StickerSyncScope, };
 export type StickerSyncScope = "saved" | "added" | "all";
+export type FavoriteType = "text" | "image" | "voice" | "video" | "link" | "location" | "music" | "file" | "chat_history" | "sight" | "note" | "mini_program" | "channels" | "other";
+export type FavoriteDataType = "text" | "image" | "voice" | "video" | "link" | "location" | "music" | "file" | "sight" | "chat_history" | "mini_program" | "note" | "channels" | "other";
+export type FavoriteStatus = "pending" | "complete";
+export type FavoriteTagRef = {
+/**
+ * Tag ID.
+ */
+id: number,
+/**
+ * Tag name. Null when the tag itself has not been synced yet.
+ */
+name: string | null, };
+export type FavoriteSource = {
+/**
+ * ID of the account whose message or post was saved. Null when unknown.
+ */
+from: string | null,
+/**
+ * ID of the group it was saved from. Null when it was not saved from a group.
+ */
+chat: string | null,
+/**
+ * WeChat's own identifier for the saved message or source. Null when none.
+ */
+sourceId: string | null, };
+export type FavoriteSummary = {
+/**
+ * Favorite ID. Pass it to `GET /favorites/{id}`.
+ */
+id: number,
+/**
+ * What the favorite is.
+ */
+type: FavoriteType,
+/**
+ * WeChat's number for the type, also for types this build does not name.
+ */
+typeCode: number,
+/**
+ * Title; a link's page title when the favorite has none of its own.
+ * Null when there is none or the favorite is pending.
+ */
+title: string | null,
+/**
+ * Description or text; a link's page description when the favorite has
+ * none of its own. Null when there is none or the favorite is pending.
+ */
+description: string | null,
+/**
+ * The favorite's tags, in the order WeChat lists them.
+ */
+tags: Array<FavoriteTagRef>,
+/**
+ * Where the favorite was saved from.
+ */
+source: FavoriteSource,
+/**
+ * When the saved message or item was created, in Unix seconds. Null when unknown.
+ */
+createdAt: number | null,
+/**
+ * When the favorite last changed, in Unix seconds.
+ */
+updatedAt: number,
+/**
+ * Whether the favorite's details are stored yet.
+ */
+status: FavoriteStatus, };
+export type FavoriteUsage = {
+/**
+ * Bytes in use.
+ */
+usedBytes: number,
+/**
+ * Bytes available in total.
+ */
+totalBytes: number, };
+export type FavoriteList = {
+/**
+ * Favorites on this page.
+ */
+items: Array<FavoriteSummary>,
+/**
+ * Cursor of the next page. Null on the last page.
+ */
+nextCursor: string | null,
+/**
+ * Storage usage, once WeChat has reported it since the daemon started. Null before that.
+ */
+usage: FavoriteUsage | null, };
+export type FavoriteLink = {
+/**
+ * The page address. Null when the favorite carries none.
+ */
+url: string | null,
+/**
+ * The page title. Null when there is none.
+ */
+title: string | null,
+/**
+ * The page description. Null when there is none.
+ */
+description: string | null, };
+export type FavoriteLocation = {
+/**
+ * Address text. Null when there is none.
+ */
+label: string | null,
+/**
+ * Place name. Null when there is none.
+ */
+poiName: string | null,
+/**
+ * Latitude in degrees, as saved. Null when missing.
+ */
+latitude: number | null,
+/**
+ * Longitude in degrees, as saved. Null when missing.
+ */
+longitude: number | null, };
+export type FavoriteDataItem = {
+/**
+ * What the entry is.
+ */
+type: FavoriteDataType,
+/**
+ * WeChat's number for the entry type. Null when the entry has none.
+ */
+typeCode: number | null,
+/**
+ * Title, such as a file name. Null when there is none.
+ */
+title: string | null,
+/**
+ * Description or text. Null when there is none.
+ */
+description: string | null,
+/**
+ * File format, such as `pdf`. Null when there is none.
+ */
+format: string | null,
+/**
+ * Size in bytes. Null when unknown.
+ */
+size: number | null, };
+export type FavoriteChatMessage = {
+/**
+ * What the message is.
+ */
+type: FavoriteDataType,
+/**
+ * The sender's display name as saved. Null when there is none.
+ */
+senderName: string | null,
+/**
+ * The time text shown with the message, as saved. Null when there is none.
+ */
+time: string | null,
+/**
+ * When the message was sent, in Unix seconds. Null when unknown.
+ */
+sentAt: number | null,
+/**
+ * The message text or description. Null when there is none.
+ */
+description: string | null, };
+export type Favorite = {
+/**
+ * The link, for a link favorite. Null otherwise.
+ */
+link: FavoriteLink | null,
+/**
+ * The location, for a location favorite. Null otherwise.
+ */
+location: FavoriteLocation | null,
+/**
+ * Attachments and entries, in saved order. Empty when there are none.
+ */
+dataItems: Array<FavoriteDataItem>,
+/**
+ * The messages, for a saved chat history. Null for other types.
+ */
+chatHistory: Array<FavoriteChatMessage> | null,
+/**
+ * Favorite ID. Pass it to `GET /favorites/{id}`.
+ */
+id: number,
+/**
+ * What the favorite is.
+ */
+type: FavoriteType,
+/**
+ * WeChat's number for the type, also for types this build does not name.
+ */
+typeCode: number,
+/**
+ * Title; a link's page title when the favorite has none of its own.
+ * Null when there is none or the favorite is pending.
+ */
+title: string | null,
+/**
+ * Description or text; a link's page description when the favorite has
+ * none of its own. Null when there is none or the favorite is pending.
+ */
+description: string | null,
+/**
+ * The favorite's tags, in the order WeChat lists them.
+ */
+tags: Array<FavoriteTagRef>,
+/**
+ * Where the favorite was saved from.
+ */
+source: FavoriteSource,
+/**
+ * When the saved message or item was created, in Unix seconds. Null when unknown.
+ */
+createdAt: number | null,
+/**
+ * When the favorite last changed, in Unix seconds.
+ */
+updatedAt: number,
+/**
+ * Whether the favorite's details are stored yet.
+ */
+status: FavoriteStatus, };
+export type FavoriteTag = {
+/**
+ * Tag ID. Pass it as `tag` to list the tag's favorites.
+ */
+id: number,
+/**
+ * Tag name.
+ */
+name: string,
+/**
+ * How many favorites carry the tag.
+ */
+itemCount: number, };
+export type FavoriteTags = {
+/**
+ * The tags.
+ */
+tags: Array<FavoriteTag>, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the

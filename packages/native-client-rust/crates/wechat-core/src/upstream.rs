@@ -269,6 +269,31 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Read the account's Favorites storage usage (CGI 438).
+    fn favorites_info(
+        &self,
+        _state: &mut AccountState,
+    ) -> Result<wechat_protocol::favorites::FavoritesInfo> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Read one page of a Favorites sync stream from `key` (CGI 400).
+    fn favorites_sync_page(
+        &self,
+        _state: &mut AccountState,
+        _selector: wechat_protocol::favorites::FavoriteSyncSelector,
+        _key: &[u8],
+        _scene: wechat_protocol::favorites::FavoriteSyncScene,
+    ) -> Result<wechat_protocol::favorites::FavoriteSyncPage> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Read the details of up to 50 Favorites items (CGI 402).
+    fn favorites_batch_get(
+        &self,
+        _state: &mut AccountState,
+        _ids: &[u32],
+    ) -> Result<wechat_protocol::favorites::FavoriteBatch> {
+        bail!(unavailable(self.kind()))
+    }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
         bail!(
             "{}",
@@ -742,6 +767,15 @@ pub(crate) fn validate_store(store: &wechat_store::Store, kind: UpstreamKind) ->
         }
     }
     Ok(())
+}
+
+/// The code an operation the upstream does not carry fails with.
+fn unavailable(kind: UpstreamKind) -> wechat_error::ErrorCode {
+    if kind == UpstreamKind::Simulator {
+        codes::UNSUPPORTED_SIMULATOR_OPERATION
+    } else {
+        codes::ACCOUNT_RUNTIME_REQUIRED
+    }
 }
 
 pub(crate) fn require_native(kind: UpstreamKind) -> Result<()> {

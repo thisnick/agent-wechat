@@ -233,6 +233,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("sync-control:", Tail::Text, RECEIPT, R7, Growth::PerTraffic, "Sealed raw bytes of a control command; kept forever when skipped (owner decision 2026-11-19) or referenced by recall-control:, otherwise removed after 7 days."),
     kind("skipped-control:", Tail::Text, RECEIPT, KEEP, Growth::Archive, "Kind of a skipped command, kept as long as its raw bytes under sync-control: (owner decision 2026-11-19)."),
     kind("recall-control:", Tail::Sha256, 15 + 64, KEEP, Growth::Archive, "Evidence of one incoming recall, kept with its raw command."),
+    kind("favorite-skipped:", Tail::Sha256, 17 + 64, KEEP, Growth::Archive, "Sealed raw bytes of a Favorites sync command this build skipped, once per distinct command; kept like skipped message commands (owner decision 2026-11-19)."),
     // Per-contact, per-group and per-thread state.
     kind("contact-notifications-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's notification setting is still unknown."),
     kind("contact-pinning-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's pin is still unknown."),

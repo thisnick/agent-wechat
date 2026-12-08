@@ -478,6 +478,16 @@ wx events list --limit | takes <LIMIT>, default 100 | Return at most this many e
 wx events watch | - | Stream new events, optionally saving a resume cursor
 wx events watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx events watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
+wx favorites | - | Read saved Favorites and their tags
+wx favorites get | - | Get one favorite with the fields of its type
+wx favorites get <ID> | position 1, required | Favorite ID from favorites list
+wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
+wx favorites list --cursor | takes <CURSOR> | Continue from the nextCursor of the previous page
+wx favorites list --limit | takes <LIMIT> | How many favorites to show, from 1 to 200 (default 50)
+wx favorites list --tag | takes <TAG> | Only favorites with this tag, by name or ID
+wx favorites list --type | takes <TYPE> | Only favorites of this type, such as text, image, link, file, location or chat_history
+wx favorites tags | - | Read Favorites tags
+wx favorites tags list | - | List Favorites tags with how many favorites carry each
 wx feedback | - | Show the repository link and a pre-filled bug-report URL
 wx feedback --open | switch | Open the pre-filled bug-report URL in the default browser (human mode only)
 wx groups | - | Find groups and manage their names, settings and members
