@@ -262,6 +262,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_change_uncertain",
     ),
     (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_MEDIA_UNAVAILABLE,
+        409,
+        "favorite_media_unavailable",
+    ),
+    (
+        codes::FAVORITE_MEDIA_UPLOAD_FAILED,
+        502,
+        "favorite_media_upload_failed",
+    ),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
@@ -431,6 +441,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
+    (codes::INVALID_FAVORITE_TEXT, 400, "invalid_favorite_text"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
     (codes::INVALID_FORWARD_OPERATION, 400, "invalid_request"),
     (
@@ -1148,6 +1159,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::UNSUPPORTED_CONTACT_CARD_TARGET,
         400,
         "unsupported_contact_card_target",
+    ),
+    (
+        codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
+        400,
+        "unsupported_favorite_message_type",
     ),
     (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,

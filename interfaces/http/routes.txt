@@ -32,6 +32,9 @@ request EventQuery | object, rejects unknown fields | Options for reading the ev
 request EventQuery.after | string, nullable, default null | Return events after this cursor, a decimal string. Defaults to 0, which returns `event_cursor_expired` once older events have been dropped; use `newest` to start at the end.
 request EventQuery.limit | integer, nullable, min 0, format uint | Events per JSON page. Defaults to 100. The stream ignores it.
 request EventQuery.newest | boolean, default false | True to start at the end of the log instead of a cursor: a JSON page holds the most recent events, oldest first, and its `nextCursor` is the newest event's cursor; the stream sends only events added after it connects, unless a `Last-Event-ID` header resumes it. Cannot be combined with `after`.
+request FavoriteAddInput | object, rejects unknown fields | What to add to Favorites: a chat message, or a piece of text on its own. Give exactly one of the two.
+request FavoriteAddInput.messageId | string, nullable, default null | ID of a message, from the message list: a text, link, location, picture or video. Adding a message that is already a favorite moves that favorite to the top, as WeChat does.
+request FavoriteAddInput.text | string, nullable, default null | Text to save as a text favorite of its own, from no chat, as the official client saves such text (at most 512 KiB). Adding the same text again moves its favorite to the top.
 request FavoriteQuery | object, rejects unknown fields | Filters and paging for the Favorites list.
 request FavoriteQuery.cursor | string, nullable | `nextCursor` from the previous page of the same filters.
 request FavoriteQuery.limit | integer, nullable, min 0, format uint | Page size, from 1 to 200. The default is 50.
@@ -438,6 +441,52 @@ response Favorite.title | string, required, nullable | Title; a link's page titl
 response Favorite.type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
 response Favorite.typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
 response Favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
+response FavoriteAdd | object | The outcome of adding a chat message to Favorites.
+response FavoriteAdd.favorite | object, required, nullable | The favorite, as `GET /favorites/{id}` returns it. Null when it has no ID yet.
+response FavoriteAdd.favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
+response FavoriteAdd.favorite.chatHistory[] | object | One message of a saved chat history.
+response FavoriteAdd.favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
+response FavoriteAdd.favorite.chatHistory[].senderName | string, required, nullable | The sender's display name as saved. Null when there is none.
+response FavoriteAdd.favorite.chatHistory[].sentAt | integer, required, nullable, min 0, format uint32 | When the message was sent, in Unix seconds. Null when unknown.
+response FavoriteAdd.favorite.chatHistory[].time | string, required, nullable | The time text shown with the message, as saved. Null when there is none.
+response FavoriteAdd.favorite.chatHistory[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the message is.
+response FavoriteAdd.favorite.createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
+response FavoriteAdd.favorite.dataItems | array of object, required | Attachments and entries, in saved order. Empty when there are none.
+response FavoriteAdd.favorite.dataItems[] | object | One attachment or entry inside a favorite. Its content is not downloaded.
+response FavoriteAdd.favorite.dataItems[].description | string, required, nullable | Description or text. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].format | string, required, nullable | File format, such as `pdf`. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].size | integer, required, nullable, min 0, format uint64 | Size in bytes. Null when unknown.
+response FavoriteAdd.favorite.dataItems[].title | string, required, nullable | Title, such as a file name. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the entry is.
+response FavoriteAdd.favorite.dataItems[].typeCode | integer, required, nullable, format int32 | WeChat's number for the entry type. Null when the entry has none.
+response FavoriteAdd.favorite.description | string, required, nullable | Description or text; a link's page description when the favorite has none of its own. Null when there is none or the favorite is pending.
+response FavoriteAdd.favorite.id | integer, required, min 0, format uint32 | Favorite ID. Pass it to `GET /favorites/{id}`.
+response FavoriteAdd.favorite.link | object, required, nullable | The link, for a link favorite. Null otherwise.
+response FavoriteAdd.favorite.link.description | string, required, nullable | The page description. Null when there is none.
+response FavoriteAdd.favorite.link.title | string, required, nullable | The page title. Null when there is none.
+response FavoriteAdd.favorite.link.url | string, required, nullable | The page address. Null when the favorite carries none.
+response FavoriteAdd.favorite.location | object, required, nullable | The location, for a location favorite. Null otherwise.
+response FavoriteAdd.favorite.location.label | string, required, nullable | Address text. Null when there is none.
+response FavoriteAdd.favorite.location.latitude | number, required, nullable, format double | Latitude in degrees, as saved. Null when missing.
+response FavoriteAdd.favorite.location.longitude | number, required, nullable, format double | Longitude in degrees, as saved. Null when missing.
+response FavoriteAdd.favorite.location.poiName | string, required, nullable | Place name. Null when there is none.
+response FavoriteAdd.favorite.source | object, required | Where the favorite was saved from.
+response FavoriteAdd.favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
+response FavoriteAdd.favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
+response FavoriteAdd.favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response FavoriteAdd.favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
+response FavoriteAdd.favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
+response FavoriteAdd.favorite.tags[] | object | A tag on a favorite.
+response FavoriteAdd.favorite.tags[].id | integer, required, min 0, format uint32 | Tag ID.
+response FavoriteAdd.favorite.tags[].name | string, required, nullable | Tag name. Null when the tag itself has not been synced yet.
+response FavoriteAdd.favorite.title | string, required, nullable | Title; a link's page title when the favorite has none of its own. Null when there is none or the favorite is pending.
+response FavoriteAdd.favorite.type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
+response FavoriteAdd.favorite.typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
+response FavoriteAdd.favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
+response FavoriteAdd.id | integer, required, nullable, min 0, format uint32 | Favorite ID. Null when WeChat has not reported one.
+response FavoriteAdd.outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat added the message, or moved the time of the favorite that already holds it, as adding a message again in WeChat does. `refused` when WeChat refused; `serviceCode` gives its result. `unconfirmed` when WeChat's answer was lost and the sync that followed did not show the favorite: adding the message again sends the same request with the same client ID, unless the favorite has arrived by then.
+response FavoriteAdd.profileError | string, required, nullable | Why the profile could not be updated after WeChat answered; null when it was. The next sync updates it.
+response FavoriteAdd.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused; null otherwise.
 response FavoriteChange | object | The outcome of deleting a favorite, or renaming or deleting a tag.
 response FavoriteChange.id | integer, required, min 0, format uint32 | Favorite or tag ID.
 response FavoriteChange.outcome | string, required, values applied|refused|unconfirmed | What happened.
@@ -2356,6 +2405,7 @@ route POST /v1/accounts/{a}/custom-stickers | scope send, idempotency key requir
 route POST /v1/accounts/{a}/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.
 route POST /v1/accounts/{a}/downloads | scope varies, request MessageDownloadRequest, response MessageDownload, status 202, sdk request MessageDownloadRequest, sdk response MessageDownload | Create an ephemeral download bundle for selected messages and retrieve any missing attachments. Scope: Needs read; selecting messages with media attachments also needs media.
 route POST /v1/accounts/{a}/downloads/preview | scope varies, request MessageDownloadRequest, response MessageDownloadPreview, sdk request MessageDownloadRequest, sdk response MessageDownloadPreview | Preview files, resolved variants, fallbacks and likely size for downloading selected messages without starting transfers. Scope: Needs read; selecting messages with media attachments also needs media.
+route POST /v1/accounts/{a}/favorites | scope admin, request FavoriteAddInput, response FavoriteAdd, sdk response FavoriteAdd | Add a chat message (a text, link, location, picture or video), or a piece of text, to Favorites on WeChat. Adding the same again moves its favorite to the top.
 route POST /v1/accounts/{a}/forget-credentials | scope login, idempotency key required, request NativeForgetRequest, response untyped, status 202, sdk response NativeOperation | Delete the saved login credentials of the account. The body must confirm.
 route POST /v1/accounts/{a}/forwards | scope varies, idempotency key required, request MessageForwardRequest, response NativeOperation, status 202, sdk request MessageForwardRequest, sdk response NativeOperation | Forward one or more local messages to a single destination chat, either one by one or combined into a chat-history record. Scope: Needs read and send; forwarding media attachments or stickers one by one also needs media.
 route POST /v1/accounts/{a}/group-sync | scope read, response untyped, status 202, sdk response NativeOperation | Start syncing the group catalog from WeChat. Poll the returned operation.

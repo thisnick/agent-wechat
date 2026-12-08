@@ -214,12 +214,14 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 
 Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet.
 
-### Remove favorites and change tags
+### Add, remove and tag favorites
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
 ```bash
+wx favorites add MESSAGE_ID
+wx favorites add --text "Buy oat milk"
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
 wx favorites tags rename TAG_ID Office
@@ -230,6 +232,10 @@ wx favorites tags remove TAG_ID
 <TabItem label="HTTP API">
 
 ```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"messageId":"MESSAGE_ID"}' "$WX/accounts/$ACCOUNT/favorites"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Buy oat milk"}' "$WX/accounts/$ACCOUNT/favorites"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
@@ -239,11 +245,16 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 </TabItem>
 </Tabs>
 
+Adding takes a message ID from the message list and works for texts, links, locations, pictures and videos. A picture or video is uploaded to Favorites first, downloading it from the chat if it isn't saved yet. The result includes the new favorite. Adding a message that is already a favorite moves that favorite to the top instead of saving it twice.
+
+You can also save a piece of text that isn't in any chat: give `text` instead of `messageId` (`--text` in the CLI). It is saved as a text favorite from your own account, the way WeChat saves text that doesn't come from a chat. Adding the exact same text again moves its favorite to the top.
+
 The token needs `admin` scope. Each result says whether WeChat `applied` the change, `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
 
 <Aside title="Good to know">
 - A change is sent once and never retried on its own. If the reply is lost, the result is `favorite_change_uncertain`, and the next sync shows what WeChat holds. Sending the same change again is safe: a removed favorite is then not found, adding or removing an existing tag again changes nothing, and before creating a tag the daemon checks WeChat's tag list, so a tag an earlier lost request created is reused rather than created twice.
-- Only favorites and tags already read from WeChat can be changed. Favorites can't be added or edited from here.
+- If the reply to an add is lost, the daemon reads Favorites once before answering: the add is `applied` if the favorite has arrived, and `unconfirmed` otherwise. Adding the same message again doesn't save it twice: if the favorite has arrived by then, its time moves; otherwise the daemon sends the same request again.
+- Only favorites and tags already read from WeChat can be changed. Files, voice messages and other kinds of message can't be added yet, and favorites can't be edited.
 </Aside>
 
 ## Read Moments

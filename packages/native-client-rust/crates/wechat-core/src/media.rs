@@ -1362,7 +1362,7 @@ impl Core {
         }
         Ok(public_job(account, &row))
     }
-    fn cache_asset(
+    pub(crate) fn cache_asset(
         &self,
         account: &str,
         id: &str,
