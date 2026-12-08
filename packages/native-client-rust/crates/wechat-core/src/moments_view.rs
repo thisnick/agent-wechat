@@ -2,8 +2,8 @@
 //! into the profile's input.
 use crate::moments_types::*;
 use wechat_profile::{
-    MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost, MOMENT_CONTENT_LINK,
-    MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO,
+    MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost, MomentRichShareKind,
+    MOMENT_CONTENT_LINK, MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO,
 };
 use wechat_protocol::moments::{SnsCommentInfo, SnsObject};
 
@@ -142,6 +142,7 @@ fn share(post: &MomentPost) -> Option<MomentShare> {
                 .unwrap_or_else(|| post.title.clone()),
             source: non_empty(&feed.nickname),
             url: None,
+            ..Default::default()
         });
     }
     if let Some(url) = public_article(&post.content_url) {
@@ -150,6 +151,42 @@ fn share(post: &MomentPost) -> Option<MomentShare> {
             title: post.title.clone(),
             source: non_empty(&post.source_nickname),
             url: Some(url),
+            ..Default::default()
+        });
+    }
+    if let Some(rich) = &post.rich_share {
+        let kind = match rich.kind {
+            Some(MomentRichShareKind::Music) => MomentShareKind::Music,
+            Some(MomentRichShareKind::TingListen) => MomentShareKind::TingListen,
+            Some(MomentRichShareKind::TingCategory) => MomentShareKind::TingCategory,
+            Some(MomentRichShareKind::ChannelsLive) => MomentShareKind::ChannelsLive,
+            Some(MomentRichShareKind::ChannelsMegaVideo) => MomentShareKind::ChannelsMegaVideo,
+            Some(MomentRichShareKind::ChannelsOther) => MomentShareKind::Channels,
+            Some(MomentRichShareKind::MiniProgram) => MomentShareKind::MiniProgram,
+            Some(MomentRichShareKind::LiteApp) => MomentShareKind::LiteApp,
+            Some(MomentRichShareKind::Note) => MomentShareKind::Note,
+            Some(MomentRichShareKind::VideoLink) | None => MomentShareKind::Link,
+        };
+        return Some(MomentShare {
+            kind,
+            title: if rich.title.is_empty() {
+                post.title.clone()
+            } else {
+                rich.title.clone()
+            },
+            source: non_empty(&rich.source).or_else(|| non_empty(&post.source_nickname)),
+            url: rich
+                .web_url
+                .clone()
+                .or_else(|| web_address(&post.content_url)),
+            subtitle: rich.subtitle.clone(),
+            album: rich.album.clone(),
+            audio_url: rich.audio_url.clone(),
+            low_audio_url: rich.low_audio_url.clone(),
+            cover_url: rich.cover_url.clone(),
+            app_id: rich.app_id.clone(),
+            duration_ms: rich.duration_ms,
+            item_id: rich.item_id.clone(),
         });
     }
     (post.content_type == MOMENT_CONTENT_LINK).then(|| MomentShare {
@@ -157,6 +194,7 @@ fn share(post: &MomentPost) -> Option<MomentShare> {
         title: post.title.clone(),
         source: non_empty(&post.source_nickname),
         url: web_address(&post.content_url),
+        ..Default::default()
     })
 }
 
@@ -165,6 +203,14 @@ fn kind(post: &MomentPost, share: Option<&MomentShare>) -> MomentKind {
         (Some(MomentShareKind::Channels), _) => MomentKind::Channels,
         (Some(MomentShareKind::Article), _) => MomentKind::Article,
         (Some(MomentShareKind::Link), _) => MomentKind::Link,
+        (Some(MomentShareKind::Music), _) => MomentKind::Music,
+        (Some(MomentShareKind::TingListen), _) => MomentKind::TingListen,
+        (Some(MomentShareKind::TingCategory), _) => MomentKind::TingCategory,
+        (Some(MomentShareKind::ChannelsLive), _) => MomentKind::ChannelsLive,
+        (Some(MomentShareKind::ChannelsMegaVideo), _) => MomentKind::ChannelsMegaVideo,
+        (Some(MomentShareKind::MiniProgram), _) => MomentKind::MiniProgram,
+        (Some(MomentShareKind::LiteApp), _) => MomentKind::LiteApp,
+        (Some(MomentShareKind::Note), _) => MomentKind::Note,
         (None, MOMENT_CONTENT_PHOTOS) => MomentKind::Images,
         (None, MOMENT_CONTENT_VIDEO) => MomentKind::Video,
         (None, MOMENT_CONTENT_TEXT) => MomentKind::Text,
@@ -338,5 +384,110 @@ mod tests {
             link.share.unwrap().url.as_deref(),
             Some("https://example.invalid/p")
         );
+    }
+
+    #[test]
+    fn parses_rich_share_cards_for_all_supported_content_styles() {
+        let music = moment(
+            &MomentPost::parse(
+                "<TimelineObject><id>1</id><username>u</username>\
+                 <musicInfo><title>Song</title><singer>Singer</singer>\
+                 <dataUrl>https://example.invalid/song.mp3</dataUrl>\
+                 <webUrl>https://example.invalid/song</webUrl></musicInfo>\
+                 <ContentObject><contentStyle>4</contentStyle>\
+                 <musicShareItem><mid>m1</mid><musicDuration>180000</musicDuration>\
+                 <mvAlbumName>Album</mvAlbumName></musicShareItem>\
+                 </ContentObject></TimelineObject>",
+            )
+            .unwrap(),
+            None,
+        );
+        assert_eq!(music.kind, MomentKind::Music);
+        let s = music.share.unwrap();
+        assert_eq!(s.kind, MomentShareKind::Music);
+        assert_eq!(s.title, "Song");
+        assert_eq!(s.subtitle.as_deref(), Some("Singer"));
+        assert_eq!(s.album.as_deref(), Some("Album"));
+        assert_eq!(
+            s.audio_url.as_deref(),
+            Some("https://example.invalid/song.mp3")
+        );
+        assert_eq!(s.duration_ms, Some(180_000));
+        assert_eq!(s.item_id.as_deref(), Some("m1"));
+
+        let ting = moment(
+            &post(
+                47,
+                "<title>Listen</title><tingListenItem><listenId>tl_1</listenId></tingListenItem>",
+            ),
+            None,
+        );
+        assert_eq!(ting.kind, MomentKind::TingListen);
+        assert_eq!(ting.share.unwrap().item_id.as_deref(), Some("tl_1"));
+
+        let ting_cat = moment(
+            &post(48, "<title>Playlist</title><tingCategoryItem><categoryId>tc_1</categoryId></tingCategoryItem>"),
+            None,
+        );
+        assert_eq!(ting_cat.kind, MomentKind::TingCategory);
+        assert_eq!(ting_cat.share.unwrap().item_id.as_deref(), Some("tc_1"));
+
+        let live = moment(
+            &post(34, "<finderLiveInvite><liveId>l1</liveId><nickname>Host</nickname><desc>Live</desc></finderLiveInvite>"),
+            None,
+        );
+        assert_eq!(live.kind, MomentKind::ChannelsLive);
+        assert_eq!(live.share.unwrap().item_id.as_deref(), Some("l1"));
+
+        let mega = moment(
+            &post(36, "<finderMegaVideo><objectId>mv1</objectId><nickname>Maker</nickname><desc>Long</desc></finderMegaVideo>"),
+            None,
+        );
+        assert_eq!(mega.kind, MomentKind::ChannelsMegaVideo);
+        assert_eq!(mega.share.unwrap().item_id.as_deref(), Some("mv1"));
+
+        let mini = moment(
+            &MomentPost::parse(
+                "<TimelineObject><id>2</id><username>u</username>\
+                 <weappInfo><appUserName>gh_app@app</appUserName><pagePath>pages/index</pagePath></weappInfo>\
+                 <ContentObject><contentStyle>30</contentStyle><title>Mini</title></ContentObject></TimelineObject>",
+            )
+            .unwrap(),
+            None,
+        );
+        assert_eq!(mini.kind, MomentKind::MiniProgram);
+        assert_eq!(mini.share.unwrap().app_id.as_deref(), Some("gh_app@app"));
+
+        let lite = moment(
+            &MomentPost::parse(
+                "<TimelineObject><id>3</id><username>u</username>\
+                 <liteApp><appId>wxalite123</appId><path>pages/main</path></liteApp>\
+                 <ContentObject><contentStyle>41</contentStyle><title>Lite</title></ContentObject></TimelineObject>",
+            )
+            .unwrap(),
+            None,
+        );
+        assert_eq!(lite.kind, MomentKind::LiteApp);
+        assert_eq!(lite.share.unwrap().app_id.as_deref(), Some("wxalite123"));
+
+        let note = moment(
+            &post(
+                26,
+                "<title>Note</title><noteinfo><noteauthor>Author</noteauthor></noteinfo>",
+            ),
+            None,
+        );
+        assert_eq!(note.kind, MomentKind::Note);
+        assert_eq!(note.share.unwrap().source.as_deref(), Some("Author"));
+
+        let unsafe_music = moment(
+            &post(
+                4,
+                "<title>Bad</title><contentUrl>javascript:alert(1)</contentUrl>",
+            ),
+            None,
+        );
+        assert_eq!(unsafe_music.kind, MomentKind::Music);
+        assert!(unsafe_music.share.unwrap().url.is_none());
     }
 }

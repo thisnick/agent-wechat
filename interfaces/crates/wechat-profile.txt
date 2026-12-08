@@ -32,6 +32,7 @@ enum wechat_profile::ImageQuality | enum | MISSING DOC
 enum wechat_profile::KeyInfoSource | enum | MISSING DOC
 enum wechat_profile::MediaPayload | enum<'a> | Plaintext for a profile cache write.
 enum wechat_profile::MomentMediaVariant | enum | Which file of a post's media item.
+enum wechat_profile::MomentRichShareKind | enum | Kind of rich share card carried by a stored Moments post.
 enum wechat_profile::MomentTimeline | enum | Which list a page belongs to.
 enum wechat_profile::NativeFieldPatch | enum<T> | Update rule for an optional member field in `chat_room.ext_buffer`.
 enum wechat_profile::NativeGroupEdit | enum<'a> | Effects established for ordinary Linux group controls. This writer never deletes chat history and never treats a membership delta as a full roster.
@@ -475,9 +476,22 @@ field wechat_profile::MomentPost::finder_feed | core::option::Option<wechat_prof
 field wechat_profile::MomentPost::id | u64 | Post ID.
 field wechat_profile::MomentPost::location | core::option::Option<wechat_profile::sns::post::MomentLocation> | Location, when the post has one with a place or city.
 field wechat_profile::MomentPost::media | alloc::vec::Vec<wechat_profile::sns::post::MomentMedia> | Photos and videos.
+field wechat_profile::MomentPost::rich_share | core::option::Option<wechat_profile::sns::post_cards::MomentRichShare> | Rich share card metadata (`musicInfo`, `tingListenItem`, `finderLive`, `weappInfo`, etc.).
 field wechat_profile::MomentPost::source_nickname | alloc::string::String | Source account's name for a shared article.
 field wechat_profile::MomentPost::title | alloc::string::String | Shared title.
 field wechat_profile::MomentPost::username | alloc::string::String | Author.
+field wechat_profile::MomentRichShare::album | core::option::Option<alloc::string::String> | Optional album name.
+field wechat_profile::MomentRichShare::app_id | core::option::Option<alloc::string::String> | Optional source app ID.
+field wechat_profile::MomentRichShare::audio_url | core::option::Option<alloc::string::String> | Optional validated http/https audio or stream URL.
+field wechat_profile::MomentRichShare::cover_url | core::option::Option<alloc::string::String> | Optional validated http/https cover URL.
+field wechat_profile::MomentRichShare::duration_ms | core::option::Option<u32> | Optional duration in milliseconds.
+field wechat_profile::MomentRichShare::item_id | core::option::Option<alloc::string::String> | Optional item identifier (song `mid`, Ting `listenId`/`categoryId`, Channels `liveId`/`objectId`).
+field wechat_profile::MomentRichShare::kind | core::option::Option<wechat_profile::sns::post_cards::MomentRichShareKind> | Rich card kind.
+field wechat_profile::MomentRichShare::low_audio_url | core::option::Option<alloc::string::String> | Optional validated http/https low-bandwidth audio URL.
+field wechat_profile::MomentRichShare::source | alloc::string::String | Source display name, publisher, or app name.
+field wechat_profile::MomentRichShare::subtitle | core::option::Option<alloc::string::String> | Optional subtitle, singer, or path.
+field wechat_profile::MomentRichShare::title | alloc::string::String | Card title.
+field wechat_profile::MomentRichShare::web_url | core::option::Option<alloc::string::String> | Optional validated http/https web URL.
 field wechat_profile::MomentRow::break_flag | i64 | The row's break flag: nonzero when older posts below it have not been read from the server. A missing value reads as 0, as the official client's database layer reads it. It also reads as 1 when the next older listed post has no `SnsTimeLine` row (another list's write removed it), so that post is read from the server again.
 field wechat_profile::MomentRow::post | core::option::Option<wechat_profile::sns::post::MomentPost> | The stored post, or `None` when its row is unreadable.
 field wechat_profile::MomentRow::tid | u64 | Post ID.
@@ -986,6 +1000,8 @@ impl core::clone::Clone for wechat_profile::MomentObject | impl | -
 impl core::clone::Clone for wechat_profile::MomentObjectComment | impl | -
 impl core::clone::Clone for wechat_profile::MomentObjectEmoji | impl | -
 impl core::clone::Clone for wechat_profile::MomentPost | impl | -
+impl core::clone::Clone for wechat_profile::MomentRichShare | impl | -
+impl core::clone::Clone for wechat_profile::MomentRichShareKind | impl | -
 impl core::clone::Clone for wechat_profile::MomentRow | impl | -
 impl core::clone::Clone for wechat_profile::MomentTimeline | impl | -
 impl core::clone::Clone for wechat_profile::NativeFieldPatch | impl<T: core::clone::Clone> | -
@@ -1068,6 +1084,8 @@ impl core::cmp::Eq for wechat_profile::MomentInteraction | impl | -
 impl core::cmp::Eq for wechat_profile::MomentLocalExtra | impl | -
 impl core::cmp::Eq for wechat_profile::MomentMediaUrl | impl | -
 impl core::cmp::Eq for wechat_profile::MomentMediaVariant | impl | -
+impl core::cmp::Eq for wechat_profile::MomentRichShare | impl | -
+impl core::cmp::Eq for wechat_profile::MomentRichShareKind | impl | -
 impl core::cmp::Eq for wechat_profile::MomentTimeline | impl | -
 impl core::cmp::Eq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::Eq> | -
 impl core::cmp::Eq for wechat_profile::PeerOpenImApplication | impl | -
@@ -1123,6 +1141,8 @@ impl core::cmp::PartialEq for wechat_profile::MomentMedia | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentMediaUrl | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentMediaVariant | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentPost | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentRichShare | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentRichShareKind | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentTimeline | impl | -
 impl core::cmp::PartialEq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::PartialEq> | -
 impl core::cmp::PartialEq for wechat_profile::PeerOpenImApplication | impl | -
@@ -1166,6 +1186,7 @@ impl core::default::Default for wechat_profile::MomentObject | impl | -
 impl core::default::Default for wechat_profile::MomentObjectComment | impl | -
 impl core::default::Default for wechat_profile::MomentObjectEmoji | impl | -
 impl core::default::Default for wechat_profile::MomentPost | impl | -
+impl core::default::Default for wechat_profile::MomentRichShare | impl | -
 impl core::default::Default for wechat_profile::NativeFieldPatch | impl<T> | -
 impl core::default::Default for wechat_profile::OwnedReaderCache | impl | -
 impl core::default::Default for wechat_profile::ReadOptions | impl | -
@@ -1239,6 +1260,8 @@ impl core::fmt::Debug for wechat_profile::MessageReference | impl | -
 impl core::fmt::Debug for wechat_profile::MessageSessionProjection | impl | -
 impl core::fmt::Debug for wechat_profile::MmkvPublication | impl | -
 impl core::fmt::Debug for wechat_profile::MomentMediaVariant | impl | -
+impl core::fmt::Debug for wechat_profile::MomentRichShare | impl | -
+impl core::fmt::Debug for wechat_profile::MomentRichShareKind | impl | -
 impl core::fmt::Debug for wechat_profile::NativeFieldPatch | impl<T: core::fmt::Debug> | -
 impl core::fmt::Debug for wechat_profile::NativeMemberPatch | impl | -
 impl core::fmt::Debug for wechat_profile::NativeRosterPatch | impl | -
@@ -1292,6 +1315,7 @@ impl core::marker::Copy for wechat_profile::ImageQuality | impl | -
 impl core::marker::Copy for wechat_profile::KeyInfoSource | impl | -
 impl core::marker::Copy for wechat_profile::MediaPayload | impl<'a> | -
 impl core::marker::Copy for wechat_profile::MomentMediaVariant | impl | -
+impl core::marker::Copy for wechat_profile::MomentRichShareKind | impl | -
 impl core::marker::Copy for wechat_profile::NativeFieldPatch | impl<T: core::marker::Copy> | -
 impl core::marker::Copy for wechat_profile::RedPacketUpdate | impl | -
 impl core::marker::Copy for wechat_profile::SavedKeyInfoPublication | impl | -
@@ -1338,6 +1362,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::MomentMedia | impl | 
 impl core::marker::StructuralPartialEq for wechat_profile::MomentMediaUrl | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentMediaVariant | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentPost | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentRichShare | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentRichShareKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentTimeline | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::NativeFieldPatch | impl<T> | -
 impl core::marker::StructuralPartialEq for wechat_profile::PeerOpenImApplication | impl | -
@@ -1532,6 +1558,7 @@ struct wechat_profile::MomentObject | struct { public fields } | A Moments post 
 struct wechat_profile::MomentObjectComment | struct { public fields } | One like, comment or tagged friend as the server returns it (`micromsg.SnsCommentInfo`).
 struct wechat_profile::MomentObjectEmoji | struct { public fields } | A sticker in a comment as the server returns it (`micromsg.SnsEmojiInfo`).
 struct wechat_profile::MomentPost | struct { public fields } | A stored post, read from its `SnsTimeLine.content`.
+struct wechat_profile::MomentRichShare | struct { public fields } | Structured metadata extracted from rich Moments cards (`<musicInfo>`, `<musicShareItem>`, `<tingListenItem>`, `<finderLiveInvite>`, `<weappInfo>`, etc.).
 struct wechat_profile::MomentRow | struct { public fields } | One listed feed or album row with its stored post.
 struct wechat_profile::NativeMemberPatch | struct { public fields } | Member-level patch for `chat_room.ext_buffer` and `chatroom_member`.
 struct wechat_profile::NativeRosterPatch | struct { public fields } | Complete or delta roster patch for `chat_room.ext_buffer` and `chatroom_member`.
@@ -1620,6 +1647,16 @@ variant wechat_profile::MediaPayload::File | { public fields } | A private file 
 variant wechat_profile::MomentMediaVariant::Full | - | The full photo (cache kind 2).
 variant wechat_profile::MomentMediaVariant::Thumb | - | The first thumbnail (cache kind 1).
 variant wechat_profile::MomentMediaVariant::Video | - | The video (cache kind 3).
+variant wechat_profile::MomentRichShareKind::ChannelsLive | - | Channels live stream or invite (`contentStyle` 34).
+variant wechat_profile::MomentRichShareKind::ChannelsMegaVideo | - | Channels mega video (`contentStyle` 36).
+variant wechat_profile::MomentRichShareKind::ChannelsOther | - | Channels topic, shop, or account card (`contentStyle` 32, 33, 35).
+variant wechat_profile::MomentRichShareKind::LiteApp | - | LiteApp card (`contentStyle` 41).
+variant wechat_profile::MomentRichShareKind::MiniProgram | - | Mini Program card (`contentStyle` 30).
+variant wechat_profile::MomentRichShareKind::Music | - | Song or music-video card (`contentStyle` 4 or 42).
+variant wechat_profile::MomentRichShareKind::Note | - | WeChat Note card (`contentStyle` 26).
+variant wechat_profile::MomentRichShareKind::TingCategory | - | Ting category / playlist (`contentStyle` 48).
+variant wechat_profile::MomentRichShareKind::TingListen | - | Ting single listen item (`contentStyle` 47).
+variant wechat_profile::MomentRichShareKind::VideoLink | - | Shared video link (`contentStyle` 5).
 variant wechat_profile::MomentTimeline::Album | (alloc::string::String) | One person's album (`SnsUserTimeLineBreakFlagV2` rows with this `user_name`).
 variant wechat_profile::MomentTimeline::Feed | - | The account's feed (`SnsMainTimeLineBreakFlag`).
 variant wechat_profile::NativeFieldPatch::Clear | - | Omit the protobuf field, clearing any previously saved value.

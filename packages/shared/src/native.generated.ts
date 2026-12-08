@@ -4019,7 +4019,7 @@ comments: Array<MomentComment>,
  * Whether this account likes the post, read from the like list.
  */
 likedByMe: boolean, };
-export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "channels_mega_video" | "mini_program" | "lite_app" | "note" | "other";
 export type MomentMediaItem = {
 /**
  * Position in the post, used in the content route.
@@ -4059,8 +4059,40 @@ source: string | null,
  * The page address; article addresses keep only their public parameters.
  * Absent for Channels posts.
  */
-url: string | null, };
-export type MomentShareKind = "link" | "article" | "channels";
+url: string | null,
+/**
+ * Optional subtitle, singer, or path.
+ */
+subtitle?: string,
+/**
+ * Optional album name.
+ */
+album?: string,
+/**
+ * Optional audio or media stream URL.
+ */
+audioUrl?: string,
+/**
+ * Optional low-bandwidth audio URL.
+ */
+lowAudioUrl?: string,
+/**
+ * Optional cover image URL.
+ */
+coverUrl?: string,
+/**
+ * Optional source app ID.
+ */
+appId?: string,
+/**
+ * Optional song duration in milliseconds.
+ */
+durationMs?: number,
+/**
+ * Optional item identifier (song ID, Ting ID, or Channels live/object ID).
+ */
+itemId?: string, };
+export type MomentShareKind = "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "channels_mega_video" | "mini_program" | "lite_app" | "note";
 export type MomentLocation = {
 /**
  * Place name.

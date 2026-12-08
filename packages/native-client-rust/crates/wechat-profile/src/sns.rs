@@ -21,6 +21,8 @@ mod media;
 mod model;
 #[path = "sns_post.rs"]
 mod post;
+#[path = "sns_post_cards.rs"]
+mod post_cards;
 #[path = "sns_reader.rs"]
 mod reader;
 #[path = "sns_xml.rs"]
@@ -35,6 +37,7 @@ pub use db::*;
 pub use media::*;
 pub use model::*;
 pub use post::*;
+pub use post_cards::*;
 pub use reader::*;
 
 use sns_xml::{Src, Xml};

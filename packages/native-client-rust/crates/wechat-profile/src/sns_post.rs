@@ -125,6 +125,8 @@ pub struct MomentPost {
     pub location: Option<MomentLocation>,
     /// Shared Channels post.
     pub finder_feed: Option<MomentFinderFeed>,
+    /// Rich share card metadata (`musicInfo`, `tingListenItem`, `finderLive`, `weappInfo`, etc.).
+    pub rich_share: Option<super::MomentRichShare>,
     /// Likes, comments and the other stored details.
     pub extra: MomentLocalExtra,
 }
@@ -188,12 +190,14 @@ impl MomentPost {
         let source_nickname = Some(t.str("sourceNickName"))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| t.str("publicPhotoAccountNickName"));
+        let content_type = as_u32(c.either("contentStyle", "type").text());
+        let rich_share = super::post_cards::parse_rich_share(t, c, content_type);
         Ok(Self {
             id: as_u64(t.str("id")),
             username: t.str("username").to_owned(),
             create_time: as_u32(t.str("createTime")),
             content_desc: t.str("contentDesc").to_owned(),
-            content_type: as_u32(c.either("contentStyle", "type").text()),
+            content_type,
             content_sub_style: as_u32(c.str("contentSubStyle")),
             title: c.str("title").to_owned(),
             description: c.str("description").to_owned(),
@@ -205,6 +209,7 @@ impl MomentPost {
                 nickname: finder.str("nickname").to_owned(),
                 desc: finder.str("desc").to_owned(),
             }),
+            rich_share,
             extra: MomentLocalExtra::parse(l),
         })
     }

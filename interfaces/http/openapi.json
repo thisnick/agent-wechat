@@ -4808,6 +4808,46 @@
             "type": "string"
           },
           {
+            "const": "music",
+            "description": "A shared song or music-video card.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A shared Ting listen item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A shared Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A shared Channels live stream or invite.",
+            "type": "string"
+          },
+          {
+            "const": "channels_mega_video",
+            "description": "A shared Channels mega video.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A shared Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A shared LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A shared WeChat Note card.",
+            "type": "string"
+          },
+          {
             "const": "other",
             "description": "Another kind of post; its text, media and share card are shown when present.",
             "type": "string"
@@ -5053,14 +5093,72 @@
         "type": "object"
       },
       "MomentShare": {
-        "description": "A shared link, article or Channels post.",
+        "description": "A shared link, article, music, Ting, Channels, Mini Program, LiteApp, or Note card.",
         "properties": {
+          "album": {
+            "description": "Optional album name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "Optional source app ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audioUrl": {
+            "description": "Optional audio or media stream URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "Optional cover image URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationMs": {
+            "description": "Optional song duration in milliseconds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "itemId": {
+            "description": "Optional item identifier (song ID, Ting ID, or Channels live/object ID).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MomentShareKind",
             "description": "What is shared."
           },
+          "lowAudioUrl": {
+            "description": "Optional low-bandwidth audio URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "source": {
             "description": "The account or Channels author it comes from, when given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "description": "Optional subtitle, singer, or path.",
             "type": [
               "string",
               "null"
@@ -5102,6 +5200,46 @@
           {
             "const": "channels",
             "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A music or music-video card.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A Ting listen item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A Channels live stream or invite.",
+            "type": "string"
+          },
+          {
+            "const": "channels_mega_video",
+            "description": "A Channels mega video.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A WeChat Note card.",
             "type": "string"
           }
         ]

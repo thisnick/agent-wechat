@@ -626,7 +626,7 @@ response Moment.comments[].text | string, required | Comment text.
 response Moment.comments[].user | string, required | Who commented.
 response Moment.createdAt | integer, required, format int64 | Creation time in Unix seconds.
 response Moment.id | string, required | Post ID, an unsigned 64-bit number written in decimal.
-response Moment.kind | string, required, values text|images|video|link|article|channels|other | What the post holds.
+response Moment.kind | string, required, values text|images|video|link|article|channels|music|ting_listen|ting_category|channels_live|channels_mega_video|mini_program|lite_app|note|other | What the post holds.
 response Moment.likedByMe | boolean, required | Whether this account likes the post, read from the like list.
 response Moment.likes | array of object, required | Likes, oldest first.
 response Moment.likes[] | object | A like.
@@ -647,8 +647,16 @@ response Moment.media[].index | integer, required, min 0, format uint32 | Positi
 response Moment.media[].kind | string, required, values image|video | Photo or video.
 response Moment.media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
 response Moment.share | object, required, nullable | The shared link, article or Channels post, for a post that shares one.
-response Moment.share.kind | string, required, values link|article|channels | What is shared.
+response Moment.share.album | string, nullable | Optional album name.
+response Moment.share.appId | string, nullable | Optional source app ID.
+response Moment.share.audioUrl | string, nullable | Optional audio or media stream URL.
+response Moment.share.coverUrl | string, nullable | Optional cover image URL.
+response Moment.share.durationMs | integer, nullable, min 0, format uint32 | Optional song duration in milliseconds.
+response Moment.share.itemId | string, nullable | Optional item identifier (song ID, Ting ID, or Channels live/object ID).
+response Moment.share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|channels_mega_video|mini_program|lite_app|note | What is shared.
+response Moment.share.lowAudioUrl | string, nullable | Optional low-bandwidth audio URL.
 response Moment.share.source | string, required, nullable | The account or Channels author it comes from, when given.
+response Moment.share.subtitle | string, nullable | Optional subtitle, singer, or path.
 response Moment.share.title | string, required | Title, or the Channels post's text.
 response Moment.share.url | string, required, nullable | The page address; article addresses keep only their public parameters. Absent for Channels posts.
 response Moment.text | string, required | Post text; empty when the post has none.
@@ -675,7 +683,7 @@ response MomentPage.items[].comments[].text | string, required | Comment text.
 response MomentPage.items[].comments[].user | string, required | Who commented.
 response MomentPage.items[].createdAt | integer, required, format int64 | Creation time in Unix seconds.
 response MomentPage.items[].id | string, required | Post ID, an unsigned 64-bit number written in decimal.
-response MomentPage.items[].kind | string, required, values text|images|video|link|article|channels|other | What the post holds.
+response MomentPage.items[].kind | string, required, values text|images|video|link|article|channels|music|ting_listen|ting_category|channels_live|channels_mega_video|mini_program|lite_app|note|other | What the post holds.
 response MomentPage.items[].likedByMe | boolean, required | Whether this account likes the post, read from the like list.
 response MomentPage.items[].likes | array of object, required | Likes, oldest first.
 response MomentPage.items[].likes[] | object | A like.
@@ -696,8 +704,16 @@ response MomentPage.items[].media[].index | integer, required, min 0, format uin
 response MomentPage.items[].media[].kind | string, required, values image|video | Photo or video.
 response MomentPage.items[].media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
 response MomentPage.items[].share | object, required, nullable | The shared link, article or Channels post, for a post that shares one.
-response MomentPage.items[].share.kind | string, required, values link|article|channels | What is shared.
+response MomentPage.items[].share.album | string, nullable | Optional album name.
+response MomentPage.items[].share.appId | string, nullable | Optional source app ID.
+response MomentPage.items[].share.audioUrl | string, nullable | Optional audio or media stream URL.
+response MomentPage.items[].share.coverUrl | string, nullable | Optional cover image URL.
+response MomentPage.items[].share.durationMs | integer, nullable, min 0, format uint32 | Optional song duration in milliseconds.
+response MomentPage.items[].share.itemId | string, nullable | Optional item identifier (song ID, Ting ID, or Channels live/object ID).
+response MomentPage.items[].share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|channels_mega_video|mini_program|lite_app|note | What is shared.
+response MomentPage.items[].share.lowAudioUrl | string, nullable | Optional low-bandwidth audio URL.
 response MomentPage.items[].share.source | string, required, nullable | The account or Channels author it comes from, when given.
+response MomentPage.items[].share.subtitle | string, nullable | Optional subtitle, singer, or path.
 response MomentPage.items[].share.title | string, required | Title, or the Channels post's text.
 response MomentPage.items[].share.url | string, required, nullable | The page address; article addresses keep only their public parameters. Absent for Channels posts.
 response MomentPage.items[].text | string, required | Post text; empty when the post has none.
