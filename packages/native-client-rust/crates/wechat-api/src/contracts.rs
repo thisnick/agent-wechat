@@ -1042,7 +1042,8 @@ pub fn typescript() -> String {
         wechat_store::OwnedMediaSource::decl(),
     ];
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
-    for declaration in declarations.into_iter().chain(crate::moments::declarations()) {
+    let moments = crate::moments::declarations();
+    for declaration in declarations.into_iter().chain(moments) {
         output.push_str("export ");
         output.push_str(&declaration);
         output.push('\n');
