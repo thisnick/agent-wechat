@@ -524,3 +524,61 @@ async fn a_session_rejected_at_the_envelope_signs_the_account_out() {
     assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
     assert_eq!(core.account_status("one").unwrap()["authenticated"], false);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_that_will_not_be_cached_needs_no_profile_writes() {
+    let server = Arc::new(MomentsServer::default());
+    let (_temporary, core) = fixture_with(server.clone());
+    let id = BIG + 7;
+    let xml = "<TimelineObject><username>wxid_friend</username><contentDesc>photo</contentDesc>\
+               <ContentObject><contentStyle>1</contentStyle><mediaList><media><id>1</id><type>2</type>\
+               <url type=\"1\">http://mmsns.qpic.cn/mmsns/sample/0</url>\
+               <thumb type=\"1\">http://mmsns.qpic.cn/mmsns/sample/150</thumb></media></mediaList>\
+               </ContentObject></TimelineObject>";
+    let staged = wechat_profile::stage_moment(
+        &MomentObject {
+            id,
+            create_time: 1_790_000_000,
+            object_desc: xml.as_bytes().to_vec(),
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    wechat_profile::apply_moment(&location, &keys, &staged, &options).unwrap();
+    // Profile writes are turned off.
+    core.store
+        .clear_runtime("one", "profile-write-binding")
+        .unwrap();
+    // With the image key the photo would be cached: refused before any
+    // download.
+    let error = core
+        .moment_media("one", &id.to_string(), 0, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::PROFILE_WRITES_NOT_ENABLED.is_in(&error), "{error:#}");
+    let requests = || {
+        server
+            .http
+            .requests
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    assert_eq!(requests(), 0);
+    // Without the image key it is served as downloaded, without writes.
+    let path = core.store.keys_file("one").unwrap().unwrap();
+    let mut keys = wechat_profile::KeyFile::load(&path).unwrap();
+    keys.image_dat = None;
+    let without = path.with_file_name("profile-keys-without-image-key.json");
+    keys.write_new(&without).unwrap();
+    core.store.set_keys_file("one", &without).unwrap();
+    let media = core
+        .moment_media("one", &id.to_string(), 0, false)
+        .await
+        .unwrap();
+    assert_eq!(requests(), 1);
+    assert_eq!(media.bytes, png());
+    assert_eq!(media.media_type, "image/png");
+}

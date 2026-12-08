@@ -10,6 +10,14 @@ use wechat_error::codes;
 use wechat_profile::{MomentMediaVariant, MomentPost, ProfileError};
 use wechat_protocol::moments::{SnsMediaKind, SnsMediaSource};
 
+/// Whether a downloaded file is cached in the profile: a video always, a
+/// photo or thumbnail only with the account's image key, which its official
+/// `.dat` format needs. Only a file that is cached needs profile writes; one
+/// that is not is served as downloaded.
+fn cached_after_download(variant: MomentMediaVariant, image_key: bool) -> bool {
+    variant == MomentMediaVariant::Video || image_key
+}
+
 impl Core {
     /// The content of one photo or video of a post, or its thumbnail with
     /// `thumb`: from the profile's cache when present, otherwise downloaded,
@@ -90,8 +98,12 @@ impl Core {
                 .then(|| address.md5.clone()),
         };
         crate::upstream::require_native(self.upstream.kind())?;
-        // Refuse a profile this daemon may not write before downloading.
-        self.write_options(account, INTENT)?;
+        // Refuse a profile this daemon may not write before downloading a
+        // file that would be cached in it.
+        let (_, keys) = self.profile_location_keys(account)?;
+        if cached_after_download(variant, keys.image_dat.is_some()) {
+            self.write_options(account, INTENT)?;
+        }
         self.session_request(account, "moments", |fence| {
             self.download_moment_media(account, fence, &source, post, index, variant)
         })
@@ -139,9 +151,7 @@ impl Core {
             // during the download.
             core.session_state(&a, &fence)?;
             let (location, keys) = core.profile_location_keys(&a)?;
-            if keys.image_dat.is_none() && variant != MomentMediaVariant::Video {
-                // Without the image key a photo cannot be cached in the
-                // official format; it is served without caching.
+            if !cached_after_download(variant, keys.image_dat.is_some()) {
                 return Ok(bytes);
             }
             let options = core.write_options(&a, INTENT)?;
