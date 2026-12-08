@@ -178,6 +178,23 @@ fn result(op: &wechat_store::Operation) -> MomentCommentResult {
     serde_json::from_value(op.result.clone()).unwrap()
 }
 
+/// The result of the job under `key` once its new comment can be read from
+/// the stored post, which is written just after the job is recorded as
+/// succeeded.
+async fn with_comment(core: &Arc<Core>, id: &str, text: &str, key: &str) -> MomentCommentResult {
+    for _ in 0..400 {
+        let op = core
+            .comment_moment("one", id, input(text, None), Some(key))
+            .await
+            .unwrap();
+        if result(&op).comment.is_some() {
+            return result(&op);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the new comment was not stored");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_comment_job_keeps_its_key_client_id_and_new_comment() {
     let lab = Arc::new(MomentsLab::default());
@@ -188,7 +205,7 @@ async fn a_comment_job_keeps_its_key_client_id_and_new_comment() {
     *lab.comment.lock().unwrap() = Some(Ok(Some(commented)));
     let id = (BIG + 1).to_string();
     let op = core
-        .comment_moment("one", &id, input("hello", None), "key-1")
+        .comment_moment("one", &id, input("hello", None), Some("key-1"))
         .await
         .unwrap();
     assert_eq!(op.kind, "moment_comment");
@@ -199,11 +216,11 @@ async fn a_comment_job_keeps_its_key_client_id_and_new_comment() {
         .starts_with(&format!("sns_comment:{}_", BIG + 1)));
     // The same key returns the same job, now with the new comment.
     let again = core
-        .comment_moment("one", &id, input("hello", None), "key-1")
+        .comment_moment("one", &id, input("hello", None), Some("key-1"))
         .await
         .unwrap();
     assert_eq!(again.id, op.id);
-    let done = result(&again);
+    let done = with_comment(&core, &id, "hello", "key-1").await;
     assert_eq!(done.remote_outcome, crate::MomentCommentOutcome::Accepted);
     assert_eq!(done.comment_id.as_deref(), Some("42"));
     assert_eq!(done.comment.unwrap().text, "hello");
@@ -219,10 +236,35 @@ async fn a_comment_job_keeps_its_key_client_id_and_new_comment() {
     );
     // Another body under the same key conflicts.
     let error = core
-        .comment_moment("one", &id, input("other", None), "key-1")
+        .comment_moment("one", &id, input("other", None), Some("key-1"))
         .await
         .unwrap_err();
     assert!(codes::IDEMPOTENCY_CONFLICT.is(&error));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comment_without_a_key_is_its_own_job_and_sent_once() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    store(&core, post(BIG + 1, "wxid_author")).await;
+    let id = (BIG + 1).to_string();
+    let mut jobs = Vec::new();
+    for comment_id in [42, 43] {
+        let mut commented = post(BIG + 1, "wxid_author");
+        commented.comments = vec![own_comment(comment_id, "hello")];
+        *lab.comment.lock().unwrap() = Some(Ok(Some(commented)));
+        let op = core
+            .comment_moment("one", &id, input("hello", None), None)
+            .await
+            .unwrap();
+        let record = settled(&core, &op.id).await;
+        assert_eq!(record.phase, MomentCommentPhase::Succeeded);
+        jobs.push(op.id);
+    }
+    // Two requests without a key are two jobs, each sent once: the caller
+    // that repeats one accepts a second comment.
+    assert_ne!(jobs[0], jobs[1]);
+    assert_eq!(sent(&lab).len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -240,26 +282,14 @@ async fn an_accepted_comment_without_a_readable_post_reads_the_post_again() {
     lab.posts.lock().unwrap().insert(BIG + 1, after);
     let id = (BIG + 1).to_string();
     let op = core
-        .comment_moment("one", &id, input("hello", None), "key-read-back")
+        .comment_moment("one", &id, input("hello", None), Some("key-read-back"))
         .await
         .unwrap();
     assert_eq!(
         settled(&core, &op.id).await.phase,
         MomentCommentPhase::Succeeded
     );
-    let mut done = None;
-    for _ in 0..400 {
-        let again = core
-            .comment_moment("one", &id, input("hello", None), "key-read-back")
-            .await
-            .unwrap();
-        if result(&again).comment_id.is_some() {
-            done = Some(result(&again));
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    let done = done.expect("the new comment's ID from the post read again");
+    let done = with_comment(&core, &id, "hello", "key-read-back").await;
     assert_eq!(done.comment_id.as_deref(), Some("42"));
     assert_eq!(done.comment.unwrap().text, "hello");
     let reads = lab
@@ -278,7 +308,7 @@ async fn an_uncertain_comment_needs_review_and_is_never_resent() {
     // The lab drops the connection after the comment was sent.
     let id = (BIG + 1).to_string();
     let op = core
-        .comment_moment("one", &id, input("hello", None), "key-2")
+        .comment_moment("one", &id, input("hello", None), Some("key-2"))
         .await
         .unwrap();
     let record = settled(&core, &op.id).await;
@@ -288,7 +318,7 @@ async fn an_uncertain_comment_needs_review_and_is_never_resent() {
         crate::MomentCommentOutcome::Unknown
     );
     // Repeating the key returns the job and sends nothing.
-    core.comment_moment("one", &id, input("hello", None), "key-2")
+    core.comment_moment("one", &id, input("hello", None), Some("key-2"))
         .await
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -296,7 +326,7 @@ async fn an_uncertain_comment_needs_review_and_is_never_resent() {
     // A refused comment fails.
     *lab.comment.lock().unwrap() = Some(Err(-1));
     let op = core
-        .comment_moment("one", &id, input("again", None), "key-3")
+        .comment_moment("one", &id, input("again", None), Some("key-3"))
         .await
         .unwrap();
     let record = settled(&core, &op.id).await;
@@ -318,12 +348,12 @@ async fn a_reply_to_a_stranger_is_refused_before_any_request() {
     store(&core, object).await;
     let id = (BIG + 1).to_string();
     let error = core
-        .comment_moment("one", &id, input("hello", Some("7")), "key-4")
+        .comment_moment("one", &id, input("hello", Some("7")), Some("key-4"))
         .await
         .unwrap_err();
     assert!(codes::MOMENT_REPLY_NOT_ALLOWED.is(&error));
     let error = core
-        .comment_moment("one", &id, input("hello", Some("99")), "key-5")
+        .comment_moment("one", &id, input("hello", Some("99")), Some("key-5"))
         .await
         .unwrap_err();
     assert!(codes::MOMENT_COMMENT_NOT_FOUND.is(&error));
@@ -331,7 +361,7 @@ async fn a_reply_to_a_stranger_is_refused_before_any_request() {
     // Replying to one's own comment is sent with the target's details.
     *lab.comment.lock().unwrap() = Some(Ok(None));
     let op = core
-        .comment_moment("one", &id, input("reply", Some("9")), "key-6")
+        .comment_moment("one", &id, input("reply", Some("9")), Some("key-6"))
         .await
         .unwrap();
     settled(&core, &op.id).await;
@@ -351,7 +381,7 @@ async fn a_reply_to_a_stranger_is_refused_before_any_request() {
     );
     for bad in [input(" ", None), input("x", Some("nine"))] {
         let error = core
-            .comment_moment("one", &id, bad, "key-7")
+            .comment_moment("one", &id, bad, Some("key-7"))
             .await
             .unwrap_err();
         assert!(codes::INVALID_MOMENTS_REQUEST.is(&error));
@@ -365,7 +395,12 @@ async fn a_comment_that_cannot_be_sent_is_refused_before_a_job_exists() {
     // A post whose author is not an ordinary WeChat ID.
     store(&core, post(BIG + 1, "bad author")).await;
     let error = core
-        .comment_moment("one", &(BIG + 1).to_string(), input("hello", None), "key-8")
+        .comment_moment(
+            "one",
+            &(BIG + 1).to_string(),
+            input("hello", None),
+            Some("key-8"),
+        )
         .await
         .unwrap_err();
     assert!(codes::INVALID_MOMENTS_REQUEST.is(&error));

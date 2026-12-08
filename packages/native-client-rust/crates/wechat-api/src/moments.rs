@@ -278,7 +278,12 @@ async fn comment(
     Json(body): Json<MomentCommentBody>,
 ) -> ApiResult<(StatusCode, Json<MomentCommentOperation>)> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?;
+    // A key is optional: without one each request is its own comment.
+    let key = if headers.contains_key("idempotency-key") {
+        Some(idempotency_key(&headers)?)
+    } else {
+        None
+    };
     let input = wechat_core::MomentCommentInput {
         text: body.text,
         reply_to: body.reply_to,

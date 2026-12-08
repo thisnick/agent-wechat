@@ -1,10 +1,12 @@
-//! Commenting on a Moments post (CGI 213), as a keyed job.
+//! Commenting on a Moments post (CGI 213), as a job.
 //!
-//! A repeated comment is a duplicate others see, so a comment takes an
-//! idempotency key and runs as a `moment_comment` operation. Its client ID
+//! A comment runs as a `moment_comment` operation. Its client ID
 //! (`sns_comment:<post>_<time>_<sequence>[<target>]`, as the official Linux
-//! client forms it) is kept in the job before anything is sent, and the same
-//! key returns the same job. A reply to a comment whose author is not a
+//! client forms it) is kept in the job before anything is sent. A repeated
+//! comment is a duplicate others see, so a caller may give an idempotency key:
+//! the same key returns the same job. Without one each request is its own
+//! job, and a caller that repeats it may post the comment twice. A reply to a
+//! comment whose author is not a
 //! friend is refused before any request, as the official client refuses it.
 //! The comment is sent once: when WeChat may have it but the outcome is
 //! unknown the job stops at `needs_review` and is never resent. Nothing is
@@ -130,7 +132,7 @@ impl Core {
         account: &str,
         id: &str,
         input: MomentCommentInput,
-        key: &str,
+        key: Option<&str>,
     ) -> Result<Operation> {
         let id = parse_id(id)?;
         ensure!(
@@ -141,6 +143,15 @@ impl Core {
             check_comment_id(reply)?;
         }
         self.store.account(account)?;
+        // Without a key the job gets one of its own, which no request repeats.
+        let generated;
+        let key = match key {
+            Some(key) => key,
+            None => {
+                generated = format!("generated:{}", uuid::Uuid::new_v4());
+                generated.as_str()
+            }
+        };
         self.comment_moment_uncoded(account, id, input, key)
             .await
             .map_err(coded)

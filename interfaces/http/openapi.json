@@ -16166,7 +16166,7 @@
             "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": true,
+            "required": false,
             "schema": {
               "maxLength": 200,
               "minLength": 1,
@@ -16209,7 +16209,7 @@
             ]
           }
         ],
-        "summary": "Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again.",
+        "summary": "Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation, and without one a repeated request may post the comment twice.",
         "tags": [
           "moments"
         ],

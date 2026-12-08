@@ -86,16 +86,17 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Comment on a post, or reply to one of its comments with `replyTo`. The comment is sent once; poll the returned
-   * operation. Retry only with the same `idempotencyKey`, which returns the same operation: when WeChat may have the
-   * comment but the outcome is unknown it stops at `needs_review` and is never sent again.
+   * operation. When WeChat may have the comment but the outcome is unknown it stops at `needs_review` and is never sent
+   * again. `idempotencyKey` is optional: retrying with the same key returns the same operation; without one, a retry may
+   * post the comment twice.
    */
-  commentMoment(accountId: string, postId: string, body: MomentCommentBody, idempotencyKey: string): Promise<MomentCommentOperation> {
-    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
+  commentMoment(accountId: string, postId: string, body: MomentCommentBody, idempotencyKey?: string): Promise<MomentCommentOperation> {
+    if (idempotencyKey != null && (!idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey)))
       throw new Error("Invalid comment idempotency key");
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments`, {
       method: "POST",
       body: JSON.stringify(body),
-      headers: { "Idempotency-Key": idempotencyKey },
+      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
   }
   /** Delete one of this account's comments on a post and return the post. Repeating it is safe. */

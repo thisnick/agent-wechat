@@ -211,10 +211,21 @@ async fn reaction_and_notice_input_is_checked_before_the_account() {
             "{path}"
         );
     }
-    // A comment needs a key; its text and target are checked first.
+    // A comment's key is optional, but one that is given must be valid.
     let comment = Some(json!({"text": "hi"}));
     let (status, body) = send(&app, "POST", "nobody/moments/12/comments", None, comment).await;
-    assert_eq!((status, code(&body)), (400, "idempotency_key_required"));
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+    let comment = Some(json!({"text": "hi"}));
+    let (status, body) = send(
+        &app,
+        "POST",
+        "nobody/moments/12/comments",
+        Some(""),
+        comment,
+    )
+    .await;
+    assert_eq!((status, code(&body)), (400, "invalid_idempotency_key"));
+    // Its text and target are checked before the account.
     for body in [json!({"text": " "}), json!({"text": "hi", "replyTo": "x"})] {
         let (status, body) = send(
             &app,
