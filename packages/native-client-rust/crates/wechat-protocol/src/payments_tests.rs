@@ -180,7 +180,13 @@ fn a_query_reply_gives_the_status() {
         // The keys and value types of a captured official reply, with
         // synthetic values: `fee_type` is a string, and keys this module
         // doesn't read are ignored.
-        br#"{"trans_status":2001,"retcode":"0","retmsg":"ok","fee":1,"fee_type":"CNY","pay_time":1800000100,"modify_time":1800000123,"refund_bank_type":"BANK","payer_name":"wxid_payer","receiver_name":"wxid_peer","delay_confirm_flag":0,"is_payer":false,"desc_item_list":[],"upright_corner_list":[],"customer_info_list":[]}"#,
+        concat!(
+            r#"{"trans_status":2001,"retcode":"0","retmsg":"ok","fee":1,"fee_type":"CNY","#,
+            r#""pay_time":1800000100,"modify_time":1800000123,"refund_bank_type":"BANK","#,
+            r#""payer_name":"wxid_payer","receiver_name":"wxid_peer","delay_confirm_flag":0,"#,
+            r#""is_payer":false,"desc_item_list":[],"upright_corner_list":[],"customer_info_list":[]}"#
+        )
+        .as_bytes(),
         b"",
     );
     let query = decode_query_response(&raw).unwrap();
