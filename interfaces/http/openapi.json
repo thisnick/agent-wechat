@@ -15542,6 +15542,11 @@
         "summary": "List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentPage"
+          }
         ]
       }
     },
@@ -15606,6 +15611,11 @@
         "summary": "Read one post from the profile, or from WeChat when it is not stored or refresh is set.",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
         ]
       }
     },
@@ -17199,6 +17209,11 @@
         "summary": "Report the size of the account's control database and counts of pending, blocked or needs-review work.",
         "tags": [
           "accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/StorageUsage"
+          }
         ]
       }
     },
@@ -18034,6 +18049,11 @@
         "summary": "Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.",
         "tags": [
           "tokens"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/TokenRequest"
+          }
         ]
       }
     },

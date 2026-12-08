@@ -89,6 +89,8 @@ jobs:
               - 'packages/desktop/**'
               - 'packages/cli/**'
               - 'packages/shared/**'
+              # The SDK route parity test reads the route listing.
+              - 'interfaces/http/routes.txt'
               - 'packages/client-ui/**'
               - 'scripts/i18n/**'
               - 'packages/openclaw-extension/**'

@@ -2881,6 +2881,170 @@ export type AccountSettings = {
  * automatic downloads to those; the default is 52428800.
  */
 autoDownloadMaxBytes: number, };
+export type StorageUsage = {
+/**
+ * Total allocated size of `control.sqlite` in bytes.
+ */
+fileBytes: number,
+/**
+ * Unused freelist bytes inside `control.sqlite`.
+ */
+freeBytes: number,
+/**
+ * Per-table row and byte counts, largest first.
+ */
+tables: Array<StorageCount>,
+/**
+ * The largest runtime key families, by stored bytes.
+ */
+runtimeFamilies: Array<StorageCount>,
+/**
+ * Records retention keeps whole until they finish or expire.
+ */
+unresolved: Record<string, number>,
+/**
+ * Status and system controls (AddMsg types 51 and 10002) recorded by an
+ * earlier version as keeping sync batches blocked, by form. Such
+ * controls are now skipped (see `skipped_controls`), so this only lists
+ * batches no retry has reached yet. Batches waiting on local work, such
+ * as a group refresh, aren't listed.
+ */
+blockedControls: Array<BlockedControlCount>,
+/**
+ * Commands this build couldn't apply and skipped as handled, by form.
+ * The labels are kept for good, like the commands' raw bytes, so a later
+ * version can find and apply them.
+ */
+skippedControls: Array<SkippedControlCount>,
+/**
+ * Number of retired idempotency key and operation ID digests kept to prevent replay.
+ */
+retiredKeys: number, };
+export type TokenRequest = {
+/**
+ * A label for the token.
+ */
+name: string,
+/**
+ * Account IDs the token can use, or `*` for every account.
+ */
+accounts: Array<string>,
+/**
+ * Scopes the token grants: `read`, `send`, `media`, `login`, `calls`, `admin` and so on.
+ */
+scopes: Array<string>,
+/**
+ * Unix time in seconds when the token stops working. Omit it for no expiry.
+ */
+expiresAt?: number, };
+export type MomentsQuery = {
+/**
+ * List this WeChat ID's album (the account's own included) instead of the feed.
+ */
+author?: string,
+/**
+ * Continue below this post ID: the previous page's `next`.
+ */
+before?: string,
+/**
+ * Return at most this many posts, 1 to 100 (default 20).
+ */
+limit?: number,
+/**
+ * Read this page from WeChat again even when its posts are stored. The
+ * first page is always read from WeChat.
+ */
+refresh?: boolean, };
+export type MomentQuery = {
+/**
+ * Read the post from WeChat again even when it is stored.
+ */
+refresh?: boolean, };
+export type MomentMediaQuery = {
+/**
+ * `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
+ */
+variant?: MomentMediaVariant, };
+export type MomentMediaVariant = "thumb" | "full";
+export type StorageCount = {
+/**
+ * Table name or runtime key family prefix.
+ */
+name: string,
+/**
+ * Number of stored rows in this table or family.
+ */
+rows: number,
+/**
+ * Stored payload bytes across those rows.
+ */
+bytes: number, };
+export type BlockedControlCount = {
+/**
+ * AddMsg type, such as 51 (status) or 10002 (system).
+ */
+messageType: number | null,
+/**
+ * Status operation IDs, as a JSON array.
+ */
+operationIds: string | null,
+/**
+ * System message kind, such as `dynacfg`.
+ */
+systemKind: string | null,
+/**
+ * `group`, `excluded`, `classified` or `ordinary`.
+ */
+peerKind: string | null,
+/**
+ * Why the command is blocked.
+ */
+reason: string | null,
+/**
+ * Number of blocked commands matching this form.
+ */
+commands: number,
+/**
+ * Number of distinct sync batches blocked by this form.
+ */
+batches: number, };
+export type SkippedControlCount = {
+/**
+ * Sync command ID, such as 5 (AddMsg) or 44.
+ */
+commandId: number | null,
+/**
+ * AddMsg type, such as 51 (status) or 10002 (system).
+ */
+messageType: number | null,
+/**
+ * What kind of command it was, such as `status_notification`.
+ */
+classification: string | null,
+/**
+ * Status operation IDs, as a JSON array.
+ */
+operationIds: string | null,
+/**
+ * System message kind, such as `dynacfg`.
+ */
+systemKind: string | null,
+/**
+ * `group`, `excluded`, `classified` or `ordinary`.
+ */
+peerKind: string | null,
+/**
+ * Why this build can't apply it.
+ */
+reason: string | null,
+/**
+ * Number of skipped commands matching this form.
+ */
+commands: number,
+/**
+ * Number of distinct sync batches containing this skipped form.
+ */
+batches: number, };
 export type NativeAccountRemovalRequest = {
 /**
  * Must repeat the account ID from the URL, to confirm the removal.

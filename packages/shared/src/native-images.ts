@@ -1,0 +1,56 @@
+import type { NativeOperation } from "./native.generated.js";
+import { NativeGroupMethods } from "./native-groups.ts";
+import { id } from "./native-transport.ts";
+
+/** Saved image quality: the best copy saved (the default), or a specific one. */
+export type NativeImageQuality = "best" | "original" | "standard" | "thumbnail";
+/** Bytes of an image or video the daemon returned, with their media type. */
+export type NativeBinaryContent = { bytes: Uint8Array; contentType: string };
+
+/** Avatars and saved message images. */
+export class NativeImageMethods extends NativeGroupMethods {
+  refreshAvatar(accountId: string, username: string, options: { roomId?: string } = {}): Promise<NativeOperation> {
+    return this.request(`v1/accounts/${id(accountId)}/avatars/${id(username)}/refresh`, { method: "POST", body: JSON.stringify(options) });
+  }
+  async avatar(accountId: string, username: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string; etag: string | null }> {
+    const response = await this.response(`v1/accounts/${id(accountId)}/avatars/${id(username)}`, { signal });
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith("image/")) {
+      await response.body?.cancel();
+      throw new Error("Cached avatar is not an image");
+    }
+    return { bytes: await this.readBounded(response, 16 * 1024 * 1024), contentType: type, etag: response.headers.get("etag") };
+  }
+  /** Fetch the avatar image for a stored contact-card message. */
+  async messageCardAvatar(accountId: string, messageId: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string }> {
+    const response = await this.response(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/card-avatar`, { signal });
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.startsWith("image/")) {
+      await response.body?.cancel();
+      throw new Error("Contact card avatar is not an image");
+    }
+    return { bytes: await this.readBounded(response, 16 * 1024 * 1024), contentType: type };
+  }
+  /** Get a saved image message at the requested quality. This reads saved bytes and never starts a download. */
+  messageImage(
+    accountId: string,
+    messageId: string,
+    options: { quality?: NativeImageQuality; maxBytes?: number; signal?: AbortSignal } = {},
+  ): Promise<NativeBinaryContent> {
+    const { quality, maxBytes = 128 * 1024 * 1024, signal } = options;
+    if (quality !== undefined && !["best", "original", "standard", "thumbnail"].includes(quality)) throw new Error("Invalid image quality");
+    const query = quality === undefined ? "" : `?quality=${quality}`;
+    return this.binaryContent(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/image${query}`, ["image/"], maxBytes, signal);
+  }
+  /** Read a bounded binary response whose media type starts with one of `types`. */
+  protected async binaryContent(path: string, types: string[], maxBytes: number, signal?: AbortSignal): Promise<NativeBinaryContent> {
+    if (!Number.isInteger(maxBytes) || maxBytes < 1) throw new Error("Invalid content bound");
+    const response = await this.response(path, { signal }, false, this.mediaTimeoutMs);
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!types.some((type) => contentType.startsWith(type))) {
+      await response.body?.cancel();
+      throw new Error(`Native API returned ${contentType || "no media type"}, not ${types.join(" or ")}`);
+    }
+    return { bytes: await this.readBounded(response, maxBytes), contentType };
+  }
+}

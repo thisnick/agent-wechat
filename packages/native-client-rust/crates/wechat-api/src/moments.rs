@@ -47,40 +47,46 @@ fn logged(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
 }
 
 /// Which page of Moments to list.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MomentsQuery {
     /// List this WeChat ID's album (the account's own included) instead of the feed.
+    #[ts(optional)]
     author: Option<String>,
     /// Continue below this post ID: the previous page's `next`.
+    #[ts(optional)]
     before: Option<String>,
     /// Return at most this many posts, 1 to 100 (default 20).
+    #[ts(optional)]
     limit: Option<usize>,
     /// Read this page from WeChat again even when its posts are stored. The
     /// first page is always read from WeChat.
+    #[ts(optional)]
     refresh: Option<bool>,
 }
 
 /// How to read one post.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MomentQuery {
     /// Read the post from WeChat again even when it is stored.
+    #[ts(optional)]
     refresh: Option<bool>,
 }
 
 /// Which file of a post's photo or video.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MomentMediaQuery {
     /// `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
+    #[ts(optional)]
     variant: Option<MomentMediaVariant>,
 }
 
 /// A post media file.
-#[derive(Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum MomentMediaVariant {
+pub(crate) enum MomentMediaVariant {
     /// The thumbnail.
     Thumb,
     /// The photo or video itself.

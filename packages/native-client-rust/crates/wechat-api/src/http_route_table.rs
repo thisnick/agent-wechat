@@ -31,8 +31,8 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {method:"PATCH",path:"/v1/accounts/{a}/contacts/{id}",id:"updateContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::Type("NativeContactUpdate"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Change relationship privacy, the remark or the labels against the inspected version."},
     Route {method:"GET",path:"/v1/accounts/{a}/contact-mutations/by-idempotency-key",id:"contactMutationByKey",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("ContactMutationKeyQuery"),response:Body::Type("NativeOperation"),status:200,sdk:&[("response","NativeOperation")],summary:"Inspect a contact operation using its original idempotency key."},
 
-    Route {method:"GET",path:"/v1/accounts/{a}/moments",id:"listMoments",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentsQuery"),response:Body::Type("MomentPage"),status:200,sdk:&[],summary:"List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile."},
-    Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}",id:"getMoment",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentQuery"),response:Body::Type("Moment"),status:200,sdk:&[],summary:"Read one post from the profile, or from WeChat when it is not stored or refresh is set."},
+    Route {method:"GET",path:"/v1/accounts/{a}/moments",id:"listMoments",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentsQuery"),response:Body::Type("MomentPage"),status:200,sdk:&[("response","MomentPage")],summary:"List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile."},
+    Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}",id:"getMoment",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentQuery"),response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Read one post from the profile, or from WeChat when it is not stored or refresh is set."},
     Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}/media/{index}/content",id:"getMomentMedia",tag:"moments",scope:Scope::One("media"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentMediaQuery"),response:Body::Bytes("image/* or video/mp4"),status:200,sdk:&[],summary:"Read a post's photo, video or thumbnail, downloading and caching it in the profile when it is not cached."},
 
     Route {method:"PUT",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"addStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::Type("StickerPackMembershipRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Establish eligible-free pack membership, independently of content acquisition."},
@@ -177,7 +177,7 @@ pub(crate) const ROUTES: &[Route] = &[
         query: Body::None,
         response: Body::Untyped,
         status: 200,
-        sdk: &[],
+        sdk: &[("request", "TokenRequest")],
         summary: "Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.",
     },
     Route {
@@ -303,7 +303,7 @@ pub(crate) const ROUTES: &[Route] = &[
         query: Body::None,
         response: Body::Type("StorageUsage"),
         status: 200,
-        sdk: &[],
+        sdk: &[("response", "StorageUsage")],
         summary: "Report the size of the account's control database and counts of pending, blocked or needs-review work.",
     },
     Route {
