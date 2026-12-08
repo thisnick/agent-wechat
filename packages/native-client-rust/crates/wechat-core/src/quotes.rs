@@ -143,6 +143,7 @@ pub(crate) fn app_message_with_context(
     let summary = crate::message_summary::parse_app_notice_summary(app, subtype, title.as_deref())
         .or_else(|| {
             crate::message_summary::parse_extended_app_summary(
+                content,
                 app,
                 subtype,
                 title.as_deref(),
@@ -180,7 +181,7 @@ pub(crate) fn app_message_with_context(
         .is_some_and(|from| from.ends_with("@chatroom") || from.ends_with("@im.chatroom"));
     Some(AppMessage {
         subtype,
-        link: crate::links::parse(app, subtype),
+        link: crate::links::parse(content, app, subtype),
         sticker: crate::stickers::parse(app, subtype),
         title,
         text,

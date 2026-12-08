@@ -1,26 +1,15 @@
 //! Combine and Forward chat histories: appmsg 49/19, and 49/40 stubs that carry one inline.
 //!
-//! One walker reads each history. The message's `body` text (`forwarded.rs`) and its
-//! `chatHistory` field both come from it, so an item ID names the same `dataitem` wherever it
-//! appears. Each XML layer is parsed once within the limits below; message text is never
-//! searched for metadata.
-use roxmltree::{Document, Node, ParsingOptions};
+//! `wechat_protocol::chat_history` reads each history once. This module holds the API types
+//! built from it; the message's `body` text (`forwarded.rs`) and its `chatHistory` field both
+//! come from the same read, so an item ID names the same `dataitem` wherever it appears.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use wechat_protocol::chat_history as protocol;
 
-pub(crate) const MAX_XML_BYTES: usize = 1024 * 1024;
-const MAX_PARSED_BYTES: usize = 2 * MAX_XML_BYTES;
-pub(crate) const MAX_XML_NODES: u32 = 20_000;
-/// Most items read from one message, counting every nesting level.
-pub(crate) const MAX_ITEMS: usize = 500;
-/// Deepest nesting level whose items are read; deeper histories are marked `depth_limit`.
-pub(crate) const MAX_DEPTH: usize = 4;
-/// Longest text kept in one item field; longer text is cut at a character boundary.
-const MAX_FIELD_BYTES: usize = 64 * 1024;
-/// Total item text kept for one message; later items are left out and `truncated` is set.
-const MAX_TEXT_BYTES: usize = 256 * 1024;
-/// Send times outside 2000-01-01..2100-01-01 are not plausible Unix seconds and are dropped.
-const SENT_AT_RANGE: std::ops::Range<i64> = 946_684_800..4_102_444_800;
+pub(crate) use protocol::ItemMedia;
+#[cfg(test)]
+pub(crate) use protocol::{MAX_DEPTH, MAX_ITEMS, MAX_XML_NODES};
 
 /// A forwarded chat history, the messages a Combine and Forward message carries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -168,27 +157,6 @@ impl ChatHistoryItemKind {
             Self::Sticker => "[Sticker]",
         })
     }
-
-    fn from_data_type(data_type: Option<u32>) -> Self {
-        match data_type {
-            Some(1) => Self::Text,
-            Some(2) => Self::Image,
-            Some(3) => Self::Voice,
-            Some(4) => Self::Video,
-            Some(5) => Self::Link,
-            Some(6) => Self::Location,
-            Some(7) => Self::Music,
-            Some(8) => Self::File,
-            Some(16) => Self::ContactCard,
-            Some(17) => Self::ChatHistory,
-            Some(19) => Self::MiniProgram,
-            Some(21) => Self::Note,
-            Some(22) => Self::Channels,
-            Some(23) => Self::ChannelsLive,
-            Some(37) => Self::Sticker,
-            _ => Self::Other,
-        }
-    }
 }
 
 /// Why a nested chat history's items could not be read.
@@ -213,43 +181,74 @@ pub(crate) struct Forwarded {
     pub history: Option<ChatHistory>,
 }
 
-pub(crate) fn parse(xml: &str) -> Option<Document<'_>> {
-    if xml.len() > MAX_XML_BYTES {
-        return None;
+impl From<protocol::ChatHistoryItemKind> for ChatHistoryItemKind {
+    fn from(kind: protocol::ChatHistoryItemKind) -> Self {
+        use protocol::ChatHistoryItemKind as P;
+        match kind {
+            P::Text => Self::Text,
+            P::Image => Self::Image,
+            P::Voice => Self::Voice,
+            P::Video => Self::Video,
+            P::Link => Self::Link,
+            P::Location => Self::Location,
+            P::Music => Self::Music,
+            P::File => Self::File,
+            P::ContactCard => Self::ContactCard,
+            P::ChatHistory => Self::ChatHistory,
+            P::MiniProgram => Self::MiniProgram,
+            P::Note => Self::Note,
+            P::Channels => Self::Channels,
+            P::ChannelsLive => Self::ChannelsLive,
+            P::Sticker => Self::Sticker,
+            _ => Self::Other,
+        }
     }
-    Document::parse_with_options(
-        xml,
-        ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: MAX_XML_NODES,
-            ..Default::default()
-        },
-    )
-    .ok()
 }
 
-fn is(node: Node<'_, '_>, name: &str) -> bool {
-    node.has_tag_name(name) && node.tag_name().namespace().is_none()
+impl From<protocol::ChatHistoryUnavailable> for ChatHistoryUnavailable {
+    fn from(reason: protocol::ChatHistoryUnavailable) -> Self {
+        match reason {
+            protocol::ChatHistoryUnavailable::DepthLimit => Self::DepthLimit,
+            _ => Self::Unreadable,
+        }
+    }
 }
 
-pub(crate) fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
-    node.children().find(|node| is(*node, name))
+impl From<protocol::ChatHistoryItem> for ChatHistoryItem {
+    fn from(item: protocol::ChatHistoryItem) -> Self {
+        Self {
+            id: item.id,
+            kind: item.kind.into(),
+            data_type: item.data_type,
+            sender_name: item.sender_name,
+            sender_id: item.sender_id,
+            sent_at: item
+                .sent_at_unix
+                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+                .map(|time| time.to_rfc3339()),
+            sent_at_text: item.sent_at_text,
+            title: item.title,
+            text: item.text,
+            file_extension: item.file_extension,
+            advertised_byte_length: item.advertised_byte_length,
+            duration_seconds: item.duration_seconds,
+            url: item.url,
+            items: item
+                .items
+                .map(|items| items.into_iter().map(Into::into).collect()),
+            unavailable: item.unavailable.map(Into::into),
+        }
+    }
 }
 
-/// Only direct text, including CDATA. XML entities have already been decoded
-/// by roxmltree at this layer; do not unescape this string a second time.
-pub(crate) fn text(node: Node<'_, '_>) -> Option<String> {
-    let value: String = node
-        .children()
-        .filter(|node| node.is_text())
-        .filter_map(|node| node.text())
-        .collect();
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
-}
-
-pub(crate) fn field(node: Node<'_, '_>, name: &str) -> Option<String> {
-    text(child(node, name)?)
+impl From<protocol::ChatHistory> for ChatHistory {
+    fn from(history: protocol::ChatHistory) -> Self {
+        Self {
+            title: history.title,
+            items: history.items.into_iter().map(Into::into).collect(),
+            truncated: history.truncated,
+        }
+    }
 }
 
 pub(crate) fn utf8_prefix(value: &str, max_bytes: usize) -> &str {
@@ -263,346 +262,24 @@ pub(crate) fn utf8_prefix(value: &str, max_bytes: usize) -> &str {
 /// Reads a subtype-19 message, or a subtype-40 stub whose real type is 19 (or that carries an
 /// inline `<recorditem>` without a conflicting `<realinnertype>`). None for anything else.
 pub(crate) fn read(content: &str) -> Option<Forwarded> {
-    read_with(content, false)
-}
-
-/// The history with every item's title and text exactly as the XML has them: not cut, and not
-/// hidden when they hold message XML. Only for telling two histories apart, never for display.
-pub(crate) fn read_exact(content: &str) -> Option<ChatHistory> {
-    read_with(content, true)?.history
-}
-
-/// Whether two messages carry the same history: the same title and, item by item, the same
-/// sender, title, text and nesting, compared exactly. Other item fields are left out, as a sent
-/// history's echo may differ in them.
-pub(crate) fn same_history(a: &str, b: &str) -> bool {
-    fn same(a: &[ChatHistoryItem], b: &[ChatHistoryItem]) -> bool {
-        a.len() == b.len()
-            && a.iter().zip(b).all(|(a, b)| {
-                a.sender_name == b.sender_name
-                    && a.title == b.title
-                    && a.text == b.text
-                    && a.unavailable == b.unavailable
-                    && match (&a.items, &b.items) {
-                        (Some(a), Some(b)) => same(a, b),
-                        (None, None) => true,
-                        _ => false,
-                    }
-            })
-    }
-    match (read_exact(a), read_exact(b)) {
-        (Some(a), Some(b)) => {
-            a.title == b.title && a.truncated == b.truncated && same(&a.items, &b.items)
-        }
-        _ => false,
-    }
-}
-
-fn read_with(content: &str, exact: bool) -> Option<Forwarded> {
-    let document = parse(content)?;
-    let root = document.root_element();
-    if !is(root, "msg") {
-        return None;
-    }
-    let app = child(root, "appmsg")?;
-    let subtype = field(app, "type")?.parse::<i32>().ok()?;
-    let record = child(app, "recorditem");
-    if subtype == 40 {
-        let real_inner_type = field(app, "realinnertype").and_then(|v| v.parse::<i32>().ok());
-        match real_inner_type {
-            Some(19) => {}
-            None if record.is_some() => {}
-            _ => return None,
-        }
-    } else if subtype != 19 {
-        return None;
-    }
-    let title = field(app, "title").unwrap_or_default();
-    let history = record.and_then(|record| {
-        let mut walker = Walker {
-            parsed_bytes: content.len(),
-            exact,
-            ..Walker::default()
-        };
-        let items = walker.embedded(record, "", 0);
-        let items = match items {
-            Some(items) if walker.truncated || !items.is_empty() => items,
-            None if walker.truncated => Vec::new(),
-            _ => return None,
-        };
-        Some(ChatHistory {
-            title: (!title.is_empty()).then(|| clip(&title)),
-            items,
-            truncated: walker.truncated,
-        })
-    });
+    let forwarded = protocol::read(content)?;
     Some(Forwarded {
-        subtype,
-        description: (subtype == 40).then(|| field(app, "des")).flatten(),
-        title,
-        history,
+        subtype: forwarded.subtype,
+        title: forwarded.title,
+        description: forwarded.description,
+        history: forwarded.history.map(Into::into),
     })
 }
 
-/// The download fields of one chat-history item, read from its `<dataitem>`. Never serialized:
-/// CDN addresses and keys stay inside the daemon.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ItemMedia {
-    /// `cdndataurl` and `cdndatakey`: the full copy.
-    pub data_url: Option<String>,
-    pub data_key: Option<String>,
-    /// `cdnthumburl` and `cdnthumbkey`: the thumbnail.
-    pub thumb_url: Option<String>,
-    pub thumb_key: Option<String>,
-    /// `thumbfiletype`: the CDN file type the thumbnail was stored with, when the item says.
-    pub thumb_file_type: Option<u32>,
-    /// `datasize` and `thumbsize`.
-    pub data_size: Option<u64>,
-    pub thumb_size: Option<u64>,
-    /// `tpdataurl`, `tpaeskey`, `tpthumburl` and `tpthumbaeskey`: WeCom (Enterprise WeChat) HTTPS
-    /// copies, for an item from a WeCom sender that has no CDN reference.
-    pub tp_data_url: Option<String>,
-    pub tp_data_key: Option<String>,
-    pub tp_thumb_url: Option<String>,
-    pub tp_thumb_key: Option<String>,
-    /// `tpauthkey`: sent in the `authkey` header of WeCom downloads.
-    pub tp_auth_key: Option<String>,
+/// Whether two messages carry the same history; see `wechat_protocol::chat_history::same_history`.
+pub(crate) fn same_history(a: &str, b: &str) -> bool {
+    protocol::same_history(a, b)
 }
 
 /// One listed item and its download fields. None when `id` names no item `read` lists, so an
 /// item ID can only reach a `<dataitem>` the history shows.
 pub(crate) fn item_media(content: &str, id: &str) -> Option<(ChatHistoryItem, ItemMedia)> {
-    let item = find(&read(content)?.history?.items, id)?.clone();
-    let path = id
-        .split('_')
-        .map(|part| part.parse::<usize>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    let document = parse(content)?;
-    // `read` has checked the outer `<msg><appmsg>` shape.
-    let app = child(document.root_element(), "appmsg")?;
-    let mut budget = content.len();
-    let media = locate(child(app, "recorditem")?, &path, &mut budget)?;
-    Some((item, media))
-}
-
-fn find<'a>(items: &'a [ChatHistoryItem], id: &str) -> Option<&'a ChatHistoryItem> {
-    items.iter().find_map(|item| {
-        if item.id == id {
-            Some(item)
-        } else {
-            find(item.items.as_deref()?, id)
-        }
-    })
-}
-
-/// Follows `path` from a `<recorditem>` or `<recordxml>` container, under the same parse limits
-/// as the walker.
-fn locate(container: Node<'_, '_>, path: &[usize], budget: &mut usize) -> Option<ItemMedia> {
-    if let Some(record) = child(container, "recordinfo") {
-        return locate_in(record, path, budget);
-    }
-    let xml = text(container)?;
-    *budget += xml.len();
-    if xml.len() > MAX_XML_BYTES || *budget > MAX_PARSED_BYTES {
-        return None;
-    }
-    let document = parse(&xml)?;
-    locate_in(document.root_element(), path, budget)
-}
-
-fn locate_in(record: Node<'_, '_>, path: &[usize], budget: &mut usize) -> Option<ItemMedia> {
-    let (index, rest) = path.split_first()?;
-    if !is(record, "recordinfo") {
-        return None;
-    }
-    let node = child(record, "datalist")?
-        .children()
-        .filter(|n| is(*n, "dataitem"))
-        .nth(*index)?;
-    if !rest.is_empty() {
-        return locate(child(node, "recordxml")?, rest, budget);
-    }
-    let size = |name: &str| field(node, name).and_then(|v| v.parse::<u64>().ok());
-    Some(ItemMedia {
-        data_url: field(node, "cdndataurl"),
-        data_key: field(node, "cdndatakey"),
-        thumb_url: field(node, "cdnthumburl"),
-        thumb_key: field(node, "cdnthumbkey"),
-        thumb_file_type: field(node, "thumbfiletype")
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| *v != 0),
-        data_size: size("datasize"),
-        thumb_size: size("thumbsize"),
-        tp_data_url: field(node, "tpdataurl"),
-        tp_data_key: field(node, "tpaeskey"),
-        tp_thumb_url: field(node, "tpthumburl"),
-        tp_thumb_key: field(node, "tpthumbaeskey"),
-        tp_auth_key: field(node, "tpauthkey"),
-    })
-}
-
-fn clip(value: &str) -> String {
-    utf8_prefix(value, MAX_FIELD_BYTES).to_owned()
-}
-
-#[derive(Default)]
-struct Walker {
-    items: usize,
-    parsed_bytes: usize,
-    text_bytes: usize,
-    truncated: bool,
-    /// Keep titles and text exactly as the XML has them (see `read_exact`).
-    exact: bool,
-}
-
-impl Walker {
-    /// Item text worth showing, cut to the field limit. Some items carry their own XML, such as a
-    /// contact card's `<msg …>`, in `datatitle` or `datadesc`; that is never shown as text. A text
-    /// item keeps whatever its sender typed.
-    fn readable(&self, kind: ChatHistoryItemKind, value: Option<String>) -> Option<String> {
-        let value = value?;
-        if self.exact {
-            return Some(value);
-        }
-        let trimmed = value.trim();
-        let markup = trimmed.ends_with('>')
-            && trimmed
-                .strip_prefix('<')
-                .and_then(|rest| rest.chars().next())
-                .is_some_and(|c| c == '?' || c.is_ascii_alphabetic());
-        (kind == ChatHistoryItemKind::Text || !markup).then(|| clip(&value))
-    }
-
-    /// `<recorditem>` and `<recordxml>` hold either escaped or CDATA XML or an actual
-    /// `<recordinfo>` element; both forms occur without changing message semantics. None when
-    /// the container holds no readable history.
-    fn embedded(
-        &mut self,
-        container: Node<'_, '_>,
-        path: &str,
-        depth: usize,
-    ) -> Option<Vec<ChatHistoryItem>> {
-        if let Some(record) = child(container, "recordinfo") {
-            return self.record(record, path, depth);
-        }
-        let xml = text(container)?;
-        if xml.len() > MAX_XML_BYTES || self.parsed_bytes + xml.len() > MAX_PARSED_BYTES {
-            self.truncated = true;
-            return Some(Vec::new());
-        }
-        self.parsed_bytes += xml.len();
-        let document = parse(&xml)?;
-        self.record(document.root_element(), path, depth)
-    }
-
-    fn record(
-        &mut self,
-        record: Node<'_, '_>,
-        path: &str,
-        depth: usize,
-    ) -> Option<Vec<ChatHistoryItem>> {
-        if !is(record, "recordinfo") {
-            return None;
-        }
-        let list = child(record, "datalist")?;
-        let mut items = Vec::new();
-        for (index, node) in list.children().filter(|n| is(*n, "dataitem")).enumerate() {
-            if self.truncated {
-                break;
-            }
-            if self.items == MAX_ITEMS || self.text_bytes >= MAX_TEXT_BYTES {
-                self.truncated = true;
-                break;
-            }
-            self.items += 1;
-            let id = if path.is_empty() {
-                index.to_string()
-            } else {
-                format!("{path}_{index}")
-            };
-            items.push(self.item(node, id, depth));
-        }
-        Some(items)
-    }
-
-    fn item(&mut self, node: Node<'_, '_>, id: String, depth: usize) -> ChatHistoryItem {
-        let data_type = node
-            .attribute("datatype")
-            .and_then(|v| v.trim().parse::<u32>().ok());
-        let source = child(node, "dataitemsource");
-        let in_source = |name: &str| source.and_then(|source| field(source, name));
-        let nested = child(node, "recordxml");
-        let kind = if nested.is_some() {
-            ChatHistoryItemKind::ChatHistory
-        } else {
-            ChatHistoryItemKind::from_data_type(data_type)
-        };
-        let mut item = ChatHistoryItem {
-            id,
-            kind,
-            data_type,
-            sender_name: field(node, "sourcename")
-                .or_else(|| field(node, "displayname"))
-                .or_else(|| in_source("sourcename"))
-                .or_else(|| in_source("displayname"))
-                .map(|v| clip(&v)),
-            sender_id: in_source("fromusr").filter(|v| plain_id(v)),
-            sent_at: field(node, "srcMsgCreateTime")
-                .and_then(|v| v.parse::<i64>().ok())
-                .filter(|v| SENT_AT_RANGE.contains(v))
-                .and_then(|v| chrono::DateTime::from_timestamp(v, 0))
-                .map(|v| v.to_rfc3339()),
-            sent_at_text: field(node, "sourcetime").map(|v| clip(&v)),
-            title: self.readable(kind, field(node, "datatitle")),
-            text: self.readable(kind, field(node, "datadesc")),
-            file_extension: field(node, "datafmt").filter(|v| plain_id(v) && v.len() <= 32),
-            advertised_byte_length: field(node, "datasize").and_then(|v| v.parse().ok()),
-            duration_seconds: (kind == ChatHistoryItemKind::Video)
-                .then(|| field(node, "duration").and_then(|v| v.parse().ok()))
-                .flatten(),
-            url: field(node, "link")
-                .or_else(|| child(node, "weburlitem").and_then(|w| field(w, "clean_url")))
-                .filter(|v| web_url(v)),
-            items: None,
-            unavailable: None,
-        };
-        self.text_bytes += [
-            &item.sender_name,
-            &item.sent_at_text,
-            &item.title,
-            &item.text,
-            &item.url,
-        ]
-        .into_iter()
-        .flatten()
-        .map(String::len)
-        .sum::<usize>();
-        if kind == ChatHistoryItemKind::ChatHistory {
-            match nested {
-                Some(_) if depth == MAX_DEPTH => {
-                    item.unavailable = Some(ChatHistoryUnavailable::DepthLimit);
-                }
-                Some(nested) => match self.embedded(nested, &item.id, depth + 1) {
-                    Some(children) => item.items = Some(children),
-                    None => item.unavailable = Some(ChatHistoryUnavailable::Unreadable),
-                },
-                None => item.unavailable = Some(ChatHistoryUnavailable::Unreadable),
-            }
-        }
-        item
-    }
-}
-
-/// A short identifier without spaces or control characters, such as a username or extension.
-fn plain_id(value: &str) -> bool {
-    value.len() <= 256 && !value.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
-fn web_url(value: &str) -> bool {
-    let lower = value.get(..8).unwrap_or(value).to_ascii_lowercase();
-    (lower.starts_with("http://") || lower.starts_with("https://"))
-        && value.len() <= 8192
-        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+    protocol::item_media(content, id).map(|(item, media)| (item.into(), media))
 }
 
 #[cfg(test)]
