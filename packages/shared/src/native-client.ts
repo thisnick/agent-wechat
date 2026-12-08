@@ -336,12 +336,7 @@ export class NativeWeChatClient {
    * Accept or send back the transfer in a received message. The daemon checks the transfer is still pending,
    * sends the action once and checks again; the result says how it ended. Calling it again is safe: it checks first.
    */
-  async actOnTransfer(
-    accountId: string,
-    messageId: string,
-    action: "accept" | "refuse",
-    signal?: AbortSignal,
-  ): Promise<TransferActionResult> {
+  async actOnTransfer(accountId: string, messageId: string, action: "accept" | "refuse", signal?: AbortSignal): Promise<TransferActionResult> {
     if (action !== "accept" && action !== "refuse") throw new Error("Invalid transfer action");
     return this.request<TransferActionResult>(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/transfer/${action}`, {
       method: "POST",

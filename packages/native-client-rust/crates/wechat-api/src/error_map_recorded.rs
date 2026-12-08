@@ -982,7 +982,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "thread_session_unavailable",
     ),
-    (codes::TRANSFER_STATUS_UNAVAILABLE, 502, "transfer_status_unavailable"),
+    (
+        codes::TRANSFER_STATUS_UNAVAILABLE,
+        502,
+        "transfer_status_unavailable",
+    ),
     (
         codes::TRANSFER_TARGET_UNAVAILABLE,
         409,
