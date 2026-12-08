@@ -537,4 +537,94 @@ mod tests {
         assert_eq!(video.kind, MomentKind::Channels);
         assert!(video.share.unwrap().url.is_none());
     }
+
+    #[test]
+    fn channels_posts_come_from_the_type_alone() {
+        let feed = "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>";
+        let m = staged(&format!("<contentStyle>28</contentStyle>{feed}"), "");
+        assert_eq!(m.kind, MomentKind::Channels);
+        let share = m.share.unwrap();
+        assert_eq!(
+            (share.kind, share.title.as_str(), share.source.as_deref()),
+            (MomentShareKind::Channels, "D", Some("N"))
+        );
+        assert!(share.url.is_none());
+        // A Channels post without the element is still one.
+        let m = staged("<contentStyle>28</contentStyle><title>T</title>", "");
+        assert_eq!(
+            (m.kind, m.share.unwrap().title.as_str()),
+            (MomentKind::Channels, "T")
+        );
+        // Other types stay what their type says, whatever elements they hold.
+        for (content_type, kind) in [
+            (1, MomentKind::Images),
+            (2, MomentKind::Text),
+            (3, MomentKind::Link),
+            (15, MomentKind::Video),
+        ] {
+            let m = staged(
+                &format!(
+                    "<contentStyle>{content_type}</contentStyle><title>T</title>\
+                     <contentUrl>https://example.invalid/p</contentUrl>{feed}"
+                ),
+                "",
+            );
+            assert_eq!(m.kind, kind, "{content_type}");
+        }
+    }
+
+    #[test]
+    fn channels_and_live_sources_prefer_the_finder_feed_author() {
+        let live =
+            "<finderLive><finderLiveID>42</finderLiveID><nickname>Host</nickname></finderLive>";
+        let feed = "<finderFeed><nickname>Author</nickname></finderFeed>";
+        let source = |content: &str| staged(content, "").share.unwrap().source;
+        // Types 28 and 34 name `<finderFeed>`'s author when there is one,
+        // else the live stream's.
+        assert_eq!(
+            source(&format!("<contentStyle>28</contentStyle>{live}")).as_deref(),
+            Some("Host")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>28</contentStyle>{live}{feed}")).as_deref(),
+            Some("Author")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>34</contentStyle>{live}{feed}")).as_deref(),
+            Some("Author")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>34</contentStyle>{live}")).as_deref(),
+            Some("Host")
+        );
+    }
+
+    #[test]
+    fn live_streams_read_either_stored_form() {
+        for tag in ["finderLive", "finderLiveInvite"] {
+            let m = staged(
+                &format!(
+                    "<contentStyle>34</contentStyle><{tag}><finderLiveID>42</finderLiveID>\
+                     <nickname>Host</nickname><desc>Live</desc>\
+                     <coverUrl>https://finder.invalid/c.jpg</coverUrl></{tag}>"
+                ),
+                "",
+            );
+            assert_eq!(m.kind, MomentKind::ChannelsLive, "{tag}");
+            let share = m.share.unwrap();
+            assert_eq!(
+                (
+                    share.title.as_str(),
+                    share.source.as_deref(),
+                    share.item_id.as_deref()
+                ),
+                ("Live", Some("Host"), Some("42"))
+            );
+            assert_eq!(
+                share.cover_url.as_deref(),
+                Some("https://finder.invalid/c.jpg")
+            );
+            assert!(share.url.is_none());
+        }
+    }
 }

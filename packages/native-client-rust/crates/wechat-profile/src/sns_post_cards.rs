@@ -29,7 +29,7 @@ pub enum MomentCardKind {
     TingListen,
     /// A Ting category or playlist (type 48; `<tingCategoryItem>`).
     TingCategory,
-    /// A Channels live stream (type 34; `<finderLiveInvite>`).
+    /// A Channels live stream (type 34; `<finderLive>` or `<finderLiveInvite>`).
     ChannelsLive,
     /// A Mini Program (type 30; `<weappInfo>`).
     MiniProgram,
@@ -126,7 +126,12 @@ impl MomentCard {
             MomentCardKind::Music => card.music(t, c),
             MomentCardKind::TingListen => card.ting(c, "tingListenItem", "listenId"),
             MomentCardKind::TingCategory => card.ting(c, "tingCategoryItem", "categoryId"),
-            MomentCardKind::ChannelsLive => card.live(c.child("finderLiveInvite")),
+            // Stored under the name the server used; the official reader
+            // takes `<finderLiveInvite>` over `<finderLive>`.
+            MomentCardKind::ChannelsLive => card.live(
+                c.either("finderLiveInvite", "finderLive"),
+                c.child("finderFeed"),
+            ),
             MomentCardKind::MiniProgram => card.app(c, t.child("weappInfo"), "appUserName"),
             MomentCardKind::LiteApp => card.app(c, t.child("liteApp"), "appId"),
             MomentCardKind::Note => card.note(c),
@@ -185,9 +190,12 @@ impl MomentCard {
         !self.item_id.is_empty()
     }
 
-    fn live(&mut self, live: Src<'_, '_>) -> bool {
+    fn live(&mut self, live: Src<'_, '_>, feed: Src<'_, '_>) -> bool {
         self.title = first(&[live.str("desc")]);
-        self.source = first(&[live.str("nickname")]);
+        // The official client names the author from `<finderFeed>` when the
+        // post has one, else from the live stream.
+        let author = if feed.present() { feed } else { live };
+        self.source = first(&[author.str("nickname")]);
         // `<coverUrl>` and `<media><coverUrl>` hold the same stored value.
         self.cover_url = first(&[live.str("coverUrl"), live.child("media").str("coverUrl")]);
         // The official client follows a live stream by its live ID and logs
