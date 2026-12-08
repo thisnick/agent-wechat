@@ -3,7 +3,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ts_rs::TS;
-use wechat_profile::{PeerMetadata, ProfileReader};
+use wechat_profile::{OpenImContactDetails, OpenImCustomLine, PeerMetadata, ProfileReader};
 
 /// What kind of peer this is. It is separate from the chat type and from whether the peer is in your contacts.
 #[derive(
@@ -91,6 +91,45 @@ pub struct PeerApplication {
     pub account_type_cached: bool,
 }
 
+/// What tapping a WeCom custom profile line does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerOpenImAction {
+    /// The action number WeCom gives the line. Null when only its details are saved.
+    #[serde(rename = "type")]
+    #[ts(type = "number | null")]
+    pub kind: Option<i64>,
+    /// Web address to open. Null when none is saved.
+    pub url: Option<String>,
+    /// Phone number to call. Null when none is saved.
+    pub tel: Option<String>,
+    /// Email address to write to. Null when none is saved.
+    pub mail_to: Option<String>,
+    /// Name of the Mini Program or account to open. Null when none is saved.
+    pub name: Option<String>,
+    /// Page to open in that Mini Program. Null when none is saved.
+    pub page_path: Option<String>,
+}
+
+/// One custom line a WeCom contact's company shows on their profile, such as a job title or a
+/// phone number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerOpenImCustomInfo {
+    /// The line's title.
+    pub title: String,
+    /// The line's text. A company wording the profile has saved replaces its ID.
+    pub text: String,
+    /// The line's icon. Null when none is saved.
+    pub icon_url: Option<String>,
+    /// What tapping the line does. Absent when the line has no action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action: Option<PeerOpenImAction>,
+    /// Images shown with the line.
+    pub image_urls: Vec<String>,
+}
+
 /// Saved WeCom (OpenIM) details for a peer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +142,32 @@ pub struct PeerOpenIm {
     pub wordings: Vec<PeerWording>,
     /// Account type references, one per language.
     pub applications: Vec<PeerApplication>,
+    /// The custom lines the peer's company shows on their profile, in order. Empty when none are
+    /// saved.
+    pub custom_info: Vec<PeerOpenImCustomInfo>,
+    /// The peer's Channels username. Null when none is saved.
+    pub channels_username: Option<String>,
+}
+
+/// A contact's gender, as their saved details give it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContactGender {
+    /// Saved as 1.
+    Male,
+    /// Saved as 2.
+    Female,
+}
+
+impl ContactGender {
+    /// The gender a saved sex value names: 1 male, 2 female, nothing for any other value.
+    pub(crate) fn from_code(code: u32) -> Option<Self> {
+        match code {
+            1 => Some(Self::Male),
+            2 => Some(Self::Female),
+            _ => None,
+        }
+    }
 }
 
 /// What kind of peer this is, worked out from the saved profile each time it is read.
@@ -222,6 +287,8 @@ pub(crate) fn peer_classification(id: &str, metadata: Option<&PeerMetadata>) -> 
                         })
                     })
                     .collect(),
+                custom_info: Vec::new(),
+                channels_username: None,
             })
         });
     } else if namespace == PeerNamespace::Wechat && !id.contains('@') {
@@ -258,6 +325,66 @@ pub(crate) fn peer_classification(id: &str, metadata: Option<&PeerMetadata>) -> 
     classification
 }
 
+fn non_empty(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn custom_info(line: &OpenImCustomLine) -> PeerOpenImCustomInfo {
+    let action = PeerOpenImAction {
+        kind: line.action,
+        url: non_empty(&line.url),
+        tel: non_empty(&line.tel),
+        mail_to: non_empty(&line.mail_to),
+        name: non_empty(&line.name),
+        page_path: non_empty(&line.page_path),
+    };
+    let empty = action.kind.is_none()
+        && action.url.is_none()
+        && action.tel.is_none()
+        && action.mail_to.is_none()
+        && action.name.is_none()
+        && action.page_path.is_none();
+    PeerOpenImCustomInfo {
+        title: line.title.clone(),
+        text: line.text.clone(),
+        icon_url: non_empty(&line.icon),
+        action: (!empty).then_some(action),
+        image_urls: line.image_urls.clone(),
+    }
+}
+
+/// Add what Linux shows from a WeCom contact's saved details: their custom profile lines and
+/// Channels username. The anti-spam ticket in the same details is never copied.
+pub(crate) fn add_openim_details(
+    classification: &mut PeerClassification,
+    details: &OpenImContactDetails,
+) {
+    let openim = classification.open_im.get_or_insert_with(|| PeerOpenIm {
+        app_id: None,
+        wording_id: None,
+        wordings: Vec::new(),
+        applications: Vec::new(),
+        custom_info: Vec::new(),
+        channels_username: None,
+    });
+    openim.custom_info = details.custom_lines.iter().map(custom_info).collect();
+    openim.channels_username = non_empty(&details.channels_username);
+}
+
+fn openim_peer(id: &str) -> bool {
+    id.contains("@openim") || id.contains("@kefu.openim")
+}
+
+/// A contact's saved gender: from the saved WeCom details for a WeCom contact, nothing for
+/// anyone else. Details this build can't read leave it unknown.
+pub(crate) fn saved_gender(reader: &ProfileReader, id: &str) -> Option<ContactGender> {
+    if !openim_peer(id) {
+        return None;
+    }
+    let details = reader.openim_details(id).ok().flatten()?;
+    ContactGender::from_code(details.sex)
+}
+
 impl Core {
     pub(crate) fn classify_peers(&self, rows: &mut [Value], reader: &ProfileReader) -> Result<()> {
         let ids: Vec<_> = rows
@@ -272,7 +399,14 @@ impl Core {
             let Some(id) = row["id"].as_str() else {
                 continue;
             };
-            row["classification"] = json!(peer_classification(id, metadata.get(id)));
+            let mut classification = peer_classification(id, metadata.get(id));
+            if openim_peer(id) {
+                // Details this build can't read leave them out; the read goes on.
+                if let Some(details) = reader.openim_details(id).ok().flatten() {
+                    add_openim_details(&mut classification, &details);
+                }
+            }
+            row["classification"] = json!(classification);
         }
         Ok(())
     }
@@ -374,6 +508,57 @@ mod tests {
         let result = peer_classification("gh_synthetic", Some(&metadata));
         assert_eq!(result.category, PeerCategory::Business);
         assert_eq!(result.business_type, None);
+    }
+
+    #[test]
+    fn wecom_details_add_custom_lines_and_channels_but_never_the_ticket() {
+        let details = OpenImContactDetails {
+            sex: 1,
+            channels_username: "finder-example".into(),
+            antispam_ticket: "secret-ticket".into(),
+            custom_lines: vec![
+                OpenImCustomLine {
+                    title: "Phone".into(),
+                    text: "+1 555 0100".into(),
+                    icon: "https://example.invalid/phone.png".into(),
+                    action: Some(1),
+                    tel: "+15550100".into(),
+                    ..Default::default()
+                },
+                OpenImCustomLine {
+                    title: "Title".into(),
+                    text: "Engineer".into(),
+                    image_urls: vec!["https://example.invalid/badge.png".into()],
+                    ..Default::default()
+                },
+            ],
+        };
+        // A WeCom contact without saved company labels still gets its details.
+        let mut classification = peer_classification("person@openim", None);
+        add_openim_details(&mut classification, &details);
+        let value = serde_json::to_value(&classification).unwrap();
+        assert!(!value.to_string().contains("secret-ticket"));
+        let openim = &value["openIm"];
+        assert_eq!(openim["channelsUsername"], "finder-example");
+        assert!(openim["appId"].is_null());
+        assert_eq!(
+            openim["customInfo"][0],
+            json!({"title":"Phone","text":"+1 555 0100","iconUrl":"https://example.invalid/phone.png",
+                "action":{"type":1,"url":null,"tel":"+15550100","mailTo":null,"name":null,"pagePath":null},
+                "imageUrls":[]})
+        );
+        assert_eq!(
+            openim["customInfo"][1],
+            json!({"title":"Title","text":"Engineer","iconUrl":null,
+                "imageUrls":["https://example.invalid/badge.png"]})
+        );
+        assert_eq!(
+            ContactGender::from_code(details.sex),
+            Some(ContactGender::Male)
+        );
+        assert_eq!(ContactGender::from_code(2), Some(ContactGender::Female));
+        assert_eq!(ContactGender::from_code(0), None);
+        assert_eq!(json!(ContactGender::Female), json!("female"));
     }
 
     #[test]

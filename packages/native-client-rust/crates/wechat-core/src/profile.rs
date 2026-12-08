@@ -360,20 +360,9 @@ impl Core {
             summary.insert("avatarAvailable".into(), json!(true));
         }
 
-        if include_recipient_ref
-            && parsed.card_kind == crate::ContactCardKind::Personal
-            && !is_self
-            && saved_contact_id.is_none()
-        {
-            if let Some(ticket) = parsed.antispam_ticket.as_deref() {
-                if let Ok(Some(reference)) = self.seal_contact_card_recipient(
-                    account,
-                    &parsed.raw_username,
-                    ticket,
-                    parsed.nickname.as_deref().unwrap_or(""),
-                ) {
-                    summary.insert("recipientRef".into(), json!(reference));
-                }
+        if include_recipient_ref && !is_self && saved_contact_id.is_none() {
+            if let Some(reference) = self.contact_card_recipient_ref(account, &parsed, stripped) {
+                summary.insert("recipientRef".into(), json!(reference));
             }
         }
     }
