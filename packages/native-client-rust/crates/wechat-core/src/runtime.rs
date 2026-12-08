@@ -2595,7 +2595,7 @@ impl Core {
                         }),
                     )?;
                 }
-                core.refresh_contact_remarks(&owned, true)?;
+                core.refresh_contact_remarks(&owned, true, Some(&mut permit))?;
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));

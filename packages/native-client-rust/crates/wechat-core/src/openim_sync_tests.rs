@@ -346,7 +346,7 @@ fn a_refresh_command_queues_a_lookup_that_saves_the_current_record() {
             .len(),
         1
     );
-    core.refresh_contact_remarks("one", true).unwrap();
+    core.refresh_contact_remarks("one", true, None).unwrap();
     assert_eq!(saved(&core).unwrap().local_type, 5);
     assert!(store
         .runtime_prefix("one", "openim-refresh:", 10)
@@ -382,7 +382,7 @@ fn an_unreadable_job_is_dropped_instead_of_blocking_the_queue() {
     let (_dir, store, core, _fence) = fixture(WeCom::answer(vec![]));
     let key = format!("openim-refresh:{}", "0".repeat(64));
     store.put_runtime("one", &key, b"not a sealed job").unwrap();
-    core.refresh_contact_remarks("one", true).unwrap();
+    core.refresh_contact_remarks("one", true, None).unwrap();
     assert!(store.runtime("one", &key).unwrap().is_none());
 }
 
@@ -397,7 +397,7 @@ fn a_label_fetch_that_left_the_label_out_is_not_repeated_on_every_read() {
     core.apply_openim_command("one", &contact, "openim-l:0", "live")
         .unwrap();
     assert_eq!(labels_queued(&core), 1);
-    core.refresh_contact_remarks("one", true).unwrap();
+    core.refresh_contact_remarks("one", true, None).unwrap();
     assert_eq!(labels_queued(&core), 0);
     let metadata = wechat_profile::PeerOpenImMetadata {
         app_id: Some("wx01".into()),

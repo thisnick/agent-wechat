@@ -299,6 +299,7 @@ impl Core {
         &self,
         account: &str,
         jobs: Vec<(String, Vec<u8>)>,
+        mut permit: Option<&mut crate::account_network::AccountNetworkPermit>,
     ) -> Result<usize> {
         if jobs.is_empty() || self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
             return Ok(0);
@@ -324,7 +325,7 @@ impl Core {
             if job.not_before > now {
                 continue;
             }
-            let result = self.run_openim_work(account, &job.work);
+            let result = self.run_openim_work(account, &job.work, permit.as_deref_mut());
             // A newer change merged into this job while it ran keeps it queued.
             if self.store.runtime(account, &key)?.as_deref() != Some(sealed.as_slice()) {
                 continue;
@@ -410,15 +411,20 @@ impl Core {
         Ok(())
     }
 
-    fn run_openim_work(&self, account: &str, work: &OpenImWork) -> Result<()> {
+    fn run_openim_work(
+        &self,
+        account: &str,
+        work: &OpenImWork,
+        mut permit: Option<&mut crate::account_network::AccountNetworkPermit>,
+    ) -> Result<()> {
         let mut state = self.account_state(account)?;
-        let result = self.openim_work_once(account, &mut state, work);
+        let result = self.openim_work_once(account, &mut state, work, permit.as_deref_mut());
         let result = match result {
             Err(error) if auth_rejected(&error) => {
                 state = self
                     .account_upstream(account)?
                     .renew_session(&state, "agent-wechat WeCom contacts")?;
-                self.openim_work_once(account, &mut state, work)
+                self.openim_work_once(account, &mut state, work, permit)
             }
             other => other,
         };
@@ -426,19 +432,36 @@ impl Core {
         result
     }
 
+    /// Send one request with the account lock released, as the tick's other
+    /// network work does, so reads and sends don't wait behind it.
+    fn over_network<T>(
+        &self,
+        account: &str,
+        permit: &mut Option<&mut crate::account_network::AccountNetworkPermit>,
+        call: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        match permit {
+            Some(permit) => permit.transfer(self, account, call),
+            None => call(),
+        }
+    }
+
     fn openim_work_once(
         &self,
         account: &str,
         state: &mut AccountState,
         work: &OpenImWork,
+        mut permit: Option<&mut crate::account_network::AccountNetworkPermit>,
     ) -> Result<()> {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, "openim-work")?;
         let upstream = self.account_upstream(account)?;
         match work {
             OpenImWork::Lookup { username, .. } if username.ends_with("@im.chatroom") => {
-                let raw = upstream
-                    .contact_rpc_raw(state, &openim::chatroom_contact_request(username)?)?;
+                let rpc = openim::chatroom_contact_request(username)?;
+                let raw = self.over_network(account, &mut permit, || {
+                    upstream.contact_rpc_raw(state, &rpc)
+                })?;
                 self.keep_openim_receipt(account, LOOKUP_RECEIPT, &raw)?;
                 let record = openim::decode_chatroom_contact(&raw, username)?;
                 let row = openim_contacts::chatroom_row(&record);
@@ -456,8 +479,9 @@ impl Core {
                         })
                         .map(|details| details.antispam_ticket),
                 };
-                let raw =
-                    upstream.lookup_openim_contact_raw(state, username, None, saved.as_deref())?;
+                let raw = self.over_network(account, &mut permit, || {
+                    upstream.lookup_openim_contact_raw(state, username, None, saved.as_deref())
+                })?;
                 self.keep_openim_receipt(account, LOOKUP_RECEIPT, &raw)?;
                 let record = openim::decode_contact_reply(&raw, username)?;
                 let row = openim_contacts::contact_row(&record);
@@ -469,10 +493,10 @@ impl Core {
                 wording_ids,
             } => {
                 let ids: Vec<&str> = wording_ids.iter().map(String::as_str).collect();
-                let raw = upstream.contact_rpc_raw(
-                    state,
-                    &openim::resource_request(LABEL_LANGUAGE, app_id, &ids)?,
-                )?;
+                let rpc = openim::resource_request(LABEL_LANGUAGE, app_id, &ids)?;
+                let raw = self.over_network(account, &mut permit, || {
+                    upstream.contact_rpc_raw(state, &rpc)
+                })?;
                 self.keep_openim_receipt(account, RESOURCE_RECEIPT, &raw)?;
                 let rows = openim_contacts::resource_rows(
                     openim::language_id(LABEL_LANGUAGE),

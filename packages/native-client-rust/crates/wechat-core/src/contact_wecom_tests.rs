@@ -655,3 +655,59 @@ async fn a_card_add_settles_at_its_last_step_when_sync_delivers_the_contact() {
     );
     assert_eq!(record.operation.result["profileProjection"], "complete");
 }
+
+#[tokio::test]
+async fn a_stop_between_the_final_writes_is_finished_by_repair() {
+    let (_temp, mut core) = super::super::super::groups::tests::fixture();
+    let server = serve(&mut core, WecomServer::default());
+    let action = send(reference(&core, "stop-a@openim", "t", 14), None);
+    let (op, _) = core
+        .admit_contact("one", action, "wecom-stop-final")
+        .unwrap();
+    let (attempt, _) = core.load_contact_attempt(&stored(&core, &op)).unwrap();
+    let cipher = core.store.runtime("one", "account-state").unwrap().unwrap();
+    assert!(core
+        .store
+        .begin_contact_step(
+            "one",
+            &op.id,
+            0,
+            &cipher,
+            attempt.epoch.as_deref(),
+            &attempt.owner
+        )
+        .unwrap());
+    // 667 added the person: the final reply is saved.
+    let receipts = Receipts {
+        wecom_replies: vec![base(0)],
+        ..Default::default()
+    };
+    let sealed = core
+        .vault
+        .seal(
+            "one",
+            &purpose(&op.id, "receipts"),
+            &serde_json::to_vec(&receipts).unwrap(),
+        )
+        .unwrap();
+    core.store
+        .receive_contact_step("one", &op.id, 0, &sealed)
+        .unwrap();
+    // The first of the two final writes, as the finish now writes it, then
+    // a stop before the terminal write.
+    let mut running = stored(&core, &op).operation;
+    running.result["profileProjection"] = serde_json::json!("pending");
+    core.store
+        .advance_contact_mutation(&running, "projecting", 0)
+        .unwrap();
+    core.store.recover_contact_mutations("one").unwrap();
+    core.repair_contact_mutations("one").unwrap();
+    let record = stored(&core, &op);
+    assert_eq!(record.phase, "succeeded");
+    assert_eq!(record.operation.result["wecomOutcome"], "added");
+    assert_eq!(
+        record.operation.result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    assert!(calls(&server).is_empty(), "repair never sends");
+}

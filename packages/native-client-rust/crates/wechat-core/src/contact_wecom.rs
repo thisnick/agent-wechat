@@ -514,8 +514,13 @@ impl Core {
             }
         }
         op.updated_at = now();
+        // Keep the projection pending until the final write: a stop between
+        // the two writes leaves a row that repair finishes (it lists
+        // `projecting` rows whose projection is still pending).
+        let mut projecting = op.clone();
+        projecting.result["profileProjection"] = json!("pending");
         self.store
-            .advance_contact_mutation(&op, "projecting", record.step)?;
+            .advance_contact_mutation(&projecting, "projecting", record.step)?;
         let phase = op.state.clone();
         self.store
             .advance_contact_mutation(&op, &phase, record.step)?;
