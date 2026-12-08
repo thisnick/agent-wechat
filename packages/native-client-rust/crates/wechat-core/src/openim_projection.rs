@@ -57,45 +57,43 @@ fn job_key(prefix: &str, name: &str) -> String {
 }
 
 impl Core {
-    /// Apply staged CGI 15031 pages, as `project_contact_pending` does for the
-    /// contact drain. Returns the held batches, up to the report limit.
-    pub(super) fn project_openim_pending(&self, account: &str) -> Result<Vec<Value>> {
-        let mut held = Vec::new();
-        for (id, sealed) in self.store.pending_openim_sync(account)? {
-            let raw = self
-                .vault
-                .open_record(account, &format!("apply:{id}"), &sealed)?;
-            let page: openim_sync::OpenImPage = serde_json::from_slice(&raw)?;
-            let mut blockers = Vec::new();
-            for (index, command) in page.commands.iter().enumerate() {
-                let receipt = format!("projected:{id}:{index}");
-                if self.store.runtime(account, &receipt)?.is_some() {
-                    continue;
-                }
-                if let Err(error) =
-                    self.apply_openim_command(account, command, &receipt, "openim_sync")
-                {
-                    if blockers.len() < 50 {
-                        blockers.push(held_batches::held_command(command.id, &error));
-                    }
-                }
+    /// Apply one staged CGI 15031 page (read with the contact drain's pages by
+    /// `project_contact_pending`). Returns the held-batch report when a
+    /// command couldn't be applied.
+    pub(super) fn project_openim_page(
+        &self,
+        account: &str,
+        id: &str,
+        raw: &[u8],
+    ) -> Result<Option<Value>> {
+        let page: openim_sync::OpenImPage = serde_json::from_slice(raw)?;
+        let mut blockers = Vec::new();
+        for (index, command) in page.commands.iter().enumerate() {
+            let receipt = format!("projected:{id}:{index}");
+            if self.store.runtime(account, &receipt)?.is_some() {
+                continue;
             }
-            if blockers.is_empty() {
-                self.store.finish_sync(account, &id)?;
-            } else {
-                self.store.block_sync(account, &id)?;
-                self.store.append_event_once(
-                    account,
-                    &format!("blocked:{id}"),
-                    "projection.blocked",
-                    &json!({"batchId":id,"stream":"openim","commands":blockers}),
-                )?;
-                if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
-                    held.push(json!({"batchId":id,"stream":"openim","commands":blockers}));
+            if let Err(error) = self.apply_openim_command(account, command, &receipt, "openim_sync")
+            {
+                if blockers.len() < 50 {
+                    blockers.push(held_batches::held_command(command.id, &error));
                 }
             }
         }
-        Ok(held)
+        if blockers.is_empty() {
+            self.store.finish_sync(account, id)?;
+            return Ok(None);
+        }
+        self.store.block_sync(account, id)?;
+        self.store.append_event_once(
+            account,
+            &format!("blocked:{id}"),
+            "projection.blocked",
+            &json!({"batchId":id,"stream":"openim","commands":blockers}),
+        )?;
+        Ok(Some(
+            json!({"batchId":id,"stream":"openim","commands":blockers}),
+        ))
     }
 
     /// Apply one WeCom command from either stream and record its receipt.
@@ -238,21 +236,19 @@ impl Core {
         Ok(())
     }
 
-    /// Run due WeCom lookups and label fetches on the account's tick. A
-    /// failure keeps the job with a growing delay and ends this pass.
-    pub(super) fn run_openim_jobs(&self, account: &str) -> Result<usize> {
-        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+    /// Run due WeCom lookups and label fetches on the account's tick, from
+    /// the queue rows `refresh_contact_remarks` read. A failure keeps the job
+    /// with a growing delay and ends this pass.
+    pub(super) fn run_openim_jobs(
+        &self,
+        account: &str,
+        jobs: Vec<(String, Vec<u8>)>,
+    ) -> Result<usize> {
+        if jobs.is_empty() || self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
             return Ok(0);
         }
         let now = chrono::Utc::now().timestamp();
         let mut done = 0;
-        let mut jobs = self
-            .store
-            .runtime_prefix(account, LOOKUP_PREFIX, JOBS_PER_PASS)?;
-        jobs.extend(
-            self.store
-                .runtime_prefix(account, LABEL_PREFIX, JOBS_PER_PASS)?,
-        );
         for (key, sealed) in jobs.into_iter().take(JOBS_PER_PASS) {
             let mut job: OpenImJob =
                 serde_json::from_slice(&self.vault.open_record(account, &key, &sealed)?)?;

@@ -2228,7 +2228,6 @@ impl Core {
         // The `projection.blocked` event is written once per batch and the
         // event log is trimmed, so each replay also returns what it left held.
         let mut held = self.project_contact_pending(account)?;
-        held.extend(self.project_openim_pending(account)?);
         self.reconcile_recall_markers(account)?;
         let sent = self.recover_text_projections(account)?;
         let pending = self.store.pending_sync(account)?;
@@ -2566,6 +2565,7 @@ impl Core {
         // source-batch resumption serialized with live sync while FIFO mutex
         // ordering lets live sync run between passes and `permit.transfer`
         // keeps reads, sends and disconnect unblocked around every RPC.
+        let openim_fence = fence.clone();
         let (push_connected, retry_delay, heartbeat) = {
             let replay = self.lock_sync_replay(account).await?;
             let guard = self.lock_account(account).await?;
@@ -2596,9 +2596,6 @@ impl Core {
                     )?;
                 }
                 core.refresh_contact_remarks(&owned, true)?;
-                // Queued WeCom lookups and label fetches keep their own retry
-                // delays; a failure never stops the tick.
-                let _ = core.run_openim_jobs(&owned);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
@@ -2681,6 +2678,19 @@ impl Core {
                         break;
                     }
                 }
+            }
+            // Linux's SyncCheck runs WeCom sync (CGI 810) for this selector bit.
+            if !self.push_connected(account)
+                && heartbeat.selector & wechat_protocol::openim::OPENIM_SELECTOR != 0
+            {
+                let run = self
+                    .run_openim_sync(
+                        account,
+                        &openim_fence,
+                        openim_sync::OpenImTrigger::Heartbeat,
+                    )
+                    .await;
+                self.openim_outcome(account, run)?;
             }
             self.drain_queued_sends(account).await?;
             return Ok(TickOutcome {

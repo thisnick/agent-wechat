@@ -880,8 +880,14 @@ impl Store {
                 .optional()?)
         })
     }
-    pub fn pending_contact_sync(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        self.pending_sync_stream(account, "contact")
+    /// Pending pages of the contact drain and the WeCom reliable sync, as
+    /// (stream, id, sealed payload), oldest first.
+    pub fn pending_reliable_sync(&self, account: &str) -> Result<Vec<(String, String, Vec<u8>)>> {
+        self.control(account, |db| {
+            let mut q = db.prepare("SELECT stream,id,payload FROM apply_intents WHERE stream IN ('contact','openim') AND state='pending' ORDER BY created_at,id LIMIT 100")?;
+            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
     }
     /// Stage one WeCom reliable-sync reply (CGI 15031) with its received
     /// `sync_12` buffer, the same way [`Self::stage_contact_sync`] does.
@@ -900,9 +906,6 @@ impl Store {
             origin: None,
         };
         self.stage_sync_stream(account, staged).map(|_| ())
-    }
-    pub fn pending_openim_sync(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        self.pending_sync_stream(account, "openim")
     }
     pub fn pending_openim_sync_count(&self, account: &str) -> Result<usize> {
         self.control(account, |db| {
@@ -1339,7 +1342,7 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(store.pending_sync("test").unwrap().is_empty());
-        assert!(store.pending_contact_sync("test").unwrap().is_empty());
+        assert!(store.pending_reliable_sync("test").unwrap().is_empty());
         store.finish_sync("test", "message").unwrap();
         assert!(store
             .retained_sync_batch("test", "message")
@@ -1347,7 +1350,7 @@ mod tests {
             .is_none());
         assert_eq!(store.pending_sync_count("test").unwrap(), 1);
         store.retry_blocked("test").unwrap();
-        assert_eq!(store.pending_contact_sync("test").unwrap().len(), 1);
+        assert_eq!(store.pending_reliable_sync("test").unwrap().len(), 1);
     }
 
     #[test]
@@ -1503,7 +1506,7 @@ mod runtime_prefix_tests {
             .unwrap();
         assert_eq!(store.pending_sync("test").unwrap().len(), 1);
         assert_eq!(
-            store.pending_contact_sync("test").unwrap()[0].0,
+            store.pending_reliable_sync("test").unwrap()[0].1,
             "contact:new"
         );
         assert_eq!(

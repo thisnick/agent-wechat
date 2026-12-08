@@ -74,7 +74,15 @@ impl Core {
         let now = chrono::Utc::now().timestamp();
         let mut settled = 0;
         let mut sent = 0;
-        for (key, sealed) in self.store.contact_remark_refreshes(account)? {
+        let (remarks, wecom): (Vec<_>, Vec<_>) = self
+            .store
+            .queued_lookups(account)?
+            .into_iter()
+            .partition(|(key, _)| key.starts_with("contact-remark-refresh:"));
+        // WeCom lookups and label fetches share this read and keep their own
+        // retry delays; a failure there never stops the tick.
+        let _ = self.run_openim_jobs(account, wecom);
+        for (key, sealed) in remarks {
             if sent >= LOOKUPS_PER_PASS {
                 break;
             }
@@ -147,6 +155,17 @@ impl Core {
     }
 }
 
+/// Queued remark lookups, for tests.
+#[cfg(test)]
+pub(super) fn remark_lookups(store: &Store) -> usize {
+    store
+        .queued_lookups("one")
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with("contact-remark-refresh:"))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,7 +225,7 @@ mod tests {
             .remark
     }
     fn queued(core: &Core) -> usize {
-        core.store.contact_remark_refreshes("one").unwrap().len()
+        remark_lookups(&core.store)
     }
 
     #[test]

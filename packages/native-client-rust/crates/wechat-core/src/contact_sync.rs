@@ -122,14 +122,23 @@ impl Core {
         )?;
         Ok(())
     }
-    /// Returns the batches left held, up to the report limit, with the
-    /// commands holding each one.
+    /// Apply staged contact-drain and WeCom pages. Returns the batches left
+    /// held, up to the report limit, with the commands holding each one.
     pub(super) fn project_contact_pending(&self, account: &str) -> Result<Vec<Value>> {
         let mut held = Vec::new();
-        for (id, sealed) in self.store.pending_contact_sync(account)? {
+        // WeCom (CGI 15031) pages share this read; see `project_openim_page`.
+        for (stream, id, sealed) in self.store.pending_reliable_sync(account)? {
             let raw = self
                 .vault
                 .open_record(account, &format!("apply:{id}"), &sealed)?;
+            if stream == "openim" {
+                if let Some(report) = self.project_openim_page(account, &id, &raw)? {
+                    if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
+                        held.push(report);
+                    }
+                }
+                continue;
+            }
             let batch: ContactSyncBatch = serde_json::from_slice(&raw)?;
             let mut blockers = Vec::new();
             let mut blocked_count = 0usize;

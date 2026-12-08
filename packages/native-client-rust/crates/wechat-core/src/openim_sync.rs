@@ -251,7 +251,7 @@ impl Core {
         trigger: OpenImTrigger,
     ) -> Result<bool> {
         let mut state = self.push_state(account, fence)?;
-        self.project_openim_pending(account)?;
+        self.project_contact_pending(account)?;
         self.publish_openim_checkpoint(account, fence)?;
         let expected = self
             .store
@@ -322,7 +322,7 @@ impl Core {
             &self.vault.seal(account, &format!("apply:{id}"), &plain)?,
             &received,
         )?;
-        self.project_openim_pending(account)?;
+        self.project_contact_pending(account)?;
         self.store.append_event_once(
             account,
             &format!("received:{id}"),
@@ -451,3 +451,7 @@ impl Core {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "openim_sync_tests.rs"]
+mod tests;

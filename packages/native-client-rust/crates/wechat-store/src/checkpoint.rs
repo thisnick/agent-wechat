@@ -8,34 +8,27 @@ impl Store {
         self.control(account, |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='native-profile-origin') OR EXISTS(SELECT 1 FROM operations WHERE kind='login' AND state='succeeded' AND json_extract(result_json,'$.profile.state')='created')", [], |r| r.get(0))?))
     }
     pub fn pending_cursor_projection(&self, account: &str) -> Result<bool> {
+        type Stream = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
         self.control(account, |db| {
-            let pending: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key IN ('cursor-projection-needed','cursor-publication','contact-cursor-publication','openim-cursor-publication'))",
+            // One statement for the message cursor and both reliable streams
+            // (contact drain and WeCom), so an idle pass reads no more.
+            let (pending, contact, openim): (bool, Stream, Stream) = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key IN ('cursor-projection-needed','cursor-publication','contact-cursor-publication','openim-cursor-publication')), \
+                 (SELECT value FROM runtime WHERE key='contact-received-cursor'), (SELECT value FROM runtime WHERE key='contact-projected-received-generation'), EXISTS(SELECT 1 FROM runtime WHERE key='contact-projected-cursor' AND length(value)>0), \
+                 (SELECT value FROM runtime WHERE key='openim-received-cursor'), (SELECT value FROM runtime WHERE key='openim-projected-received-generation'), EXISTS(SELECT 1 FROM runtime WHERE key='openim-projected-cursor' AND length(value)>0)",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?), (row.get(4)?, row.get(5)?, row.get(6)?))),
             )?;
-            if pending {
-                return Ok(true);
-            }
-            for stream in ["contact", "openim"] {
-                let (received, generation, projected): (Option<Vec<u8>>, Option<Vec<u8>>, bool) = db.query_row(
-                    "SELECT (SELECT value FROM runtime WHERE key=?1), (SELECT value FROM runtime WHERE key=?2), EXISTS(SELECT 1 FROM runtime WHERE key=?3 AND length(value)>0)",
-                    params![
-                        format!("{stream}-received-cursor"),
-                        format!("{stream}-projected-received-generation"),
-                        format!("{stream}-projected-cursor"),
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )?;
-                if received.is_some_and(|received| {
-                    !projected
-                        || generation.as_deref()
-                            != Some(format!("{:x}", Sha256::digest(received)).as_bytes())
-                }) {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+            let unpublished = |(received, generation, projected): Stream| {
+                received.is_some_and(|received| {
+                    !projected || generation.as_deref() != Some(format!("{:x}", Sha256::digest(received)).as_bytes())
+                })
+            };
+            // The WeCom stream may hold an empty received value before its
+            // first buffer arrives; there is nothing to publish then.
+            let (received, generation, projected) = openim;
+            let openim = (received.filter(|value| !value.is_empty()), generation, projected);
+            Ok(pending || unpublished(contact) || unpublished(openim))
         })
     }
     /// Retire the contact publication with the exact received-generation receipt.
