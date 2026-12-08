@@ -431,11 +431,15 @@ async fn the_first_page_hash_is_kept_only_when_every_post_was_stored() {
     assert_eq!(core.moments_memory("one").feed_md5, "h3");
 }
 
-/// A native upstream for Moments tests: page and post requests are rejected
-/// at the envelope with -13, and media downloads return one PNG.
+/// A native upstream for Moments tests. It records the reads asked for and
+/// answers feed and album reads with the pages set here; any other read is
+/// rejected at the envelope with -13. Media downloads return one PNG.
 #[derive(Default)]
 struct MomentsServer {
     http: Arc<PngServer>,
+    feed: std::sync::Mutex<Option<wechat_protocol::moments::TimelinePage>>,
+    album: std::sync::Mutex<Option<wechat_protocol::moments::UserPage>>,
+    asked: std::sync::Mutex<Vec<crate::moments_upstream::MomentsRequest>>,
 }
 
 #[derive(Default)]
@@ -482,8 +486,21 @@ impl crate::upstream::Upstream for MomentsServer {
     fn moments(
         &self,
         _: &mut AccountState,
-        _: &crate::moments_upstream::MomentsRequest,
+        request: &crate::moments_upstream::MomentsRequest,
     ) -> Result<crate::moments_upstream::MomentsReply> {
+        use crate::moments_upstream::{MomentsReply, MomentsRequest};
+        self.asked.lock().unwrap().push(request.clone());
+        let feed = self.feed.lock().unwrap().clone();
+        let album = self.album.lock().unwrap().clone();
+        match (request, feed, album) {
+            (MomentsRequest::Timeline(_), Some(page), _) => {
+                return Ok(MomentsReply::Timeline(page))
+            }
+            (MomentsRequest::UserPage(_), _, Some(page)) => {
+                return Ok(MomentsReply::UserPage(page))
+            }
+            _ => {}
+        }
         Err(wechat_protocol::ServiceRejected::new(
             wechat_protocol::Service::NativeEnvelope,
             wechat_protocol::ServiceRejected::SESSION_REJECTED,
@@ -581,4 +598,79 @@ async fn a_photo_that_will_not_be_cached_needs_no_profile_writes() {
     assert_eq!(requests(), 1);
     assert_eq!(media.bytes, png());
     assert_eq!(media.media_type, "image/png");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_older_page_is_read_from_wechat_only_with_refresh() {
+    let t = |n: u64| BIG + n;
+    let text =
+        "<TimelineObject><username>wxid_friend</username><contentDesc>refreshed</contentDesc>\
+                </TimelineObject>";
+    let server = Arc::new(MomentsServer::default());
+    *server.feed.lock().unwrap() = Some(wechat_protocol::moments::TimelinePage {
+        objects: vec![server_post(t(4), text), server_post(t(3), text)],
+        ..Default::default()
+    });
+    *server.album.lock().unwrap() = Some(wechat_protocol::moments::UserPage::default());
+    let (_temporary, core) = fixture_with(server.clone());
+    store_page(&core, &[t(5), t(4), t(3), t(2), t(1)]);
+    let page = |author: Option<&str>, before: u64, refresh: bool| {
+        let before = before.to_string();
+        MomentQuery::new(author, Some(&before), Some(2))
+            .unwrap()
+            .with_refresh(refresh)
+    };
+    let asked = || server.asked.lock().unwrap().clone();
+    // Stored and continuous: served from the profile without a request.
+    let stored = core
+        .moments_page("one", page(None, t(5), false))
+        .await
+        .unwrap();
+    assert!(asked().is_empty());
+    assert_eq!(stored.items[0].text, format!("post {}", t(4)));
+    // With refresh: read from WeChat below `before`, written with the window
+    // rules, then served from the profile.
+    let read = core
+        .moments_page("one", page(None, t(5), true))
+        .await
+        .unwrap();
+    let requests = asked();
+    let [crate::moments_upstream::MomentsRequest::Timeline(request)] = requests.as_slice() else {
+        panic!("one feed request expected");
+    };
+    assert_eq!(request.max_id, t(5));
+    assert!(request.first_page_md5.is_empty());
+    let texts: Vec<_> = read.items.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["refreshed", "refreshed"]);
+    assert_eq!(read.next, Some(t(3).to_string()));
+    // An album end remembered at the anchor settles the page without a
+    // request, unless the page is refreshed.
+    let album = MomentTimeline::Album("wxid_friend".into());
+    store_list(&core, &album, &[t(9), t(8)]);
+    core.remember_moments("one", |m| {
+        m.ends.insert(
+            "wxid_friend".into(),
+            ListEnd {
+                below: t(8),
+                notice: Some("footer".into()),
+            },
+        );
+    });
+    let ended = core
+        .moments_page("one", page(Some("wxid_friend"), t(8), false))
+        .await
+        .unwrap();
+    assert_eq!(asked().len(), 1);
+    assert_eq!(ended.notice.as_deref(), Some("footer"));
+    core.moments_page("one", page(Some("wxid_friend"), t(8), true))
+        .await
+        .unwrap();
+    let requests = asked();
+    let Some(crate::moments_upstream::MomentsRequest::UserPage(request)) = requests.get(1) else {
+        panic!("an album request expected");
+    };
+    assert_eq!(
+        (request.username.as_str(), request.max_id),
+        ("wxid_friend", t(8))
+    );
 }

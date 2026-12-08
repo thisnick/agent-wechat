@@ -56,6 +56,9 @@ pub(crate) struct MomentsQuery {
     before: Option<String>,
     /// Return at most this many posts, 1 to 100 (default 20).
     limit: Option<usize>,
+    /// Read this page from WeChat again even when its posts are stored. The
+    /// first page is always read from WeChat.
+    refresh: Option<bool>,
 }
 
 /// How to read one post.
@@ -91,7 +94,8 @@ async fn list(
     Query(q): Query<MomentsQuery>,
 ) -> ApiResult<Json<wechat_core::MomentPage>> {
     c.require(Some(&a), "read")?;
-    let query = wechat_core::MomentQuery::new(q.author.as_deref(), q.before.as_deref(), q.limit)?;
+    let query = wechat_core::MomentQuery::new(q.author.as_deref(), q.before.as_deref(), q.limit)?
+        .with_refresh(q.refresh.unwrap_or(false));
     Ok(Json(
         app.core
             .moments_page(&a, query)

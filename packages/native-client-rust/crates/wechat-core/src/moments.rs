@@ -6,7 +6,8 @@
 //! A page request without `before` reads the first page from the server. With
 //! `before`, rows are served from the profile while they continue (break flag
 //! 0); the server is asked for the posts below `before` when that row is not
-//! stored or marks a gap. Each read is one request and safe to repeat; a write
+//! stored or marks a gap, or when the request asks for a refresh. Each read is
+//! one request and safe to repeat; a write
 //! is one `sns.db` transaction derived wholly from the reply, so an
 //! interrupted write is recovered by reading again and no sidecar journal is
 //! kept.
@@ -101,6 +102,7 @@ pub struct MomentQuery {
     timeline: MomentTimeline,
     before: Option<u64>,
     limit: usize,
+    refresh: bool,
 }
 
 impl MomentQuery {
@@ -125,7 +127,14 @@ impl MomentQuery {
             timeline,
             before,
             limit,
+            refresh: false,
         })
+    }
+
+    /// Read the page from WeChat even when its posts are stored, as the
+    /// first page always is.
+    pub fn with_refresh(self, refresh: bool) -> Self {
+        Self { refresh, ..self }
     }
 }
 
@@ -627,8 +636,10 @@ impl Core {
             timeline,
             before,
             limit,
+            refresh,
         } = query;
-        let end = self.album_end(account, &timeline);
+        // A refresh asks WeChat again, also where the album was said to end.
+        let end = self.album_end(account, &timeline).filter(|_| !refresh);
         if let Some(end) = end.filter(|end| before == Some(end.below)) {
             return Ok(MomentPage {
                 items: vec![],
@@ -637,6 +648,7 @@ impl Core {
             });
         }
         let fetch = match before {
+            _ if refresh => true,
             None => true,
             Some(before) => {
                 let a = account.to_owned();

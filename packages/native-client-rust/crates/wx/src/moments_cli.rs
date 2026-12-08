@@ -15,6 +15,10 @@ pub enum MomentsCommand {
         /// Return at most this many posts (1-100, default 20).
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
         limit: Option<u32>,
+        /// Read this page from WeChat again even when its posts are stored
+        /// (the first page always is).
+        #[arg(long)]
+        refresh: bool,
     },
     /// Show one Moments post with its likes and comments.
     Get {
@@ -48,6 +52,7 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
             author,
             before,
             limit,
+            refresh,
         } => {
             r.get(&query(
                 r.path("moments")?,
@@ -55,6 +60,7 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
                     ("author", author),
                     ("before", before),
                     ("limit", limit.map(|n| n.to_string())),
+                    ("refresh", refresh.then(|| "true".to_owned())),
                 ],
             ))
             .await
