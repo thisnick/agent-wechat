@@ -12,6 +12,9 @@ const CONTINUOUS_TARGET_LEAD_MS = 250;
 const SILENT_PEAK = 64;
 const LOOK_AHEAD_FRAMES = 2;
 const MAX_QUEUED_SPANS = 256;
+// Reply items a clear revokes, and items it has revoked, kept by recency. A
+// late chunk follows its clear closely, so older items no longer need fencing.
+const MAX_TRACKED_ITEMS = 256;
 type AudioSpan = { itemId: string; bytes: number };
 type PlayoutSpan = AudioSpan & { startsAt: number; endsAt: number };
 export type CallAudioClearReason = "application" | "barge-in" | "output-budget" | "continuity-reset" | "consultation" | "authority" | "provider";
@@ -22,9 +25,10 @@ function isSilent(pcm: Buffer): boolean {
 }
 
 /** Clocked call output with silence in the slots the provider leaves empty.
- * Response mode tracks provider reply items so a clear can reject their late
- * chunks. Continuous mode plays one unlabeled stream, keeps its newest audio
- * when the backlog grows, and accepts new audio after each clear. */
+ * Response mode tracks recent provider reply items so a clear can reject their
+ * late chunks, for any number of replies in a call. Continuous mode plays one
+ * unlabeled stream, keeps its newest audio when the backlog grows, and accepts
+ * new audio after each clear. */
 export class CallPcmOutput {
   private readonly queue: Buffer;
   private readOffset = 0;
@@ -115,8 +119,7 @@ export class CallPcmOutput {
       this.trace?.add("outputStaleChunks");
       return;
     }
-    if (!this.items.has(item) && this.items.size >= 256) return this.fail();
-    this.items.add(item);
+    this.trackItem(item);
     let converted: Buffer;
     try {
       converted = this.resampler.process(audio);
@@ -185,13 +188,19 @@ export class CallPcmOutput {
     this.paused = true;
     this.log(`stage=clear reason=${reason} queuedMs=${this.pendingBytes / this.bytesPerMs}`);
     this.discard();
-    for (const item of this.items) this.revokedItems.add(item);
     // Continuous stream labels change with each clear, so the epoch check
     // already rejects audio from before it.
-    if (this.continuous) {
-      this.items.clear();
-      this.revokedItems.clear();
+    if (!this.continuous) {
+      for (const item of this.items) {
+        this.revokedItems.delete(item);
+        this.revokedItems.add(item);
+      }
+      for (const item of this.revokedItems) {
+        if (this.revokedItems.size <= MAX_TRACKED_ITEMS) break;
+        this.revokedItems.delete(item);
+      }
     }
+    this.items.clear();
     try {
       if (!this.resetResampler(epoch)) return;
       await this.clearRemote();
@@ -201,6 +210,23 @@ export class CallPcmOutput {
       }
     } catch {
       if (epoch === this.clearEpoch) this.fail();
+    }
+  }
+  /** Records a chunk's reply item, newest last. Past the limit, the item whose
+   * audio arrived longest ago gives way unless it is still queued or playing,
+   * so the current reply keeps its playback accounting and stays revocable. */
+  private trackItem(item: string): void {
+    this.items.delete(item);
+    this.items.add(item);
+    if (this.items.size <= MAX_TRACKED_ITEMS) return;
+    const live = new Set([...this.queuedSpans, ...this.scheduledSpans].map((span) => span.itemId));
+    live.add(item);
+    if (this.overflowItem) live.add(this.overflowItem);
+    for (const old of this.items) {
+      if (live.has(old)) continue;
+      this.items.delete(old);
+      this.playedBytes.delete(old);
+      return;
     }
   }
   private resetResampler(epoch: number): boolean {
