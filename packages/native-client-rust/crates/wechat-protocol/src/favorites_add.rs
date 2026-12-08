@@ -1,6 +1,7 @@
 //! Adding a chat message (a text, link, location, picture or video) to
 //! Favorites, as the official client does: the
-//! `<favitem>` XML it builds for a message (see [`FavoriteChatItem`]), the
+//! `<favitem>` XML it builds for a message (see [`FavoriteChatItem`]) or for
+//! a piece of text added on its own (see [`FavoriteTextItem`]), the
 //! add request (CGI 401 `addfavitem`) and, for a message that is already a
 //! favorite, the request that only moves the favorite's time (CGI 426
 //! `modfavitem` with the update-time index).
@@ -14,6 +15,10 @@ use super::int32_bits;
 use crate::{protobuf as p, wire, AccountState};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+
+#[path = "favorites_add_text.rs"]
+mod text;
+pub use text::*;
 
 pub(crate) const ADD_CGI: u16 = 401;
 pub(crate) const ADD_PATH: &str = "/cgi-bin/micromsg-bin/addfavitem";
@@ -55,6 +60,8 @@ pub enum FavoriteSourceType {
     Group,
     /// A chat with an official account (23).
     OfficialAccount,
+    /// Text or a note made in Favorites itself, from no chat (6).
+    Note,
 }
 
 impl FavoriteSourceType {
@@ -64,6 +71,7 @@ impl FavoriteSourceType {
             Self::Chat => 21,
             Self::Group => 22,
             Self::OfficialAccount => 23,
+            Self::Note => 6,
         }
     }
 }

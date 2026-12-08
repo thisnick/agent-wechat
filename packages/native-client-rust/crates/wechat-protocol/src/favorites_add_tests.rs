@@ -425,3 +425,39 @@ fn pictures_and_videos_name_their_cdn_files_in_the_official_order() {
     }));
     assert!(not_uploaded.xml().is_err());
 }
+
+// Expected XML written by hand from the static description of the official
+// client's standalone text add (`favorites::create_notes`): type 1, control
+// fields, `<desc>`, then a source of type 6 whose ID is the MD5 of the text,
+// with only `<fromusr>` and `<createtime>`.
+#[test]
+fn standalone_text_names_only_the_account_and_hashes_its_text() {
+    let item = FavoriteTextItem {
+        text: "a < b & c".into(),
+        own_username: "wxid_self".into(),
+        created_at: 1_700_000_000,
+    };
+    // MD5 of the UTF-8 bytes of "a < b & c", computed outside this crate.
+    let expected_id = "9fe56c6419fc78dd26313d63834b877f";
+    assert_eq!(item.source_id(), expected_id);
+    assert_eq!(item.item_type(), 1);
+    assert_eq!(item.source_type().code(), 6);
+    assert_eq!(
+        item.xml().unwrap(),
+        format!(
+            "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version>\
+             <desc>a &lt; b &amp; c</desc><source sourcetype=\"6\" sourceid=\"{expected_id}\">\
+             <fromusr>wxid_self</fromusr><createtime>1700000000</createtime></source></favitem>"
+        )
+    );
+}
+
+#[test]
+fn standalone_text_must_not_be_empty() {
+    let item = FavoriteTextItem {
+        text: String::new(),
+        own_username: "wxid_self".into(),
+        created_at: 1,
+    };
+    assert!(item.xml().is_err());
+}

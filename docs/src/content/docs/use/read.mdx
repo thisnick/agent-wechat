@@ -221,6 +221,7 @@ Favorites are read from WeChat after the account connects, whenever WeChat repor
 
 ```bash
 wx favorites add MESSAGE_ID
+wx favorites add --text "Buy oat milk"
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
 wx favorites tags rename TAG_ID Office
@@ -233,6 +234,8 @@ wx favorites tags remove TAG_ID
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"messageId":"MESSAGE_ID"}' "$WX/accounts/$ACCOUNT/favorites"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Buy oat milk"}' "$WX/accounts/$ACCOUNT/favorites"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
@@ -243,6 +246,8 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 </Tabs>
 
 Adding takes a message ID from the message list and works for texts, links, locations, pictures and videos. A picture or video is uploaded to Favorites first, downloading it from the chat if it isn't saved yet. The result includes the new favorite. Adding a message that is already a favorite moves that favorite to the top instead of saving it twice.
+
+You can also save a piece of text that isn't in any chat: give `text` instead of `messageId` (`--text` in the CLI). It is saved as a text favorite from your own account, the way WeChat saves text that doesn't come from a chat. Adding the exact same text again moves its favorite to the top.
 
 The token needs `admin` scope. Each result says whether WeChat `applied` the change, `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
 

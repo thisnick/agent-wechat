@@ -66,6 +66,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
     ("invalid_contact_snapshot", StatusCode::CONFLICT),
     ("invalid_favorite_tag", StatusCode::BAD_REQUEST),
+    ("invalid_favorite_text", StatusCode::BAD_REQUEST),
     ("invalid_favorite_type", StatusCode::BAD_REQUEST),
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),

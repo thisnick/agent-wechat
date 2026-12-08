@@ -600,3 +600,45 @@ async fn concurrent_adds_of_one_message_make_one_favorite() {
     assert!(server.sent().contains(&Sent::Touch(5)));
     assert_eq!(source_rows(&core, "700").len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn text_on_its_own_is_added_from_the_account_and_a_repeat_moves_its_time() {
+    let (_temporary, core, server) = fixture(vec![]);
+    let added = core.add_favorite_text("one", "hello").await.unwrap();
+    assert_eq!(
+        (added.id, added.outcome),
+        (Some(5), FavoriteChangeOutcome::Applied)
+    );
+    // The MD5 of "hello", computed outside this crate.
+    let source_id = "5d41402abc4b2a76b9719d911017c592";
+    let request = &server.adds()[0];
+    assert_eq!((request.item_type, request.source_type), (1, 6));
+    assert_eq!(request.source_id, source_id);
+    assert!(request.xml.starts_with(&format!(
+        "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version><desc>hello</desc>\
+         <source sourcetype=\"6\" sourceid=\"{source_id}\"><fromusr>synthetic_self</fromusr>\
+         <createtime>"
+    )));
+    assert!(request.xml.ends_with("</createtime></source></favitem>"));
+    let rows = source_rows(&core, source_id);
+    assert_eq!(rows.len(), 1);
+    assert!(request.client_id.starts_with(&rows[0].local_id.to_string()));
+
+    let again = core.add_favorite_text("one", "hello").await.unwrap();
+    assert_eq!(
+        (again.id, again.outcome),
+        (Some(5), FavoriteChangeOutcome::Applied)
+    );
+    assert_eq!(server.sent().last(), Some(&Sent::Touch(5)));
+    assert_eq!(server.adds().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn empty_text_or_text_with_nul_is_refused_before_anything_is_sent() {
+    let (_temporary, core, server) = fixture(vec![]);
+    for text in ["", "a\0b"] {
+        let error = core.add_favorite_text("one", text).await.unwrap_err();
+        assert!(codes::INVALID_FAVORITE_TEXT.is(&error), "{error:#}");
+    }
+    assert!(server.sent().is_empty());
+}

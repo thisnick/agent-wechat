@@ -436,6 +436,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
+    (codes::INVALID_FAVORITE_TEXT, 400, "invalid_favorite_text"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
     (codes::INVALID_FORWARD_OPERATION, 400, "invalid_request"),
     (

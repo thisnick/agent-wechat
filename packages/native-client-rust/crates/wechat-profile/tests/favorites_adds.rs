@@ -101,15 +101,12 @@ fn an_added_favorite_is_stored_in_the_official_stages() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .unwrap();
-    let ids: Vec<(i64, String)> = db
-        .prepare("SELECT rowid,user_name FROM Name2Id ORDER BY rowid")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
+    // The official client leaves the name ID columns 0 on a new row.
+    let ids: i64 = db
+        .query_row("SELECT count(*) FROM Name2Id", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(ids, [(1, "wxid_peer".into()), (2, "wxid_self".into())]);
-    assert_eq!(names, ("wxid_peer".into(), 1, "wxid_self".into(), 2));
+    assert_eq!(ids, 0);
+    assert_eq!(names, ("wxid_peer".into(), 0, "wxid_self".into(), 0));
     // Not listed until it is on the server, but found by its source ID.
     let profile = reader(&location, &keys);
     assert!(profile

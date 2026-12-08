@@ -3,7 +3,7 @@
 //! server's answer on that row. The item stream and item details that follow
 //! a successful add then update the row like any other.
 use super::{
-    item_rows, name_id, open, remove_rows, stored_item_id, FavoriteSyncStatus,
+    item_rows, open, remove_rows, stored_item_id, FavoriteSyncStatus,
     FavoriteUploadStatus, MAX_XML,
 };
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
@@ -67,7 +67,8 @@ pub enum FavoriteUploadResult {
 /// Insert the row of a favorite before it is sent, as the official client
 /// does, in one transaction of `favorite.db`: no server ID yet, sync status 3,
 /// upload status 1 (uploading), the XML in `content`, the source ID, sender
-/// and chat (each name also added to `Name2Id`) and `update_time`. Returns the
+/// and chat and `update_time`. Like the official client, it leaves the name
+/// ID columns 0: the row the item stream brings after the add fills them. Returns the
 /// row ID, which with `update_time` forms the add request's client ID; keep
 /// both to send the add again. The row is not listed by
 /// [`crate::ProfileReader::favorite_items`] until it has a server ID. The
@@ -92,13 +93,11 @@ pub fn apply_favorite_new_item(
     }
     let mut db = open(location, keys, options)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let from_id = name_id(&tx, &item.from_user)?;
-    let chat_id = name_id(&tx, &item.real_chat_name)?;
     tx.execute(
         "INSERT INTO fav_db_item(server_id,type,update_seq,flag,update_time,version,content,\
          source_id,sync_status,upload_status,upload_error_code,trans_res_status,\
          trans_res_error_code,fromusr,fromusr_id,realchatname,realchatname_id,ext_buf) \
-         VALUES(0,?1,0,0,?2,0,?3,?4,?5,?6,0,0,0,?7,?8,?9,?10,'')",
+         VALUES(0,?1,0,0,?2,0,?3,?4,?5,?6,0,0,0,?7,0,?8,0,'')",
         params![
             item.item_type,
             i64::from(item.update_time),
@@ -107,9 +106,7 @@ pub fn apply_favorite_new_item(
             FavoriteSyncStatus::Complete.stored(),
             FavoriteUploadStatus::Uploading.stored(),
             item.from_user,
-            from_id,
             item.real_chat_name,
-            chat_id,
         ],
     )?;
     let local_id = tx.last_insert_rowid();

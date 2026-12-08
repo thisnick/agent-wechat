@@ -32,6 +32,12 @@
 //! Texts, links, locations, pictures and videos are supported. A picture's
 //! or video's files go to the Favorites CDN first; see
 //! `favorites_add_media.rs`.
+//!
+//! A piece of text can also be added on its own, from no chat, as the
+//! official client's `favorites::create_notes` call adds it: a text favorite
+//! of source type 6 whose source ID is the MD5 of the text. Adding the same
+//! text again finds that favorite by its source ID and moves its time, the
+//! same way as a message.
 use super::*;
 use crate::downloads::{
     MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_TEXT,
@@ -41,7 +47,7 @@ use ts_rs::TS;
 use wechat_protocol::favorites::{
     favorite_data_id, FavoriteAddReply, FavoriteAddRequest, FavoriteChatItem, FavoriteLinkContent,
     FavoriteLocationContent, FavoriteMediaContent, FavoriteMessageContent, FavoriteMessageSource,
-    FavoriteTouchReply, ADD_MISSING_FILES,
+    FavoriteTextItem, FavoriteTouchReply, ADD_MISSING_FILES,
 };
 
 #[path = "favorites_add_media.rs"]
@@ -52,6 +58,9 @@ use media::FavoriteMediaBytes;
 const ADD_INTENT: &str = "favorites-add";
 /// Most bytes of message XML read for a link.
 const MAX_APP_XML: usize = 256 * 1024;
+/// Most bytes of text added on its own. The official client sets no limit;
+/// this keeps the item well within the size the profile stores.
+const MAX_TEXT: usize = 1024 * 1024;
 
 /// The outcome of adding a chat message to Favorites.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -109,9 +118,69 @@ enum AddStep {
     },
 }
 
-/// What the profile message gives: the favorite to build and its source ID.
+/// What an add starts from.
+enum AddSource {
+    /// A chat message, by its API ID.
+    Message(String),
+    /// A piece of text added on its own.
+    Text(String),
+}
+
+/// The favorite one add builds.
+enum AddItem {
+    Chat(FavoriteChatItem),
+    Text(FavoriteTextItem),
+}
+
+impl AddItem {
+    fn xml(&self) -> Result<String> {
+        match self {
+            Self::Chat(item) => item.xml(),
+            Self::Text(item) => item.xml(),
+        }
+    }
+
+    fn item_type(&self) -> u32 {
+        match self {
+            Self::Chat(item) => item.item_type(),
+            Self::Text(item) => item.item_type(),
+        }
+    }
+
+    fn source_type(&self) -> u32 {
+        match self {
+            Self::Chat(item) => item.source.source_type().code(),
+            Self::Text(item) => item.source_type().code(),
+        }
+    }
+
+    /// The `<fromusr>` and `<realchatname>` the row stores.
+    fn chat_names(&self) -> (&str, &str) {
+        match self {
+            Self::Chat(item) => item.source.chat_names(),
+            Self::Text(item) => (&item.own_username, ""),
+        }
+    }
+
+    fn created_at(&self) -> u32 {
+        match self {
+            Self::Chat(item) => item.created_at,
+            Self::Text(item) => item.created_at,
+        }
+    }
+
+    /// The chat message, for an item made from one.
+    fn message_source(&self) -> Option<FavoriteMessageSource> {
+        match self {
+            Self::Chat(item) => Some(item.source.clone()),
+            Self::Text(_) => None,
+        }
+    }
+}
+
+/// What the add source gives: the favorite to build and its source ID.
 struct AddDraft {
-    item: FavoriteChatItem,
+    item: AddItem,
     source_id: String,
 }
 
@@ -140,14 +209,42 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<FavoriteAdd> {
+        self.add_favorite_from(account, AddSource::Message(message_id.to_owned()))
+            .await
+    }
+
+    /// Add a piece of text to Favorites on its own, from no chat, as the
+    /// official client's `favorites::create_notes` call does. Adding the same
+    /// text again moves the favorite that holds it.
+    pub async fn add_favorite_text(
+        self: &Arc<Self>,
+        account: &str,
+        text: &str,
+    ) -> Result<FavoriteAdd> {
+        ensure!(
+            !text.is_empty() && text.len() <= MAX_TEXT && !text.contains('\0'),
+            codes::INVALID_FAVORITE_TEXT
+        );
+        self.add_favorite_from(account, AddSource::Text(text.to_owned()))
+            .await
+    }
+
+    async fn add_favorite_from(
+        self: &Arc<Self>,
+        account: &str,
+        source: AddSource,
+    ) -> Result<FavoriteAdd> {
         // One add at a time per account, held across the uploads and the
         // request, so a message is never added twice at once.
         let _adding = self.lock_operation(account, "favorite_add").await?;
         let sent = Arc::new(AtomicBool::new(false));
         let synced = Arc::new(AtomicBool::new(false));
         let (marker, sync_marker) = (sent.clone(), synced.clone());
-        let media = self.favorite_media_bytes(account, message_id).await?;
-        let message_id = message_id.to_owned();
+        let media = match &source {
+            AddSource::Message(id) => self.favorite_media_bytes(account, id).await?,
+            AddSource::Text(_) => None,
+        };
+        let source = Arc::new(source);
         let result = self
             .session_request(account, "favorites", |fence| {
                 let core = self.clone();
@@ -155,7 +252,7 @@ impl Core {
                 async move {
                     let step = core
                         .favorites_step(&account, &fence, move |core, account, call| {
-                            core.add_favorite_step(account, call, &message_id, media, &marker)
+                            core.add_favorite_step(account, call, &source, media, &marker)
                         })
                         .await?;
                     match step {
@@ -185,7 +282,7 @@ impl Core {
         &self,
         account: &str,
         call: &mut FavoritesCall,
-        message_id: &str,
+        source: &AddSource,
         media: Option<FavoriteMediaBytes>,
         sent: &AtomicBool,
     ) -> Result<AddStep> {
@@ -199,8 +296,22 @@ impl Core {
         // written or sent.
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
-        let draft = self.favorite_draft(account, message_id, &call.state.own_username)?;
-        let source = draft.item.source.clone();
+        let own = call.state.own_username.clone();
+        let draft = match source {
+            AddSource::Message(id) => self.favorite_draft(account, id, &own)?,
+            AddSource::Text(text) => {
+                let item = FavoriteTextItem {
+                    text: text.clone(),
+                    own_username: own,
+                    created_at: wechat_protocol::wire::unix_time()?,
+                };
+                AddDraft {
+                    source_id: item.source_id(),
+                    item: AddItem::Text(item),
+                }
+            }
+        };
+        let source = draft.item.message_source();
         let plan = self.plan_favorite_add(account, call, draft, media)?;
         let (local_id, update_time) = match &plan {
             AddPlan::Wait { id } => {
@@ -270,7 +381,7 @@ impl Core {
                 return Ok(AddStep::Unknown { source_id })
             }
             (AddReply::Added(reply), AddPlan::Add { request, .. }) => {
-                if reply.ret == ADD_MISSING_FILES {
+                if let (ADD_MISSING_FILES, Some(source)) = (reply.ret, source) {
                     self.forget_missing_files(account, local_id, source, request, &reply)?;
                 }
                 let id = Some(reply.id).filter(|id| *id != 0);
@@ -333,7 +444,7 @@ impl Core {
         let rows = self
             .profile_reader(account)?
             .favorite_source_rows(&draft.source_id)?;
-        let source_type = draft.item.source.source_type().code();
+        let source_type = draft.item.source_type();
         if let Some(row) = rows.first() {
             if row
                 .trans_res_status
@@ -354,13 +465,17 @@ impl Core {
                     update_time: wechat_protocol::wire::unix_time()?,
                 });
             }
-            let xml = match media::stored_for_upload(row) {
+            let stored = match &draft.item {
+                AddItem::Chat(_) => media::stored_for_upload(row),
+                AddItem::Text(_) => None,
+            };
+            let xml = match (stored, &mut draft.item) {
                 // Files the server did not find go up again first.
-                Some(stored) => {
-                    draft.item.content = stored.content;
-                    draft.item.created_at = stored.created_at;
-                    self.attach_favorite_media(account, call, &mut draft.item, media)?;
-                    let xml = draft.item.xml()?;
+                (Some(stored), AddItem::Chat(item)) => {
+                    item.content = stored.content;
+                    item.created_at = stored.created_at;
+                    self.attach_favorite_media(account, call, item, media)?;
+                    let xml = item.xml()?;
                     wechat_profile::apply_favorite_pending_content(
                         &location,
                         &keys,
@@ -370,8 +485,8 @@ impl Core {
                     )?;
                     xml
                 }
-                None if row.content.is_empty() => draft.item.xml()?,
-                None => row.content.clone(),
+                (_, item) if row.content.is_empty() => item.xml()?,
+                _ => row.content.clone(),
             };
             return Ok(AddPlan::Add {
                 local_id: row.local_id,
@@ -384,22 +499,24 @@ impl Core {
                 },
             });
         }
-        self.attach_favorite_media(account, call, &mut draft.item, media)?;
+        if let AddItem::Chat(item) = &mut draft.item {
+            self.attach_favorite_media(account, call, item, media)?;
+        }
         let xml = draft.item.xml()?;
-        let (from_user, real_chat_name) = draft.item.source.chat_names();
+        let (from_user, real_chat_name) = draft.item.chat_names();
         let new = wechat_profile::FavoriteNewItem {
             item_type: draft.item.item_type() as i32,
             source_id: draft.source_id.clone(),
             from_user: from_user.to_owned(),
             real_chat_name: real_chat_name.to_owned(),
             xml: xml.clone(),
-            update_time: draft.item.created_at,
+            update_time: draft.item.created_at(),
         };
         let local_id = wechat_profile::apply_favorite_new_item(&location, &keys, &new, &options)?;
         Ok(AddPlan::Add {
             local_id,
             request: FavoriteAddRequest {
-                client_id: format!("{local_id}{}", draft.item.created_at),
+                client_id: format!("{local_id}{}", draft.item.created_at()),
                 item_type: draft.item.item_type(),
                 source_type,
                 source_id: draft.source_id,
@@ -535,7 +652,7 @@ impl Core {
         };
         Ok(AddDraft {
             source_id: item.source.source_id(),
-            item,
+            item: AddItem::Chat(item),
         })
     }
 }

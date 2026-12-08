@@ -1,6 +1,6 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
-//! official profile, and adding chat messages, deleting favorites and
-//! changing tags on WeChat.
+//! official profile, and adding chat messages or text, deleting favorites
+//! and changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
 //! and never retried; see `wechat_core`'s `favorites_writes.rs` and
@@ -27,14 +27,21 @@ pub(super) fn routes() -> Router<App> {
         )
 }
 
-/// A chat message to add to Favorites.
+/// What to add to Favorites: a chat message, or a piece of text on its own.
+/// Give exactly one of the two.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FavoriteAddInput {
-    /// ID of the message, from the message list: a text, link, location,
+    /// ID of a message, from the message list: a text, link, location,
     /// picture or video. Adding a message that is already a favorite moves
     /// that favorite to the top, as WeChat does.
-    message_id: String,
+    #[serde(default)]
+    message_id: Option<String>,
+    /// Text to save as a text favorite of its own, from no chat, as the
+    /// official client saves such text (at most 1 MiB). Adding the same text
+    /// again moves its favorite to the top.
+    #[serde(default)]
+    text: Option<String>,
 }
 
 /// Tags to add to a favorite and to remove from it, sent to WeChat together.
@@ -112,7 +119,12 @@ async fn add(
     Json(input): Json<FavoriteAddInput>,
 ) -> ApiResult<Json<FavoriteAdd>> {
     c.require(Some(&a), "admin")?;
-    Ok(Json(app.core.add_favorite(&a, &input.message_id).await?))
+    let add = match (input.message_id, input.text) {
+        (Some(message_id), None) => app.core.add_favorite(&a, &message_id).await?,
+        (None, Some(text)) => app.core.add_favorite_text(&a, &text).await?,
+        _ => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
+    };
+    Ok(Json(add))
 }
 
 async fn item(

@@ -159,6 +159,7 @@ codes! {
     INVALID_CURSOR = "invalid_cursor",
     INVALID_DELETE_CONTACT_METADATA = "invalid_delete_contact_metadata",
     INVALID_FAVORITE_TAG = "invalid_favorite_tag",
+    INVALID_FAVORITE_TEXT = "invalid_favorite_text",
     INVALID_FAVORITE_TYPE = "invalid_favorite_type",
     INVALID_FORWARD_OPERATION = "invalid_forward_operation",
     INVALID_FORWARD_REQUEST = "invalid_forward_request",
