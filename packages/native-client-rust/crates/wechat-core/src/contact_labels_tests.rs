@@ -4,11 +4,18 @@ use wechat_protocol::{protobuf as p, wire::SyncCommand};
 /// A pushed ModContact for "peer" with a label list in field 61 and, when
 /// `controlled`, a field 89 control naming field 61.
 fn push(list: &str, controlled: bool) -> SyncCommand {
+    push_record(Some(list), controlled)
+}
+
+/// The same record with field 61 left out entirely when `list` is `None`.
+fn push_record(list: Option<&str>, controlled: bool) -> SyncCommand {
     let mut fields = vec![
         p::bytes(1, &p::bytes(1, b"peer")),
         p::bytes(2, &p::bytes(1, b"Peer nickname")),
-        p::bytes(61, list.as_bytes()),
     ];
+    if let Some(list) = list {
+        fields.push(p::bytes(61, list.as_bytes()));
+    }
     if controlled {
         let control = p::message(&[
             p::uint(1, 1),
@@ -140,4 +147,17 @@ fn a_new_trigger_keeps_a_retry_delay_already_running() {
     let kept = core.contact_label_refresh("one").unwrap();
     assert_eq!((kept.id, kept.attempts), (waiting.id, 1));
     assert_eq!(kept.not_before, waiting.not_before);
+}
+
+#[test]
+fn a_record_without_field_61_clears_the_contacts_labels() {
+    // The official converter copies field 61 unconditionally, so a contact
+    // WeChat sends back after its labels were cleared carries none.
+    let (_temp, core) = super::super::groups::tests::fixture();
+    core.apply_sync_command("one", &push("1,2", false), "labels-set", "live")
+        .unwrap();
+    assert_eq!(saved_list(&core).as_deref(), Some("1,2"));
+    core.apply_sync_command("one", &push_record(None, false), "labels-cleared", "live")
+        .unwrap();
+    assert_eq!(saved_list(&core).as_deref(), Some(""));
 }

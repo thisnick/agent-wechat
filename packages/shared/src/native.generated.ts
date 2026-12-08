@@ -2275,7 +2275,8 @@ remarkPending?: boolean,
 privacyUnavailable?: string,
 /**
  * The contact's labels (tags), in the order the contact's saved list names
- * them. Empty when none are saved.
+ * them. Empty when none are saved. A label not in the account's label list
+ * (deleted, or not fetched yet) is left out, as the official client does.
  */
 labels: Array<NativeContactLabelRef>, };
 export type NativeContactLabelRef = {
@@ -2284,10 +2285,9 @@ export type NativeContactLabelRef = {
  */
 id: number,
 /**
- * Label name. Null until the account's label list includes this ID
- * (a refresh is queued when a contact names an unknown label).
+ * Label name.
  */
-name: string | null, };
+name: string, };
 export type NativeContactLabel = {
 /**
  * Label ID assigned by WeChat.

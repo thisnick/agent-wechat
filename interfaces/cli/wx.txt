@@ -363,7 +363,7 @@ wx contacts labels create --detach | switch | Return as soon as the work is queu
 wx contacts labels create --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts labels create --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts labels create <NAME> | position 1, required | Label name: not blank, at most 36 UTF-16 units, none of `、，；,;`, and not the name of another label
-wx contacts labels delete | - | Delete a label. WeChat removes it from every contact that has it
+wx contacts labels delete | - | Delete a label. It no longer shows on any contact that had it
 wx contacts labels delete --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts labels delete --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts labels delete --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends

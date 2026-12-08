@@ -270,9 +270,10 @@ impl Core {
         contact: &ContactRecord,
         allow_controlled: bool,
     ) -> Result<()> {
-        let Some(list) = labels::contact_label_list(contact)? else {
-            return Ok(());
-        };
+        // The official converter copies field 61 unconditionally: a record
+        // without it means the contact has no labels (Linux 4.1.13.26,
+        // `0x786a2f0`), for sync pushes and exact lookups alike.
+        let list = labels::contact_label_list(contact)?.unwrap_or_default();
         if !allow_controlled
             && wechat_protocol::controlled_contact_fields(&contact.raw)?.contains(&61)
         {
@@ -334,9 +335,12 @@ impl Core {
     }
 
     /// Add each contact's saved labels as `labels: [{id, name}]`, in the
-    /// order the contact's list names them. A label the profile's list
-    /// doesn't have yet has a null name. A contact without a saved list, or
-    /// with one this build can't read, gets an empty array.
+    /// order the contact's list names them. Like the official client, an ID
+    /// the saved label list doesn't have is left out: a label deleted on
+    /// WeChat stays in the contact's stored list (WeChat sends no update),
+    /// and a label new to this account appears once the queued list fetch
+    /// brings it. A contact without a saved list, or with one this build
+    /// can't read, gets an empty array.
     fn add_contact_labels(
         &self,
         reader: &wechat_profile::ProfileReader,
@@ -356,7 +360,7 @@ impl Core {
             };
             item["labels"] = Value::Array(
                 ids.into_iter()
-                    .map(|id| json!({"id":id,"name":names.get(&id)}))
+                    .filter_map(|id| names.get(&id).map(|name| json!({"id":id,"name":name})))
                     .collect(),
             );
         }

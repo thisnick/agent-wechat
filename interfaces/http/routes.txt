@@ -619,10 +619,10 @@ response NativeContact.classification.openIm.wordings[].languageId | integer, re
 response NativeContact.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContact.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
 response NativeContact.id | string, required | Contact ID. It is the same as `username`.
-response NativeContact.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved.
+response NativeContact.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContact.labels[] | object | A label on one contact.
 response NativeContact.labels[].id | integer, required, min 0, format uint32 | Label ID, as in `GET /contact-labels`.
-response NativeContact.labels[].name | string, required, nullable | Label name. Null until the account's label list includes this ID (a refresh is queued when a contact names an unknown label).
+response NativeContact.labels[].name | string, required | Label name.
 response NativeContact.nickname | string, required, nullable | The name the contact chose for themselves. Null when none is saved.
 response NativeContact.privacy | object, nullable | Current relationship settings, when available for this friend.
 response NativeContact.privacy.chatsOnly | boolean, required | Restrict this relationship to chats.
@@ -668,10 +668,10 @@ response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContactPage.items[]<NativeContact>.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
 response NativeContactPage.items[]<NativeContact>.id | string, required | Contact ID. It is the same as `username`.
-response NativeContactPage.items[]<NativeContact>.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved.
+response NativeContactPage.items[]<NativeContact>.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContactPage.items[]<NativeContact>.labels[] | object | A label on one contact.
 response NativeContactPage.items[]<NativeContact>.labels[].id | integer, required, min 0, format uint32 | Label ID, as in `GET /contact-labels`.
-response NativeContactPage.items[]<NativeContact>.labels[].name | string, required, nullable | Label name. Null until the account's label list includes this ID (a refresh is queued when a contact names an unknown label).
+response NativeContactPage.items[]<NativeContact>.labels[].name | string, required | Label name.
 response NativeContactPage.items[]<NativeContact>.nickname | string, required, nullable | The name the contact chose for themselves. Null when none is saved.
 response NativeContactPage.items[]<NativeContact>.privacy | object, nullable | Current relationship settings, when available for this friend.
 response NativeContactPage.items[]<NativeContact>.privacy.chatsOnly | boolean, required | Restrict this relationship to chats.

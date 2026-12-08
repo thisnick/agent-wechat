@@ -4713,7 +4713,7 @@
           },
           "labels": {
             "default": [],
-            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved.",
+            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved. A label not in the account's label list\n(deleted, or not fetched yet) is left out, as the official client does.",
             "items": {
               "$ref": "#/components/schemas/NativeContactLabelRef"
             },
@@ -4864,11 +4864,8 @@
             "type": "integer"
           },
           "name": {
-            "description": "Label name. Null until the account's label list includes this ID\n(a refresh is queued when a contact names an unknown label).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Label name.",
+            "type": "string"
           }
         },
         "required": [

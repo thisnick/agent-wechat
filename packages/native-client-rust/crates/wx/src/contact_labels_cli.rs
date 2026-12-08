@@ -33,7 +33,7 @@ pub(crate) enum ContactLabelCommand {
         #[command(flatten)]
         options: MutationOptions,
     },
-    /// Delete a label. WeChat removes it from every contact that has it.
+    /// Delete a label. It no longer shows on any contact that had it.
     Delete {
         /// Label ID from `wx contacts labels list`.
         id: u32,

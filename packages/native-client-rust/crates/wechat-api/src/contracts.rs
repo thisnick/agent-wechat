@@ -338,7 +338,8 @@ pub struct NativeContact {
     #[ts(optional)]
     pub privacy_unavailable: Option<String>,
     /// The contact's labels (tags), in the order the contact's saved list names
-    /// them. Empty when none are saved.
+    /// them. Empty when none are saved. A label not in the account's label list
+    /// (deleted, or not fetched yet) is left out, as the official client does.
     #[serde(default)]
     pub labels: Vec<NativeContactLabelRef>,
 }
@@ -348,9 +349,8 @@ pub struct NativeContact {
 pub struct NativeContactLabelRef {
     /// Label ID, as in `GET /contact-labels`.
     pub id: u32,
-    /// Label name. Null until the account's label list includes this ID
-    /// (a refresh is queued when a contact names an unknown label).
-    pub name: Option<String>,
+    /// Label name.
+    pub name: String,
 }
 /// One of the account's contact labels (tags), as saved in the profile.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
