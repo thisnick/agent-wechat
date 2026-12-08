@@ -345,6 +345,15 @@ impl crate::upstream::Upstream for BoundUpstream {
         scene: wechat_protocol::favorites::FavoriteSyncScene
     ) -> wechat_protocol::favorites::FavoriteSyncPage => favorites_sync_page);
     forward!(favorites_batch_get(ids: &[u32]) -> wechat_protocol::favorites::FavoriteBatch => favorites_batch_get);
+    fn moments(
+        &self,
+        state: &mut AccountState,
+        request: &crate::moments_upstream::MomentsRequest,
+    ) -> Result<crate::moments_upstream::MomentsReply> {
+        mirror(&self.client, state, async |scoped| {
+            request.send(scoped).await
+        })
+    }
     forward!(download_voice(server_id: u64, length: u32, offset: u32) -> wechat_protocol::VoiceChunk => download_voice_chunk);
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);

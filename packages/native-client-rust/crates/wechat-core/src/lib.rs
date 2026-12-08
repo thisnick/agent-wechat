@@ -51,6 +51,7 @@ mod moments_media;
 pub use moments::MomentQuery;
 mod moments_types;
 pub use moments_types::*;
+pub mod moments_upstream;
 mod moments_view;
 pub use mention_send::{TextMentionPosition, TextMentions};
 pub mod media_types;

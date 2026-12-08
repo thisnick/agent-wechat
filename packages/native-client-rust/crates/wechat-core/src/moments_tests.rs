@@ -9,7 +9,12 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>) {
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     store.create_account("one").unwrap();
     let core = Core::new(store, None).unwrap();
-    // An accepted login, as the media storage tests set one up.
+    core.test_managed_profile("one", &login_state()).unwrap();
+    (temporary, core)
+}
+
+/// An accepted login, as the media storage tests set one up.
+fn login_state() -> AccountState {
     let mut state = crate::runtime::tests::state();
     state.device.device_id = vec![b'A'; 16];
     state.uin = 7;
@@ -21,8 +26,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>) {
     .unwrap();
     state.key_info = vec![4; 180];
     state.database_password = vec![42; 32];
-    core.test_managed_profile("one", &state).unwrap();
-    (temporary, core)
+    state
 }
 
 /// Store a first feed page of `tids` (newest first after sorting).
@@ -425,4 +429,98 @@ async fn the_first_page_hash_is_kept_only_when_every_post_was_stored() {
     core.store_moments("one", "wxid_self", &feed, 0, false, page)
         .unwrap();
     assert_eq!(core.moments_memory("one").feed_md5, "h3");
+}
+
+/// A native upstream for Moments tests: page and post requests are rejected
+/// at the envelope with -13, and media downloads return one PNG.
+#[derive(Default)]
+struct MomentsServer {
+    http: Arc<PngServer>,
+}
+
+#[derive(Default)]
+struct PngServer {
+    requests: std::sync::atomic::AtomicUsize,
+}
+
+const PNG: &str =
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478\
+                   9c63606060f80f00010401005fe5c34b0000000049454e44ae426082";
+
+fn png() -> Vec<u8> {
+    let hex: String = PNG.split_whitespace().collect();
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+impl wechat_protocol::transport::HttpTransport for PngServer {
+    fn send<'a>(
+        &'a self,
+        _: wechat_protocol::transport::HttpRequest,
+    ) -> wechat_protocol::transport::TransportFuture<
+        'a,
+        Result<wechat_protocol::transport::HttpResponse>,
+    > {
+        self.requests
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            Ok(wechat_protocol::transport::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: png(),
+            })
+        })
+    }
+}
+
+impl crate::upstream::Upstream for MomentsServer {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn moments(
+        &self,
+        _: &mut AccountState,
+        _: &crate::moments_upstream::MomentsRequest,
+    ) -> Result<crate::moments_upstream::MomentsReply> {
+        Err(wechat_protocol::ServiceRejected::new(
+            wechat_protocol::Service::NativeEnvelope,
+            wechat_protocol::ServiceRejected::SESSION_REJECTED,
+        )
+        .into())
+    }
+    fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
+        Some(self.http.clone())
+    }
+}
+
+/// The fixture with `server` as the upstream, and the account connected.
+fn fixture_with(server: Arc<MomentsServer>) -> (tempfile::TempDir, Arc<Core>) {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::with_upstream(store.clone(), None, server).unwrap();
+    core.test_managed_profile("one", &login_state()).unwrap();
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    store
+        .mark_validated_if_active("one", &core.ownership_generation)
+        .unwrap();
+    (temporary, core)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_rejected_at_the_envelope_signs_the_account_out() {
+    let (_temporary, core) = fixture_with(Arc::default());
+    let error = core
+        .moments_page("one", MomentQuery::new(None, None, None).unwrap())
+        .await
+        .err()
+        .unwrap();
+    // The Moments code added inside stays in the chain; the outermost is
+    // the declared auth error.
+    assert!(codes::AUTH_REQUIRED.is(&error), "{error:#}");
+    assert!(codes::MOMENTS_REQUEST_FAILED.is_in(&error));
+    assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
+    assert_eq!(core.account_status("one").unwrap()["authenticated"], false);
 }

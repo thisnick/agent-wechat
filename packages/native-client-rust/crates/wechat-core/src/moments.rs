@@ -12,6 +12,7 @@
 //! kept.
 use crate::account_network::AccountNetworkPermit;
 use crate::moments_types::{Moment, MomentPage};
+use crate::moments_upstream::{MomentsReply, MomentsRequest};
 use crate::{moments_album, moments_view, Core};
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::BTreeMap;
@@ -327,7 +328,8 @@ impl Core {
                     ..Default::default()
                 };
                 let page = self
-                    .native_request(account, state, async |r| r.moments_timeline(&request).await)
+                    .moments_read(account, state, MomentsRequest::Timeline(request.clone()))
+                    .and_then(MomentsReply::timeline)
                     .map_err(failed("feed"))?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
@@ -355,9 +357,8 @@ impl Core {
                     ..Default::default()
                 };
                 let first = self
-                    .native_request(account, state, async |r| {
-                        r.moments_user_page(&request).await
-                    })
+                    .moments_read(account, state, MomentsRequest::UserPage(request.clone()))
+                    .and_then(MomentsReply::user_page)
                     .map_err(failed("album"))?;
                 let page = moments_album::collect(first, |max_id| {
                     // As the official client's continuation loop, which
@@ -367,10 +368,9 @@ impl Core {
                         max_id,
                         ..request.clone()
                     };
-                    self.native_request(account, state, async |r| {
-                        r.moments_user_page(&request).await
-                    })
-                    .map_err(failed("album"))
+                    self.moments_read(account, state, MomentsRequest::UserPage(request))
+                        .and_then(MomentsReply::user_page)
+                        .map_err(failed("album"))
                 })?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
@@ -567,10 +567,7 @@ impl Core {
                     guard: Some(guard),
                     runtime,
                 };
-                ensure!(
-                    core.upstream.uses_account_owner(),
-                    codes::UNSUPPORTED_SIMULATOR_OPERATION
-                );
+                crate::upstream::require_native(core.upstream.kind())?;
                 // Refuse a profile this daemon may not write before asking WeChat.
                 core.write_options(&account, INTENT)?;
                 let mut state = core.session_state(&account, &fence)?;
@@ -583,9 +580,8 @@ impl Core {
                 let own = state.own_username.clone();
                 let fetched = permit.transfer(&core, &account, || match detail {
                     Some(id) => core
-                        .native_request(&account, &mut state, async |r| {
-                            r.moments_object_detail(id).await
-                        })
+                        .moments_read(&account, &mut state, MomentsRequest::ObjectDetail(id))
+                        .and_then(MomentsReply::object_detail)
                         .map_err(failed("post"))
                         .map(|object| FetchedPage {
                             objects: Some(object.into_iter().collect()),
