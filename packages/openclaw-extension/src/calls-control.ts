@@ -16,9 +16,9 @@ const GOODBYE_POLL_MS = 50;
 
 /** The call service's side of the control tools, bound to one call. */
 export type VoiceCallControl = {
-  /** Ends this call, or leaves this conference, once the speech already queued (the goodbye) has played.
-   * After `cancel` aborts, it returns without hanging up. */
-  hangup(reason: CallHangupReason, cancel: AbortSignal): Promise<void>;
+  /** Ends this call, or leaves this conference, once the speech already queued (the goodbye) has played,
+   * or at once when `cutShort` aborts because someone spoke over the goodbye. */
+  hangup(reason: CallHangupReason, cutShort: AbortSignal): Promise<void>;
   /** Invites contacts into this conference. `assertCurrent` throws once the requesting authority has ended. */
   invite?(contactIds: string[], assertCurrent: () => void): Promise<void>;
 };
@@ -35,7 +35,7 @@ export type CallControl = {
   instructions?: string;
   handles(name: string): boolean;
   run(callId: string, name: string, args: unknown, submit: Submit): Promise<void>;
-  /** Someone spoke over the voice model: a hang-up still waiting for its goodbye is cancelled. */
+  /** Someone spoke over the voice model: a hang-up waiting for its goodbye goes ahead at once. */
   interrupted(): void;
 };
 
@@ -102,7 +102,7 @@ export function createCallControl(options: {
   const instructions = [
     `To hang up, say a short goodbye first, then call ${END_CALL_TOOL}; the call ends once your goodbye has played. Saying goodbye alone does not end the call.`,
     options.conference ? `In this conference ${END_CALL_TOOL} leaves only you; the others stay connected.` : undefined,
-    `Hang up when the caller asks you to, or once you have both said goodbye. If someone speaks before your goodbye has played, the call continues.`,
+    `Hang up when the caller asks you to, or once you have both said goodbye. Once you call ${END_CALL_TOOL}, the call ends, even if someone speaks over your goodbye.`,
     invitees.length
       ? `To invite someone into this conference when asked, call ${INVITE_TOOL}. Say that an invitation was sent only after its result confirms it; a later call update tells you when someone joins.`
       : undefined,
@@ -113,26 +113,17 @@ export function createCallControl(options: {
     if (ending) return;
     const value = args && typeof args === "object" ? (args as { reason?: unknown }).reason : undefined;
     const reason = CALL_HANGUP_REASONS.find((item) => item === value) ?? "other";
-    const cancel = new AbortController();
-    ending = cancel;
-    // A result the provider answers would talk over the goodbye; without suppression, none is sent.
-    const suppressible = options.suppressible();
+    // A hang-up is final: speech over the goodbye only ends the wait for it.
+    const cutShort = new AbortController();
+    ending = cutShort;
     try {
-      if (suppressible) await submit({ status: "ending" }, { suppressResponse: true });
-      await port.hangup(reason, cancel.signal);
+      // A result the provider answers would talk over the goodbye; without suppression, none is sent.
+      if (options.suppressible()) await submit({ status: "ending" }, { suppressResponse: true });
+      await port.hangup(reason, cutShort.signal);
     } catch {
       ending = undefined;
       return submit({ error: "The call could not be ended." });
     }
-    if (!cancel.signal.aborted) return;
-    // Someone spoke before the goodbye finished. A provider that answers results hears why the call goes on;
-    // one that took the suppressed result simply answers what was said.
-    ending = undefined;
-    if (!suppressible)
-      return submit({
-        status: "cancelled",
-        message: `Someone spoke before your goodbye finished, so the call continues. Answer them, and call ${END_CALL_TOOL} again when the call should end.`,
-      });
   };
   const invite = async (send: NonNullable<VoiceCallControl["invite"]>, args: unknown, submit: Submit) => {
     const ids = args && typeof args === "object" ? (args as { contactIds?: unknown }).contactIds : undefined;

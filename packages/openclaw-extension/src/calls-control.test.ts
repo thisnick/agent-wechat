@@ -20,13 +20,14 @@ function recorder() {
   return { results, submit: (result: unknown, options?: { suppressResponse?: boolean }) => void results.push({ result, options }) };
 }
 function port() {
-  const state = { hangups: [] as CallHangupReason[], invites: [] as string[][], hangupError: false, inviteError: false, holdUntilCancelled: false };
+  const state = { hangups: [] as CallHangupReason[], invites: [] as string[][], hangupError: false, inviteError: false, holdGoodbye: false, cutShort: 0 };
   const value: Required<VoiceCallControl> = {
-    async hangup(reason, cancel) {
+    async hangup(reason, cutShort) {
       state.hangups.push(reason);
       if (state.hangupError) throw Error("synthetic");
-      // Stands in for a goodbye that is still playing.
-      if (state.holdUntilCancelled) await new Promise((resolve) => cancel.addEventListener("abort", resolve, { once: true }));
+      // Stands in for a goodbye that plays until someone speaks over it.
+      if (state.holdGoodbye) await new Promise((resolve) => cutShort.addEventListener("abort", resolve, { once: true }));
+      if (cutShort.aborted) state.cutShort++;
     },
     async invite(contactIds, assertCurrent) {
       assertCurrent();
@@ -75,25 +76,23 @@ test("end_call suppresses its result where the provider allows it, maps unknown 
   assert.deepEqual(state.hangups, ["other", "conversation_finished"], "a failed hang-up can be asked for again");
 });
 
-test("speech over the goodbye cancels the hang-up and the voice model can ask again", async () => {
-  for (const suppressible of [false, true]) {
-    const { state, value } = port();
-    state.holdUntilCancelled = true;
-    const control = createCallControl({ port: value, conference: false, canInvite: () => true, present: () => [], suppressible: () => suppressible });
-    const { results, submit } = recorder();
-    control.interrupted(); // Nothing to cancel yet.
-    const first = control.run("first", END_CALL_TOOL, { reason: "conversation_finished" }, submit);
-    await delay(0);
-    control.interrupted();
-    await first;
-    const cancelled = results.filter((item) => JSON.stringify(item.result).includes("cancelled"));
-    // A provider that answers every result is told why the call goes on; one that took the suppressed result just answers the speech.
-    assert.equal(cancelled.length, suppressible ? 0 : 1);
-    if (!suppressible) assert.match(JSON.stringify(cancelled[0].result), /call end_call again/);
-    state.holdUntilCancelled = false;
-    await control.run("second", END_CALL_TOOL, { reason: "caller_asked" }, submit);
-    assert.deepEqual(state.hangups, ["conversation_finished", "caller_asked"]);
-  }
+// A regression that stops passing the cut-short signal would otherwise wait forever.
+test("speech over the goodbye hangs up at once: a hang-up is final", { timeout: 5000 }, async () => {
+  const { state, value } = port();
+  state.holdGoodbye = true;
+  const control = createCallControl({ port: value, conference: false, canInvite: () => true, present: () => [], suppressible: () => false });
+  const { results, submit } = recorder();
+  control.interrupted(); // No hang-up is waiting yet.
+  assert.equal(state.cutShort, 0);
+  const first = control.run("first", END_CALL_TOOL, { reason: "conversation_finished" }, submit);
+  await delay(0);
+  control.interrupted();
+  await first;
+  assert.equal(state.cutShort, 1, "the speech ends the wait for the goodbye");
+  assert.deepEqual(results, [], "nothing tells the model the call goes on");
+  assert.match(control.instructions ?? "", /the call ends, even if someone speaks over your goodbye/);
+  await control.run("second", END_CALL_TOOL, { reason: "caller_asked" }, submit);
+  assert.deepEqual(state.hangups, ["conversation_finished"], "the call is already ending");
 });
 
 test("a failed acknowledgement does not leave the call unable to hang up", async () => {
@@ -200,7 +199,7 @@ test("invitees are the group's members among the listed contacts, without rooms 
   );
 });
 
-test("a Google Live owner conference hangs up and invites through its own tools until owner authority is revoked", async () => {
+test("a Google Live owner conference hangs up and invites through its own tools until owner authority is revoked", { timeout: 20000 }, async () => {
   const path: string = "openclaw/plugin-sdk/realtime-voice";
   const sdk = await import(path);
   const voice = {
@@ -299,17 +298,16 @@ test("a Google Live owner conference hangs up and invites through its own tools 
   assert.equal(state.invites.length, 1);
   assert.equal(session.binding?.().owner, false);
   // Hanging up only ends our side, so it stays available after the owner grant is gone.
-  // Someone speaking over the goodbye (Google's interruption) keeps the call going.
-  state.holdUntilCancelled = true;
+  // Someone speaking over the goodbye (Google's interruption) ends the call at once.
+  state.holdGoodbye = true;
+  const before = results.length;
   const interrupted = bridge().onToolCall({ name: END_CALL_TOOL, callId: "interrupted", args: { reason: "conversation_finished" } });
   await delay(0);
   bridge().audioSink.clearAudio("barge-in");
   await interrupted;
-  assert.match(JSON.stringify(results.at(-1)), /cancelled/);
-  state.holdUntilCancelled = false;
-  const before = results.length;
-  await bridge().onToolCall({ name: END_CALL_TOOL, callId: "end", args: { reason: "caller_asked" } });
-  assert.deepEqual(state.hangups, ["conversation_finished", "caller_asked"]);
+  assert.equal(state.cutShort, 1);
+  await bridge().onToolCall({ name: END_CALL_TOOL, callId: "again", args: { reason: "caller_asked" } });
+  assert.deepEqual(state.hangups, ["conversation_finished"], "one hang-up per call");
   assert.equal(results.length, before, "no result is sent for the hang-up: Google would answer it over the goodbye");
   await session.close();
   // A read-only conference gets end_call but never invite_to_call, even with invitees.
