@@ -1,4 +1,5 @@
-//! Read saved Favorites and their tags; remove favorites and change tags.
+//! Read saved Favorites and their tags; add chat messages, remove favorites
+//! and change tags.
 use super::*;
 
 #[derive(Subcommand)]
@@ -22,6 +23,11 @@ pub enum FavoriteCommand {
     Get {
         /// Favorite ID from favorites list.
         id: u32,
+    },
+    /// Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top.
+    Add {
+        /// Message ID from wx messages list --json (the id field).
+        message_id: String,
     },
     /// Add tags to a favorite and remove tags from it on WeChat, in one request.
     Set {
@@ -90,6 +96,14 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
+        FavoriteCommand::Add { message_id } => {
+            let body = json!({ "messageId": message_id });
+            let value = change(remote, reqwest::Method::POST, "favorites", Some(body)).await?;
+            if let Some(exit) = add_exit(&value)? {
+                outcome::set_exit(exit);
+            }
+            Ok(value)
+        }
         FavoriteCommand::Set {
             id,
             add_tags,
@@ -206,6 +220,12 @@ fn removal_exit(value: &Value) -> Result<Option<i32>> {
     Ok(outcome_exit(change.outcome))
 }
 
+/// The exit status for an add: 9 when WeChat refused, 8 when it did not say.
+fn add_exit(value: &Value) -> Result<Option<i32>> {
+    let add: wechat_core::FavoriteAdd = serde_json::from_value(value.clone())?;
+    Ok(outcome_exit(add.outcome))
+}
+
 /// The exit status for a tag change: the most serious outcome among its
 /// tags, refused before unconfirmed; none when every tag was applied.
 fn tags_exit(value: &Value) -> Result<Option<i32>> {
@@ -309,6 +329,15 @@ mod tests {
             Some(9)
         );
         assert!(tags_exit(&json!({"id": 7})).is_err());
+    }
+
+    #[test]
+    fn an_add_exits_with_its_outcome() {
+        let add = |outcome: &str| json!({"id": null, "outcome": outcome, "serviceCode": null, "favorite": null, "profileError": null});
+        assert_eq!(add_exit(&add("applied")).unwrap(), None);
+        assert_eq!(add_exit(&add("refused")).unwrap(), Some(9));
+        assert_eq!(add_exit(&add("unconfirmed")).unwrap(), Some(8));
+        assert!(add_exit(&json!({"id": 5})).is_err());
     }
 
     #[test]

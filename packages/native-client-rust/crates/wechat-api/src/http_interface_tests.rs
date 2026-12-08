@@ -57,6 +57,8 @@ payloads! {
     "FavoriteList" => wechat_core::FavoriteList,
     "Favorite" => wechat_core::Favorite,
     "FavoriteTags" => wechat_core::FavoriteTags,
+    "FavoriteAddInput" => crate::favorites::FavoriteAddInput,
+    "FavoriteAdd" => wechat_core::FavoriteAdd,
     "FavoriteTagsUpdate" => crate::favorites::FavoriteTagsUpdate,
     "FavoriteTagUpdate" => crate::favorites::FavoriteTagUpdate,
     "FavoriteTagsChange" => wechat_core::FavoriteTagsChange,
@@ -568,7 +570,7 @@ const TAGS: &[(&str, &str)] = &[
     ("events", "The replayable event log and stream."),
     (
         "favorites",
-        "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
+        "Saved Favorites and their tags, read from the account's profile; adding messages, deleting and tagging them on WeChat.",
     ),
     ("groups", "Saved groups, their members and group changes."),
     ("media", "Uploads, media assets, downloads and jobs."),

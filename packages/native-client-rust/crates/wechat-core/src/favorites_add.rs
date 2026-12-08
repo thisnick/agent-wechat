@@ -1,0 +1,534 @@
+//! Adding a chat message to Favorites, as the official client does when a
+//! message is added from its menu.
+//!
+//! The message is read from the official profile and turned into the
+//! client's `<favitem>` XML. The official client first looks the message up
+//! by its source ID: when a favorite with a server ID already has it, only
+//! that favorite's time moves (CGI 426), so adding again is harmless. When a
+//! row without a server ID has it, an earlier add's outcome is unknown, and
+//! the add is sent again with that row's client ID (its row ID and time),
+//! which the server uses to recognise the repeat. Otherwise a new row is
+//! stored, as the official client stores it, before the add (CGI 401) is
+//! sent. That is why adding needs no idempotency key.
+//!
+//! The request is made like every Favorites change: with the account lock,
+//! the push session's credentials and its session fence, checked after the
+//! request and before the answer is stored. It is sent once. When its outcome
+//! is unknown, one Favorites sync runs in the same request: if the favorite
+//! arrived, the add is reported applied; otherwise it is reported
+//! unconfirmed and the row stays pending, so a later add sends it again with
+//! the same client ID, as the official client's retry does. After every other
+//! request that was sent, a sync starts in the background, as the server's
+//! notice of the change would start it.
+//!
+//! Text, links and locations are supported. Pictures and videos need their
+//! files on the Favorites CDN first; [`Core::attach_favorite_media`] is where
+//! that step goes.
+use super::*;
+use crate::downloads::{MSG_TYPE_APP, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_TEXT};
+use ts_rs::TS;
+use wechat_protocol::favorites::{
+    favorite_data_id, FavoriteAddReply, FavoriteAddRequest, FavoriteChatItem, FavoriteLinkContent,
+    FavoriteLocationContent, FavoriteMessageContent, FavoriteMessageSource, FavoriteTouchReply,
+};
+
+/// Durable intent of the profile writes an add makes.
+const ADD_INTENT: &str = "favorites-add";
+/// Most bytes of message XML read for a link.
+const MAX_APP_XML: usize = 256 * 1024;
+
+/// The outcome of adding a chat message to Favorites.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteAdd {
+    /// Favorite ID. Null when WeChat has not reported one.
+    pub id: Option<u32>,
+    /// `applied` when WeChat added the message, or moved the time of the
+    /// favorite that already holds it, as adding a message again in WeChat
+    /// does. `refused` when WeChat refused; `serviceCode` gives its result.
+    /// `unconfirmed` when WeChat's answer was lost and the sync that followed
+    /// did not show the favorite: adding the message again repeats the same
+    /// request, and WeChat recognises a repeat.
+    pub outcome: FavoriteChangeOutcome,
+    /// WeChat's result code when it refused; null otherwise.
+    pub service_code: Option<i32>,
+    /// The favorite, as `GET /favorites/{id}` returns it. Null when it has no
+    /// ID yet.
+    pub favorite: Option<Favorite>,
+    /// Why the profile could not be updated after WeChat answered; null when
+    /// it was. The next sync updates it.
+    pub profile_error: Option<String>,
+}
+
+/// What one add sends.
+enum AddPlan {
+    /// The message is already a favorite on the server: move its time.
+    Touch {
+        local_id: i64,
+        id: u32,
+        update_time: u32,
+    },
+    /// Send the add for the stored row `local_id`.
+    Add {
+        local_id: i64,
+        request: FavoriteAddRequest,
+    },
+    /// The official client is still copying the favorite's media; it sends
+    /// nothing then.
+    Wait { id: u32 },
+}
+
+enum AddReply {
+    Added(FavoriteAddReply),
+    Touched(FavoriteTouchReply),
+}
+
+/// What the request step found.
+enum AddStep {
+    Done(Box<FavoriteAdd>),
+    /// The request was sent and its outcome is unknown.
+    Unknown {
+        source_id: String,
+    },
+}
+
+/// What the profile message gives: the favorite to build and its source ID.
+struct AddDraft {
+    item: FavoriteChatItem,
+    source_id: String,
+}
+
+fn done(id: Option<u32>, outcome: FavoriteChangeOutcome) -> FavoriteAdd {
+    FavoriteAdd {
+        id,
+        outcome,
+        service_code: None,
+        favorite: None,
+        profile_error: None,
+    }
+}
+
+/// The current time in milliseconds.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64)
+}
+
+impl Core {
+    /// Add one chat message to Favorites. The message must be in the profile,
+    /// with a server ID, and be a text, a link or a location.
+    pub async fn add_favorite(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+    ) -> Result<FavoriteAdd> {
+        let sent = Arc::new(AtomicBool::new(false));
+        let synced = Arc::new(AtomicBool::new(false));
+        let (marker, sync_marker) = (sent.clone(), synced.clone());
+        let message_id = message_id.to_owned();
+        let result = self
+            .session_request(account, "favorites", |fence| {
+                let core = self.clone();
+                let account = account.to_owned();
+                async move {
+                    let step = core
+                        .favorites_step(&account, &fence, move |core, account, call| {
+                            core.add_favorite_step(account, call, &message_id, &marker)
+                        })
+                        .await?;
+                    match step {
+                        AddStep::Done(add) => Ok(*add),
+                        AddStep::Unknown { source_id } => {
+                            sync_marker.store(true, Ordering::Release);
+                            core.confirm_favorite_add(&account, fence, source_id).await
+                        }
+                    }
+                }
+            })
+            .await;
+        if sent.load(Ordering::Acquire) && !synced.load(Ordering::Acquire) {
+            self.start_favorites_sync(account, FavoriteSyncScene::Notified);
+        }
+        let mut add = result?;
+        if let Some(id) = add.id {
+            let core = self.clone();
+            let account = account.to_owned();
+            add.favorite = blocking(move || Ok(core.favorite(&account, id).ok())).await?;
+        }
+        Ok(add)
+    }
+
+    /// Plan, send and store one add within a step.
+    fn add_favorite_step(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        message_id: &str,
+        sent: &AtomicBool,
+    ) -> Result<AddStep> {
+        self.ensure_profile_database(
+            account,
+            ADD_INTENT,
+            wechat_profile::FAVORITE_DATABASE,
+            wechat_profile::apply_initialize_favorites,
+        )?;
+        // Refuse an add whose result could not be stored before anything is
+        // written or sent.
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, ADD_INTENT)?;
+        let draft = self.favorite_draft(account, message_id, &call.state.own_username)?;
+        let plan = self.plan_favorite_add(account, draft)?;
+        let (local_id, update_time) = match &plan {
+            AddPlan::Wait { id } => {
+                let id = Some(*id).filter(|id| *id != 0);
+                return Ok(AddStep::Done(Box::new(done(
+                    id,
+                    FavoriteChangeOutcome::Unconfirmed,
+                ))));
+            }
+            AddPlan::Touch {
+                local_id,
+                update_time,
+                ..
+            } => (*local_id, *update_time),
+            AddPlan::Add { local_id, .. } => (*local_id, 0),
+        };
+        sent.store(true, Ordering::Release);
+        let reply = call
+            .fetch(self, account, |state| {
+                let upstream = self.account_upstream(account)?;
+                match &plan {
+                    AddPlan::Touch {
+                        id, update_time, ..
+                    } => upstream
+                        .favorites_touch(state, *id, *update_time)
+                        .map(AddReply::Touched),
+                    AddPlan::Add { request, .. } => {
+                        upstream.favorites_add(state, request).map(AddReply::Added)
+                    }
+                    AddPlan::Wait { .. } => bail!("A waiting Favorites add sends nothing"),
+                }
+            })
+            .context(codes::FAVORITE_CHANGE_UNCERTAIN)?;
+        let (source_id, touched) = match &plan {
+            AddPlan::Add { request, .. } => (request.source_id.clone(), None),
+            AddPlan::Touch { id, .. } => (String::new(), Some(*id)),
+            AddPlan::Wait { .. } => (String::new(), None),
+        };
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) if not_sent(&error) => {
+                sent.store(false, Ordering::Release);
+                return Err(error);
+            }
+            Err(error) if authentication_required(&error) => return Err(error),
+            // A touch whose answer was lost changed at most the time.
+            Err(_) if touched.is_some() => {
+                return Ok(AddStep::Done(Box::new(done(
+                    touched,
+                    FavoriteChangeOutcome::Unconfirmed,
+                ))))
+            }
+            Err(_) => return Ok(AddStep::Unknown { source_id }),
+        };
+        let (result, mut add) = match (reply, &plan) {
+            (AddReply::Added(reply), _) if reply.applied() => (
+                wechat_profile::FavoriteUploadResult::Added {
+                    id: reply.id,
+                    update_seq: reply.update_seq,
+                    version: reply.version,
+                    update_time: wechat_protocol::wire::unix_time()?,
+                },
+                done(Some(reply.id), FavoriteChangeOutcome::Applied),
+            ),
+            // Accepted without an ID: the sync shows whether it was added.
+            (AddReply::Added(reply), _) if reply.ret == 0 => {
+                return Ok(AddStep::Unknown { source_id })
+            }
+            (AddReply::Added(reply), _) => {
+                let id = Some(reply.id).filter(|id| *id != 0);
+                let mut add = done(id, FavoriteChangeOutcome::Refused);
+                add.service_code = Some(reply.ret);
+                (
+                    wechat_profile::FavoriteUploadResult::Refused {
+                        code: reply.ret,
+                        id,
+                    },
+                    add,
+                )
+            }
+            (AddReply::Touched(reply), AddPlan::Touch { id, .. }) if reply.ret == 0 => (
+                wechat_profile::FavoriteUploadResult::Touched { update_time },
+                done(Some(*id), FavoriteChangeOutcome::Applied),
+            ),
+            (AddReply::Touched(reply), AddPlan::Touch { id, .. }) => {
+                let mut add = done(Some(*id), FavoriteChangeOutcome::Refused);
+                add.service_code = Some(reply.ret);
+                (
+                    wechat_profile::FavoriteUploadResult::Refused {
+                        code: reply.ret,
+                        id: None,
+                    },
+                    add,
+                )
+            }
+            (AddReply::Touched(_), _) => bail!("Favorites touch reply without a touch"),
+        };
+        add.profile_error = profile_error(
+            wechat_profile::apply_favorite_upload_result(
+                &location, &keys, local_id, &result, &options,
+            )
+            .map(|_| ())
+            .map_err(anyhow::Error::from),
+        );
+        Ok(AddStep::Done(Box::new(add)))
+    }
+
+    /// Decide what to send, as the official client does: move the time of a
+    /// favorite that already holds the message, send again the add of a row
+    /// that holds it without a server ID, or store a new row to add. Marks
+    /// the row as uploading before anything is sent.
+    fn plan_favorite_add(&self, account: &str, mut draft: AddDraft) -> Result<AddPlan> {
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, ADD_INTENT)?;
+        let rows = self
+            .profile_reader(account)?
+            .favorite_source_rows(&draft.source_id)?;
+        let source_type = draft.item.source.source_type().code();
+        if let Some(row) = rows.first() {
+            // Media still being copied (1) or whose copy failed (3).
+            if matches!(row.trans_res_status, 1 | 3) {
+                return Ok(AddPlan::Wait { id: row.id });
+            }
+            wechat_profile::apply_favorite_upload_started(
+                &location,
+                &keys,
+                row.local_id,
+                &options,
+            )?;
+            if row.id != 0 {
+                return Ok(AddPlan::Touch {
+                    local_id: row.local_id,
+                    id: row.id,
+                    update_time: wechat_protocol::wire::unix_time()?,
+                });
+            }
+            let xml = if row.content.is_empty() {
+                draft.item.xml()?
+            } else {
+                row.content.clone()
+            };
+            return Ok(AddPlan::Add {
+                local_id: row.local_id,
+                request: FavoriteAddRequest {
+                    client_id: format!("{}{}", row.local_id, row.update_time),
+                    item_type: u32::try_from(row.item_type).unwrap_or(draft.item.item_type()),
+                    source_type,
+                    source_id: draft.source_id,
+                    xml,
+                },
+            });
+        }
+        self.attach_favorite_media(account, &mut draft.item)?;
+        let xml = draft.item.xml()?;
+        let (from_user, real_chat_name) = draft.item.source.chat_names();
+        let new = wechat_profile::FavoriteNewItem {
+            item_type: draft.item.item_type() as i32,
+            source_id: draft.source_id.clone(),
+            from_user: from_user.to_owned(),
+            real_chat_name: real_chat_name.to_owned(),
+            xml: xml.clone(),
+            update_time: draft.item.created_at,
+        };
+        let local_id = wechat_profile::apply_favorite_new_item(&location, &keys, &new, &options)?;
+        Ok(AddPlan::Add {
+            local_id,
+            request: FavoriteAddRequest {
+                client_id: format!("{local_id}{}", draft.item.created_at),
+                item_type: draft.item.item_type(),
+                source_type,
+                source_id: draft.source_id,
+                xml,
+            },
+        })
+    }
+
+    /// Fill in a favorite's attachments before it is stored and sent. Text,
+    /// links and locations have none to upload: the official client sends a
+    /// link without a thumbnail when it has none saved, as here. Pictures and
+    /// videos will upload their files to the Favorites CDN at this point and
+    /// fill in their data items.
+    fn attach_favorite_media(&self, _account: &str, item: &mut FavoriteChatItem) -> Result<()> {
+        match item.content {
+            FavoriteMessageContent::Text(_)
+            | FavoriteMessageContent::Link(_)
+            | FavoriteMessageContent::Location(_) => Ok(()),
+            _ => bail!(codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE),
+        }
+    }
+
+    /// After an add whose outcome is unknown, run one Favorites sync and look
+    /// for the message again: applied when a favorite with a server ID now
+    /// holds it, otherwise unconfirmed with the row left pending.
+    async fn confirm_favorite_add(
+        self: &Arc<Self>,
+        account: &str,
+        fence: SessionFence,
+        source_id: String,
+    ) -> Result<FavoriteAdd> {
+        match self
+            .sync_favorites(account, fence, FavoriteSyncScene::Notified)
+            .await
+        {
+            Err(error) if authentication_required(&error) => return Err(error),
+            _ => {}
+        }
+        let core = self.clone();
+        let account = account.to_owned();
+        blocking(move || {
+            let rows = core
+                .profile_reader(&account)?
+                .favorite_source_rows(&source_id)?;
+            Ok(match rows.iter().find(|row| row.id != 0) {
+                Some(row) => done(Some(row.id), FavoriteChangeOutcome::Applied),
+                None => done(None, FavoriteChangeOutcome::Unconfirmed),
+            })
+        })
+        .await
+    }
+
+    /// The favorite a profile message makes.
+    fn favorite_draft(&self, account: &str, message_id: &str, own: &str) -> Result<AddDraft> {
+        let id = crate::source_message_id(message_id).context(codes::MESSAGE_NOT_FOUND)?;
+        let msg = self
+            .profile_reader(account)?
+            .message(&id, Some(own))
+            .ok()
+            .context(codes::MESSAGE_NOT_FOUND)?;
+        let peer = msg
+            .peer
+            .clone()
+            .filter(|peer| !peer.is_empty())
+            .context(codes::MESSAGE_NOT_FOUND)?;
+        ensure!(
+            msg.message_type != MSG_TYPE_RECALLED_SYS,
+            codes::MESSAGE_RECALLED
+        );
+        if let Some(server) = msg.server_message_id.as_deref() {
+            ensure!(
+                self.store.recall_marker(account, &peer, server)?.is_none(),
+                codes::MESSAGE_RECALLED
+            );
+        }
+        let unsupported = || anyhow::Error::from(codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE);
+        // A message without a server ID was never accepted by WeChat.
+        let server_id = msg
+            .server_message_id
+            .as_deref()
+            .and_then(|id| id.parse::<u64>().ok())
+            .filter(|id| *id != 0)
+            .ok_or_else(unsupported)?;
+        let outgoing = msg.outgoing.ok_or_else(unsupported)?;
+        let group = peer.ends_with("@chatroom") || peer.ends_with("@im.chatroom");
+        let (from_user, to_user) = if outgoing {
+            (own.to_owned(), peer.clone())
+        } else {
+            (peer.clone(), own.to_owned())
+        };
+        let raw = msg.content.text.as_deref().unwrap_or_default();
+        let content = crate::message_summary::strip_group_sender_prefix(
+            Some(&peer),
+            msg.sender.as_deref(),
+            raw,
+        );
+        let content = match msg.message_type {
+            MSG_TYPE_TEXT if !content.is_empty() => {
+                FavoriteMessageContent::Text(content.to_owned())
+            }
+            MSG_TYPE_LOCATION => {
+                let pin = wechat_protocol::location::parse_static_location(content)
+                    .ok_or_else(unsupported)?;
+                FavoriteMessageContent::Location(FavoriteLocationContent {
+                    latitude: pin.latitude,
+                    longitude: pin.longitude,
+                    scale: pin.scale.unwrap_or(0),
+                    label: pin.address.unwrap_or_default(),
+                    poi_name: pin.name.unwrap_or_default(),
+                    poi_id: pin.poi_id.unwrap_or_default(),
+                })
+            }
+            MSG_TYPE_APP => {
+                FavoriteMessageContent::Link(shared_link(content).ok_or_else(unsupported)?)
+            }
+            _ => return Err(unsupported()),
+        };
+        let item = FavoriteChatItem {
+            source: FavoriteMessageSource {
+                from_user,
+                to_user,
+                real_sender: if group {
+                    msg.sender.clone().unwrap_or_default()
+                } else {
+                    String::new()
+                },
+                server_id,
+                own_username: own.to_owned(),
+            },
+            content,
+            created_at: wechat_protocol::wire::unix_time()?,
+        };
+        Ok(AddDraft {
+            source_id: item.source.source_id(),
+            item,
+        })
+    }
+}
+
+/// The fields of a shared link (application message type 5) the official
+/// client copies into a favorite, as the message gives them. None for another
+/// kind of application message.
+fn shared_link(content: &str) -> Option<FavoriteLinkContent> {
+    if content.len() > MAX_APP_XML {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        content,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 8192,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    let app = if root.has_tag_name("appmsg") {
+        root
+    } else if root.has_tag_name("msg") {
+        crate::quotes::child(root, "appmsg")?
+    } else {
+        return None;
+    };
+    let field = |name: &str| {
+        crate::quotes::child(app, name)
+            .and_then(crate::quotes::leaf)
+            .unwrap_or_default()
+    };
+    if field("type").trim().parse::<i32>().ok()? != crate::app_subtypes::LINK {
+        return None;
+    }
+    Some(FavoriteLinkContent {
+        app_id: app.attribute("appid").unwrap_or_default().to_owned(),
+        url: field("url"),
+        title: field("title"),
+        description: field("des"),
+        thumb_url: field("thumburl"),
+        source_username: field("sourceusername"),
+        source_display_name: field("sourcedisplayname"),
+        data_id: favorite_data_id(now_ms(), uuid::Uuid::new_v4().as_u128() as u32),
+    })
+}
+
+#[cfg(test)]
+#[path = "favorites_add_tests.rs"]
+mod tests;

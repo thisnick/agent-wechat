@@ -19,6 +19,7 @@ pub(crate) const MSG_TYPE_IMAGE: i64 = 3;
 pub(crate) const MSG_TYPE_VOICE: i64 = 34;
 pub(crate) const MSG_TYPE_VIDEO: i64 = 43;
 pub(crate) const MSG_TYPE_STICKER: i64 = 47;
+pub(crate) const MSG_TYPE_LOCATION: i64 = 48;
 pub(crate) const MSG_TYPE_APP: i64 = crate::app_subtypes::MESSAGE_TYPE;
 pub(crate) const MSG_TYPE_SYSTEM_MIN: i64 = 10000;
 pub(crate) const MSG_TYPE_RECALLED_SYS: i64 = 10002;

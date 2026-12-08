@@ -11,10 +11,12 @@ use crate::{
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
+mod adds;
 mod changes;
 mod read;
 mod search;
 mod xml;
+pub use adds::*;
 pub use changes::*;
 pub use read::*;
 pub use search::*;

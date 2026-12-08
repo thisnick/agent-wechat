@@ -2016,6 +2016,72 @@
         ],
         "type": "object"
       },
+      "FavoriteAdd": {
+        "description": "The outcome of adding a chat message to Favorites.",
+        "properties": {
+          "favorite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Favorite"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The favorite, as `GET /favorites/{id}` returns it. Null when it has no\nID yet."
+          },
+          "id": {
+            "description": "Favorite ID. Null when WeChat has not reported one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteChangeOutcome",
+            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again repeats the same\nrequest, and WeChat recognises a repeat."
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat answered; null when\nit was. The next sync updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused; null otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "serviceCode",
+          "favorite",
+          "profileError"
+        ],
+        "type": "object"
+      },
+      "FavoriteAddInput": {
+        "additionalProperties": false,
+        "description": "A chat message to add to Favorites.",
+        "properties": {
+          "messageId": {
+            "description": "ID of the message, from the message list: a text, a link or a\nlocation. Adding a message that is already a favorite moves that\nfavorite to the top, as WeChat does.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId"
+        ],
+        "type": "object"
+      },
       "FavoriteChange": {
         "description": "The outcome of deleting a favorite, or renaming or deleting a tag.",
         "properties": {
@@ -12412,6 +12478,64 @@
             "$ref": "#/components/schemas/FavoriteList"
           }
         ]
+      },
+      "post": {
+        "operationId": "addFavorite",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteAdd"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteAdd"
+          }
+        ]
       }
     },
     "/v1/accounts/{a}/favorites/{id}": {
@@ -17963,7 +18087,7 @@
       "name": "events"
     },
     {
-      "description": "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
+      "description": "Saved Favorites and their tags, read from the account's profile; adding messages, deleting and tagging them on WeChat.",
       "name": "favorites"
     },
     {

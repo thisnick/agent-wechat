@@ -120,7 +120,7 @@ enum Command {
         #[command(subcommand)]
         command: stickers_cli::StickerCommand,
     },
-    /// Read saved Favorites and their tags; remove favorites and change tags.
+    /// Read saved Favorites and their tags; add chat messages, remove favorites and change tags.
     Favorites {
         #[command(subcommand)]
         command: favorites_cli::FavoriteCommand,

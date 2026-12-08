@@ -111,6 +111,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("sticker_trim_invalid", StatusCode::BAD_REQUEST),
     ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
+    ("unsupported_favorite_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
     (
         "unsupported_sticker_send_format",

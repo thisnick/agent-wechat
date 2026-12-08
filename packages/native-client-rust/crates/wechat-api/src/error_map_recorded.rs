@@ -1145,6 +1145,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "unsupported_contact_card_target",
     ),
     (
+        codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
+        400,
+        "unsupported_favorite_message_type",
+    ),
+    (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,
         400,
         "unsupported_forward_message_type",

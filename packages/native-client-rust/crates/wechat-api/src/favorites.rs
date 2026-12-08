@@ -1,19 +1,21 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
-//! official profile, and deleting favorites and changing tags on WeChat.
+//! official profile, and adding chat messages, deleting favorites and
+//! changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
-//! and never retried; see `wechat_core`'s `favorites_writes.rs`.
+//! and never retried; see `wechat_core`'s `favorites_writes.rs` and
+//! `favorites_add.rs`.
 use super::*;
 use axum::routing::patch;
 use wechat_core::{
-    FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
+    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
     FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route("/v1/accounts/{a}/favorites", get(list))
+        .api_route("/v1/accounts/{a}/favorites", get(list).post(add))
         .api_route(
             "/v1/accounts/{a}/favorites/{id}",
             get(item).patch(update_tags).delete(delete),
@@ -23,6 +25,16 @@ pub(super) fn routes() -> Router<App> {
             "/v1/accounts/{a}/favorite-tags/{id}",
             patch(rename_tag).delete(delete_tag),
         )
+}
+
+/// A chat message to add to Favorites.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FavoriteAddInput {
+    /// ID of the message, from the message list: a text, a link or a
+    /// location. Adding a message that is already a favorite moves that
+    /// favorite to the top, as WeChat does.
+    message_id: String,
 }
 
 /// Tags to add to a favorite and to remove from it, sent to WeChat together.
@@ -91,6 +103,16 @@ async fn list(
         })
         .await?,
     ))
+}
+
+async fn add(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Json(input): Json<FavoriteAddInput>,
+) -> ApiResult<Json<FavoriteAdd>> {
+    c.require(Some(&a), "admin")?;
+    Ok(Json(app.core.add_favorite(&a, &input.message_id).await?))
 }
 
 async fn item(

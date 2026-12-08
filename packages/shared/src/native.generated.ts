@@ -621,6 +621,34 @@ tags: Array<FavoriteTagEdit>,
  * when they were. The next sync stores them.
  */
 profileError: string | null, };
+export type FavoriteAdd = {
+/**
+ * Favorite ID. Null when WeChat has not reported one.
+ */
+id: number | null,
+/**
+ * `applied` when WeChat added the message, or moved the time of the
+ * favorite that already holds it, as adding a message again in WeChat
+ * does. `refused` when WeChat refused; `serviceCode` gives its result.
+ * `unconfirmed` when WeChat's answer was lost and the sync that followed
+ * did not show the favorite: adding the message again repeats the same
+ * request, and WeChat recognises a repeat.
+ */
+outcome: FavoriteChangeOutcome,
+/**
+ * WeChat's result code when it refused; null otherwise.
+ */
+serviceCode: number | null,
+/**
+ * The favorite, as `GET /favorites/{id}` returns it. Null when it has no
+ * ID yet.
+ */
+favorite: Favorite | null,
+/**
+ * Why the profile could not be updated after WeChat answered; null when
+ * it was. The next sync updates it.
+ */
+profileError: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the

@@ -489,7 +489,9 @@ wx events list --limit | takes <LIMIT>, default 100 | Return at most this many e
 wx events watch | - | Stream new events, optionally saving a resume cursor
 wx events watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx events watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx favorites | - | Read saved Favorites and their tags; remove favorites and change tags
+wx favorites | - | Read saved Favorites and their tags; add chat messages, remove favorites and change tags
+wx favorites add | - | Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top
+wx favorites add <MESSAGE_ID> | position 1, required | Message ID from wx messages list --json (the id field)
 wx favorites get | - | Get one favorite with the fields of its type
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
 wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background

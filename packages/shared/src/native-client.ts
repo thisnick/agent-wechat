@@ -436,6 +436,10 @@ export class NativeWeChatClient {
   favoriteTags(accountId: string, signal?: AbortSignal): Promise<import("./native.generated.js").FavoriteTags> {
     return this.request(`v1/accounts/${id(accountId)}/favorite-tags`, { signal });
   }
+  /** Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top, so a repeat is safe. */
+  addFavorite(accountId: string, messageId: string): Promise<import("./native.generated.js").FavoriteAdd> {
+    return this.favoriteChange("favorites", accountId, "POST", { messageId });
+  }
   /** Delete a favorite on WeChat. The change is sent once; after an uncertain result, read the favorite before sending it again. */
   deleteFavorite(accountId: string, favoriteId: number): Promise<import("./native.generated.js").FavoriteChange> {
     return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "DELETE", undefined);

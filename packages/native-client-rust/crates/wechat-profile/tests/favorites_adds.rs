@@ -1,0 +1,278 @@
+//! Favorites the account adds itself: the row stored before the add request
+//! and the server's answer stored on it, then the sync that follows. All data
+//! is synthetic.
+use rusqlite::Connection;
+use std::fs;
+use wechat_profile::*;
+
+const LAYOUT: &str = include_str!("../src/layout/favorite.db.sql");
+const BIG_ID: u32 = 0x8000_0001;
+const SOURCE: &str = "wxid_peer#4000000000000000001";
+
+fn fixture() -> (tempfile::TempDir, ProfileLocation, KeyFile) {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("account/db_storage/favorite/favorite.db");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(LAYOUT)
+        .unwrap();
+    let location = ProfileLocation::new(d.path().join("account")).unwrap();
+    (d, location, KeyFile::empty("account"))
+}
+
+fn options() -> WriteOptions {
+    WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: true,
+        durable_intent_id: "synthetic-favorites".into(),
+    }
+}
+
+fn reader(location: &ProfileLocation, keys: &KeyFile) -> ProfileReader {
+    ProfileReader::open(
+        location.clone(),
+        keys.clone(),
+        ReadOptions {
+            stopped_or_consistent_snapshot: true,
+            allow_plaintext: true,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+fn raw(location: &ProfileLocation) -> Connection {
+    Connection::open(location.root().join("db_storage").join(FAVORITE_DATABASE)).unwrap()
+}
+
+fn row(db: &Connection, local_id: i64) -> (i64, i64, i64, i64, i64, i64, i64) {
+    db.query_row(
+        "SELECT server_id,update_seq,version,update_time,sync_status,upload_status,\
+         upload_error_code FROM fav_db_item WHERE local_id=?1",
+        [local_id],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        },
+    )
+    .unwrap()
+}
+
+fn xml(source: &str) -> String {
+    format!(
+        "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version><desc>synthetic</desc>\
+         <source sourcetype=\"21\" sourceid=\"{source}\"><fromusr>wxid_peer</fromusr>\
+         <tousr>wxid_peer</tousr><realchatname>wxid_self</realchatname>\
+         <msgid>4000000000000000001</msgid><createtime>1800000000</createtime></source></favitem>"
+    )
+}
+
+fn new_item() -> FavoriteNewItem {
+    FavoriteNewItem {
+        item_type: 1,
+        source_id: SOURCE.into(),
+        from_user: "wxid_peer".into(),
+        real_chat_name: "wxid_self".into(),
+        xml: xml(SOURCE),
+        update_time: 1_800_000_000,
+    }
+}
+
+#[test]
+fn an_added_favorite_is_stored_in_the_official_stages() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    let db = raw(&location);
+    // Before the request: no server ID, sync status 3, uploading.
+    assert_eq!(row(&db, local), (0, 0, 0, 1_800_000_000, 3, 1, 0));
+    let names: (String, i64, String, i64) = db
+        .query_row(
+            "SELECT fromusr,fromusr_id,realchatname,realchatname_id FROM fav_db_item",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    let ids: Vec<(i64, String)> = db
+        .prepare("SELECT rowid,user_name FROM Name2Id ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(ids, [(1, "wxid_peer".into()), (2, "wxid_self".into())]);
+    assert_eq!(names, ("wxid_peer".into(), 1, "wxid_self".into(), 2));
+    // Not listed until it is on the server, but found by its source ID.
+    let profile = reader(&location, &keys);
+    assert!(profile
+        .favorite_items(&FavoriteQuery::default())
+        .unwrap()
+        .items
+        .is_empty());
+    let found = profile.favorite_source_rows(SOURCE).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].local_id, found[0].id, found[0].update_time),
+        (local, 0, 1_800_000_000)
+    );
+    assert_eq!(
+        found[0].upload_status,
+        Some(FavoriteUploadStatus::Uploading)
+    );
+
+    // The server added it as a large ID.
+    let added = FavoriteUploadResult::Added {
+        id: BIG_ID,
+        update_seq: 200_059,
+        version: 1,
+        update_time: 1_800_000_005,
+    };
+    assert!(apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap());
+    assert_eq!(
+        row(&db, local),
+        (i64::from(BIG_ID as i32), 200_059, 1, 1_800_000_005, 3, 2, 0)
+    );
+    let listed = reader(&location, &keys)
+        .favorite_item(BIG_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (listed.local_id, listed.source_id.as_str()),
+        (local, SOURCE)
+    );
+
+    // The item stream then changes the same row, and its details replace the
+    // XML with the server's copy.
+    let change = FavoriteItemChange {
+        id: BIG_ID,
+        item_type: 1,
+        flag: 0,
+        update_time: 1_800_000_006,
+        update_seq: 200_060,
+    };
+    let page = apply_favorite_item_page(&location, &keys, &[change], b"i1", &o).unwrap();
+    assert_eq!(page.updated, [BIG_ID]);
+    assert_eq!(row(&db, local).4, 2);
+    let stored = xml(SOURCE).replace("</favitem>", "<taglist></taglist></favitem>");
+    let detail = FavoriteDetail {
+        id: BIG_ID,
+        flag: 0,
+        update_time: 1_800_000_006,
+        update_seq: 200_060,
+        edit_count: 1,
+        xml: stored,
+    };
+    let details = apply_favorite_details(&location, &keys, &[detail], &o).unwrap();
+    assert_eq!(details.applied, [BIG_ID]);
+    assert_eq!(int(&db, "SELECT COUNT(*) FROM fav_db_item"), 1);
+}
+
+fn int(db: &Connection, sql: &str) -> i64 {
+    db.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn refused_and_repeated_adds_are_recorded_on_the_row() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    let db = raw(&location);
+
+    let refused = FavoriteUploadResult::Refused { code: -1, id: None };
+    assert!(apply_favorite_upload_result(&location, &keys, local, &refused, &o).unwrap());
+    assert_eq!(row(&db, local), (0, 0, 0, 1_800_000_000, 3, 3, -1));
+
+    // Sending again marks it uploading and clears the code; the time, and so
+    // the client ID, stays.
+    assert!(apply_favorite_upload_started(&location, &keys, local, &o).unwrap());
+    assert_eq!(row(&db, local), (0, 0, 0, 1_800_000_000, 3, 1, 0));
+
+    // A refusal that still names an ID keeps it.
+    let with_id = FavoriteUploadResult::Refused {
+        code: -2,
+        id: Some(9),
+    };
+    apply_favorite_upload_result(&location, &keys, local, &with_id, &o).unwrap();
+    assert_eq!(row(&db, local), (9, 0, 0, 1_800_000_000, 3, 3, -2));
+
+    // Moving its time later sets only the time and the status.
+    let touched = FavoriteUploadResult::Touched {
+        update_time: 1_800_000_100,
+    };
+    apply_favorite_upload_result(&location, &keys, local, &touched, &o).unwrap();
+    assert_eq!(row(&db, local), (9, 0, 0, 1_800_000_100, 3, 2, 0));
+
+    // A row that is gone reports false.
+    assert!(!apply_favorite_upload_started(&location, &keys, 99, &o).unwrap());
+    assert!(!apply_favorite_upload_result(&location, &keys, 99, &touched, &o).unwrap());
+}
+
+#[test]
+fn synced_items_are_found_by_their_source_id_attribute_first() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let pending = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    // An earlier add whose reply was lost arrives by sync.
+    let change = FavoriteItemChange {
+        id: 7,
+        item_type: 1,
+        flag: 0,
+        update_time: 1_800_000_001,
+        update_seq: 5,
+    };
+    apply_favorite_item_page(&location, &keys, &[change], b"i1", &o).unwrap();
+    let detail = FavoriteDetail {
+        id: 7,
+        flag: 0,
+        update_time: 1_800_000_001,
+        update_seq: 5,
+        edit_count: 1,
+        xml: xml(SOURCE),
+    };
+    apply_favorite_details(&location, &keys, &[detail], &o).unwrap();
+    let rows = reader(&location, &keys)
+        .favorite_source_rows(SOURCE)
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].id, rows[1].id), (7, 0));
+    assert_eq!(rows[1].local_id, pending);
+    assert!(reader(&location, &keys)
+        .favorite_source_rows("other")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn new_items_need_ids_and_ownership() {
+    let (_d, location, keys) = fixture();
+    let unowned = WriteOptions {
+        exclusive_ownership_confirmed: false,
+        ..options()
+    };
+    assert!(apply_favorite_new_item(&location, &keys, &new_item(), &unowned).is_err());
+    let no_source = FavoriteNewItem {
+        source_id: String::new(),
+        ..new_item()
+    };
+    assert!(apply_favorite_new_item(&location, &keys, &no_source, &options()).is_err());
+    let bad_name = FavoriteNewItem {
+        from_user: "a\nb".into(),
+        ..new_item()
+    };
+    assert!(apply_favorite_new_item(&location, &keys, &bad_name, &options()).is_err());
+    let added = FavoriteUploadResult::Added {
+        id: 0,
+        update_seq: 0,
+        version: 0,
+        update_time: 0,
+    };
+    assert!(apply_favorite_upload_result(&location, &keys, 1, &added, &options()).is_err());
+}

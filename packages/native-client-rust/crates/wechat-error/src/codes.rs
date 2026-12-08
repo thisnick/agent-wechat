@@ -415,6 +415,7 @@ codes! {
     UNSUPPORTED_ATTACHMENT_TRANSPORT = "unsupported_attachment_transport",
     UNSUPPORTED_COMBINE_MESSAGE_TYPE = "unsupported_combine_message_type",
     UNSUPPORTED_CONTACT_CARD_TARGET = "unsupported_contact_card_target",
+    UNSUPPORTED_FAVORITE_MESSAGE_TYPE = "unsupported_favorite_message_type",
     UNSUPPORTED_FORWARD_MESSAGE_TYPE = "unsupported_forward_message_type",
     UNSUPPORTED_GROUP_SENDER_ENVELOPE = "unsupported_group_sender_envelope",
     UNSUPPORTED_IMAGE_SIZE = "unsupported_image_size",
