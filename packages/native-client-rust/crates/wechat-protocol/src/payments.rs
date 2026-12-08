@@ -8,11 +8,12 @@
 //! JSON `RetText` and, when the service refuses, a message for the user in
 //! `ErrorMsg`.
 //!
-//! The field numbers, command values and signing follow the official Linux
-//! 4.1.13.26 client. The form follows the iOS client as the contributor of
-//! #1039 described it: keys sorted, empty values left out, the group named on
-//! every command of a group transfer, and values encoded as RFC 3986 does
-//! (Linux also encodes `-`, `_`, `.` and `~`).
+//! The field numbers, command values, signing and value encoding follow the
+//! official Linux 4.1.13.26 client, checked against a capture of its query:
+//! keys sorted, empty values left out, every byte but ASCII letters and digits
+//! percent-encoded. The chat is named in `group_username` on every command, the
+//! peer in a direct chat and the chatroom in a group, as the official client's
+//! query does and as the iOS client the contributor of #1039 described.
 use crate::{protobuf as p, wire, AccountState};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Deserializer};
@@ -44,8 +45,9 @@ pub struct TransferRef {
     pub transfer_id: String,
     /// `<invalidtime>` in Unix seconds, or 0 when the message has none.
     pub invalid_time: u64,
-    /// The chatroom of a group transfer; `None` in a direct chat.
-    pub group: Option<String>,
+    /// The chat the transfer is in: the peer in a direct chat, or the
+    /// chatroom in a group. Sent as `group_username`.
+    pub chat: String,
     /// `<attach>`, when the message has one. Sent when querying or accepting.
     pub attach: Option<String>,
 }
@@ -60,7 +62,7 @@ impl TransferRef {
                 && !value.chars().any(|c| c.is_control() || c.is_whitespace())
         };
         ensure!(
-            identity(&self.transfer_id) && self.group.as_deref().is_none_or(identity),
+            identity(&self.transfer_id) && identity(&self.chat),
             "Invalid transfer"
         );
         ensure!(
@@ -201,12 +203,12 @@ pub struct TransferActionReply {
     pub not_in_group_notice: String,
 }
 
-/// `application/x-www-form-urlencoded` value encoding, leaving RFC 3986
-/// unreserved characters as they are.
+/// Percent-encode every byte but ASCII letters and digits, as the official
+/// client does (`_` becomes `%5F`). The signature covers this encoded form.
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+        if byte.is_ascii_alphanumeric() {
             out.push(char::from(byte));
         } else {
             out.push_str(&format!("%{byte:02X}"));
@@ -265,7 +267,7 @@ pub(crate) fn query_request(state: &AccountState, transfer: &TransferRef) -> Res
     let form = signed_form(BTreeMap::from([
         ("trans_id", transfer.transfer_id.as_str()),
         ("invalid_time", invalid_time.as_str()),
-        ("group_username", transfer.group.as_deref().unwrap_or("")),
+        ("group_username", transfer.chat.as_str()),
         ("transfer_attach", transfer.attach.as_deref().unwrap_or("")),
     ]))?;
     request(state, Command::Query, &form)
@@ -287,7 +289,7 @@ pub(crate) fn action_request(
     let form = signed_form(BTreeMap::from([
         ("trans_id", transfer.transfer_id.as_str()),
         ("invalid_time", invalid_time.as_str()),
-        ("group_username", transfer.group.as_deref().unwrap_or("")),
+        ("group_username", transfer.chat.as_str()),
         ("transfer_attach", attach),
         ("username", state.own_username.as_str()),
         ("op", action.op()),

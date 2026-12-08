@@ -939,7 +939,7 @@ field wechat_protocol::payments::TransferQuery::result | wechat_protocol::paymen
 field wechat_protocol::payments::TransferQuery::state | wechat_protocol::payments::TransferState | The status, from `trans_status`.
 field wechat_protocol::payments::TransferQuery::status_code | u32 | `trans_status` as sent, or 0.
 field wechat_protocol::payments::TransferRef::attach | core::option::Option<alloc::string::String> | `<attach>`, when the message has one. Sent when querying or accepting.
-field wechat_protocol::payments::TransferRef::group | core::option::Option<alloc::string::String> | The chatroom of a group transfer; `None` in a direct chat.
+field wechat_protocol::payments::TransferRef::chat | alloc::string::String | The chat the transfer is in: the peer in a direct chat, or the chatroom in a group. Sent as `group_username`.
 field wechat_protocol::payments::TransferRef::invalid_time | u64 | `<invalidtime>` in Unix seconds, or 0 when the message has none.
 field wechat_protocol::payments::TransferRef::transfer_id | alloc::string::String | `<transferid>`, not `<transcationid>`.
 field wechat_protocol::protobuf::Field::number | u32 | MISSING DOC

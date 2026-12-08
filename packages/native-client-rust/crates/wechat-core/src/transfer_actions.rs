@@ -147,7 +147,7 @@ impl Core {
         let transfer = TransferRef {
             transfer_id: fields.id,
             invalid_time: u64::try_from(fields.invalid).unwrap_or(0),
-            group: group.then(|| thread.clone()),
+            chat: thread.clone(),
             attach: (!fields.attach.is_empty()).then_some(fields.attach),
         };
         // Refuse here what the request builder would refuse.
