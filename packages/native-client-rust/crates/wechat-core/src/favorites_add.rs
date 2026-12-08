@@ -372,6 +372,7 @@ impl Core {
             AddSource::Note(text) => note::note_draft(text, &call.state)?,
         };
         let source = draft.item.message_source();
+        let note = matches!(draft.item, AddItem::Note(_));
         let plan = self.plan_favorite_add(account, call, draft, media)?;
         let (local_id, update_time) = match &plan {
             AddPlan::Wait { id } => {
@@ -412,11 +413,15 @@ impl Core {
         };
         let reply = match reply {
             Ok(reply) => reply,
-            Err(error) if not_sent(&error) => {
-                sent.store(false, Ordering::Release);
+            Err(error) if not_sent(&error) || authentication_required(&error) => {
+                if not_sent(&error) {
+                    sent.store(false, Ordering::Release);
+                }
+                if note {
+                    note::forget_unsent(&location, &keys, local_id, &options);
+                }
                 return Err(error);
             }
-            Err(error) if authentication_required(&error) => return Err(error),
             // A touch whose answer was lost changed at most the time.
             Err(_) if touched.is_some() => {
                 return Ok(AddStep::Done(Box::new(done(
