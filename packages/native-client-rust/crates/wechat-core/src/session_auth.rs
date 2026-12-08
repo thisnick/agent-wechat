@@ -31,9 +31,13 @@ enum RenewalOutcome {
 pub(crate) struct RenewedSession {
     authorization: [u8; 32],
     /// The kinds of request whose rejection led to this session and that have
-    /// not been accepted on it yet. A kind stays listed across later renewals,
-    /// so two services that both keep rejecting cannot renew in turns.
+    /// not been accepted on it yet.
     unproven: std::collections::BTreeSet<String>,
+    /// Whether any request has been accepted on this session. Until one has,
+    /// `unproven` is carried into the next renewal, so two services that both
+    /// keep rejecting cannot renew in turns. After one has, the session
+    /// worked, and a kind nobody repeated is dropped at the next renewal.
+    accepted: bool,
 }
 
 struct Renewal {
@@ -168,9 +172,12 @@ impl Core {
     pub(crate) fn session_accepted(&self, account: &str, fence: &SessionFence, source: &str) {
         if let Ok(mut renewed) = self.renewed_sessions.lock() {
             let proven = renewed.get_mut(account).is_some_and(|session| {
-                session.authorization == fence.authorization
-                    && session.unproven.remove(source)
-                    && session.unproven.is_empty()
+                if session.authorization != fence.authorization {
+                    return false;
+                }
+                session.accepted = true;
+                session.unproven.remove(source);
+                session.unproven.is_empty()
             });
             if proven {
                 renewed.remove(account);
@@ -217,13 +224,16 @@ impl Core {
                 if let Ok(mut renewed) = self.renewed_sessions.lock() {
                     let mut unproven = renewed
                         .remove(account)
-                        .filter(|session| session.authorization == fence.authorization)
+                        .filter(|session| {
+                            session.authorization == fence.authorization && !session.accepted
+                        })
                         .map(|session| session.unproven)
                         .unwrap_or_default();
                     unproven.insert(source.to_owned());
                     let session = RenewedSession {
                         authorization,
                         unproven,
+                        accepted: false,
                     };
                     renewed.insert(account.to_owned(), session);
                 }

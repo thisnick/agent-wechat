@@ -171,6 +171,17 @@ async fn a_renewal_after_a_one_off_request_does_not_block_a_later_one() {
     assert!(codes::SESSION_SUPERSEDED.is(&lapsed));
     assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
     assert_eq!(core.account_status("one").unwrap()["authenticated"], true);
+
+    // The Moments read was never repeated. It is not held against the
+    // session that followed, so a Moments read that is first to see the next
+    // lapse is renewed as well.
+    core.session_request("one", "polling", |_| async { Ok(()) })
+        .await
+        .unwrap();
+    let moments = reject(&core, "moments", Service::NativeEnvelope).await;
+    assert!(codes::SESSION_SUPERSEDED.is(&moments));
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(core.account_status("one").unwrap()["authenticated"], true);
 }
 
 #[tokio::test]
