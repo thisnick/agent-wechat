@@ -1,4 +1,4 @@
-import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation } from "./native.generated.js";
+import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation, WebA8KeyResolution, WebA8KeyResolveRequest } from "./native.generated.js";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -54,6 +54,14 @@ export class NativeSocialMethods extends NativeImageMethods {
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+  }
+  /** Authorize an HTTP or HTTPS URL for the built-in WeChat web viewer (`geta8key`). */
+  resolveWebA8Key(accountId: string, request: WebA8KeyResolveRequest, signal?: AbortSignal): Promise<WebA8KeyResolution> {
+    return this.request(`v1/accounts/${id(accountId)}/webview/a8key`, {
+      method: "POST",
+      body: JSON.stringify(request),
+      signal,
+    });
   }
 }
 

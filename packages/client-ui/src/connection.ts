@@ -5,6 +5,7 @@ import {
   type NativeOperation,
   type NativeMessage,
   type NativeStatus,
+  type WebA8KeyResolution,
 } from "@agent-wechat/shared";
 import { BrowserCache } from "./browser-cache.ts";
 import { HubSession, type Account, type PendingSend } from "./session.ts";
@@ -36,6 +37,7 @@ export type Connection = {
   clearCache: (account: string) => Promise<void>;
   simulator: boolean;
   endpoint: string;
+  resolveWebA8Key: (account: string, url: string) => Promise<WebA8KeyResolution>;
   /** The hub's stable identity; the first segment of every route. */
   serverId: string;
   /** Daemon version and build target reported by `/v1/status`. */
@@ -262,6 +264,9 @@ export async function connect(
     },
     simulator,
     endpoint: client.baseUrl.origin,
+    resolveWebA8Key(account: string, url: string) {
+      return client.resolveWebA8Key(account, { url });
+    },
     serverId: status.serverId,
     hubVersion: status.version,
     close() {

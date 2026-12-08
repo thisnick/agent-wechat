@@ -639,4 +639,7 @@ impl AsyncAccountRequest {
             )
             .await
     }
+    scoped!(
+        /// Authorize an HTTP or HTTPS URL for the signed-in account (`geta8key` family).
+        resolve_web_a8key(request: &crate::webview_a8key::WebA8KeyRequest, platform: &str) -> crate::webview_a8key::WebA8KeyResponse);
 }

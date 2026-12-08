@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { MediaAsset, NativeMessage } from "@agent-wechat/shared";
 import { Link2, ArrowUpRight, Play } from "lucide-react";
 import { sharedLinkTarget } from "./shared-link-target.ts";
+import { openWeChatWebLink } from "./wechat-web-viewer.ts";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { cachedVariant, isChannelsCard } from "./media-variants.ts";
@@ -74,15 +75,14 @@ export function SharedLink({ message, connection, compact = false }: { message: 
       {content}
     </button>
   ) : target ? (
-    <a
+    <button
+      type="button"
       className="bubble shared-link-card"
-      href={target.href}
-      target="_blank"
-      rel="noopener noreferrer"
       aria-label={t("sharedLink.open", { title, host: target.host })}
+      onClick={() => void openWeChatWebLink(connection, message.accountId, target.href, title)}
     >
       {content}
-    </a>
+    </button>
   ) : (
     <div className="bubble shared-link-card">{content}</div>
   );

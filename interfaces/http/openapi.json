@@ -9132,6 +9132,159 @@
             "type": "string"
           }
         ]
+      },
+      "WebA8KeyHttpHeader": {
+        "description": "One HTTP request header returned by WeChat for loading the authorized URL.",
+        "properties": {
+          "name": {
+            "description": "HTTP header name.",
+            "type": "string"
+          },
+          "value": {
+            "description": "HTTP header value.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "WebA8KeyResolution": {
+        "description": "Authorized web-page parameters returned by WeChat for loading in a WebView.",
+        "properties": {
+          "accountUsername": {
+            "description": "Signed-in account username.",
+            "type": "string"
+          },
+          "actionCode": {
+            "description": "Server action code (`0` for normal load).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "authenticated": {
+            "description": "Whether WeChat returned auth tokens/headers or an upgraded URL.",
+            "type": "boolean"
+          },
+          "cgiName": {
+            "description": "CGI route name used (`mp-geta8key`, `geta8key`, etc.).",
+            "type": "string"
+          },
+          "clientVersionHex": {
+            "description": "Hex-formatted client version (`8` uppercase hex digits).",
+            "type": "string"
+          },
+          "httpHeaders": {
+            "description": "Request headers to attach when loading `resolved_url`.",
+            "items": {
+              "$ref": "#/components/schemas/WebA8KeyHttpHeader"
+            },
+            "type": "array"
+          },
+          "resolvedUrl": {
+            "description": "Authorized URL to load (or the validated input URL if WeChat returned none).",
+            "type": "string"
+          },
+          "shareUrl": {
+            "description": "Optional canonical share URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Optional page title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userAgent": {
+            "description": "User-Agent string matching the WeChat client.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolvedUrl",
+          "actionCode",
+          "httpHeaders",
+          "userAgent",
+          "cgiName",
+          "accountUsername",
+          "clientVersionHex",
+          "authenticated"
+        ],
+        "type": "object"
+      },
+      "WebA8KeyResolveRequest": {
+        "additionalProperties": false,
+        "description": "Request to authorize an HTTP or HTTPS web address for the signed-in account.",
+        "properties": {
+          "friendUsername": {
+            "default": null,
+            "description": "Optional peer or group username associated with the link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opCode": {
+            "default": null,
+            "description": "Optional operation code (`2` standard open, `5` minor mode; defaults to `2`).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "platform": {
+            "default": null,
+            "description": "Optional client platform (`ios`, `macos`, `windows`, or `linux`; defaults to the host OS).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "default": null,
+            "description": "Optional WeChat WebView trigger reason (defaults to `1`).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "referer": {
+            "default": null,
+            "description": "Optional HTTP referer URL.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scene": {
+            "default": null,
+            "description": "Optional WeChat WebView entry scene (defaults to `2`).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Target HTTP or HTTPS URL to authorize.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -17843,6 +17996,71 @@
         ]
       }
     },
+    "/v1/accounts/{a}/webview/a8key": {
+      "post": {
+        "operationId": "resolveWebA8Key",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebA8KeyResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebA8KeyResolution"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Authorize an HTTP or HTTPS web address for the built-in WeChat web viewer.",
+        "tags": [
+          "webview"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/WebA8KeyResolveRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/WebA8KeyResolution"
+          }
+        ]
+      }
+    },
     "/v1/daemon/shutdown": {
       "post": {
         "operationId": "shutdownDaemon",
@@ -18148,6 +18366,10 @@
     {
       "description": "Saved messages, sending and recall.",
       "name": "messages"
+    },
+    {
+      "description": "WeChat authenticated web-page URL authorization.",
+      "name": "webview"
     },
     {
       "description": "Moments: the feed, albums, posts and their photos and videos.",

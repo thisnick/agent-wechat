@@ -66,6 +66,9 @@ payloads! {
     "MomentQuery" => crate::moments::MomentQuery,
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
+    "WebA8KeyResolveRequest" => wechat_core::WebA8KeyResolveRequest,
+    "WebA8KeyHttpHeader" => wechat_core::WebA8KeyHttpHeader,
+    "WebA8KeyResolution" => wechat_core::WebA8KeyResolution,
     "Moment" => wechat_core::Moment,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
@@ -578,6 +581,10 @@ const TAGS: &[(&str, &str)] = &[
         "Saved stickers, official packs and temporary media preparation.",
     ),
     ("messages", "Saved messages, sending and recall."),
+    (
+        "webview",
+        "WeChat authenticated web-page URL authorization.",
+    ),
     (
         "moments",
         "Moments: the feed, albums, posts and their photos and videos.",

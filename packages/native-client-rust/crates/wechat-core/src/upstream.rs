@@ -106,6 +106,7 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Fetch a group's invite QR code raw bytes (CGI 168).
     fn group_qr_code_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -115,6 +116,15 @@ pub trait Upstream: Send + Sync {
                 "account_runtime_required"
             }
         )
+    }
+    /// Authorize an HTTP or HTTPS web address (`*geta8key`, CGI 226/233/238/812/835).
+    fn resolve_web_a8key(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+        _platform: &str,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        bail!(unavailable(self.kind()))
     }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(

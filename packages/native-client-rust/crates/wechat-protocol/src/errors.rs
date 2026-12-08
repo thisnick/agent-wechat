@@ -62,6 +62,8 @@ pub enum Service {
     Favorites,
     /// A group's invite QR code.
     GroupQrCode,
+    /// Authenticated web page address upgrade (`geta8key`).
+    WebView,
 }
 
 impl Service {
@@ -96,6 +98,7 @@ impl Service {
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
+            Self::WebView => "WebView authorization",
         }
     }
 }

@@ -28,6 +28,7 @@ mod stickers;
 #[cfg(test)]
 mod test_accounts;
 mod transfers;
+mod webview;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
@@ -961,6 +962,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(groups::routes())
         .merge(contact_requests::routes())
         .merge(moments::routes())
+        .merge(webview::routes())
         .merge(contact_labels::routes())
         .merge(call_routes())
         .with_state(app.clone());

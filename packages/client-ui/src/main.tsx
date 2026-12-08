@@ -8,6 +8,7 @@ import { useThreadPinPreview } from "./thread-pinning.tsx";
 import { t, useLanguage } from "./i18n.ts";
 import { DesktopUpdates } from "./desktop-updates.tsx";
 import { SupportPrompt, useSupportIssueUrl, useSupportPrompt } from "./support-prompt.tsx";
+import { WeChatWebViewerDialog } from "./wechat-web-viewer.tsx";
 import { desktop, desktopConnect, desktopHubStatus, desktopInvoke, installDesktopLinks, type DesktopSession, type LocalHubStatus } from "./desktop.ts";
 import { useDesktopActions } from "./desktop-actions.ts";
 import { DesktopWelcome } from "./desktop-ui.tsx";
@@ -1287,6 +1288,7 @@ function Chats({
           supportIssueUrl={supportIssueUrl}
         />
       )}
+      <WeChatWebViewerDialog />
       {supportPrompt.visible && supportPrompt.step && (
         <SupportPrompt
           step={supportPrompt.step}

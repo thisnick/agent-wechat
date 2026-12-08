@@ -50,6 +50,7 @@ mod settings;
 mod stickers_cli;
 mod transfer_commands;
 mod wait;
+mod webview_cli;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
 use output::Output;
@@ -265,6 +266,11 @@ enum Command {
     Moments {
         #[command(subcommand)]
         command: moments_cli::MomentsCommand,
+    },
+    /// Authorize web links for the WeChat WebViewer (`geta8key`).
+    Webview {
+        #[command(subcommand)]
+        command: webview_cli::WebviewCommand,
     },
     /// Read or send messages and retrieve their attachments.
     Messages {
