@@ -39,10 +39,6 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route("/v1/accounts/{a}/threads/{id}/pin", axum::routing::put(pin))
         .api_route("/v1/accounts/{a}/group-sync", post(sync))
-        .api_route(
-            "/v1/accounts/{a}/group-mutations/by-idempotency-key",
-            get(by_key),
-        )
 }
 async fn list(
     State(app): State<App>,
@@ -134,7 +130,16 @@ async fn submit(
     action: GroupMutation,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
+    // A settings change sets a value: repeating it leaves the same result and
+    // shows nothing to anyone, so any Idempotency-Key is ignored and each
+    // request is its own attempt. Changes others can see keep their key.
+    let generated;
+    let key = if wechat_core::group_change_is_repeatable(&action) {
+        generated = format!("generated:{:032x}", rand::random::<u128>());
+        generated.as_str()
+    } else {
+        idempotency_key(&headers)?
+    };
     let op = app.core.groups(&a).mutate(action, key).await?;
     Ok((
         StatusCode::ACCEPTED,
@@ -315,29 +320,6 @@ async fn member(
         .map_err(ApiError::from)?;
     checked::<contracts::NativeGroupMemberLookup>(value)
 }
-/// Options for finding a group change by its idempotency key.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct GroupMutationKeyQuery {
-    /// The `Idempotency-Key` the group change was submitted with.
-    key: String,
-}
-async fn by_key(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path(a): Path<String>,
-    Query(q): Query<GroupMutationKeyQuery>,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "admin")?;
-    let op = app
-        .core
-        .groups(&a)
-        .mutation_by_key(&q.key)
-        .await?
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "not_found"))?;
-    checked::<contracts::NativeOperation>(serde_json::to_value(op).map_err(anyhow::Error::from)?)
-}
-
 #[cfg(test)]
 #[path = "groups_tests.rs"]
 mod tests;

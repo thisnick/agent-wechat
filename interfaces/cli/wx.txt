@@ -304,14 +304,12 @@ wx chats list --kind | takes <KIND> | Only list chats of this kind: direct, grou
 wx chats list --limit | takes <LIMIT> | Return at most this many items
 wx chats mute | - | Mute a direct chat or group
 wx chats mute --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx chats mute --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx chats mute --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx chats mute <ID> | position 1, required | Chat ID from wx chats list
 wx chats open | hidden | Retained for compatibility; opening a native GUI is unsupported
 wx chats open <ID> | position 1, required | Chat ID from wx chats list
 wx chats pin | - | Pin an ordinary direct chat or group to the top of the thread list
 wx chats pin --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx chats pin --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx chats pin --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx chats pin <ID> | position 1, required | Chat ID from wx chats list
 wx chats read | - | Mark the whole chat read using its current read-state version
@@ -319,12 +317,10 @@ wx chats read --expected-version | required, takes <EXPECTED_VERSION> | Read-sta
 wx chats read <ID> | position 1, required | Chat ID from wx chats list
 wx chats unmute | - | Unmute a direct chat or group
 wx chats unmute --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx chats unmute --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx chats unmute --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx chats unmute <ID> | position 1, required | Chat ID from wx chats list
 wx chats unpin | - | Unpin an ordinary direct chat or group
 wx chats unpin --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx chats unpin --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx chats unpin --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx chats unpin <ID> | position 1, required | Chat ID from wx chats list
 wx completions | - | Generate shell completion scripts for wx
@@ -512,7 +508,6 @@ wx groups avatar --wait | takes <WAIT>, default 30 | Seconds to wait for complet
 wx groups avatar <ID> | position 1, required | ID of the contact whose avatar to retrieve
 wx groups clear-announcement | - | Clear a group's announcement when permitted
 wx groups clear-announcement --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx groups clear-announcement --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups clear-announcement --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups clear-announcement <ID> | position 1, required | Group ID from wx groups list
 wx groups create | - | Create a group with two to forty initial members
@@ -563,7 +558,6 @@ wx groups members remove <ID> | position 1, required | Group ID from wx groups l
 wx groups members remove <MEMBERS> | position 2, required, repeatable | Member IDs to remove; give one or more
 wx groups my-name | - | Change your display name in a group
 wx groups my-name --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx groups my-name --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups my-name --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups my-name <DISPLAY_NAME> | position 2, required | Your new display name in this group
 wx groups my-name <ID> | position 1, required | Group ID from wx groups list
@@ -573,13 +567,11 @@ wx groups refresh --wait | takes <WAIT>, default 30 | Seconds to wait for comple
 wx groups refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx groups remark | - | Set your private name for a group, which only this account sees
 wx groups remark --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx groups remark --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups remark --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups remark <ID> | position 1, required | Group ID from wx groups list
 wx groups remark <REMARK> | position 2, required | Your private name for the group; outer spaces are removed. A remark cannot be cleared
 wx groups remove-from-contacts | - | Stop listing a group under Contacts → Groups. You stay a member of the group
 wx groups remove-from-contacts --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx groups remove-from-contacts --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups remove-from-contacts --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups remove-from-contacts <ID> | position 1, required | Group ID from wx groups list
 wx groups rename | - | Change a group's shared name
@@ -590,7 +582,6 @@ wx groups rename <ID> | position 1, required | Group ID from wx groups list
 wx groups rename <NAME> | position 2, required | New shared name for the group
 wx groups save-to-contacts | - | List a group under Contacts → Groups in WeChat. Membership is unchanged
 wx groups save-to-contacts --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx groups save-to-contacts --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups save-to-contacts --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups save-to-contacts <ID> | position 1, required | Group ID from wx groups list
 wx groups sync | - | Refresh the catalog from WeChat

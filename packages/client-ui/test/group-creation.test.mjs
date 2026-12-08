@@ -8,6 +8,7 @@ import {
   matchesContactQuery,
   validGroupReceipt,
 } from "../src/group-creation.ts";
+import { NativeApiError } from "@agent-wechat/shared";
 const input = { name: "Team", members: ["daniel", "mei"] };
 const operation = (state = "succeeded", accountId = "a") => ({
   id: "group-op",
@@ -27,26 +28,21 @@ function setup(t, client, saved = null) {
   t.after(() => creation.close());
   return { creation, saved: () => saved, storage };
 }
-test("lost group admission is recovered only by key lookup without a second create", async (t) => {
-  let creates = 0,
-    lookups = 0;
+test("lost group admission is recovered by sending the same create with the same key", async (t) => {
+  const keys = [];
   const { creation, saved } = setup(t, {
-    createGroup: async () => {
-      creates++;
-      throw Error("lost reply");
-    },
-    groupMutationByKey: async (_account, key) => {
-      lookups++;
-      assert.equal(key, saved().key);
+    createGroup: async (_account, _input, key) => {
+      keys.push(key);
+      if (keys.length === 1) throw Error("lost reply");
       return operation();
     },
   });
   await creation.create(input);
   const key = saved().key;
+  // A second create while the first is unresolved starts nothing new.
   await creation.create(input);
   await creation.check();
-  assert.equal(creates, 1);
-  assert.equal(lookups, 1);
+  assert.deepEqual(keys, [key, key]);
   assert.equal(saved().key, key);
   assert.equal(creation.snapshot().receipt.operation.state, "succeeded");
 });
@@ -183,13 +179,34 @@ test("stored group requests are scoped to their target and validate picker field
     false,
   );
 });
+test("a resend refused before admission frees the receipt", async (t) => {
+  let sends = 0;
+  const { creation, saved } = setup(
+    t,
+    {
+      leaveGroup: async () => {
+        sends++;
+        throw new NativeApiError(409, "ordinary_group_required");
+      },
+    },
+    { key: "lost-leave", input: { action: "leave", groupId: "room@chatroom" } },
+  );
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(sends, 0, "nothing is resent on load");
+  await creation.check();
+  assert.equal(sends, 1);
+  assert.equal(saved().notAdmitted, true);
+  creation.clear();
+  assert.equal(saved(), null);
+});
 test("a foreign stored operation is recovered by key without rendering it", async (t) => {
   let reads = 0;
   const { creation } = setup(
     t,
     {
-      groupMutationByKey: async () => {
+      createGroup: async (_account, _input, key) => {
         reads++;
+        assert.equal(key, "existing");
         return operation();
       },
     },

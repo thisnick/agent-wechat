@@ -28,7 +28,7 @@ mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
 mod group_notes;
-pub use group_handle::GroupAccount;
+pub use group_handle::{group_change_is_repeatable, GroupAccount};
 mod loop_counts;
 pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 mod links;
