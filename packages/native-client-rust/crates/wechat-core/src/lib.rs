@@ -30,9 +30,11 @@ mod group_handle;
 mod group_note_send;
 pub use group_note_send::GroupNoteSendRequest;
 mod group_notes;
-pub use group_handle::GroupAccount;
+pub use group_handle::{group_change_is_repeatable, GroupAccount};
 mod loop_counts;
+mod qr_image;
 pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
+pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
 mod locations;
@@ -48,11 +50,19 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+mod moments;
+mod moments_album;
+mod moments_media;
+pub use moments::MomentQuery;
+mod moments_types;
+pub use moments_types::*;
+pub mod moments_upstream;
+mod moments_view;
 pub use mention_send::{TextMentionPosition, TextMentions};
 /// What to do with a received transfer, for [`Core::act_on_transfer`].
 pub use wechat_protocol::payments::TransferAction;
 mod transfer_result;
-pub use transfer_result::{TransferActionOutcome, TransferActionResult};
+pub use transfer_result::{TransferActionOutcome, TransferActionResult, TransferRefusal};
 pub mod media_types;
 #[cfg(test)]
 mod native_compat_tests;
@@ -88,6 +98,8 @@ pub use sticker_types::*;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;
+mod transfer_list;
+pub use transfer_list::TransferDirection;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

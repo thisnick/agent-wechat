@@ -116,7 +116,28 @@ fn label_list_is_field_thirty_and_other_fields_stay_byte_for_byte() {
     apply_contact_label_list(&location, &keys, "peer", ",1", &options).unwrap();
     let contact = reader(&location, &keys).contact("peer").unwrap();
     assert_eq!(contact_label_list(&contact).unwrap().as_deref(), Some(",1"));
+    // No labels for a row with none saved: nothing is written.
+    assert!(
+        !apply_contact_label_list(&location, &keys, "bare", "", &options)
+            .unwrap()
+            .unwrap()
+            .changed
+    );
+    let stored: Option<Vec<u8>> = contact_db(&location, &keys)
+        .query_row(
+            "SELECT extra_buffer FROM contact WHERE username='bare'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, None);
     // A row without an extra buffer gets one holding only field 30.
+    apply_contact_label_list(&location, &keys, "bare", "5", &options).unwrap();
+    assert_eq!(
+        extra(&contact_db(&location, &keys), "bare"),
+        b"\xf2\x01\x015"
+    );
+    // Clearing a saved list writes the empty string.
     apply_contact_label_list(&location, &keys, "bare", "", &options).unwrap();
     assert_eq!(
         extra(&contact_db(&location, &keys), "bare"),

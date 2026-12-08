@@ -29,6 +29,7 @@ mod recalls;
 mod registry;
 mod retention;
 pub mod runtime_keys;
+mod storage_usage;
 pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
 #[cfg(test)]
 mod schema_interface_tests;
@@ -46,13 +47,13 @@ pub use outgoing_recall::*;
 pub use pagination::*;
 pub use recalls::*;
 pub use retention::{
-    aged_runtime, key_digest, BlockedControlCount, RetentionStep, RuntimeRetention,
-    SkippedControlCount, StorageCount, StorageUsage, IDLE_ASSET_DAYS, READ_NOTIFICATION,
+    aged_runtime, key_digest, RetentionStep, RuntimeRetention, IDLE_ASSET_DAYS, READ_NOTIFICATION,
     RECENT_MESSAGE_BATCHES, REVIEW_DAYS, REVIEW_LIMIT,
 };
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 pub use settings::AccountSettings;
+pub use storage_usage::{BlockedControlCount, SkippedControlCount, StorageCount, StorageUsage};
 use wechat_error::codes;
 /// Events the log keeps, newest first.
 pub const EVENT_LIMIT: i64 = 10_000;

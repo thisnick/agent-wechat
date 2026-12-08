@@ -150,6 +150,8 @@ impl Core {
             .await?;
         self.drain_contact_sync(account, &fence).await?;
         ready.store(true, Ordering::Release);
+        // The push request itself returns only when the connection ends.
+        self.session_accepted(account, &fence, "push");
         self.start_favorites_sync(account, FavoriteSyncScene::Login);
         // Exit any longer polling sleep so push-connected housekeeping and
         // backed-off background work resume on the shorter push cadence.

@@ -21,10 +21,11 @@ mod contact_sync;
 #[path = "favorites.rs"]
 mod favorites;
 pub use favorites::{
-    Favorite, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage, FavoriteDataItem,
-    FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList, FavoriteLocation, FavoriteSource,
-    FavoriteStatus, FavoriteSummary, FavoriteTag, FavoriteTagAction, FavoriteTagEdit,
-    FavoriteTagName, FavoriteTagRef, FavoriteTags, FavoriteTagsChange, FavoriteType, FavoriteUsage,
+    Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage,
+    FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
+    FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
+    FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
+    FavoriteTagsChange, FavoriteType, FavoriteUsage,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;
@@ -200,6 +201,8 @@ pub struct CoreShared {
     pub(crate) push_health: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     /// Wakes an account loop before its next scheduled tick (up to 30 seconds away).
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
+    /// Sessions a renewal produced that no request has been accepted on yet.
+    pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -211,6 +214,8 @@ pub struct CoreShared {
     pub(crate) message_downloads: Mutex<crate::downloads::DownloadRegistry>,
     /// What the upload-notice rule remembers, in memory only as the official client does.
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
+    /// Moments page hashes and session, in memory as the official client keeps the hashes.
+    pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
     /// Favorites sync runs and the latest usage, in memory only.
     pub(crate) favorite_runs: Mutex<favorites::FavoritesMemory>,
 }
@@ -439,6 +444,7 @@ impl Core {
                 native_accounts: Mutex::new(BTreeMap::new()),
                 long_links: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
+                renewed_sessions: Mutex::new(BTreeMap::new()),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -478,6 +484,7 @@ impl Core {
                 card_avatars: Mutex::new(Default::default()),
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
+                moments: Mutex::new(Default::default()),
                 favorite_runs: Mutex::new(Default::default()),
             }),
         });
@@ -854,24 +861,6 @@ impl Core {
             &json!({"accountId":account,"connection":"disconnected"}),
         )?;
         Ok(())
-    }
-    pub fn logout_local(&self, account: &str) -> Result<()> {
-        self.sticker_metadata.invalidate_account(account);
-        self.disconnect(account)?;
-        let stamp = now();
-        let mut op = Operation {
-            id: uuid::Uuid::new_v4().to_string(),
-            account_id: account.into(),
-            kind: "logout".into(),
-            state: "queued".into(),
-            result: json!({"remoteOutcome":"not_attempted","localCommitted":true}),
-            created_at: stamp.clone(),
-            updated_at: stamp,
-        };
-        self.store
-            .begin_logout(&op, uuid::Uuid::new_v4().as_bytes())?;
-        op.state = "succeeded".into();
-        self.store.finish_logout(&op)
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
@@ -2394,6 +2383,8 @@ impl Core {
                 &serde_json::to_vec(&binding)?,
             )?,
         )?;
+        // A newly bound profile has its own Moments rows.
+        self.forget_moments(account);
         self.store.retry_blocked(account)
     }
     #[cfg(test)]
@@ -5680,7 +5671,7 @@ pub(crate) mod tests {
         core.install_login_state("fresh", &accepted, None).unwrap();
         let created = core.ensure_managed_profile("fresh", &accepted).unwrap();
         assert_eq!(created["state"], "created");
-        assert_eq!(created["databases"], 10);
+        assert_eq!(created["databases"], 11);
         assert!(store
             .runtime("fresh", "profile-bootstrap")
             .unwrap()

@@ -2,6 +2,7 @@ mod contact_labels_cli;
 mod contact_requests_cli;
 use anyhow::{bail, Context, Result};
 use clap::{Args, FromArgMatches, Parser, Subcommand};
+use contact_requests_cli::{ContactPrivacyOptions, ContactRemarkOptions};
 use serde_json::{json, Value};
 #[cfg(all(unix, test))]
 use std::os::unix::fs::MetadataExt;
@@ -26,11 +27,14 @@ mod doctor_discovery;
 mod downloads_cli;
 mod events;
 mod favorites_cli;
+mod groups_cli;
+use groups_cli::GroupCommand;
 mod feedback;
 mod job_commands;
 use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
 mod login;
 mod messages_send_args;
+mod moments_cli;
 mod outcome;
 mod output;
 mod parent_watch;
@@ -118,7 +122,7 @@ enum Command {
         #[command(subcommand)]
         command: stickers_cli::StickerCommand,
     },
-    /// Read saved Favorites and their tags; remove favorites and change tags.
+    /// Read saved Favorites and their tags; add chat messages, remove favorites and change tags.
     Favorites {
         #[command(subcommand)]
         command: favorites_cli::FavoriteCommand,
@@ -198,6 +202,11 @@ enum Command {
         #[arg(long, default_value_t = 30, conflicts_with = "detach")]
         wait: u64,
     },
+    /// List transfers still waiting for their receiver.
+    Transfers {
+        #[command(subcommand)]
+        command: transfer_commands::TransfersCommand,
+    },
     /// Find chats and change their read state and settings.
     Chats {
         #[command(subcommand)]
@@ -251,6 +260,11 @@ enum Command {
         /// Continue from the next-page cursor of the previous result.
         #[arg(long)]
         cursor: Option<String>,
+    },
+    /// Read the Moments feed, albums and posts, and save their photos and videos.
+    Moments {
+        #[command(subcommand)]
+        command: moments_cli::MomentsCommand,
     },
     /// Read or send messages and retrieve their attachments.
     Messages {
@@ -400,7 +414,7 @@ enum ContactCommand {
         /// Discovery query, distinct from local contacts find.
         query: String,
     },
-    /// List or refresh the account's contact labels (tags).
+    /// List, refresh, create, rename or delete the account's contact labels (tags).
     Labels {
         #[command(subcommand)]
         command: contact_labels_cli::ContactLabelCommand,
@@ -410,8 +424,8 @@ enum ContactCommand {
         #[command(subcommand)]
         command: ContactRequestCommand,
     },
-    /// Change a contact's privacy settings or remark; keep omitted settings.
-    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark"]).required(true).multiple(true)))]
+    /// Change a contact's privacy settings, remark or labels; keep omitted settings.
+    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark", "labels", "clear_labels"]).required(true).multiple(true)))]
     Set {
         /// Exact existing contact ID.
         id: String,
@@ -419,6 +433,8 @@ enum ContactCommand {
         privacy: ContactPrivacyOptions,
         #[command(flatten)]
         remark: ContactRemarkOptions,
+        #[command(flatten)]
+        labels: contact_labels_cli::ContactLabelOptions,
         #[command(flatten)]
         options: MutationOptions,
     },
@@ -438,29 +454,6 @@ enum ContactCommand {
         #[arg(required = true, num_args = 1..=2)]
         ids: Vec<String>,
     },
-}
-
-#[derive(Args, Clone, Default)]
-struct ContactRemarkOptions {
-    /// Set your private name for this contact; outer spaces are removed. Change privacy in a separate command.
-    #[arg(long, conflicts_with_all = ["clear_remark", "chats_only", "hide_my_posts", "hide_their_posts"])]
-    remark: Option<String>,
-    /// Clear your private name for this contact.
-    #[arg(long, conflicts_with_all = ["chats_only", "hide_my_posts", "hide_their_posts"])]
-    clear_remark: bool,
-}
-
-#[derive(Args, Clone, Copy, Default)]
-struct ContactPrivacyOptions {
-    /// Whether to restrict this relationship to chats (true or false).
-    #[arg(long, action = clap::ArgAction::Set)]
-    chats_only: Option<bool>,
-    /// Whether to hide your posts from this contact (true or false).
-    #[arg(long, action = clap::ArgAction::Set)]
-    hide_my_posts: Option<bool>,
-    /// Whether to hide this contact's posts (true or false).
-    #[arg(long, action = clap::ArgAction::Set)]
-    hide_their_posts: Option<bool>,
 }
 
 #[derive(Subcommand)]
@@ -588,28 +581,28 @@ enum ChatCommand {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Unpin an ordinary direct chat or group.
     Unpin {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Mute a direct chat or group.
     Mute {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Unmute a direct chat or group.
     Unmute {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// List chats with optional pagination and kind filtering.
     List {
@@ -664,94 +657,16 @@ struct MutationOptions {
     #[arg(long, default_value_t = 30, conflicts_with = "detach")]
     wait: u64,
 }
-#[derive(Subcommand)]
-enum GroupCommand {
-    /// List saved entries with optional pagination.
-    List {
-        /// Return at most this many items.
-        #[arg(long)]
-        limit: Option<usize>,
-        /// Continue from the next-page cursor of the previous result.
-        #[arg(long)]
-        cursor: Option<String>,
-    },
-
-    #[command(flatten)]
-    Catalog(CatalogCommand),
-    /// Fetch the member roster for a known group ID live from WeChat without saving it.
-    Lookup {
-        /// Group ID, ending in @chatroom, to fetch the member roster for.
-        room: String,
-        /// Roster version to request from WeChat; the reply shows the current version.
-        #[arg(long, default_value_t = 0)]
-        version: u32,
-    },
-    /// Create a group with two to forty initial members.
-    Create {
-        /// Contact IDs of the initial members, from wx contacts list; two to forty.
-        #[arg(required = true, num_args = 2..=40)]
-        members: Vec<String>,
-        /// Shared name for the new group.
-        #[arg(long)]
-        name: Option<String>,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Change a group's shared name.
-    Rename {
-        /// Group ID from wx groups list.
-        id: String,
-        /// New shared name for the group.
-        name: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Set your private name for a group, which only this account sees.
-    Remark {
-        /// Group ID from wx groups list.
-        id: String,
-        /// Your private name for the group; outer spaces are removed. A remark cannot be cleared.
-        remark: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
-    SaveToContacts {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Stop listing a group under Contacts → Groups. You stay a member of the group.
-    RemoveFromContacts {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Leave a group while retaining local history.
-    Leave {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Change your display name in a group.
-    MyName {
-        /// Group ID from wx groups list.
-        id: String,
-        /// Your new display name in this group.
-        display_name: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Clear a group's announcement when permitted.
-    ClearAnnouncement {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
+/// Options for a change that sets a value. Repeating it leaves the same
+/// result, so it takes no idempotency key: run the command again to retry.
+#[derive(Args)]
+struct SettingOptions {
+    /// Return as soon as the work is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for completion; the work keeps running after the wait ends.
+    #[arg(long, default_value_t = 30, conflicts_with = "detach")]
+    wait: u64,
 }
 #[derive(Subcommand)]
 enum MemberCommand {

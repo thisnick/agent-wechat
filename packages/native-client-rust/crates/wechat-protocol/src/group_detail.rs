@@ -56,6 +56,60 @@ pub fn decode_group_detail(raw: &[u8], group: &str) -> Result<GroupDetail> {
         xml: text(12)?,
     })
 }
+/// Largest QR image accepted from CGI 168.
+const MAX_GROUP_QR_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+
+/// A group's invite QR code as WeChat returned it. Linux shows `image` when it
+/// has bytes and otherwise draws a code from `url`; it stores neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GroupQrCode {
+    /// The finished image (response field 2). Empty when WeChat sent only `url`.
+    pub image: Vec<u8>,
+    /// The text the code holds (response field 9), when WeChat sent it.
+    pub url: Option<String>,
+}
+
+/// Build the CGI 168 (`getqrcode`) request the Linux Group Info dialog sends
+/// for a group's invite code: the group as an `SKBuiltinString` in field 2,
+/// the constant 994 in field 3 and an explicit 0 in field 4.
+pub fn group_qr_code_request(state: &AccountState, group: &str) -> Result<Vec<u8>> {
+    ordinary_identity(group)?;
+    ensure!(
+        group.ends_with("@chatroom") && group.len() > 9,
+        "invalid_group_identity"
+    );
+    p::message(&[
+        p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
+        p::bytes(2, &p::bytes(1, group.as_bytes())),
+        p::uint(3, 994),
+        p::uint(4, 0),
+    ])
+}
+
+/// Decode a CGI 168 reply. Linux reads only fields 2 (image) and 9 (URL)
+/// besides the base response; a reply with neither is an error.
+pub fn decode_group_qr_code(raw: &[u8]) -> Result<GroupQrCode> {
+    let f = p::decode(raw)?;
+    ServiceRejected::check(Service::GroupQrCode, p::base_code(&f)?)?;
+    let image = match p::optional_data(&f, 2)? {
+        Some(buffer) => p::unbuffer(buffer)?,
+        None => vec![],
+    };
+    ensure!(
+        image.len() <= MAX_GROUP_QR_IMAGE_BYTES,
+        "group_qr_code_unavailable"
+    );
+    let url = p::optional_data(&f, 9)?
+        .map(|raw| std::str::from_utf8(raw).map(str::to_owned))
+        .transpose()?
+        .filter(|url| !url.is_empty());
+    ensure!(
+        !image.is_empty() || url.is_some(),
+        "group_qr_code_unavailable"
+    );
+    Ok(GroupQrCode { image, url })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +160,37 @@ mod tests {
             "room@chatroom"
         )
         .is_err());
+    }
+
+    /// Hand-written CGI 168 replies (not produced by our encoder).
+    #[test]
+    fn group_qr_code_replies_keep_the_image_or_the_url() {
+        // base {1: 0}, field 2 = buffer {1: 4, 2: PNG magic}, field 5 = 1,
+        // field 12 = 0 (status): Linux ignores 5 and 12.
+        let image = [
+            0x0a, 0x02, 0x08, 0x00, 0x12, 0x08, 0x08, 0x04, 0x12, 0x04, 0x89, b'P', b'N', b'G',
+            0x28, 0x01, 0x60, 0x00,
+        ];
+        let qr = decode_group_qr_code(&image).unwrap();
+        assert_eq!(qr.image, b"\x89PNG");
+        assert_eq!(qr.url, None);
+        // An empty buffer with a URL in field 9.
+        let url = [
+            0x0a, 0x02, 0x08, 0x00, 0x12, 0x02, 0x08, 0x00, 0x4a, 0x05, b'h', b't', b't', b'p',
+            b's',
+        ];
+        let qr = decode_group_qr_code(&url).unwrap();
+        assert!(qr.image.is_empty());
+        assert_eq!(qr.url.as_deref(), Some("https"));
+        // Neither, a rejection (base code -1), and a buffer whose length lies.
+        for bad in [
+            &[0x0a, 0x02, 0x08, 0x00][..],
+            &[
+                0x0a, 0x0b, 0x08, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+            ][..],
+            &[0x0a, 0x02, 0x08, 0x00, 0x12, 0x04, 0x08, 0x05, 0x12, 0x00][..],
+        ] {
+            assert!(decode_group_qr_code(bad).is_err());
+        }
     }
 }

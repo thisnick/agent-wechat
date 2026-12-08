@@ -57,11 +57,18 @@ payloads! {
     "FavoriteList" => wechat_core::FavoriteList,
     "Favorite" => wechat_core::Favorite,
     "FavoriteTags" => wechat_core::FavoriteTags,
+    "FavoriteAddInput" => crate::favorites::FavoriteAddInput,
+    "FavoriteAdd" => wechat_core::FavoriteAdd,
     "FavoriteTagsUpdate" => crate::favorites::FavoriteTagsUpdate,
     "FavoriteTagUpdate" => crate::favorites::FavoriteTagUpdate,
     "FavoriteTagsChange" => wechat_core::FavoriteTagsChange,
     "FavoriteChange" => wechat_core::FavoriteChange,
     "StickerLanguageQuery" => crate::stickers::StickerLanguageQuery,
+    "MomentsQuery" => crate::moments::MomentsQuery,
+    "MomentQuery" => crate::moments::MomentQuery,
+    "MomentMediaQuery" => crate::moments::MomentMediaQuery,
+    "MomentPage" => wechat_core::MomentPage,
+    "Moment" => wechat_core::Moment,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -77,7 +84,6 @@ payloads! {
     "EventQuery" => crate::EventQuery,
     "SendKeyQuery" => crate::actions::SendKeyQuery,
     "ForwardKeyQuery" => crate::forwards::ForwardKeyQuery,
-    "GroupMutationKeyQuery" => crate::groups::GroupMutationKeyQuery,
     "ContentQuery" => crate::media::ContentQuery,
     "OfficialProfileRequest" => wechat_core::OfficialProfileRequest,
     "OfficialProfileSelection" => wechat_core::OfficialProfileSelection,
@@ -119,6 +125,7 @@ payloads! {
     "NativeContactPrivacySettings" => crate::contracts::NativeContactPrivacySettings,
     "NativeContactUpdate" => crate::contracts::NativeContactUpdate,
     "NativeContactLabelList" => crate::contracts::NativeContactLabelList,
+    "NativeContactLabelName" => crate::contracts::NativeContactLabelName,
     "NativeContactRequestAccept" => crate::contracts::NativeContactRequestAccept,
     "NativeContactRequestSend" => crate::contracts::NativeContactRequestSend,
     "NativeContactRequestVersion" => crate::contracts::NativeContactRequestVersion,
@@ -130,10 +137,13 @@ payloads! {
     "NativeGroupUpdate" => crate::contracts::NativeGroupUpdate,
     "NativeGroupMembersRequest" => crate::contracts::NativeGroupMembersRequest,
     "NativeGroupMyNameRequest" => crate::contracts::NativeGroupMyNameRequest,
+    "NativeGroupAnnouncementRequest" => crate::contracts::NativeGroupAnnouncementRequest,
     "NativeThreadNotificationsRequest" => crate::contracts::NativeThreadNotificationsRequest,
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
     "TransferActionResult" => wechat_core::TransferActionResult,
+    "NativeTransferQuery" => crate::contracts::NativeTransferQuery,
+    "NativeTransferPage" => crate::contracts::NativeTransferPage,
     "NativeForgetRequest" => crate::contracts::NativeForgetRequest,
     "NativeTextSendRequest" => crate::contracts::NativeTextSendRequest,
     "NativeSendIntent" => crate::contracts::NativeSendIntent,
@@ -336,12 +346,14 @@ fn param_doc(path: &str, name: &str) -> String {
         "call" => "Call ID.",
         "stickerId" => "Stable content identity of an item in the selected pack.",
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+        "index" => "Position of the photo or video in the post, from 0.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
                 "tokens" => "Token ID.",
                 "account-operations" => "Account operation ID.",
                 "contact-requests" => "Opaque friend request conversation ID from list/get.",
+                "contact-labels" => "Contact label ID, from `GET /contact-labels`.",
                 "threads" => "Chat ID.",
                 "messages" => "Message ID.",
                 "avatars" | "contacts" => "Contact ID.",
@@ -354,6 +366,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "sticker-preparations" => "Preparation job ID.",
                 "uploads" => "Upload source ID.",
                 "downloads" => "Ephemeral download bundle ID.",
+                "moments" => "Moments post ID, an unsigned 64-bit number in decimal.",
                 "favorites" => "Favorite ID, from the Favorites list.",
                 "favorite-tags" => "Favorites tag ID, from the tag list.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
@@ -558,7 +571,7 @@ const TAGS: &[(&str, &str)] = &[
     ("events", "The replayable event log and stream."),
     (
         "favorites",
-        "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
+        "Saved Favorites and their tags, read from the account's profile; adding messages, deleting and tagging them on WeChat.",
     ),
     ("groups", "Saved groups, their members and group changes."),
     ("media", "Uploads, media assets, downloads and jobs."),
@@ -567,6 +580,10 @@ const TAGS: &[(&str, &str)] = &[
         "Saved stickers, official packs and temporary media preparation.",
     ),
     ("messages", "Saved messages, sending and recall."),
+    (
+        "moments",
+        "Moments: the feed, albums, posts and their photos and videos.",
+    ),
     ("system", "Daemon health, status and shutdown."),
     ("threads", "Chats, read state and chat settings."),
     (
@@ -675,11 +692,11 @@ fn http_interface_listing_rows_have_unique_sorted_items() {
 
 #[test]
 fn http_interface_route_table_has_unique_routes_and_complete_docs() {
-    let mut routes = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut ids = BTreeSet::new();
     for route in all_routes() {
         assert!(
-            routes.insert((route.method, route.path)),
+            seen.insert((route.method, route.path)),
             "{} {} is listed twice",
             route.method,
             route.path
@@ -703,7 +720,7 @@ fn http_interface_route_table_has_unique_routes_and_complete_docs() {
     }
     for (route, older, id) in older_routes() {
         assert!(
-            routes.insert((route.method, older)),
+            seen.insert((route.method, older)),
             "{older} is listed twice"
         );
         assert!(ids.insert(id), "operation id {id} is used twice");

@@ -1,7 +1,9 @@
 //! Favorites: storage usage (CGI 438), the item and tag sync streams
 //! (CGI 400) and item details (CGI 402), plus the changes this crate can make:
 //! deleting items and adding, removing, renaming and deleting tags (see
-//! [`FavoriteChangeReply`]).
+//! [`FavoriteChangeReply`]), and adding a chat message (see
+//! [`FavoriteChatItem`] and [`FavoriteAddRequest`]), with the uploads a
+//! picture or video needs first (see [`PreparedFavoriteUpload`]).
 //!
 //! Read through [`crate::NativeClient::favorites_info`],
 //! [`crate::NativeClient::favorites_sync_page`] and
@@ -55,6 +57,14 @@ const MAX_TAG_NAME: usize = 4096;
 #[path = "favorites_writes.rs"]
 mod writes;
 pub use writes::*;
+
+#[path = "favorites_add.rs"]
+mod add;
+pub use add::*;
+
+#[path = "favorites_media.rs"]
+mod media_files;
+pub use media_files::*;
 
 /// Which Favorites stream a sync page reads. Each stream has its own cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

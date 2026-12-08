@@ -285,7 +285,10 @@ fn thread_pinning_uses_one_attempt_and_repairs_without_resending_or_overwriting_
     let done = core
         .execute_group("one", &uncertain.id, |_, _| bail!("response lost"))
         .unwrap();
-    assert_eq!(done.state, "needs_review");
+    // Repeating a pin is harmless, so a lost reply is a retryable failure;
+    // the same attempt is still never sent twice.
+    assert_eq!(done.state, "failed");
+    assert_eq!(done.result["retryable"], true);
     assert_eq!(flag(&core), 0x201);
     core.execute_group("one", &uncertain.id, |_, _| {
         panic!("must not retry unknown pin")
@@ -403,12 +406,30 @@ fn direct_mute_and_unmute_preserve_other_flags_and_share_one_attempt_receipts() 
     let done = core
         .execute_group("one", &operation.id, |_, _| bail!("lost response"))
         .unwrap();
-    assert_eq!(done.state, "needs_review");
+    assert_eq!(done.state, "failed");
+    assert_eq!(done.result["retryable"], true);
     assert_eq!(flag(&core), baseline & !0x200);
     core.execute_group("one", &operation.id, |_, _| {
         panic!("uncertain mutations must not resubmit")
     })
     .unwrap();
+    // A reply that arrived but can't be verified is kept for review, so
+    // repair can still confirm it; only a reply that never came is retryable.
+    let (operation, _) = core
+        .admit_group(
+            "one",
+            GroupMutation::Mute {
+                thread_id: "peer".into(),
+                muted: true,
+            },
+            "unverified-mute",
+        )
+        .unwrap();
+    let done = core
+        .execute_group("one", &operation.id, |_, _| Ok(vec![0xff]))
+        .unwrap();
+    assert_eq!(done.state, "needs_review");
+    assert_eq!(done.result["retryable"], false);
 }
 #[test]
 fn ordinary_request_shapes_keep_linux_wrappers_and_separate_commands() {

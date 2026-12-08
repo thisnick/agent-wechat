@@ -128,6 +128,10 @@ pub enum Request {
         session: Session,
         room: String,
     },
+    GroupQrCode {
+        session: Session,
+        room: String,
+    },
     Room {
         session: Session,
         room: String,
@@ -159,6 +163,7 @@ impl Request {
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
             Self::GroupDetail { .. } => "group_detail",
+            Self::GroupQrCode { .. } => "group_qr_code",
             Self::Room { .. } => "room",
         }
     }

@@ -11,7 +11,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 When you sign in, WeChat issues credentials tied to a device identity. The daemon stores them encrypted in its data folder and keeps the connection alive with the heartbeats WeChat asks for. After a restart it reconnects with the saved credentials. It never starts a new QR login on its own.
 
-If WeChat says the login is no longer valid, the daemon signs out locally and stops reconnecting. Your profile and history stay where they are. The account status then shows `authenticated: false`. Run `wx auth login` to sign in again, as described in [Connect your account](/start/connect/). Temporary network failures don't cause a sign-out.
+If WeChat stops accepting the session, the daemon asks once for a new one with the saved credentials, and carries on if WeChat issues it. WeChat refuses when the login is no longer valid, for example after you log in on another computer. The daemon then signs out locally and stops reconnecting, so it never takes the account back from that computer. Your profile and history stay where they are. The account status then shows `authenticated: false`. Run `wx auth login` to sign in again, as described in [Connect your account](/start/connect/). Temporary network failures don't cause a sign-out.
 
 ## 2. Receiving
 

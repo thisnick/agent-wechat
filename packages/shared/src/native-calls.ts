@@ -4,7 +4,7 @@
  * POST /v1/accounts/{a}/calls/tickets. Call routes require the account's
  * `calls` API scope. Connecting alone stays passive; readiness and ownership
  * are separate protocol actions. There are no device or codec dependencies. */
-import { validateNativeBaseUrl } from "./native-client.ts";
+import { validateNativeBaseUrl } from "./native-transport.ts";
 import type {
   CallAudioFormat,
   CallCommand,

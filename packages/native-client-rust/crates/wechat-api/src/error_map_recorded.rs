@@ -124,6 +124,41 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "contact_flags_unresolved",
     ),
     (codes::CONTACT_IDENTITY_UNAVAILABLE, 500, "operation_failed"),
+    (
+        codes::CONTACT_LABEL_ID_INVALID,
+        400,
+        "contact_label_id_invalid",
+    ),
+    (
+        codes::CONTACT_LABEL_ID_REPEATED,
+        400,
+        "contact_label_id_repeated",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_EMPTY,
+        400,
+        "contact_label_name_empty",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_INVALID_CHARACTER,
+        400,
+        "contact_label_name_invalid_character",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_TAKEN,
+        409,
+        "contact_label_name_taken",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_TOO_LONG,
+        400,
+        "contact_label_name_too_long",
+    ),
+    (
+        codes::CONTACT_LABEL_NOT_FOUND,
+        404,
+        "contact_label_not_found",
+    ),
     (codes::CONTACT_NOT_FOUND, 404, "contact_not_found"),
     (
         codes::CONTACT_OPERATION_IDENTITY_CONFLICT,
@@ -227,6 +262,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_change_uncertain",
     ),
     (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_MEDIA_UNAVAILABLE,
+        409,
+        "favorite_media_unavailable",
+    ),
+    (
+        codes::FAVORITE_MEDIA_UPLOAD_FAILED,
+        502,
+        "favorite_media_upload_failed",
+    ),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
@@ -313,6 +358,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::GROUP_PROJECTION_SUPERSEDED, 500, "operation_failed"),
+    (
+        codes::GROUP_QR_CODE_UNAVAILABLE,
+        502,
+        "group_qr_code_unavailable",
+    ),
     (codes::GROUP_REFRESH_PENDING, 500, "operation_failed"),
     (codes::GROUP_REFRESH_SUPERSEDED, 500, "operation_failed"),
     (codes::GROUP_REFRESH_UNAVAILABLE, 500, "operation_failed"),
@@ -392,6 +442,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
+    (codes::INVALID_FAVORITE_TEXT, 400, "invalid_favorite_text"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
     (codes::INVALID_FORWARD_OPERATION, 400, "invalid_request"),
     (
@@ -435,6 +486,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_METADATA_IDENTITY, 400, "invalid_request"),
+    (
+        codes::INVALID_MOMENTS_REQUEST,
+        400,
+        "invalid_moments_request",
+    ),
     (codes::INVALID_PAT_REQUEST, 400, "invalid_pat_request"),
     (codes::INVALID_PIN_RECEIPT, 400, "invalid_request"),
     (
@@ -622,6 +678,45 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (
+        codes::MOMENT_MEDIA_UNAVAILABLE,
+        404,
+        "moment_media_unavailable",
+    ),
+    (codes::MOMENT_NOT_FOUND, 404, "moment_not_found"),
+    (
+        codes::MOMENTS_MEDIA_DOWNLOAD_FAILED,
+        502,
+        "moments_media_download_failed",
+    ),
+    (
+        codes::MOMENTS_MEDIA_INTEGRITY_FAILED,
+        502,
+        "moments_media_integrity_failed",
+    ),
+    (
+        codes::MOMENTS_MEDIA_KEY_MISSING,
+        502,
+        "moments_media_key_missing",
+    ),
+    (
+        codes::MOMENTS_MEDIA_SOURCE_INVALID,
+        502,
+        "moments_media_source_invalid",
+    ),
+    (
+        codes::MOMENTS_MEDIA_SOURCE_NOT_ALLOWED,
+        502,
+        "moments_media_source_not_allowed",
+    ),
+    (
+        codes::MOMENTS_MEDIA_TOO_LARGE,
+        502,
+        "moments_media_too_large",
+    ),
+    (codes::MOMENTS_REJECTED, 502, "moments_rejected"),
+    (codes::MOMENTS_REPLY_INVALID, 502, "moments_reply_invalid"),
+    (codes::MOMENTS_REQUEST_FAILED, 502, "moments_request_failed"),
     (codes::NO_CONTACT_CHANGE, 400, "no_contact_change"),
     (codes::NORMAL_VIDEO_FORMAT, 500, "operation_failed"),
     (codes::NORMAL_VIDEO_SIZE_LIMIT, 500, "operation_failed"),
@@ -1065,6 +1160,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::UNSUPPORTED_CONTACT_CARD_TARGET,
         400,
         "unsupported_contact_card_target",
+    ),
+    (
+        codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
+        400,
+        "unsupported_favorite_message_type",
     ),
     (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,

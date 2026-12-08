@@ -129,14 +129,7 @@ function session(api = client) {
 }
 async function stopHub() {
   const status = await client.status();
-  await client.request("v1/daemon/shutdown", {
-    method: "POST",
-    body: JSON.stringify({
-      pid: status.pid,
-      serverId: status.serverId,
-      ownershipGeneration: status.ownershipGeneration,
-    }),
-  });
+  await client.shutdownDaemon(status);
   await wait("owned hub stopped", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
 }
 async function launcherCheck() {

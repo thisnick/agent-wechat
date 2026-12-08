@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+#[path = "contracts_contact_labels.rs"]
+mod contact_labels;
+pub use contact_labels::*;
 
 /// Who a message mentions, read from the mention list saved with the message.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -339,7 +342,8 @@ pub struct NativeContact {
     #[ts(optional)]
     pub privacy_unavailable: Option<String>,
     /// The contact's labels (tags), in the order the contact's saved list names
-    /// them. Empty when none are saved.
+    /// them. Empty when none are saved. A label not in the account's label list
+    /// (deleted, or not fetched yet) is left out, as the official client does.
     #[serde(default)]
     pub labels: Vec<NativeContactLabelRef>,
     /// The contact's gender, as their profile shows it. Null when they don't show one.
@@ -357,39 +361,6 @@ pub struct NativeContact {
     /// When the contact was added, in RFC 3339. Null when WeChat sent no time.
     #[serde(default)]
     pub added_at: Option<String>,
-}
-/// A label on one contact.
-#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeContactLabelRef {
-    /// Label ID, as in `GET /contact-labels`.
-    pub id: u32,
-    /// Label name. Null until the account's label list includes this ID
-    /// (a refresh is queued when a contact names an unknown label).
-    pub name: Option<String>,
-}
-/// One of the account's contact labels (tags), as saved in the profile.
-#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeContactLabel {
-    /// Label ID assigned by WeChat.
-    pub id: u32,
-    /// Label name.
-    pub name: String,
-    /// Position in the list WeChat last returned, from 0.
-    pub sort_order: i64,
-}
-/// The account's contact labels, read from the profile without asking WeChat.
-#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeContactLabelList {
-    /// Every label, in `sortOrder` order.
-    pub items: Vec<NativeContactLabel>,
-    /// True while a fetch from WeChat is queued: after the daemon starts, or when a
-    /// contact names a label not in this list. It runs once the account is
-    /// connected. WeChat doesn't announce label changes made on other devices;
-    /// `POST /contact-labels/refresh` fetches them.
-    pub refresh_pending: bool,
 }
 /// A group chat saved in the account's profile.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -519,8 +490,7 @@ pub struct NativeGroupUpdate {
     #[ts(optional)]
     pub name: Option<String>,
     /// Your private name for the group, which only this account sees, up to
-    /// 256 bytes with no outer whitespace. A remark can be set or changed but
-    /// not cleared.
+    /// 256 bytes with no outer whitespace. An empty string clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remark: Option<String>,
@@ -536,6 +506,14 @@ pub struct NativeGroupUpdate {
 pub struct NativeGroupMembersRequest {
     /// IDs of the contacts, from 1 to 40, without repeats and without this account's own ID.
     pub members: Vec<String>,
+}
+/// Request to publish a text-only group announcement.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeGroupAnnouncementRequest {
+    /// Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line
+    /// breaks inside are kept.
+    pub text: String,
 }
 /// Request to change this account's display name in a group.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -748,6 +726,32 @@ pub struct NativeRecallRequest {
     /// message in the URL.
     pub server_id: String,
 }
+/// Pending-transfer filters. Both directions are included when omitted.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTransferQuery {
+    /// Only transfers this account sent, or only those sent to it.
+    pub direction: Option<wechat_core::TransferDirection>,
+}
+/// One transfer still waiting for its receiver.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTransfer {
+    /// Whether this account sent the transfer or received it.
+    pub direction: wechat_core::TransferDirection,
+    /// When the transfer stops being claimable and goes back to the payer. Null when unknown.
+    pub expires_at: Option<String>,
+    /// The transfer's request message, with its amount and memo in the summary. Accept or refuse a
+    /// received transfer through this message's ID.
+    pub message: NativeMessage,
+}
+/// Transfers still waiting for their receiver, newest first, at most 200.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTransferPage {
+    /// The pending transfers.
+    pub items: Vec<NativeTransfer>,
+}
 /// Request to mark a chat as read.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -865,6 +869,7 @@ pub fn typescript() -> String {
         wechat_core::FavoriteTagAction::decl(),
         wechat_core::FavoriteTagEdit::decl(),
         wechat_core::FavoriteTagsChange::decl(),
+        wechat_core::FavoriteAdd::decl(),
         wechat_core::call_types::CallClientHello::decl(),
         wechat_core::call_types::CallParticipant::decl(),
         wechat_core::call_types::CallMembership::decl(),
@@ -944,6 +949,7 @@ pub fn typescript() -> String {
         NativeContactLabelRef::decl(),
         NativeContactLabel::decl(),
         NativeContactLabelList::decl(),
+        NativeContactLabelName::decl(),
         NativeGroup::decl(),
         NativeGroupMember::decl(),
         NativeGroupMemberLookup::decl(),
@@ -962,6 +968,7 @@ pub fn typescript() -> String {
         NativeGroupUpdate::decl(),
         NativeGroupMembersRequest::decl(),
         NativeGroupMyNameRequest::decl(),
+        NativeGroupAnnouncementRequest::decl(),
         NativeThreadNotificationsRequest::decl(),
         NativeThreadPinRequest::decl(),
         NativeTombstone::decl(),
@@ -973,6 +980,15 @@ pub fn typescript() -> String {
         NativeIdentity::decl(),
         NativeStatus::decl(),
         wechat_store::AccountSettings::decl(),
+        wechat_store::StorageUsage::decl(),
+        crate::TokenRequest::decl(),
+        crate::moments::MomentsQuery::decl(),
+        crate::moments::MomentQuery::decl(),
+        crate::moments::MomentMediaQuery::decl(),
+        crate::moments::MomentMediaVariant::decl(),
+        wechat_store::StorageCount::decl(),
+        wechat_store::BlockedControlCount::decl(),
+        wechat_store::SkippedControlCount::decl(),
         NativeAccountRemovalRequest::decl(),
         NativeAccountRemoval::decl(),
         NativeUploadRelease::decl(),
@@ -1005,6 +1021,11 @@ pub fn typescript() -> String {
         NativeRecallRequest::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
+        wechat_core::TransferRefusal::decl(),
+        NativeTransferQuery::decl(),
+        NativeTransfer::decl(),
+        NativeTransferPage::decl(),
+        wechat_core::TransferDirection::decl(),
         NativeReadRequest::decl(),
         NativeForgetRequest::decl(),
         NativeMediaWritebackRequest::decl(),
@@ -1031,7 +1052,8 @@ pub fn typescript() -> String {
         wechat_store::OwnedMediaSource::decl(),
     ];
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
-    for declaration in declarations {
+    let moments = crate::moments::declarations();
+    for declaration in declarations.into_iter().chain(moments) {
         output.push_str("export ");
         output.push_str(&declaration);
         output.push('\n');
@@ -1364,7 +1386,7 @@ pub struct NativeContactPrivacySettings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeContactUpdate {
     /// Desired relationship settings; unrelated contact flags are preserved.
-    /// Send either `privacy` or `remark` in one request.
+    /// Send one of `privacy`, `remark` and `labelIds` in one request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy: Option<NativeContactPrivacySettings>,
@@ -1378,6 +1400,12 @@ pub struct NativeContactUpdate {
     #[ts(optional, type = "string | null")]
     #[schemars(with = "Option<String>")]
     pub remark: Option<Option<String>>,
+    /// The contact's complete new set of labels, as IDs from
+    /// `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
+    /// change when WeChat sends the contact back through contact sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label_ids: Option<Vec<u32>>,
     /// Version from the contact's `privacyVersion` on this account.
     pub expected_version: String,
 }

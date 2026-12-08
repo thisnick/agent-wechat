@@ -775,8 +775,7 @@ fn cdn_request_body<E>(
     let sequence = u32::try_from(integer(fields, "seq")?)?;
     ensure!(sequence != 0, "Invalid CDN sequence");
     ensure!(
-        ["/download", "/downloadbig", "/downloadstorage", "/uploadv3"].contains(&path)
-            || large_file_path(path, uin, sequence),
+        download_routes::CDN_PATHS.contains(&path) || large_file_path(path, uin, sequence),
         "Invalid CDN path"
     );
     ensure!(!endpoints.is_empty(), "Invalid CDN config");

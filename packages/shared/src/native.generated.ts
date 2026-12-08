@@ -621,6 +621,35 @@ tags: Array<FavoriteTagEdit>,
  * when they were. The next sync stores them.
  */
 profileError: string | null, };
+export type FavoriteAdd = {
+/**
+ * Favorite ID. Null when WeChat has not reported one.
+ */
+id: number | null,
+/**
+ * `applied` when WeChat added the message, or moved the time of the
+ * favorite that already holds it, as adding a message again in WeChat
+ * does. `refused` when WeChat refused; `serviceCode` gives its result.
+ * `unconfirmed` when WeChat's answer was lost and the sync that followed
+ * did not show the favorite: adding the message again sends the same
+ * request with the same client ID, unless the favorite has arrived by
+ * then.
+ */
+outcome: FavoriteChangeOutcome,
+/**
+ * WeChat's result code when it refused; null otherwise.
+ */
+serviceCode: number | null,
+/**
+ * The favorite, as `GET /favorites/{id}` returns it. Null when it has no
+ * ID yet.
+ */
+favorite: Favorite | null,
+/**
+ * Why the profile could not be updated after WeChat answered; null when
+ * it was. The next sync updates it.
+ */
+profileError: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the
@@ -2300,7 +2329,8 @@ remarkPending?: boolean,
 privacyUnavailable?: string,
 /**
  * The contact's labels (tags), in the order the contact's saved list names
- * them. Empty when none are saved.
+ * them. Empty when none are saved. A label not in the account's label list
+ * (deleted, or not fetched yet) is left out, as the official client does.
  */
 labels: Array<NativeContactLabelRef>,
 /**
@@ -2329,10 +2359,9 @@ export type NativeContactLabelRef = {
  */
 id: number,
 /**
- * Label name. Null until the account's label list includes this ID
- * (a refresh is queued when a contact names an unknown label).
+ * Label name.
  */
-name: string | null, };
+name: string, };
 export type NativeContactLabel = {
 /**
  * Label ID assigned by WeChat.
@@ -2358,6 +2387,13 @@ items: Array<NativeContactLabel>,
  * `POST /contact-labels/refresh` fetches them.
  */
 refreshPending: boolean, };
+export type NativeContactLabelName = {
+/**
+ * Not blank, at most 36 UTF-16 units and none of `、，；,;`. Creating a
+ * label with the name of an existing one returns that label; renaming a
+ * label to another label's name is refused.
+ */
+name: string, };
 export type NativeGroup = {
 /**
  * Group ID, ending with `@chatroom`. It is the same as `roomId`.
@@ -2530,7 +2566,7 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send either `privacy` or `remark` in one request.
+ * Send one of `privacy`, `remark` and `labelIds` in one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -2538,6 +2574,12 @@ privacy?: NativeContactPrivacySettings,
  * it keeps the current remark. Outer whitespace is removed.
  */
 remark?: string | null,
+/**
+ * The contact's complete new set of labels, as IDs from
+ * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
+ * change when WeChat sends the contact back through contact sync.
+ */
+labelIds?: Array<number>,
 /**
  * Version from the contact's `privacyVersion` on this account.
  */
@@ -2688,8 +2730,7 @@ export type NativeGroupUpdate = {
 name?: string,
 /**
  * Your private name for the group, which only this account sees, up to
- * 256 bytes with no outer whitespace. A remark can be set or changed but
- * not cleared.
+ * 256 bytes with no outer whitespace. An empty string clears it.
  */
 remark?: string,
 /**
@@ -2707,6 +2748,12 @@ export type NativeGroupMyNameRequest = {
  * The new display name, up to 512 bytes.
  */
 displayName: string, };
+export type NativeGroupAnnouncementRequest = {
+/**
+ * Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line
+ * breaks inside are kept.
+ */
+text: string, };
 export type NativeThreadNotificationsRequest = {
 /**
  * True to mute the chat and false to turn its notifications back on.
@@ -2908,6 +2955,170 @@ export type AccountSettings = {
  * automatic downloads to those; the default is 52428800.
  */
 autoDownloadMaxBytes: number, };
+export type StorageUsage = {
+/**
+ * Total allocated size of `control.sqlite` in bytes.
+ */
+fileBytes: number,
+/**
+ * Unused freelist bytes inside `control.sqlite`.
+ */
+freeBytes: number,
+/**
+ * Per-table row and byte counts, largest first.
+ */
+tables: Array<StorageCount>,
+/**
+ * The largest runtime key families, by stored bytes.
+ */
+runtimeFamilies: Array<StorageCount>,
+/**
+ * Records retention keeps whole until they finish or expire.
+ */
+unresolved: Record<string, number>,
+/**
+ * Status and system controls (AddMsg types 51 and 10002) recorded by an
+ * earlier version as keeping sync batches blocked, by form. Such
+ * controls are now skipped (see `skipped_controls`), so this only lists
+ * batches no retry has reached yet. Batches waiting on local work, such
+ * as a group refresh, aren't listed.
+ */
+blockedControls: Array<BlockedControlCount>,
+/**
+ * Commands this build couldn't apply and skipped as handled, by form.
+ * The labels are kept for good, like the commands' raw bytes, so a later
+ * version can find and apply them.
+ */
+skippedControls: Array<SkippedControlCount>,
+/**
+ * Number of retired idempotency key and operation ID digests kept to prevent replay.
+ */
+retiredKeys: number, };
+export type TokenRequest = {
+/**
+ * A label for the token.
+ */
+name: string,
+/**
+ * Account IDs the token can use, or `*` for every account.
+ */
+accounts: Array<string>,
+/**
+ * Scopes the token grants: `read`, `send`, `media`, `login`, `calls`, `admin` and so on.
+ */
+scopes: Array<string>,
+/**
+ * Unix time in seconds when the token stops working. Omit it for no expiry.
+ */
+expiresAt?: number, };
+export type MomentsQuery = {
+/**
+ * List this WeChat ID's album (the account's own included) instead of the feed.
+ */
+author?: string,
+/**
+ * Continue below this post ID: the previous page's `next`.
+ */
+before?: string,
+/**
+ * Return at most this many posts, 1 to 100 (default 20).
+ */
+limit?: number,
+/**
+ * Read this page from WeChat again even when its posts are stored. The
+ * first page is always read from WeChat.
+ */
+refresh?: boolean, };
+export type MomentQuery = {
+/**
+ * Read the post from WeChat again even when it is stored.
+ */
+refresh?: boolean, };
+export type MomentMediaQuery = {
+/**
+ * `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
+ */
+variant?: MomentMediaVariant, };
+export type MomentMediaVariant = "thumb" | "full";
+export type StorageCount = {
+/**
+ * Table name or runtime key family prefix.
+ */
+name: string,
+/**
+ * Number of stored rows in this table or family.
+ */
+rows: number,
+/**
+ * Stored payload bytes across those rows.
+ */
+bytes: number, };
+export type BlockedControlCount = {
+/**
+ * AddMsg type, such as 51 (status) or 10002 (system).
+ */
+messageType: number | null,
+/**
+ * Status operation IDs, as a JSON array.
+ */
+operationIds: string | null,
+/**
+ * System message kind, such as `dynacfg`.
+ */
+systemKind: string | null,
+/**
+ * `group`, `excluded`, `classified` or `ordinary`.
+ */
+peerKind: string | null,
+/**
+ * Why the command is blocked.
+ */
+reason: string | null,
+/**
+ * Number of blocked commands matching this form.
+ */
+commands: number,
+/**
+ * Number of distinct sync batches blocked by this form.
+ */
+batches: number, };
+export type SkippedControlCount = {
+/**
+ * Sync command ID, such as 5 (AddMsg) or 44.
+ */
+commandId: number | null,
+/**
+ * AddMsg type, such as 51 (status) or 10002 (system).
+ */
+messageType: number | null,
+/**
+ * What kind of command it was, such as `status_notification`.
+ */
+classification: string | null,
+/**
+ * Status operation IDs, as a JSON array.
+ */
+operationIds: string | null,
+/**
+ * System message kind, such as `dynacfg`.
+ */
+systemKind: string | null,
+/**
+ * `group`, `excluded`, `classified` or `ordinary`.
+ */
+peerKind: string | null,
+/**
+ * Why this build can't apply it.
+ */
+reason: string | null,
+/**
+ * Number of skipped commands matching this form.
+ */
+commands: number,
+/**
+ * Number of distinct sync batches containing this skipped form.
+ */
+batches: number, };
 export type NativeAccountRemovalRequest = {
 /**
  * Must repeat the account ID from the URL, to confirm the removal.
@@ -3388,6 +3599,10 @@ sent: boolean,
  */
 transferStatus?: TransferStatus,
 /**
+ * Why WeChat refused, for a `refused` outcome. Omitted otherwise.
+ */
+refusal?: TransferRefusal,
+/**
  * WeChat's base result code when it refused the action there, for example
  * a sign-in problem. Omitted otherwise.
  */
@@ -3401,6 +3616,32 @@ retcode?: string,
  * Omitted when WeChat sent none.
  */
 errorMessage?: string, };
+export type TransferRefusal = "real_name_required" | "other";
+export type NativeTransferQuery = {
+/**
+ * Only transfers this account sent, or only those sent to it.
+ */
+direction: TransferDirection | null, };
+export type NativeTransfer = {
+/**
+ * Whether this account sent the transfer or received it.
+ */
+direction: TransferDirection,
+/**
+ * When the transfer stops being claimable and goes back to the payer. Null when unknown.
+ */
+expiresAt: string | null,
+/**
+ * The transfer's request message, with its amount and memo in the summary. Accept or refuse a
+ * received transfer through this message's ID.
+ */
+message: NativeMessage, };
+export type NativeTransferPage = {
+/**
+ * The pending transfers.
+ */
+items: Array<NativeTransfer>, };
+export type TransferDirection = "sent" | "received";
 export type NativeReadRequest = {
 /**
  * The chat's `readStateVersion` from when you read it. The request is refused if the chat has
@@ -3802,3 +4043,198 @@ sha256: string,
  * When the upload was stored, as an RFC 3339 time.
  */
 createdAt: string, };
+export type Moment = {
+/**
+ * Post ID, an unsigned 64-bit number written in decimal.
+ */
+id: string,
+/**
+ * Author's WeChat ID.
+ */
+author: string,
+/**
+ * Author's display name as stored with the post, when known.
+ */
+authorName: string | null,
+/**
+ * Creation time in Unix seconds.
+ */
+createdAt: bigint,
+/**
+ * Post text; empty when the post has none.
+ */
+text: string,
+/**
+ * What the post holds.
+ */
+kind: MomentKind,
+/**
+ * Photos or the video, in post order. Their content is at
+ * `/moments/{id}/media/{index}/content`.
+ */
+media: Array<MomentMediaItem>,
+/**
+ * The shared link, article or Channels post, for a post that shares one.
+ */
+share: MomentShare | null,
+/**
+ * Where the post was made, when it names a place or city.
+ */
+location: MomentLocation | null,
+/**
+ * Likes, oldest first.
+ */
+likes: Array<MomentLike>,
+/**
+ * Comments, oldest first; deleted comments are left out.
+ */
+comments: Array<MomentComment>,
+/**
+ * Whether this account likes the post, read from the like list.
+ */
+likedByMe: boolean, };
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentMediaItem = {
+/**
+ * Position in the post, used in the content route.
+ */
+index: number,
+/**
+ * Photo or video.
+ */
+kind: MomentMediaKind,
+/**
+ * Width in pixels, when advertised.
+ */
+width: number | null,
+/**
+ * Height in pixels, when advertised.
+ */
+height: number | null,
+/**
+ * Video length in seconds, when advertised.
+ */
+durationSeconds: number | null, };
+export type MomentMediaKind = "image" | "video";
+export type MomentShare = {
+/**
+ * What is shared.
+ */
+kind: MomentShareKind,
+/**
+ * Title, or the Channels post's text.
+ */
+title: string,
+/**
+ * The account or Channels author it comes from, when given.
+ */
+source: string | null,
+/**
+ * The page address; article addresses keep only their public parameters.
+ * Absent for Channels posts.
+ */
+url: string | null, };
+export type MomentShareKind = "link" | "article" | "channels";
+export type MomentLocation = {
+/**
+ * Place name.
+ */
+name: string | null,
+/**
+ * Place address.
+ */
+address: string | null,
+/**
+ * City.
+ */
+city: string | null,
+/**
+ * Latitude, when given.
+ */
+latitude: number | null,
+/**
+ * Longitude, when given.
+ */
+longitude: number | null, };
+export type MomentLike = {
+/**
+ * Who liked the post.
+ */
+user: string,
+/**
+ * Their display name, when given.
+ */
+name: string | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint, };
+export type MomentComment = {
+/**
+ * Comment ID, written in decimal.
+ */
+id: string,
+/**
+ * Who commented.
+ */
+user: string,
+/**
+ * Their display name, when given.
+ */
+name: string | null,
+/**
+ * Comment text.
+ */
+text: string,
+/**
+ * The comment this one replies to.
+ */
+replyTo: MomentReplyTo | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint,
+/**
+ * Number of photos in the comment.
+ */
+imageCount: number,
+/**
+ * Stickers in the comment.
+ */
+stickers: Array<MomentSticker>, };
+export type MomentReplyTo = {
+/**
+ * Its comment ID, written in decimal.
+ */
+id: string,
+/**
+ * Its author.
+ */
+user: string, };
+export type MomentSticker = {
+/**
+ * Sticker MD5.
+ */
+md5: string,
+/**
+ * Width, when given.
+ */
+width: number | null,
+/**
+ * Height, when given.
+ */
+height: number | null, };
+export type MomentPage = {
+/**
+ * Posts, newest first.
+ */
+items: Array<Moment>,
+/**
+ * The `before` value for the next page, or null at the end.
+ */
+next: string | null,
+/**
+ * The server's footer text for an album that ends on this page, such as
+ * a limit on what the author shows; null otherwise.
+ */
+notice: string | null, };

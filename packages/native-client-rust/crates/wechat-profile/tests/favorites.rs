@@ -553,7 +553,7 @@ fn a_profile_without_favorites_gets_an_empty_official_database() {
     keys.databases.insert(key.relative_path.clone(), key);
     assert_eq!(
         verify_profile_password(&location, &keys, &password).unwrap(),
-        10
+        11
     );
     assert_eq!(fs::read(folder.join("unknown.bin")).unwrap(), b"kept");
     let before = fs::read(folder.join("favorite.db")).unwrap();

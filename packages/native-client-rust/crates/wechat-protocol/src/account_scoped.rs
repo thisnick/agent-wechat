@@ -316,6 +316,15 @@ impl AsyncAccountRequest {
     }
 
     scoped!(
+        /// Read one page of the account's Moments feed.
+        moments_timeline(request: &crate::moments::TimelineRequest) -> crate::moments::TimelinePage);
+    scoped!(
+        /// Read one page of one person's Moments album.
+        moments_user_page(request: &crate::moments::UserPageRequest) -> crate::moments::UserPage);
+    scoped!(
+        /// Read one Moments post; `None` when the server returns no post.
+        moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
+    scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);
     scoped!(
@@ -400,6 +409,9 @@ impl AsyncAccountRequest {
         /// Read one group's detail as raw reply bytes.
         group_detail_raw(group: &str) -> Vec<u8>);
     scoped!(
+        /// Fetch one joined group's invite QR code as raw reply bytes.
+        group_qr_code_raw(group: &str) -> Vec<u8>);
+    scoped!(
         /// Submit one group mutation and return the raw reply bytes.
         group_mutation_raw(request: &crate::GroupRpc) -> Vec<u8>);
     scoped!(
@@ -444,6 +456,15 @@ impl AsyncAccountRequest {
     scoped!(
         /// Delete Favorites tags. Sent once.
         favorites_delete_tags(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
+        /// Add a Favorites item. Sent once; repeat a lost add with the same client ID.
+        favorites_add(request: &crate::favorites::FavoriteAddRequest) -> crate::favorites::FavoriteAddReply);
+    scoped!(
+        /// Move a Favorites item's time to `update_time`, as adding it again does. Sent once.
+        favorites_touch(id: u32, update_time: u32) -> crate::favorites::FavoriteTouchReply);
+    scoped!(
+        /// Ask whether Favorites files are already on the Favorites CDN.
+        favorites_check_fast_upload(checks: &[crate::favorites::FavoriteFastUploadCheck]) -> Vec<crate::favorites::FavoriteFastUploadResult>);
     scoped!(
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);

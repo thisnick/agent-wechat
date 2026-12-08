@@ -163,6 +163,12 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
     fields.extend(profile_fields(username));
     fields.push(p::bytes(6, &p::buffer(b"")));
     fields.push(p::bytes(2, &p::bytes(1, name.as_bytes())));
+    if !group && !is_self {
+        // Label IDs, once labels have been set for this contact (CGI 638).
+        if let Some(ids) = super::contacts::labels::label_set(db, account, username)? {
+            fields.push(p::bytes(61, ids.as_bytes()));
+        }
+    }
     if !is_self {
         fields.push(p::bytes(
             40,
@@ -419,13 +425,16 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
         993 => {
             let room = text(&fields, 2)?;
             validate_destination(&tx, &session.account, &room)?;
+            // A publish carries text in field 3 and its XML in field 5; a
+            // clear sends both empty.
+            let announcement = text(&fields, 3)?;
             ensure!(
-                text(&fields, 3)?.is_empty(),
+                announcement.is_empty() == text(&fields, 5)?.is_empty(),
                 "unsupported_simulator_group_operation"
             );
             tx.execute(
-                "UPDATE groups SET announcement='' WHERE account=?1 AND room=?2",
-                params![session.account, room],
+                "UPDATE groups SET announcement=?3 WHERE account=?1 AND room=?2",
+                params![session.account, room, announcement],
             )?;
         }
         _ => bail!("unsupported_simulator_group_operation"),
@@ -468,6 +477,12 @@ pub(super) fn roster(db: &Connection, session: &Session, room: &str) -> Result<V
     }
     fields.push(p::bytes(4, &p::message(&data)?));
     p::message(&fields)
+}
+/// A CGI 168 reply carrying a synthetic invite code as an image, as WeChat
+/// normally answers. The payload is never a WeChat URL.
+pub(super) fn qr_code(room: &str) -> Result<Vec<u8>> {
+    let png = wechat_core::qr_png(&format!("agentwechat-simulator:group:{room}"))?;
+    p::message(&[p::bytes(1, &p::uint(1, 0)), p::bytes(2, &p::buffer(&png))])
 }
 pub(super) fn detail(db: &Connection, session: &Session, room: &str) -> Result<Vec<u8>> {
     check_session(db, session)?;

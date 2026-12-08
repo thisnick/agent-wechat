@@ -937,6 +937,8 @@ pub(crate) use scoped::RequestScope;
 mod push;
 pub use push::AsyncPushConnection;
 
+#[path = "account_groups.rs"]
+mod groups;
 #[path = "account_operations.rs"]
 mod operations;
 
@@ -944,6 +946,8 @@ mod operations;
 mod app_msg;
 #[path = "account_favorites.rs"]
 mod favorites_operations;
+#[path = "account_moments.rs"]
+mod moments_operations;
 #[path = "account_pat.rs"]
 mod pat_operations;
 #[path = "account_payments.rs"]

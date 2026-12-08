@@ -56,8 +56,12 @@ pub enum Service {
     Channels,
     /// The Channels post detail request carried by the proxy.
     ChannelsDetail,
+    /// Moments timeline, detail and single-object actions.
+    Moments,
     /// Favorites and notes synchronization/mutation service.
     Favorites,
+    /// A group's invite QR code.
+    GroupQrCode,
 }
 
 impl Service {
@@ -89,7 +93,9 @@ impl Service {
             Self::ChannelsPage => "Channels page",
             Self::Channels => "Channels service",
             Self::ChannelsDetail => "Channels detail",
+            Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
+            Self::GroupQrCode => "Group QR code",
         }
     }
 }

@@ -217,6 +217,15 @@ pub fn apply_contact_label_list(
         _ => return Err(ProfileError::InvalidMetadata),
     };
     let extra = extra.unwrap_or_default();
+    // No labels, and none saved: nothing to change. This leaves rows without
+    // a field 30 as they are instead of adding an empty one.
+    if list.is_empty() && label_list_in(&extra)?.unwrap_or_default().is_empty() {
+        transaction.commit()?;
+        return Ok(Some(AppliedContact {
+            local_id: id,
+            changed: false,
+        }));
+    }
     let updated = with_label_list(&extra, list)?;
     let changed = updated != extra
         && apply_row(

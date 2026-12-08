@@ -2,10 +2,26 @@
 //! refreshes and group changes. Each method keeps the guard and thread its
 //! operation has always used.
 use crate::*;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 use std::sync::Arc;
 use wechat_store::Operation;
+
+/// Whether repeating this group change leaves the same result: a remark, save
+/// to Contacts, own display name, mute, pin or clearing the announcement sets a
+/// value, and a repeat posts nothing new. Such a change needs no idempotency
+/// key, and a lost reply can simply be retried.
+pub fn group_change_is_repeatable(action: &GroupMutation) -> bool {
+    matches!(
+        action,
+        GroupMutation::Remark { .. }
+            | GroupMutation::SaveToContacts { .. }
+            | GroupMutation::MyName { .. }
+            | GroupMutation::Mute { .. }
+            | GroupMutation::Pin { .. }
+            | GroupMutation::ClearAnnouncement { .. }
+    )
+}
 
 /// Group operations bound to one account.
 ///
@@ -75,6 +91,10 @@ impl GroupAccount {
     pub async fn lookup(&self, id: &str, version: u32) -> Result<Value> {
         self.core.lookup_room(&self.account, id, version).await
     }
+    /// Fetch a joined group's invite QR code live from WeChat. Nothing is saved.
+    pub async fn qr_code(&self, id: &str) -> Result<crate::GroupQrImage> {
+        self.core.group_qr_code(&self.account, id).await
+    }
     /// Start an operation that asks WeChat for one group's latest details.
     pub fn refresh(&self, id: &str) -> Result<Operation> {
         self.core.start_metadata(
@@ -106,20 +126,5 @@ impl GroupAccount {
     /// operation it first created.
     pub async fn mutate(&self, action: GroupMutation, key: &str) -> Result<Operation> {
         self.core.mutate_group(&self.account, action, key).await
-    }
-    /// The operation of the group change submitted with this idempotency key,
-    /// read on a blocking thread without the account guard.
-    pub async fn mutation_by_key(&self, key: &str) -> Result<Option<Operation>> {
-        let core = self.core.clone();
-        let account = self.account.clone();
-        let key = key.to_owned();
-        tokio::task::spawn_blocking(move || {
-            Ok(core
-                .store
-                .group_mutation_by_key(&account, &key, None)?
-                .map(|record| record.operation))
-        })
-        .await
-        .context("account worker stopped")?
     }
 }

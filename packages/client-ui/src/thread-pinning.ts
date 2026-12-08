@@ -73,12 +73,14 @@ export class ThreadPreference<K extends Field> {
     const enabled = typeof thread?.[this.field] === "boolean" ? thread[this.field]! : null;
     const targets = this.field === "pinned" ? session.capabilities.threadPinningTargets : session.capabilities.threadNotificationTargets;
     const supported = this.thread !== "filehelper" && Array.isArray(targets) && targets.includes(this.thread.endsWith("@chatroom") ? "group" : "direct");
+    // A lost reply on a pin or mute is safe to repeat: the user just sets it again.
+    const retryable = change?.operation?.state === "failed" && result?.retryable === true;
     const uncertain =
       !!change &&
       !change.notAdmitted &&
       ((!change.operation && !operation.busy) ||
         change.operation?.state === "needs_review" ||
-        (result?.remoteOutcome === "unknown" && ["succeeded", "failed", "rejected", "cancelled"].includes(change.operation?.state ?? "")) ||
+        (result?.remoteOutcome === "unknown" && ["succeeded", "failed", "rejected", "cancelled"].includes(change.operation?.state ?? "") && !retryable) ||
         (!!operation.error && !groupEnded(change.operation)));
     const pending = !!receipt && !receipt.notAdmitted && (!groupEnded(receipt.operation) || receipt.operation?.state === "needs_review");
     const confirmed = confirmedPreference(change?.operation, this.field);
@@ -101,7 +103,8 @@ export class ThreadPreference<K extends Field> {
             : isPin
               ? t("threadPinning.couldnTPinChatRefresh")
               : t("threadPinning.couldnTChangeNotificationsRefresh");
-    } else if (change?.operation && ["rejected", "failed", "cancelled"].includes(change.operation.state))
+    } else if (retryable) error = isPin ? t("threadPinning.pinChangeUnconfirmed") : t("threadPinning.notificationChangeUnconfirmed");
+    else if (change?.operation && ["rejected", "failed", "cancelled"].includes(change.operation.state))
       error = isPin ? t("threadPinning.pinChangeNotApplied") : t("threadPinning.notificationChangeNotApplied");
     else if (operation.error && change && !uncertain && !confirmed) error = operation.error;
     const announcement = saving

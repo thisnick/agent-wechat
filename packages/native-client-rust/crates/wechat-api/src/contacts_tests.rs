@@ -182,6 +182,13 @@ async fn input_checked_before_the_account_is_reported_first() {
         case(
             "PATCH",
             "nobody/contacts/peer",
+            (400, "one_contact_change_per_request"),
+        )
+        .key("k")
+        .body(json!({"labelIds":[1],"remark":"name","expectedVersion":"v"})),
+        case(
+            "PATCH",
+            "nobody/contacts/peer",
             (400, "invalid_contact_input"),
         )
         .key("k")
@@ -381,6 +388,68 @@ async fn contact_routes_check_the_scope_before_the_key_and_the_account() {
         &app,
         &media,
         vec![case("POST", "one/avatars/peer/refresh", forbidden)],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn contact_label_edits_need_admin_a_numeric_id_and_the_account_but_no_key() {
+    let (_temp, core, app) = setup();
+    let read = scoped_token(&core, "reader", "read");
+    let name = json!({"name":"Work"});
+    let edits = |account: &str| {
+        vec![
+            case("POST", format!("{account}/contact-labels"), (0, "")).body(name.clone()),
+            case("PATCH", format!("{account}/contact-labels/7"), (0, "")).body(name.clone()),
+            case("DELETE", format!("{account}/contact-labels/7"), (0, "")),
+        ]
+    };
+    let expect = |cases: Vec<Case>, expected: (u16, &'static str), key: Option<&'static str>| {
+        cases
+            .into_iter()
+            .map(|mut case| {
+                case.expected = expected;
+                case.key = key;
+                case
+            })
+            .collect::<Vec<_>>()
+    };
+    check_as(&app, &read, expect(edits("one"), (403, "forbidden"), None)).await;
+    // No key is needed, and a key sent, even one keyed routes refuse, is
+    // ignored: every request reaches the account the same way.
+    for key in [None, Some("k"), Some("")] {
+        check(
+            &app,
+            expect(edits("nobody"), (404, "account_not_found"), key),
+        )
+        .await;
+        check(&app, expect(edits("one"), (409, "auth_required"), key)).await;
+    }
+    let bad_id = (400, "contact_label_id_invalid");
+    check(
+        &app,
+        vec![
+            case("PATCH", "nobody/contact-labels/seven", bad_id).body(name.clone()),
+            case("DELETE", "nobody/contact-labels/4294967296", bad_id),
+            case("POST", "nobody/contact-labels", (422, ""))
+                .body(json!({"name":"Work","color":"red"})),
+            // A name or label list is checked before the account.
+            case(
+                "POST",
+                "nobody/contact-labels",
+                (400, "contact_label_name_empty"),
+            )
+            .body(json!({"name":" "})),
+            case(
+                "PATCH",
+                "nobody/contact-labels/7",
+                (400, "contact_label_name_invalid_character"),
+            )
+            .body(json!({"name":"a,b"})),
+            case("PATCH", "nobody/contacts/peer", bad_id)
+                .key("k")
+                .body(json!({"labelIds":[0],"expectedVersion":"v"})),
+        ],
     )
     .await;
 }

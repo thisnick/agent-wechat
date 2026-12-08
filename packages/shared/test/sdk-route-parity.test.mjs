@@ -1,0 +1,268 @@
+// Every daemon HTTP route has an SDK method, and every SDK method reaches a
+// route. The routes come from interfaces/http/routes.txt, which `pnpm
+// interfaces` generates from the daemon's route table. Each method below is
+// called once against a fetch that records the request and answers `{}`; the
+// method may then reject the answer, which is fine, since only the request
+// matters here.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { NativeCallMediaClient, NativeWeChatClient } from "../src/native-client.ts";
+
+const A = "acct";
+const KEY = "key-1";
+const REVISION = "0".repeat(64);
+
+/** Routes the SDK has no method for, each with the reason. Keep this short. */
+const NOT_IN_SDK = {
+  "POST /v1/accounts/{a}/disconnect": "The same action as POST /v1/accounts/{a}/auth/disconnect, which disconnect() uses.",
+};
+
+/** Prototype members that are not API calls: transport and shared helpers. */
+const HELPERS = new Set([
+  "constructor",
+  "request",
+  "response",
+  "readBounded",
+  "favoriteChange",
+  "contactMutation",
+  "groupMutation",
+  "stickerSubmission",
+  "binaryContent",
+]);
+
+/** One entry per SDK method: the calls that exercise it. */
+const CALLS = {
+  calls: (c) => c.calls(A, socketFactory).connect(),
+  callSnapshot: (c) => c.callSnapshot(A),
+  issueCallTicket: (c) => c.issueCallTicket(A, { socket: "control" }),
+  status: (c) => c.status(),
+  accounts: (c) => c.accounts(),
+  account: (c) => c.account(A),
+  createAccount: (c) => c.createAccount("new"),
+  removeAccount: (c) => c.removeAccount(A, A),
+  updateAccount: (c) => c.updateAccount(A, { alias: "a" }),
+  accountSettings: (c) => c.accountSettings(A),
+  updateAccountSettings: (c) => c.updateAccountSettings(A, { autoDownloadMaxBytes: 0 }),
+  capabilities: (c) => c.capabilities(A),
+  connect: (c) => c.connect(A),
+  sync: (c) => c.sync(A),
+  prepareOfficialProfile: (c) => c.prepareOfficialProfile(),
+  login: (c) => c.login(A),
+  operation: (c) => c.operation(A, "op"),
+  recallMessage: (c) => c.recallMessage(A, "m", "123", KEY),
+  pendingTransfers: (c) => c.pendingTransfers(A),
+  actOnTransfer: (c) => [c.actOnTransfer(A, "m", "accept"), c.actOnTransfer(A, "m", "refuse")],
+  cancelOperation: (c) => c.cancelOperation(A, "op"),
+  qr: (c) => c.qr(A, "op"),
+  disconnect: (c) => c.disconnect(A),
+  logoutLocal: (c) => c.logoutLocal(A),
+  logout: (c) => c.logout(A, KEY),
+  forgetCredentials: (c) => c.forgetCredentials(A, KEY, true),
+  threads: (c) => c.threads(A),
+  contacts: (c) => c.contacts(A),
+  groups: (c) => c.groups(A),
+  thread: (c) => c.thread(A, "t"),
+  contact: (c) => c.contact(A, "u"),
+  group: (c) => c.group(A, "g@chatroom"),
+  groupMembers: (c) => c.groupMembers(A, "g@chatroom"),
+  groupMember: (c) => c.groupMember(A, "g@chatroom", "u"),
+  lookupContacts: (c) => c.lookupContacts(A, ["u"]),
+  searchContacts: (c) => c.searchContacts(A, "q"),
+  contactRequests: (c) => c.contactRequests(A),
+  favorites: (c) => c.favorites(A),
+  favorite: (c) => c.favorite(A, 1),
+  favoriteTags: (c) => c.favoriteTags(A),
+  addFavorite: (c) => c.addFavorite(A, { messageId: "m" }),
+  deleteFavorite: (c) => c.deleteFavorite(A, 1),
+  updateFavoriteTags: (c) => c.updateFavoriteTags(A, 1, { addTags: [] }),
+  renameFavoriteTag: (c) => c.renameFavoriteTag(A, 1, "n"),
+  deleteFavoriteTag: (c) => c.deleteFavoriteTag(A, 1),
+  contactRequest: (c) => c.contactRequest(A, "r"),
+  sendContactRequest: (c) => c.sendContactRequest(A, {}, KEY),
+  acceptContactRequest: (c) => c.acceptContactRequest(A, "r", "v1", KEY),
+  updateContact: (c) => c.updateContact(A, "u", { remark: "r" }, KEY),
+  deleteContactRequest: (c) => c.deleteContactRequest(A, "r", "v1", KEY),
+  removeContact: (c) => c.removeContact(A, "u", KEY),
+  contactMutationByKey: (c) => c.contactMutationByKey(A, KEY),
+  createGroup: (c) => c.createGroup(A, { members: [] }, KEY),
+  renameGroup: (c) => c.renameGroup(A, "g@chatroom", "n", KEY),
+  leaveGroup: (c) => c.leaveGroup(A, "g@chatroom", KEY),
+  addGroupMembers: (c) => c.addGroupMembers(A, "g@chatroom", ["u"], KEY),
+  removeGroupMembers: (c) => c.removeGroupMembers(A, "g@chatroom", ["u"], KEY),
+  setMyGroupName: (c) => c.setMyGroupName(A, "g@chatroom", "n"),
+  clearGroupAnnouncement: (c) => c.clearGroupAnnouncement(A, "g@chatroom"),
+  setThreadMuted: (c) => c.setThreadMuted(A, "t", true),
+  setThreadPinned: (c) => c.setThreadPinned(A, "t", true),
+  refreshAvatar: (c) => c.refreshAvatar(A, "u"),
+  avatar: (c) => c.avatar(A, "u"),
+  messageCardAvatar: (c) => c.messageCardAvatar(A, "m"),
+  refreshContact: (c) => c.refreshContact(A, "u"),
+  refreshGroup: (c) => c.refreshGroup(A, "g@chatroom"),
+  refreshGroupMembers: (c) => c.refreshGroupMembers(A, "g@chatroom"),
+  syncContacts: (c) => c.syncContacts(A),
+  syncGroups: (c) => c.syncGroups(A),
+  messages: (c) => c.messages(A, "t"),
+  message: (c) => c.message(A, "m"),
+  searchMessages: (c) => c.searchMessages(A, { query: "q" }),
+  sendText: (c) => c.sendText(A, "t", "hi", KEY),
+  send: (c) => c.send(A, "s"),
+  sendShare: (c) => c.sendShare(A, {}, KEY),
+  sendContactCard: (c) => c.sendContactCard(A, {}, KEY),
+  sendGroupNote: (c) => c.sendGroupNote(A, {}, KEY),
+  sendPat: (c) => c.sendPat(A, {}, KEY),
+  forwardMessages: (c) => c.forwardMessages(A, {}, KEY),
+  forwardByKey: (c) => c.forwardByKey(A, KEY),
+  previewMessageDownload: (c) => c.previewMessageDownload(A, {}),
+  createMessageDownload: (c) => c.createMessageDownload(A, {}),
+  messageDownload: (c) => c.messageDownload(A, "d"),
+  cancelMessageDownload: (c) => c.cancelMessageDownload(A, "d"),
+  messageDownloadContentStream: (c) => c.messageDownloadContentStream(A, "d"),
+  sendByKey: (c) => c.sendByKey(A, KEY),
+  cancelSend: (c) => c.cancelSend(A, "s"),
+  upload: (c) => c.upload(A, new Uint8Array([1]), "a.png"),
+  releaseUpload: (c) => c.releaseUpload(A, "src"),
+  stickerCollections: (c) => c.stickerCollections(A),
+  stickerPacks: (c) => c.stickerPacks(A),
+  stickerPack: (c) => c.stickerPack(A, "p"),
+  stickerPackItems: (c) => c.stickerPackItems(A, "p"),
+  stickerPackItem: (c) => c.stickerPackItem(A, "p", "s"),
+  addStickerPack: (c) => c.addStickerPack(A, "p", KEY),
+  removeStickerPack: (c) => c.removeStickerPack(A, "p", KEY),
+  customStickers: (c) => c.customStickers(A),
+  customSticker: (c) => c.customSticker(A, "s"),
+  prepareSticker: (c) => c.prepareSticker(A, {}, KEY),
+  addCustomSticker: (c) => c.addCustomSticker(A, {}, KEY),
+  moveCustomSticker: (c) => c.moveCustomSticker(A, "s", { afterId: null }, REVISION, KEY),
+  removeCustomSticker: (c) => c.removeCustomSticker(A, "s", REVISION, KEY),
+  syncStickers: (c) => c.syncStickers(A, {}, KEY),
+  downloadSticker: (c) => c.downloadSticker(A, {}, KEY),
+  stickerPreparation: (c) => c.stickerPreparation(A, "p"),
+  sendSticker: (c) => c.sendSticker(A, {}, KEY),
+  sendMedia: (c) => c.sendMedia(A, {}, KEY),
+  mediaAssets: (c) => c.mediaAssets(A, "m"),
+  mediaAssetsBatch: (c) => c.mediaAssetsBatch(A, ["m"]),
+  transferMedia: (c) => c.transferMedia(A, { messageId: "m" }),
+  chatHistoryItemMedia: (c) => c.chatHistoryItemMedia(A, "m", "i"),
+  transferChatHistoryItemMedia: (c) => c.transferChatHistoryItemMedia(A, "i", { messageId: "m" }),
+  mediaAsset: (c) => c.mediaAsset(A, "x"),
+  job: (c) => c.job(A, "j"),
+  cancelJob: (c) => c.cancelJob(A, "j"),
+  retryJob: (c) => [c.retryJob(A, "j"), c.retryJob(A, "j", { reuseCompletedUpload: true })],
+  repairMediaWriteback: (c) => c.repairMediaWriteback(A),
+  mediaContentStream: (c) => c.mediaContentStream(A, "x"),
+  mediaContent: (c) => c.mediaContent(A, "x"),
+  markRead: (c) => c.markRead(A, "t", "v1"),
+  events: (c) => c.events(A),
+  ack: (c) => c.ack(A, "consumer", "5"),
+  watch: (c) => c.watch(A).next(),
+  health: (c) => c.health(),
+  tokens: (c) => c.tokens(),
+  issueToken: (c) => c.issueToken({ name: "n", accounts: [A], scopes: ["read"] }),
+  revokeToken: (c) => c.revokeToken("1"),
+  shutdownDaemon: (c) => c.shutdownDaemon({ pid: 1, serverId: "s", ownershipGeneration: "g" }),
+  storageUsage: (c) => c.storageUsage(A),
+  profileSchema: (c) => c.profileSchema(A),
+  recoverProjection: (c) => c.recoverProjection(A),
+  lookupGroup: (c) => c.lookupGroup(A, "g@chatroom", 3),
+  setGroupRemark: (c) => c.setGroupRemark(A, "g@chatroom", ""),
+  setGroupSavedToContacts: (c) => c.setGroupSavedToContacts(A, "g@chatroom", true),
+  publishGroupAnnouncement: (c) => c.publishGroupAnnouncement(A, "g@chatroom", "Hike on Saturday", KEY),
+  groupQrCode: (c) => c.groupQrCode(A, "g@chatroom"),
+  messageImage: (c) => c.messageImage(A, "m", { quality: "thumbnail" }),
+  contactLabels: (c) => c.contactLabels(A),
+  refreshContactLabels: (c) => c.refreshContactLabels(A),
+  createContactLabel: (c) => c.createContactLabel(A, "Friends"),
+  renameContactLabel: (c) => c.renameContactLabel(A, 7, "Family"),
+  deleteContactLabel: (c) => c.deleteContactLabel(A, 7),
+  moments: (c) => c.moments(A, { author: "u", limit: 5 }),
+  moment: (c) => c.moment(A, "123", { refresh: true }),
+  momentMediaContent: (c) => c.momentMediaContent(A, "123", 0, { variant: "thumb" }),
+};
+
+/** The calls media socket is opened by `NativeCallMediaClient`, not a client method. */
+const OTHER_CALLS = {
+  "NativeCallMediaClient.connect": () =>
+    new NativeCallMediaClient({ baseUrl: "http://127.0.0.1:1/", token: "t", accountId: A, webSocketFactory: socketFactory }, "call-1", {}).connect(),
+};
+
+let requests = [];
+const sockets = [];
+function socketFactory(url) {
+  requests.push({ method: "GET", path: new URL(url).pathname });
+  const socket = { send() {}, close() {}, readyState: 0 };
+  sockets.push(socket);
+  return socket;
+}
+
+function readRoutes() {
+  const text = readFileSync(new URL("../../../interfaces/http/routes.txt", import.meta.url), "utf8");
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("route "))
+    .map((line) => {
+      const [method, path] = line.slice("route ".length).split(" | ")[0].split(" ");
+      const pattern = new RegExp(`^${path.replace(/\{[^}]+\}/g, "[^/]+")}$`);
+      return { key: `${method} ${path}`, method, path, pattern, alias: line.includes("| deprecated alias") };
+    });
+}
+
+/** The route a request reaches: of the matching routes, the one with the fewest parameters. */
+function routeOf(routes, request) {
+  const matches = routes.filter((route) => route.method === request.method && route.pattern.test(request.path));
+  matches.sort((a, b) => a.path.split("{").length - b.path.split("{").length);
+  return matches[0];
+}
+
+async function record(run) {
+  requests = [];
+  const client = new NativeWeChatClient({
+    baseUrl: "http://127.0.0.1:1/",
+    token: "t",
+    fetch: async (url, init = {}) => {
+      requests.push({ method: init.method ?? "GET", path: new URL(url).pathname });
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  let result;
+  try {
+    result = run(client);
+  } catch (error) {
+    return { requests, error };
+  }
+  for (const socket of sockets.splice(0)) socket.onclose?.();
+  await Promise.allSettled([result].flat());
+  return { requests: requests.slice() };
+}
+
+test("every SDK method has an entry here", () => {
+  const names = new Set();
+  for (let proto = NativeWeChatClient.prototype; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto))
+    for (const name of Object.getOwnPropertyNames(proto)) if (!HELPERS.has(name)) names.add(name);
+  const missing = [...names].filter((name) => !(name in CALLS));
+  assert.deepEqual(missing, [], `Add these methods to CALLS in ${import.meta.url}, or to HELPERS if they make no request of their own`);
+  const stale = Object.keys(CALLS).filter((name) => !names.has(name));
+  assert.deepEqual(stale, [], "CALLS names methods the client no longer has");
+});
+
+test("every SDK method reaches a daemon route, and every route has an SDK method", async () => {
+  const routes = readRoutes();
+  const reached = new Set();
+  const problems = [];
+  for (const [name, run] of Object.entries({ ...CALLS, ...OTHER_CALLS })) {
+    const outcome = await record(run);
+    if (outcome.error) problems.push(`${name} threw before sending: ${outcome.error.message}`);
+    else if (!outcome.requests.length) problems.push(`${name} sent no request`);
+    for (const request of outcome.requests) {
+      const route = routeOf(routes, request);
+      if (!route) problems.push(`${name} sent ${request.method} ${request.path}, which is not a daemon route`);
+      else reached.add(route.key);
+    }
+  }
+  const unreached = routes.filter((route) => !route.alias && !reached.has(route.key) && !(route.key in NOT_IN_SDK)).map((route) => route.key);
+  for (const key of unreached) problems.push(`${key} has no SDK method: add one to packages/shared, or list it in NOT_IN_SDK with the reason`);
+  for (const key of Object.keys(NOT_IN_SDK))
+    if (!routes.some((route) => route.key === key)) problems.push(`NOT_IN_SDK lists ${key}, which is not a daemon route`);
+    else if (reached.has(key)) problems.push(`NOT_IN_SDK lists ${key}, but an SDK method reaches it`);
+  assert.deepEqual(problems, []);
+});

@@ -81,6 +81,8 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS group_faults(account TEXT PRIMARY KEY, fault TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_login_faults(account TEXT PRIMARY KEY, code INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS contact_settings(account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '', privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS contact_labels(account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(account,id));
+        CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         // Member and detail versions advance when another member changes a group.
@@ -193,6 +195,11 @@ impl Engine {
                 validate_destination(&db, &session.account, &room)?;
                 take_metadata_fault(&db, &session.account, MetadataKind::GroupDetail)?;
                 Ok(serde_json::to_value(groups::detail(&db, &session, &room)?)?)
+            }
+            Request::GroupQrCode { session, room } => {
+                check_session(&db, &session)?;
+                validate_destination(&db, &session.account, &room)?;
+                Ok(serde_json::to_value(groups::qr_code(&room)?)?)
             }
             Request::Room { session, room } => {
                 check_session(&db, &session)?;
@@ -1225,22 +1232,7 @@ fn read_challenge(db: &Connection, id: &str) -> Result<Challenge> {
 }
 fn qr_png(id: &str) -> Result<Vec<u8>> {
     // A valid QR with a non-network synthetic payload, never a WeChat login URL.
-    let payload = format!("agentwechat-simulator:login:{id}");
-    let qr = qrcodegen::QrCode::encode_text(&payload, qrcodegen::QrCodeEcc::Medium)
-        .map_err(|_| anyhow::anyhow!("synthetic_qr_encoding_failed"))?;
-    let scale = 6;
-    let border = 4;
-    let size = (qr.size() + border * 2) as u32 * scale;
-    let image = image::RgbImage::from_fn(size, size, |x, y| {
-        let dark = qr.get_module(
-            x as i32 / scale as i32 - border,
-            y as i32 / scale as i32 - border,
-        );
-        image::Rgb(if dark { [0, 0, 0] } else { [255, 255, 255] })
-    });
-    let mut bytes = Cursor::new(vec![]);
-    image.write_to(&mut bytes, image::ImageFormat::Png)?;
-    Ok(bytes.into_inner())
+    wechat_core::qr_png(&format!("agentwechat-simulator:login:{id}"))
 }
 fn authorization(account: &str, generation: u64, device: DeviceProfile) -> Result<AccountState> {
     let digest = Sha256::digest(account.as_bytes());

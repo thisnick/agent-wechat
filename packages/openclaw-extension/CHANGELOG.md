@@ -1,5 +1,17 @@
 # @agent-wechat/wechat
 
+## 4.1.0
+
+### Minor Changes
+
+- [#1047](https://github.com/thisnick/agent-wechat/pull/1047) [`95c69de`](https://github.com/thisnick/agent-wechat/commit/95c69de2c8a9bde1ddebfd0bac9320b219fe1115) Thanks [@thisnick](https://github.com/thisnick)! - Voice calls can use Google Gemini Live. Set `calls.voice.realtime.provider` to `google` and `realtime.model` to a Gemini Live model such as `gemini-4-live`. The speech model asks your agent through the consult tool, as it does with `gpt-realtime-2.1`. The key comes from the new `calls.voice.realtime.providers.google.apiKey`, or else OpenClaw's Google key. Providers other than `openai` and `google` still fail preflight.
+
+### Patch Changes
+
+- [#1083](https://github.com/thisnick/agent-wechat/pull/1083) [`5cbf7ef`](https://github.com/thisnick/agent-wechat/commit/5cbf7efd15bf5f8d72ab05d4427898afd0f89466) Thanks [@thisnick](https://github.com/thisnick)! - Voice calls no longer end after 256 replies. Calls with a speech model such as `gpt-realtime-2.1` or Gemini Live, and agent-mode calls, kept every reply they had played and failed when the 257th began; with Gemini Live each interruption also counted. A call now keeps only its 256 most recent replies, which is all it needs to stop audio from a reply that was interrupted.
+
+- [#1036](https://github.com/thisnick/agent-wechat/pull/1036) [`b82195b`](https://github.com/thisnick/agent-wechat/commit/b82195be11d7b199cb312325e79696cfd63c1e68) Thanks [@thisnick](https://github.com/thisnick)! - Validate the OpenClaw integration against 2026.12.4.
+
 ## 4.0.0
 
 ### Patch Changes

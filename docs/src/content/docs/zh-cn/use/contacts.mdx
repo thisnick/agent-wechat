@@ -1,14 +1,14 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "8d612e893a13"
+sourceHash: "c7f8177d4203"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## 查找用户 \{#find-someone}
 
-搜索已保存的联系人，或通过微信号在微信中查找某人。
+搜索已保存的联系人，或通过微信号在微信中查找某人。已保存联系人的搜索会匹配名称、备注、微信号、标签名称和描述，以及名称或备注的拼音（完整拼音或首字母均可）：输入 `hg` 或 `haogang` 即可找到昊罡。
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -168,6 +168,44 @@ Idempotency-Key: rename-monster-1
 </Tabs>
 
 新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。
+
+## 标签 \{#labels}
+
+标签（tags）用于为联系人分组，例如“家人”或“工作”。你可以创建、重命名和删除标签，并为好友选择标签。标签通过其 ID 来指定，ID 可在 `list` 的输出中看到。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts labels list
+wx contacts labels create "Book club"
+wx contacts labels rename 7 "Readers"
+wx contacts labels delete 7
+wx contacts set CONTACT_ID --labels 7,9
+wx contacts set CONTACT_ID --clear-labels
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+GET /v1/accounts/ACCOUNT_ID/contact-labels
+POST /v1/accounts/ACCOUNT_ID/contact-labels           { "name": "Book club" }
+PATCH /v1/accounts/ACCOUNT_ID/contact-labels/7        { "name": "Readers" }
+DELETE /v1/accounts/ACCOUNT_ID/contact-labels/7
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "expectedVersion": "PRIVACY_VERSION" }
+```
+
+每项修改都会返回一个操作。创建、重命名和删除标签不需要 `Idempotency-Key`；修改联系人的标签则需要，与其他设置相同。创建完成后，标签的 ID 和名称位于 `result.label` 中。`labelIds` 会替换联系人的全部标签；传入 `[]` 即可全部移除。每位联系人都有一个 `labels` 列表，其中包含每个标签的 ID 和名称。
+
+</TabItem>
+</Tabs>
+
+标签名不能为空，不能超过 36 个字符（一个表情符号算作两个字符），也不能包含 `、，；,;`，重命名时也不能使用其他标签已有的名称。联系人的 `labels` 会在稍后更新，即微信将该联系人的信息发回之后。删除标签会将其从所有联系人中移除。
+
+重试标签修改是安全的。创建已有标签名称时会返回该标签（`result.reused` 为 true），而不会再新建一个；将标签重命名为当前名称不会产生任何变化；删除已经不存在的标签会返回 `contact_label_not_found`（404），重试时可将其视为已完成。重试会对照已保存的标签列表进行检查，该列表会在每次修改后从微信重新获取，包括回复丢失或被拒绝的修改。
+
+微信不会通知其他设备上对标签的重命名或删除。以下情况下会重新获取标签列表：守护进程启动时、你自己做出修改后、联系人使用了守护进程不认识的标签时，以及运行 `wx contacts labels refresh`（`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`）时。
 
 ## 隐私 \{#privacy}
 

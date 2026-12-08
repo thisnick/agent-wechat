@@ -23,11 +23,14 @@ fn transfer(core: &Core, from: &str, to: &str, server: u64) -> String {
     transfer_with(core, from, to, server, "")
 }
 fn transfer_with(core: &Core, from: &str, to: &str, server: u64, extra: &str) -> String {
+    transfer_as(core, "tr1", from, to, server, extra)
+}
+fn transfer_as(core: &Core, id: &str, from: &str, to: &str, server: u64, extra: &str) -> String {
     let command = add(
         49,
         from,
         to,
-        format!("<msg><appmsg><type>2000</type><title>Transfer</title><wcpayinfo><paysubtype>1</paysubtype><feedesc>￥0.01</feedesc><transcationid>tx1</transcationid><transferid>tr1</transferid><begintransfertime>100</begintransfertime><invalidtime>{LATER}</invalidtime>{extra}</wcpayinfo></appmsg></msg>").as_bytes(),
+        format!("<msg><appmsg><type>2000</type><title>Transfer</title><wcpayinfo><paysubtype>1</paysubtype><feedesc>￥0.01</feedesc><transcationid>tx-{id}</transcationid><transferid>{id}</transferid><begintransfertime>{server}</begintransfertime><invalidtime>{LATER}</invalidtime>{extra}</wcpayinfo></appmsg></msg>").as_bytes(),
         server,
         100,
     );
@@ -142,14 +145,30 @@ fn a_settled_transfer_sends_nothing() {
 fn a_refusal_by_wechat_reports_its_reason_and_checks_nothing_more() {
     let (_dir, _store, core) = fixture();
     let id = transfer(&core, "peer", ME, 501);
-    let answers = vec![pending(), reply("268447844", "请先完成实名认证")];
+    // The retcode and message WeChat sent in the live run to an account
+    // without real-name verification.
+    let answers = vec![
+        pending(),
+        reply(
+            "268475603",
+            "you need to complete your identity information",
+        ),
+    ];
     let (result, calls) = run(&core, &id, TransferAction::Accept, answers);
     let result = result.unwrap();
     assert_eq!(calls, [Call::Query, Call::Act]);
     assert_eq!(result.outcome, TransferActionOutcome::Refused);
-    assert_eq!(result.retcode.as_deref(), Some("268447844"));
-    assert_eq!(result.error_message.as_deref(), Some("请先完成实名认证"));
+    assert_eq!(result.refusal, Some(TransferRefusal::RealNameRequired));
+    assert_eq!(result.retcode.as_deref(), Some("268475603"));
+    assert!(result
+        .error_message
+        .unwrap()
+        .contains("identity information"));
     assert_eq!(result.service_code, None);
+    // Any other refusal keeps WeChat's text and says only that.
+    let answers = vec![pending(), reply("268447844", "请在手机上操作")];
+    let (result, _) = run(&core, &id, TransferAction::Accept, answers);
+    assert_eq!(result.unwrap().refusal, Some(TransferRefusal::Other));
     // A failure in the base response carries its code.
     let mut base = result_failure();
     base.result.service_code = -13;
@@ -234,4 +253,83 @@ fn only_a_pending_transfer_this_account_received_can_be_acted_on() {
     let tab = transfer_with(&core, "third", ME, 503, "<attach>a\tb</attach>");
     let refused = core.resolve_transfer("one", &tab);
     assert!(codes::TRANSFER_TARGET_UNAVAILABLE.is(&refused.err().unwrap()));
+}
+
+#[test]
+fn pending_transfers_list_both_directions_with_their_request_messages() {
+    let (_dir, _store, core) = fixture();
+    let received = transfer_as(&core, "in1", "peer", ME, 501, "");
+    let sent = transfer_as(&core, "out1", ME, "peer", 502, "");
+    let all = core.pending_transfers("one", None).unwrap();
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    // Newest first.
+    assert_eq!(items[0]["direction"], "sent");
+    assert_eq!(items[0]["message"]["id"], sent.as_str());
+    assert_eq!(items[1]["direction"], "received");
+    assert_eq!(items[1]["message"]["id"], received.as_str());
+    assert_eq!(items[1]["message"]["summary"]["status"], "pending");
+    assert!(items[1]["expiresAt"].as_str().is_some());
+    let only = core
+        .pending_transfers("one", Some(crate::TransferDirection::Received))
+        .unwrap();
+    assert_eq!(only["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_settled_transfer_leaves_the_pending_list_and_its_message_shows_the_status() {
+    let (_dir, _store, core) = fixture();
+    let id = transfer(&core, "peer", ME, 501);
+    let answers = vec![
+        pending(),
+        reply("0", ""),
+        query(TransferState::Accepted, 2001),
+    ];
+    let (result, _) = run(&core, &id, TransferAction::Accept, answers);
+    assert_eq!(result.unwrap().outcome, TransferActionOutcome::Done);
+    assert!(core.pending_transfers("one", None).unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // The page reads the saved status in one batch.
+    let page = core.messages("one", "peer", Some(50), None).unwrap();
+    let message = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(message["summary"]["status"], "accepted");
+}
+
+#[test]
+fn a_pending_row_without_its_request_message_is_left_out() {
+    let (_dir, _store, core) = fixture();
+    let received = transfer_as(&core, "in1", "peer", ME, 501, "");
+    // A row whose request message isn't saved, as after a partial import.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::apply_transfer_record(
+        &location,
+        &keys,
+        &wechat_profile::TransferRecord {
+            transfer_id: "orphan".into(),
+            transaction_id: "tx-orphan".into(),
+            message_server_id: 999,
+            second_message_server_id: 0,
+            session: "peer".into(),
+            status: 1,
+            receiver: ME.into(),
+            payer: "peer".into(),
+            begin_time: 900,
+            modified_time: 900,
+            invalid_time: LATER,
+        },
+        &core.write_options("one", "synthetic-orphan").unwrap(),
+    )
+    .unwrap();
+    let listed = core.pending_transfers("one", None).unwrap();
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["message"]["id"], received.as_str());
 }
