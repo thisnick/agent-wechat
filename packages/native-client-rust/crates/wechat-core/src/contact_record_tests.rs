@@ -200,6 +200,49 @@ fn fields_with_another_wire_type_read_as_absent_like_the_official_parser() {
 }
 
 #[test]
+fn text_that_is_not_utf8_is_saved_as_received() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    // {1: {1: "peer"}, 59: ff}: a description that isn't UTF-8.
+    core.apply_sync_command(
+        "one",
+        &command(2, "0a060a0470656572da0301ff"),
+        "raw",
+        "live",
+    )
+    .unwrap();
+    assert!(matches!(
+        saved(&core, "peer").raw_fields.get("description"),
+        Some(SqlValue::TextBytes(value)) if value == "/w=="
+    ));
+}
+
+#[test]
+fn a_record_with_a_malformed_nested_message_is_skipped_with_its_bytes_kept() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    // {1: {1: "peer"}, 50: ff}: field 50 is not a message.
+    core.apply_sync_command(
+        "one",
+        &command(2, "0a060a0470656572920301ff"),
+        "bad",
+        "live",
+    )
+    .unwrap();
+    assert!(core.store.runtime("one", "bad").unwrap().is_some());
+    assert!(core
+        .store
+        .runtime("one", "skipped-control:bad")
+        .unwrap()
+        .is_some());
+    assert!(core
+        .store
+        .runtime("one", "sync-control:bad")
+        .unwrap()
+        .is_some());
+    // The saved row is unchanged.
+    assert_eq!(column(&saved(&core, "peer"), "flag").as_deref(), Some("1"));
+}
+
+#[test]
 fn contact_types_follow_the_flag_bits_and_username() {
     assert_eq!(local_type("peer", 1, false), 1);
     assert_eq!(local_type("peer@openim", 1, false), 5);

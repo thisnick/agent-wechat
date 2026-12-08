@@ -341,7 +341,9 @@ impl Core {
                     "contact_update_control_unreadable",
                 );
             }
-            self.apply_contact_fields(step, target, &contact, &fields_applied)?;
+            if !self.apply_contact_fields(step, target, &contact, &fields_applied)? {
+                return Ok(());
+            }
         }
         // A queued group refresh writes the group's details by itself
         // when it succeeds (`refresh_incoming_groups`); this command
@@ -355,26 +357,45 @@ impl Core {
 
     /// Replace a contact's row with a record's, after applying the pin
     /// change it makes, then settle its uncertain state and announce it.
+    /// Returns `false` when the record was skipped instead, which finishes
+    /// the command.
     fn apply_contact_fields(
         &self,
         step: SyncStep<'_>,
         target: ProfileTarget<'_>,
         contact: &ContactRecord,
         fields_applied: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let SyncStep {
             account,
+            command,
             receipt,
             origin,
-            ..
         } = step;
         let ProfileTarget {
             location,
             keys,
             options,
         } = target;
-        let projection =
-            self.contact_record_projection(account, (location, keys, options), contact)?;
+        let projection = match self.contact_record_projection(
+            account,
+            (location, keys, options),
+            contact,
+            crate::runtime::contact_record::RecordPath::Contacts,
+        ) {
+            Ok(projection) => projection,
+            Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
+                // A record the official parser couldn't read either (a
+                // malformed nested message): skipped as handled, with its
+                // raw bytes kept, so the batch isn't held.
+                let mut blocked = command_blocker(command);
+                blocked.classification = "contact_update";
+                blocked.reason = "contact_record_unreadable";
+                self.skip_unsupported_command(account, command, receipt, origin, &blocked)?;
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
         let flag = crate::runtime::contact_record::written_flag(&projection);
         // Inspect the saved flag and update the chat's ordering before the
         // row's replacement can erase evidence that pin state transitioned.
@@ -447,7 +468,7 @@ impl Core {
             self.store.append_event_once(account,&format!("group-fields:{receipt}"),"group.updated",&json!({"groupId":contact.username,"origin":origin,"source":"remote_sync","profileProjection":"partial"}))?;
         }
         self.store.put_runtime(account, fields_applied, b"1")?;
-        Ok(())
+        Ok(true)
     }
 
     /// Command 5: save a message row and everything that follows from it.

@@ -107,12 +107,16 @@ fn data(fields: &[p::Field], number: u32) -> Option<&[u8]> {
     })
 }
 
-fn text(bytes: &[u8]) -> Result<SqlValue> {
-    Ok(SqlValue::Text(
-        std::str::from_utf8(bytes)
-            .context(codes::INVALID_CONTACT_RECORD)?
-            .to_owned(),
-    ))
+/// A text column's value. Bytes that aren't UTF-8 are stored as received,
+/// as Linux stores them.
+fn text(bytes: &[u8]) -> SqlValue {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => SqlValue::Text(text.to_owned()),
+        Err(_) => SqlValue::TextBytes(base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            bytes,
+        )),
+    }
 }
 
 fn integer(value: impl ToString) -> SqlValue {
@@ -171,12 +175,12 @@ fn record_columns(record: &ContactRecord, fields: &[p::Field], own: bool) -> Res
                 .context(codes::INVALID_CONTACT_RECORD)?,
             None => Vec::new(),
         };
-        out.insert(column.into(), text(&value)?);
+        out.insert(column.into(), text(&value));
     }
     for (number, column) in TEXT_COLUMNS {
         out.insert(
             column.into(),
-            text(data(fields, number).unwrap_or_default())?,
+            text(data(fields, number).unwrap_or_default()),
         );
     }
     for (number, column) in UINT_COLUMNS {
@@ -271,6 +275,18 @@ fn record_controls(record: &ContactRecord) -> Result<Option<Vec<ContactFieldCont
     )
 }
 
+/// The official code path a record takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecordPath {
+    /// `HandleRespContact`: sync commands 2 and 17 and contact lookups (CGI
+    /// 182). The record's field controls apply.
+    Contacts,
+    /// Group metadata pages (CGI 15595): Linux converts each record and saves
+    /// the new row directly, without field controls, so the saved ones are
+    /// cleared.
+    GroupMetadata,
+}
+
 /// Whether the record is a WeCom contact. Linux keeps another format in a
 /// WeCom row's `extra_buffer`, which this build doesn't rebuild: such a
 /// record replaces the row's columns and keeps its `extra_buffer`.
@@ -279,7 +295,8 @@ fn wecom(record: &ContactRecord) -> bool {
 }
 
 /// The flag column a projection writes, `None` when its controls keep the
-/// saved one.
+/// saved one. The contact type is still the record's: Linux's field-8
+/// rollback restores the flag word only, not the type.
 pub(super) fn written_flag(projection: &ContactRecordProjection) -> Option<u32> {
     if projection.plan.kept.contains(&FLAG_VALUE) {
         return None;
@@ -315,6 +332,7 @@ impl Core {
         account: &str,
         (location, keys, options): (&ProfileLocation, &KeyFile, &WriteOptions),
         record: &ContactRecord,
+        path: RecordPath,
     ) -> Result<ContactRecordProjection> {
         let fields = p::decode(&record.raw).context(codes::INVALID_CONTACT_RECORD)?;
         let own = self.profile_username(account)?.as_deref() == Some(record.username.as_str());
@@ -326,7 +344,10 @@ impl Core {
                 wechat_profile::plan_contact_field_controls(Vec::new(), None),
             ));
         }
-        let incoming = record_controls(record)?;
+        let incoming = match path {
+            RecordPath::Contacts => record_controls(record)?,
+            RecordPath::GroupMetadata => None,
+        };
         let saved = wechat_profile::saved_contact_field_controls(
             location,
             keys,

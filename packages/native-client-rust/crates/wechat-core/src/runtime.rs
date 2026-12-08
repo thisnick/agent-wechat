@@ -2599,7 +2599,8 @@ impl Core {
                     )?;
                 }
                 core.refresh_contact_remarks(&owned, true)?;
-                let backfill_delay = core.backfill_contact_profiles(&owned)?;
+                // A failed pass is retried on a later tick; it never stops this one.
+                let backfill_delay = core.backfill_contact_profiles(&owned).unwrap_or(None);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));

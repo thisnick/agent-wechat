@@ -597,7 +597,12 @@ impl Core {
             .find(|c| c.username == job.group)
             .context(codes::GROUP_REFRESH_UNAVAILABLE)?;
         let target = (&location, &keys, &options);
-        let projection = self.contact_record_projection(account, target, contact)?;
+        let projection = self.contact_record_projection(
+            account,
+            target,
+            contact,
+            super::contact_record::RecordPath::Contacts,
+        )?;
         self.save_contact_record(account, target, contact, &projection)?;
         self.mark_group_revision(account, &job.group, intent)?;
         wechat_profile::apply_group_patch(

@@ -1,4 +1,5 @@
 //! Durable remote metadata refresh with sparse official-file projection.
+use super::contact_record::RecordPath;
 use super::*;
 use anyhow::ensure;
 use wechat_error::codes;
@@ -405,7 +406,7 @@ impl Core {
         let mut cursor: Option<(&str, Vec<u8>)> = None;
         let mut count = 0;
         let mut rejected_slots = 0;
-        let mut apply = |record: &ContactRecord| -> Result<()> {
+        let mut apply = |record: &ContactRecord, path: RecordPath| -> Result<()> {
             self.invalidate_contact_pinning(account, record, id)?;
             if self.contact_pin_superseded(account, record, id)? {
                 self.store.discard_metadata(account, id)?;
@@ -414,7 +415,21 @@ impl Core {
             self.invalidate_contact_privacy(account, record, id)?;
             self.invalidate_contact_notifications(account, record, id)?;
             let target = (&location, &keys, &options);
-            let projection = self.contact_record_projection(account, target, record)?;
+            let projection = match self.contact_record_projection(account, target, record, path) {
+                Ok(projection) => projection,
+                Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
+                    // The official parser couldn't read this record either;
+                    // the rest of the reply is still saved.
+                    self.store.append_event_once(
+                        account,
+                        &format!("contact-record-unreadable:{id}:{}", record.username),
+                        "account.control_observed",
+                        &json!({"classification":"contact_record_unreadable","contactId":record.username}),
+                    )?;
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             let pin =
                 super::contact_record::written_flag(&projection).map(|flag| flag & 0x800 != 0);
             // Inspect the previous flag and update ordering before the row's
@@ -475,14 +490,14 @@ impl Core {
                     };
                     if reply.value.results.is_empty() || reply.value.results.get(index) == Some(&0)
                     {
-                        apply(record)?;
+                        apply(record, RecordPath::Contacts)?;
                     }
                 }
                 "contacts"
             }
             ReceiptBody::GroupCatalog(page) => {
                 for record in &page.contacts {
-                    apply(record)?;
+                    apply(record, RecordPath::GroupMetadata)?;
                 }
                 if let Some(next) = page.next_cursor {
                     cursor = Some((

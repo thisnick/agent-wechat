@@ -23,7 +23,7 @@ const QUEUE_KEY: &str = "contact-profile-backfill:queue";
 const LOOKUPS_PER_PASS: usize = 10;
 /// Seconds between passes while friends remain.
 const PASS_INTERVAL: u64 = 30;
-/// Failed attempts before a batch is dropped.
+/// Failed lookups before a friend is dropped.
 const MAX_ATTEMPTS: u8 = 8;
 
 #[derive(Serialize, Deserialize)]
@@ -32,14 +32,30 @@ struct Backfill {
     epoch: Option<Vec<u8>>,
     /// Friends still to look up, in order.
     pending: Vec<String>,
-    /// Failed attempts of the first batch.
-    attempts: u8,
+    /// Lookups of a friend that reached WeChat without saving the friend.
+    /// A friend is dropped after [`MAX_ATTEMPTS`].
+    #[serde(default)]
+    failures: std::collections::BTreeMap<String, u8>,
+    /// Passes in a row that left a friend unsaved, which set the delay.
+    #[serde(default)]
+    retries: u8,
     /// Unix seconds before which the next pass waits.
     not_before: i64,
     /// Why the last lookup didn't settle every friend it asked for, kept
     /// for diagnosis.
     #[serde(default)]
     last_error: Option<String>,
+}
+
+/// What one pass's lookups did.
+#[derive(Default)]
+struct LookupPass {
+    /// Friends WeChat answered for (saved, or refused).
+    settled: Vec<String>,
+    /// Whether any lookup got a reply from WeChat.
+    reached: bool,
+    /// Why a friend wasn't saved, kept for diagnosis.
+    error: Option<String>,
 }
 
 impl Core {
@@ -81,7 +97,8 @@ impl Core {
             None => Backfill {
                 epoch,
                 pending: self.friends_without_profiles(account)?,
-                attempts: 0,
+                failures: Default::default(),
+                retries: 0,
                 not_before: 0,
                 last_error: None,
             },
@@ -89,34 +106,31 @@ impl Core {
         let now = chrono::Utc::now().timestamp();
         if job.not_before <= now && !job.pending.is_empty() {
             let batch: Vec<String> = job.pending.iter().take(LOOKUPS_PER_PASS).cloned().collect();
-            // Friends the reply settled (saved, or refused by WeChat) leave
-            // the queue; the rest are asked again after a delay.
-            let failure = match self.refresh_contact_snapshot(account, &batch) {
-                Ok(settled) => {
-                    job.pending.retain(|name| !settled.contains(name));
-                    (settled.len() < batch.len())
-                        .then(|| format!("unsettled:{}", batch.len() - settled.len()))
+            let pass = self.look_up_friends(account, &batch);
+            job.pending.retain(|name| !pass.settled.contains(name));
+            let unsaved: Vec<&String> = batch
+                .iter()
+                .filter(|name| !pass.settled.contains(name))
+                .collect();
+            if unsaved.is_empty() {
+                job.retries = 0;
+                job.not_before = now + PASS_INTERVAL as i64;
+            } else {
+                // A lookup that never reached WeChat (the network, the
+                // session) counts against nobody; it only delays the next pass.
+                if pass.reached {
+                    for name in &unsaved {
+                        *job.failures.entry((*name).clone()).or_default() += 1;
+                    }
+                    let failures = &job.failures;
+                    job.pending
+                        .retain(|name| failures.get(name).copied().unwrap_or(0) < MAX_ATTEMPTS);
                 }
-                Err(error) => Some(format!("{error:#}").chars().take(500).collect()),
-            };
-            match failure {
-                None => {
-                    job.attempts = 0;
-                    job.not_before = now + PASS_INTERVAL as i64;
-                }
-                Some(_) if job.attempts + 1 >= MAX_ATTEMPTS => {
-                    job.pending.retain(|name| !batch.contains(name));
-                    job.attempts = 0;
-                    job.not_before = now + PASS_INTERVAL as i64;
-                }
-                Some(_) => {
-                    job.attempts += 1;
-                    job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
-                }
+                job.retries = job.retries.saturating_add(1);
+                job.not_before = now + (30i64 << (job.retries.min(8) - 1)).min(3600);
+                job.last_error = pass.error;
             }
-            if failure.is_some() {
-                job.last_error = failure;
-            }
+            job.failures.retain(|name, _| job.pending.contains(name));
         }
         if job.pending.is_empty() {
             self.store.put_runtime(account, DONE_KEY, b"1")?;
@@ -134,6 +148,36 @@ impl Core {
         Ok(Some(
             u64::try_from(job.not_before - now).unwrap_or(1).max(1),
         ))
+    }
+
+    /// Look `batch` up in one request. If the request fails, one record in
+    /// the reply may be what failed it, so each friend is then looked up on
+    /// its own.
+    fn look_up_friends(&self, account: &str, batch: &[String]) -> LookupPass {
+        let reason = |error: anyhow::Error| format!("{error:#}").chars().take(500).collect();
+        let mut pass = LookupPass::default();
+        match self.refresh_contact_snapshot(account, batch) {
+            Ok(settled) => {
+                pass.reached = true;
+                pass.settled = settled;
+            }
+            Err(error) if batch.len() == 1 => pass.error = Some(reason(error)),
+            Err(_) => {
+                for name in batch {
+                    match self.refresh_contact_snapshot(account, std::slice::from_ref(name)) {
+                        Ok(settled) => {
+                            pass.reached = true;
+                            pass.settled.extend(settled);
+                        }
+                        Err(error) => pass.error = Some(reason(error)),
+                    }
+                }
+            }
+        }
+        if pass.error.is_none() && pass.settled.len() < batch.len() {
+            pass.error = Some(format!("unsettled:{}", batch.len() - pass.settled.len()));
+        }
+        pass
     }
 
     /// Saved friends whose rows weren't rebuilt from a whole record.
