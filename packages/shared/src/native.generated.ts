@@ -4100,7 +4100,9 @@ kind: MomentKind,
  */
 media: Array<MomentMediaItem>,
 /**
- * The shared link, article or Channels post, for a post that shares one.
+ * What the post shares, for a post that shares something: a link, an
+ * article, a Channels post or live stream, a song, a Ting item, a Mini
+ * Program, a LiteApp or a note.
  */
 share: MomentShare | null,
 /**
@@ -4119,7 +4121,7 @@ comments: Array<MomentComment>,
  * Whether this account likes the post, read from the like list.
  */
 likedByMe: boolean, };
-export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note" | "other";
 export type MomentMediaItem = {
 /**
  * Position in the post, used in the content route.
@@ -4148,7 +4150,7 @@ export type MomentShare = {
  */
 kind: MomentShareKind,
 /**
- * Title, or the Channels post's text.
+ * Title, or the Channels post's or live stream's text.
  */
 title: string,
 /**
@@ -4156,11 +4158,42 @@ title: string,
  */
 source: string | null,
 /**
- * The page address; article addresses keep only their public parameters.
- * Absent for Channels posts.
+ * The page address, http or https; article addresses keep only their
+ * public parameters. Absent for Channels posts and live streams, Ting
+ * items and notes, which open in WeChat rather than at an address.
  */
-url: string | null, };
-export type MomentShareKind = "link" | "article" | "channels";
+url: string | null,
+/**
+ * A second line: a song's singer, or the shared item's description.
+ */
+subtitle?: string,
+/**
+ * A song's album.
+ */
+album?: string,
+/**
+ * A song's audio address, http or https.
+ */
+audioUrl?: string,
+/**
+ * A song's low-bandwidth audio address, http or https.
+ */
+lowAudioUrl?: string,
+/**
+ * A cover image address given by the card itself, http or https. Photos
+ * stored with the post are served by the media route instead.
+ */
+coverUrl?: string,
+/**
+ * The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+ */
+appId?: string,
+/**
+ * The shared item's ID: a Ting item or category ID, or a Channels live
+ * stream ID.
+ */
+itemId?: string, };
+export type MomentShareKind = "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note";
 export type MomentLocation = {
 /**
  * Place name.

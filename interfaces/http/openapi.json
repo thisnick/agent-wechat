@@ -4777,7 +4777,7 @@
                 "type": "null"
               }
             ],
-            "description": "The shared link, article or Channels post, for a post that shares one."
+            "description": "What the post shares, for a post that shares something: a link, an\narticle, a Channels post or live stream, a song, a Ting item, a Mini\nProgram, a LiteApp or a note."
           },
           "text": {
             "description": "Post text; empty when the post has none.",
@@ -4895,6 +4895,41 @@
           {
             "const": "channels",
             "description": "A shared Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A shared song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A shared Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A shared Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A shared Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A shared Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A shared LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A shared note from Favorites.",
             "type": "string"
           },
           {
@@ -5143,11 +5178,53 @@
         "type": "object"
       },
       "MomentShare": {
-        "description": "A shared link, article or Channels post.",
+        "description": "What a post shares: a link, an article, a Channels post or another card.",
         "properties": {
+          "album": {
+            "description": "A song's album.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audioUrl": {
+            "description": "A song's audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "A cover image address given by the card itself, http or https. Photos\nstored with the post are served by the media route instead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemId": {
+            "description": "The shared item's ID: a Ting item or category ID, or a Channels live\nstream ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MomentShareKind",
             "description": "What is shared."
+          },
+          "lowAudioUrl": {
+            "description": "A song's low-bandwidth audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "description": "The account or Channels author it comes from, when given.",
@@ -5156,12 +5233,19 @@
               "null"
             ]
           },
+          "subtitle": {
+            "description": "A second line: a song's singer, or the shared item's description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
-            "description": "Title, or the Channels post's text.",
+            "description": "Title, or the Channels post's or live stream's text.",
             "type": "string"
           },
           "url": {
-            "description": "The page address; article addresses keep only their public parameters.\nAbsent for Channels posts.",
+            "description": "The page address, http or https; article addresses keep only their\npublic parameters. Absent for Channels posts and live streams, Ting\nitems and notes, which open in WeChat rather than at an address.",
             "type": [
               "string",
               "null"
@@ -5192,6 +5276,41 @@
           {
             "const": "channels",
             "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A note from Favorites.",
             "type": "string"
           }
         ]
