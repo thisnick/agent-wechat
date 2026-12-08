@@ -17497,7 +17497,7 @@
             ]
           }
         ],
-        "summary": "Pin or unpin a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
+        "summary": "Pin or unpin a chat.",
         "tags": [
           "threads"
         ],
