@@ -74,8 +74,16 @@ async fn contacts(
             id,
             privacy,
             remark,
+            labels,
             options,
-        } => contact_requests_cli::set_contact(r, settings, id, privacy, remark, options).await,
+        } => {
+            let change = contact_requests_cli::ContactChange {
+                privacy,
+                remark,
+                labels,
+            };
+            contact_requests_cli::set_contact(r, settings, id, change, options).await
+        }
         ContactCommand::Remove { id, options } => {
             client_actions::mutation(
                 r,

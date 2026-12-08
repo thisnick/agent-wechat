@@ -505,17 +505,10 @@ export class NativeWeChatClient {
       signal,
     );
   }
-  /** Save privacy or the remark once against the inspected version; retain the original key after uncertainty. */
+  /** Save privacy, the remark or the labels once against the inspected version; retain the original key after uncertainty. */
   updateContact(accountId: string, username: string, input: NativeContactUpdate, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.contactMutation(
-      accountId,
-      `contacts/${id(username)}`,
-      "PATCH",
-      input,
-      key,
-      input.remark !== undefined ? "update_remark" : "update_privacy",
-      signal,
-    );
+    const action = input.labelIds !== undefined ? "set_labels" : input.remark !== undefined ? "update_remark" : "update_privacy";
+    return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, key, action, signal);
   }
   /** Delete this account's local request history; no server rejection or cancellation. */
   deleteContactRequest(accountId: string, requestId: string, expectedVersion: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {

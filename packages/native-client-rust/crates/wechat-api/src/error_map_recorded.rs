@@ -124,6 +124,41 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "contact_flags_unresolved",
     ),
     (codes::CONTACT_IDENTITY_UNAVAILABLE, 500, "operation_failed"),
+    (
+        codes::CONTACT_LABEL_ID_INVALID,
+        400,
+        "contact_label_id_invalid",
+    ),
+    (
+        codes::CONTACT_LABEL_ID_REPEATED,
+        400,
+        "contact_label_id_repeated",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_EMPTY,
+        400,
+        "contact_label_name_empty",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_INVALID_CHARACTER,
+        400,
+        "contact_label_name_invalid_character",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_TAKEN,
+        409,
+        "contact_label_name_taken",
+    ),
+    (
+        codes::CONTACT_LABEL_NAME_TOO_LONG,
+        400,
+        "contact_label_name_too_long",
+    ),
+    (
+        codes::CONTACT_LABEL_NOT_FOUND,
+        404,
+        "contact_label_not_found",
+    ),
     (codes::CONTACT_NOT_FOUND, 404, "contact_not_found"),
     (
         codes::CONTACT_OPERATION_IDENTITY_CONFLICT,

@@ -2275,7 +2275,8 @@ remarkPending?: boolean,
 privacyUnavailable?: string,
 /**
  * The contact's labels (tags), in the order the contact's saved list names
- * them. Empty when none are saved.
+ * them. Empty when none are saved. A label not in the account's label list
+ * (deleted, or not fetched yet) is left out, as the official client does.
  */
 labels: Array<NativeContactLabelRef>, };
 export type NativeContactLabelRef = {
@@ -2284,10 +2285,9 @@ export type NativeContactLabelRef = {
  */
 id: number,
 /**
- * Label name. Null until the account's label list includes this ID
- * (a refresh is queued when a contact names an unknown label).
+ * Label name.
  */
-name: string | null, };
+name: string, };
 export type NativeContactLabel = {
 /**
  * Label ID assigned by WeChat.
@@ -2313,6 +2313,13 @@ items: Array<NativeContactLabel>,
  * `POST /contact-labels/refresh` fetches them.
  */
 refreshPending: boolean, };
+export type NativeContactLabelName = {
+/**
+ * Not blank, at most 36 UTF-16 units and none of `、，；,;`. Creating a
+ * label with the name of an existing one returns that label; renaming a
+ * label to another label's name is refused.
+ */
+name: string, };
 export type NativeGroup = {
 /**
  * Group ID, ending with `@chatroom`. It is the same as `roomId`.
@@ -2485,7 +2492,7 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send either `privacy` or `remark` in one request.
+ * Send one of `privacy`, `remark` and `labelIds` in one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -2493,6 +2500,12 @@ privacy?: NativeContactPrivacySettings,
  * it keeps the current remark. Outer whitespace is removed.
  */
 remark?: string | null,
+/**
+ * The contact's complete new set of labels, as IDs from
+ * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
+ * change when WeChat sends the contact back through contact sync.
+ */
+labelIds?: Array<number>,
 /**
  * Version from the contact's `privacyVersion` on this account.
  */

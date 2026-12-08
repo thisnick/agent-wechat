@@ -4699,7 +4699,7 @@
           },
           "labels": {
             "default": [],
-            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved.",
+            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved. A label not in the account's label list\n(deleted, or not fetched yet) is left out, as the official client does.",
             "items": {
               "$ref": "#/components/schemas/NativeContactLabelRef"
             },
@@ -4826,6 +4826,20 @@
         ],
         "type": "object"
       },
+      "NativeContactLabelName": {
+        "additionalProperties": false,
+        "description": "The name of a label to create, or a label's new name.",
+        "properties": {
+          "name": {
+            "description": "Not blank, at most 36 UTF-16 units and none of `、，；,;`. Creating a\nlabel with the name of an existing one returns that label; renaming a\nlabel to another label's name is refused.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "NativeContactLabelRef": {
         "description": "A label on one contact.",
         "properties": {
@@ -4836,11 +4850,8 @@
             "type": "integer"
           },
           "name": {
-            "description": "Label name. Null until the account's label list includes this ID\n(a refresh is queued when a contact names an unknown label).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Label name.",
+            "type": "string"
           }
         },
         "required": [
@@ -5248,6 +5259,18 @@
             "description": "Version from the contact's `privacyVersion` on this account.",
             "type": "string"
           },
+          "labelIds": {
+            "description": "The contact's complete new set of labels, as IDs from\n`GET /contact-labels`; `[]` removes all of them. The contact's `labels`\nchange when WeChat sends the contact back through contact sync.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "privacy": {
             "anyOf": [
               {
@@ -5257,7 +5280,7 @@
                 "type": "null"
               }
             ],
-            "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend either `privacy` or `remark` in one request."
+            "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark` and `labelIds` in one request."
           },
           "remark": {
             "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed.",
@@ -9685,6 +9708,64 @@
             "$ref": "#/components/schemas/NativeContactLabelList"
           }
         ]
+      },
+      "post": {
+        "operationId": "createContactLabel",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeContactLabelName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Create a contact label, or return the label that already has the name. The finished operation's result carries the label's ID and name, and `reused` when it already existed. Takes no idempotency key; retrying is safe.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
       }
     },
     "/v1/accounts/{a}/contact-labels/refresh": {
@@ -9727,6 +9808,132 @@
           }
         ],
         "summary": "Fetch the account's contact labels from WeChat and save them in the profile. Poll the returned operation.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contact-labels/{id}": {
+      "delete": {
+        "operationId": "deleteContactLabel",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact label ID, from `GET /contact-labels`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Delete a saved contact label, addressed by its ID. It no longer shows on any contact. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "renameContactLabel",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Contact label ID, from `GET /contact-labels`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeContactLabelName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Rename a saved contact label, addressed by its ID. Takes no idempotency key; renaming a label to its current name sends nothing.",
         "tags": [
           "contacts"
         ],
@@ -10500,7 +10707,7 @@
             ]
           }
         ],
-        "summary": "Change relationship privacy or the remark against the inspected version.",
+        "summary": "Change relationship privacy, the remark or the labels against the inspected version.",
         "tags": [
           "contacts"
         ],

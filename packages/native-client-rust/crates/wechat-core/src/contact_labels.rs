@@ -166,22 +166,59 @@ impl Core {
             }
             Err(error) => return Err(error),
         };
+        self.save_state(account, &state)?;
+        self.save_label_list(account, &raw, (&location, &keys, &options))
+    }
+
+    /// Fetch the label list again right after an accepted label edit, under
+    /// the same guards as the edit: the reply is saved only to the session
+    /// that is current when the request is sent, with the account lock held
+    /// again. A rejected session is not renewed here; the caller queues a
+    /// refresh for the account's tick instead.
+    pub(super) fn refetch_contact_labels(
+        &self,
+        account: &str,
+        permit: &mut crate::account_network::AccountNetworkPermit,
+    ) -> Result<Vec<ContactLabel>> {
+        let options = self.write_options(account, RECEIPT_KEY)?;
+        let (location, keys) = self.profile_location_keys(account)?;
+        let fence = self.session_fence(account)?;
+        let expected = self
+            .store
+            .runtime(account, "account-state")?
+            .context(codes::AUTH_REQUIRED)?;
+        let desired = self.store.runtime(account, "desired")?;
+        let mut state = self.session_state(account, &fence)?;
+        let rpc = labels::label_list_request(&state)?;
+        let upstream = self.account_upstream(account)?;
+        let raw = permit.transfer(self, account, || upstream.contact_rpc_raw(&mut state, &rpc))?;
+        self.save_network_state(account, &state, &expected, &fence, desired.as_deref())?;
+        self.save_label_list(account, &raw, (&location, &keys, &options))
+    }
+
+    /// Keep a label list reply and rewrite the profile's `contact_label`
+    /// table from it, in reply order.
+    fn save_label_list(
+        &self,
+        account: &str,
+        raw: &[u8],
+        (location, keys, options): (&ProfileLocation, &KeyFile, &WriteOptions),
+    ) -> Result<Vec<ContactLabel>> {
         // Keep the verified reply before decoding, so a decoder failure can
         // be investigated without asking WeChat again.
         self.store.put_runtime(
             account,
             RECEIPT_KEY,
-            &self.vault.seal(account, RECEIPT_KEY, &raw)?,
+            &self.vault.seal(account, RECEIPT_KEY, raw)?,
         )?;
-        self.save_state(account, &state)?;
-        let fetched = labels::decode_label_list(&raw)?;
+        let fetched = labels::decode_label_list(raw)?;
         let rows: Vec<(u32, String)> = fetched
             .iter()
             .map(|label| (label.id, label.name.clone()))
             .collect();
         // Any queued fetch is now answered, whoever asked for it.
         self.drop_contact_label_refresh(account);
-        if wechat_profile::replace_contact_labels(&location, &keys, &rows, &options)? {
+        if wechat_profile::replace_contact_labels(location, keys, &rows, options)? {
             self.store.append_event(
                 account,
                 "contacts.labels.updated",
@@ -233,9 +270,10 @@ impl Core {
         contact: &ContactRecord,
         allow_controlled: bool,
     ) -> Result<()> {
-        let Some(list) = labels::contact_label_list(contact)? else {
-            return Ok(());
-        };
+        // The official converter copies field 61 unconditionally: a record
+        // without it means the contact has no labels (Linux 4.1.13.26,
+        // `0x786a2f0`), for sync pushes and exact lookups alike.
+        let list = labels::contact_label_list(contact)?.unwrap_or_default();
         if !allow_controlled
             && wechat_protocol::controlled_contact_fields(&contact.raw)?.contains(&61)
         {
@@ -297,9 +335,12 @@ impl Core {
     }
 
     /// Add each contact's saved labels as `labels: [{id, name}]`, in the
-    /// order the contact's list names them. A label the profile's list
-    /// doesn't have yet has a null name. A contact without a saved list, or
-    /// with one this build can't read, gets an empty array.
+    /// order the contact's list names them. Like the official client, an ID
+    /// the saved label list doesn't have is left out: a label deleted on
+    /// WeChat stays in the contact's stored list (WeChat may not send the contact again),
+    /// and a label new to this account appears once the queued list fetch
+    /// brings it. A contact without a saved list, or with one this build
+    /// can't read, gets an empty array.
     fn add_contact_labels(
         &self,
         reader: &wechat_profile::ProfileReader,
@@ -319,7 +360,7 @@ impl Core {
             };
             item["labels"] = Value::Array(
                 ids.into_iter()
-                    .map(|id| json!({"id":id,"name":names.get(&id)}))
+                    .filter_map(|id| names.get(&id).map(|name| json!({"id":id,"name":name})))
                     .collect(),
             );
         }

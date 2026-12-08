@@ -1,8 +1,8 @@
 //! Account-bound contact API: the contact list, live lookup and discovery,
-//! friend requests, removal, privacy and remark changes, metadata refreshes and
-//! avatars. Most methods call the one `Core` operation that does the work, which
-//! keeps its own account guard and thread; `update` builds its mutation here and
-//! `mutation_by_key` reads the store directly.
+//! friend requests, removal, privacy, remark and label changes, metadata
+//! refreshes and avatars. Most methods call the one `Core` operation that does
+//! the work, which keeps its own account guard and thread; `update` builds its
+//! mutation here and `mutation_by_key` reads the store directly.
 use crate::runtime::contact_requests::ContactMutation;
 use crate::*;
 use anyhow::{bail, ensure, Context, Result};
@@ -126,8 +126,8 @@ impl ContactAccount {
         let action = ContactMutation::RemoveContact { username };
         self.core.mutate_contact(&self.account, action, key).await
     }
-    /// Change a contact's relationship privacy or remark against its version,
-    /// one of them per request. The input is checked before the account.
+    /// Change a contact's relationship privacy, remark or labels against its
+    /// version, one of them per request. The input is checked before the account.
     pub async fn update(
         &self,
         key: &str,
@@ -142,25 +142,47 @@ impl ContactAccount {
                 codes::INVALID_CONTACT_INPUT
             );
         }
-        // Privacy and remark use different WeChat requests, and one keyed
-        // mutation submits exactly one request.
-        let action = match (update.privacy, update.remark) {
-            (Some(privacy), None) => ContactMutation::UpdatePrivacy {
-                username: username.into(),
+        // Privacy, remark and labels use different WeChat requests, and one
+        // keyed mutation submits exactly one request.
+        let changes = [
+            update.privacy.is_some(),
+            update.remark.is_some(),
+            update.label_ids.is_some(),
+        ];
+        ensure!(
+            changes.iter().filter(|change| **change).count() <= 1,
+            codes::ONE_CONTACT_CHANGE_PER_REQUEST
+        );
+        if let Some(ids) = &update.label_ids {
+            // Refuses ID 0 and repeated IDs.
+            wechat_protocol::contact_labels::join_label_ids(ids)?;
+        }
+        let username = username.to_owned();
+        let expected_version = update.expected_version;
+        let action = if let Some(privacy) = update.privacy {
+            ContactMutation::UpdatePrivacy {
+                username,
                 privacy,
-                expected_version: update.expected_version,
-            },
-            (None, Some(remark)) => ContactMutation::UpdateRemark {
-                username: username.into(),
+                expected_version,
+            }
+        } else if let Some(remark) = update.remark {
+            ContactMutation::UpdateRemark {
+                username,
                 // Like the official editor, outer whitespace is not part of a
                 // remark, and an empty remark clears it.
                 remark: remark
                     .map(|text| text.trim().to_owned())
                     .filter(|text| !text.is_empty()),
-                expected_version: update.expected_version,
-            },
-            (Some(_), Some(_)) => bail!(codes::ONE_CONTACT_CHANGE_PER_REQUEST),
-            (None, None) => bail!(codes::NO_CONTACT_CHANGE),
+                expected_version,
+            }
+        } else if let Some(label_ids) = update.label_ids {
+            ContactMutation::SetLabels {
+                username,
+                label_ids,
+                expected_version,
+            }
+        } else {
+            bail!(codes::NO_CONTACT_CHANGE)
         };
         self.core.mutate_contact(&self.account, action, key).await
     }
@@ -203,6 +225,32 @@ impl ContactAccount {
     pub fn refresh_labels(&self) -> Result<Operation> {
         self.core
             .start_metadata(&self.account, MetadataAction::ContactLabels {})
+    }
+    /// Create a contact label, or return the one that already has the name.
+    /// The finished operation's result carries the label's ID and name, and
+    /// `reused` when it already existed.
+    pub async fn create_label(&self, name: String) -> Result<Operation> {
+        wechat_protocol::contact_labels::validate_label_name(&name)?;
+        self.mutate_label(ContactMutation::CreateLabel { name })
+            .await
+    }
+    /// Rename a saved contact label.
+    pub async fn rename_label(&self, label_id: u32, name: String) -> Result<Operation> {
+        wechat_protocol::contact_labels::validate_label_name(&name)?;
+        self.mutate_label(ContactMutation::RenameLabel { label_id, name })
+            .await
+    }
+    /// Delete a saved contact label; it no longer shows on any contact.
+    pub async fn delete_label(&self, label_id: u32) -> Result<Operation> {
+        self.mutate_label(ContactMutation::DeleteLabel { label_id })
+            .await
+    }
+    /// Admit a label edit. Label edits take no idempotency key: each request
+    /// is its own operation, admitted under a new key, so a lost reply still
+    /// stops at `needs_review` and is never sent again.
+    async fn mutate_label(&self, action: ContactMutation) -> Result<Operation> {
+        let key = uuid::Uuid::new_v4().to_string();
+        self.core.mutate_contact(&self.account, action, &key).await
     }
     /// Start a metadata operation that syncs the contact list, up to `max_pages` pages.
     pub fn sync(&self, max_pages: u32) -> Result<Operation> {
