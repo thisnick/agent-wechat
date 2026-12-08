@@ -593,28 +593,28 @@ enum ChatCommand {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Unpin an ordinary direct chat or group.
     Unpin {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Mute a direct chat or group.
     Mute {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Unmute a direct chat or group.
     Unmute {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// List chats with optional pagination and kind filtering.
     List {
@@ -662,6 +662,17 @@ struct MutationOptions {
     /// Reuse this key when retrying so the daemon applies the request only once.
     #[arg(long)]
     idempotency_key: Option<String>,
+    /// Return as soon as the work is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for completion; the work keeps running after the wait ends.
+    #[arg(long, default_value_t = 30, conflicts_with = "detach")]
+    wait: u64,
+}
+/// Options for a change that sets a value. Repeating it leaves the same
+/// result, so it takes no idempotency key: run the command again to retry.
+#[derive(Args)]
+struct SettingOptions {
     /// Return as soon as the work is queued instead of waiting for it.
     #[arg(long)]
     detach: bool,
@@ -718,21 +729,21 @@ enum GroupCommand {
         /// Your private name for the group; outer spaces are removed. A remark cannot be cleared.
         remark: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
     SaveToContacts {
         /// Group ID from wx groups list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Stop listing a group under Contacts → Groups. You stay a member of the group.
     RemoveFromContacts {
         /// Group ID from wx groups list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Leave a group while retaining local history.
     Leave {
@@ -748,7 +759,7 @@ enum GroupCommand {
         /// Your new display name in this group.
         display_name: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Clear a group's announcement when permitted.
     ClearAnnouncement {

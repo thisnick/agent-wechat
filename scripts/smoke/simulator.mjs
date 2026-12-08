@@ -227,13 +227,12 @@ async function pinJourney(streams) {
     streams.every((stream) => stream.events.some((event) => event.kind === "message.committed" && event.data.threadId === room)),
   );
   for (const threadId of ["sim_mei", room]) {
-    const key = `pin-cli-${threadId}`;
     await finishOperation("mute before pin", await a.setThreadMuted("personal", threadId, true, `pin-mute-${threadId}`));
-    const pinned = await cli("chats", "pin", threadId, "--idempotency-key", key);
+    const pinned = await cli("chats", "pin", threadId);
     assert.equal(pinned.state, "succeeded");
-    // A pin sets a value, so its key is ignored: repeating it is a new
-    // operation that leaves the chat pinned.
-    const repeat = await b.setThreadPinned("personal", threadId, true, key);
+    // A pin sets a value and takes no key: repeating it is a new operation
+    // that leaves the chat pinned.
+    const repeat = await b.setThreadPinned("personal", threadId, true);
     assert.notEqual(repeat.id, pinned.id);
     await finishOperation("repeat pin", repeat);
     await finishOperation("refresh pinned remote contact", await a.refreshContact("personal", threadId));
@@ -257,7 +256,7 @@ async function pinJourney(streams) {
     await finishOperation("refresh unpinned remote contact", await a.refreshContact("personal", threadId));
     assert.equal((await b.thread("personal", threadId)).pinned, false);
     await finishOperation("API repin", await a.setThreadPinned("personal", threadId, true, `repin-api-${threadId}`));
-    const unpinned = await cli("chats", "unpin", threadId, "--idempotency-key", `unpin-cli-${threadId}`);
+    const unpinned = await cli("chats", "unpin", threadId);
     assert.equal(unpinned.state, "succeeded");
     await finishOperation("refresh CLI unpin", await a.refreshContact("personal", threadId));
     thread = await b.thread("personal", threadId);

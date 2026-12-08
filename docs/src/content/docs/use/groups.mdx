@@ -61,7 +61,7 @@ wx groups create wxid_alice wxid_bob --name 'Book club' --idempotency-key group-
 wx groups rename '123456@chatroom' 'Book club' --idempotency-key group-name-001
 wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
 wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
-wx groups my-name '123456@chatroom' 'Sam' --idempotency-key group-my-name-001
+wx groups my-name '123456@chatroom' 'Sam'
 wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
@@ -92,16 +92,16 @@ Member, my-name, announcement and leave routes are listed in the [groups referen
 A remark is your private name for a group. Only this account sees it, and WeChat shows it in place of the shared group name. A remark can be set or changed, but not cleared. Saving a group to Contacts lists it under **Contacts → Groups** in WeChat, so it is easy to find after its chat leaves the chat list. You stay a member whether the group is saved or not, and `wx groups get` shows the setting as `savedToContacts`.
 
 ```bash
-wx groups remark '123456@chatroom' 'Weekend hikes' --idempotency-key group-remark-001
-wx groups save-to-contacts '123456@chatroom' --idempotency-key group-save-001
-wx groups remove-from-contacts '123456@chatroom' --idempotency-key group-unsave-001
+wx groups remark '123456@chatroom' 'Weekend hikes'
+wx groups save-to-contacts '123456@chatroom'
+wx groups remove-from-contacts '123456@chatroom'
 ```
 
 Over HTTP, send `PATCH /accounts/$ACCOUNT/groups/GROUP_ID` with exactly one of `{"name": ...}`, `{"remark": ...}` or `{"savedToContacts": true}` (`false` to remove it from Contacts).
 
 ### Notifications
 
-Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`, using the same `--idempotency-key` option. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.
+Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`. These set a value, so they take no idempotency key; run the command again to retry. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.
 
 ## Mention group members
 
