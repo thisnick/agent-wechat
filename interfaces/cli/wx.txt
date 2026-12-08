@@ -346,15 +346,15 @@ wx config servers use | hidden alias | Alias of wx config servers select
 wx config show | - | Show the resolved local daemon configuration
 wx contacts | - | Find contacts and refresh their saved information
 wx contacts --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
-wx contacts --search | takes <SEARCH> | Only list contacts whose name or ID contains this text
+wx contacts --search | takes <SEARCH> | Only list contacts whose name, remark, ID, label, description or name/remark pinyin (full or initials) contains this text
 wx contacts avatar | - | Retrieve a saved avatar or request an avatar refresh
 wx contacts avatar --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts avatar --output | takes <OUTPUT> | Save the avatar to this new file (required unless --refresh)
 wx contacts avatar --refresh | switch | Ask WeChat for a fresh avatar instead of reading the saved one
 wx contacts avatar --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts avatar <ID> | position 1, required | ID of the contact whose avatar to retrieve
-wx contacts find | - | Find saved entries matching a name or ID
-wx contacts find <QUERY> | position 1, required | Name or ID text to search for
+wx contacts find | - | Find saved entries matching a name, remark, pinyin or ID; contacts also match label names and description
+wx contacts find <QUERY> | position 1, required | Text to search for: a name, remark, pinyin (full or initials) or ID
 wx contacts get | - | Show a saved entry by ID
 wx contacts get <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx contacts labels | - | List or refresh the account's contact labels (tags)
@@ -503,7 +503,7 @@ wx feedback | - | Show the repository link and a pre-filled bug-report URL
 wx feedback --open | switch | Open the pre-filled bug-report URL in the default browser (human mode only)
 wx groups | - | Find groups and manage their names, settings and members
 wx groups --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
-wx groups --search | takes <SEARCH> | Only list groups whose name or ID contains this text
+wx groups --search | takes <SEARCH> | Only list groups whose name, remark, ID or name/remark pinyin (full or initials) contains this text
 wx groups avatar | hidden | Retrieve a saved avatar or request an avatar refresh
 wx groups avatar --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups avatar --output | takes <OUTPUT> | Save the avatar to this new file (required unless --refresh)
@@ -521,8 +521,8 @@ wx groups create --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key wh
 wx groups create --name | takes <NAME> | Shared name for the new group
 wx groups create --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups create <MEMBERS> | position 1, required, repeatable | Contact IDs of the initial members, from wx contacts list; two to forty
-wx groups find | - | Find saved entries matching a name or ID
-wx groups find <QUERY> | position 1, required | Name or ID text to search for
+wx groups find | - | Find saved entries matching a name, remark, pinyin or ID; contacts also match label names and description
+wx groups find <QUERY> | position 1, required | Text to search for: a name, remark, pinyin (full or initials) or ID
 wx groups get | - | Show a saved entry by ID
 wx groups get <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx groups leave | - | Leave a group while retaining local history
@@ -953,4 +953,7 @@ wx tokens create <NAME> | position 1, required | Label for the new token
 wx tokens list | - | List API tokens without revealing their secret values
 wx tokens revoke | - | Revoke an API token by ID
 wx tokens revoke <ID> | position 1, required | Token ID from wx tokens list
+wx transfers | - | List transfers still waiting for their receiver
+wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
+wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
 wx version | - | Show the CLI version, build target and API capabilities

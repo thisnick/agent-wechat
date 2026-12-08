@@ -7,11 +7,23 @@
 //! when an earlier action whose reply was lost took effect. The action itself
 //! is never retried. One transfer action runs at a time per account.
 use super::*;
-use crate::{TransferActionOutcome, TransferActionResult, TransferStatus};
+use crate::{TransferActionOutcome, TransferActionResult, TransferRefusal, TransferStatus};
 use wechat_error::codes;
 use wechat_protocol::payments::{
     TransferAction, TransferActionReply, TransferQuery, TransferRef, TransferState,
 };
+
+/// The `retcode` WeChat Pay returns when the account can't receive money
+/// before completing real-name verification (seen live on 2026-12-08).
+const RETCODE_REAL_NAME_REQUIRED: &str = "268475603";
+
+fn refusal(retcode: &str) -> TransferRefusal {
+    if retcode == RETCODE_REAL_NAME_REQUIRED {
+        TransferRefusal::RealNameRequired
+    } else {
+        TransferRefusal::Other
+    }
+}
 
 /// A received transfer resolved from its message, ready to send.
 struct Target {
@@ -203,6 +215,7 @@ impl Core {
             outcome: TransferActionOutcome::Unknown,
             sent: false,
             transfer_status: None,
+            refusal: None,
             service_code: None,
             retcode: None,
             error_message: None,
@@ -218,6 +231,7 @@ impl Core {
         let replied = match remote(Call::Act) {
             Ok(Remote::Action(reply)) if !reply.result.succeeded() => {
                 result.outcome = TransferActionOutcome::Refused;
+                result.refusal = Some(refusal(&reply.result.retcode));
                 result.service_code = Some(reply.result.service_code).filter(|code| *code != 0);
                 result.retcode = Some(reply.result.retcode);
                 result.error_message =

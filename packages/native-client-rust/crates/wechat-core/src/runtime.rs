@@ -9,7 +9,7 @@ pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "contact_labels.rs"]
-mod contact_labels;
+pub(crate) mod contact_labels;
 #[path = "contact_remarks.rs"]
 mod contact_remarks;
 #[path = "contact_sync.rs"]

@@ -308,24 +308,13 @@ impl Core {
         if contacts.is_empty() {
             return Ok(());
         }
-        // A label table this build can't read leaves the names unknown; it
-        // never fails the contact read itself.
-        let names: std::collections::HashMap<u32, String> = reader
-            .contact_labels()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|label| (label.id, label.name))
-            .collect();
+        let names = saved_label_names(reader);
         for item in contacts.iter_mut() {
             let Some(id) = item["id"].as_str() else {
                 continue;
             };
             let ids = match reader.contact(id) {
-                Ok(contact) => wechat_profile::contact_label_list(&contact)
-                    .ok()
-                    .flatten()
-                    .and_then(|list| labels::parse_label_ids(&list).ok())
-                    .unwrap_or_default(),
+                Ok(contact) => saved_label_ids(&contact),
                 Err(_) => Vec::new(),
             };
             item["labels"] = Value::Array(
@@ -336,6 +325,29 @@ impl Core {
         }
         Ok(())
     }
+}
+
+/// The profile's label names by ID. A label table this build can't read
+/// leaves the names unknown; it never fails the read that wanted them.
+pub(crate) fn saved_label_names(
+    reader: &wechat_profile::ProfileReader,
+) -> std::collections::HashMap<u32, String> {
+    reader
+        .contact_labels()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|label| (label.id, label.name))
+        .collect()
+}
+
+/// A contact's saved label IDs in its list's order: empty when it has no
+/// saved list, or one this build can't read.
+pub(crate) fn saved_label_ids(contact: &wechat_profile::Contact) -> Vec<u32> {
+    wechat_profile::contact_label_list(contact)
+        .ok()
+        .flatten()
+        .and_then(|list| labels::parse_label_ids(&list).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

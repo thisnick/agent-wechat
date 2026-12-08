@@ -199,6 +199,11 @@ enum Command {
         #[arg(long, default_value_t = 30, conflicts_with = "detach")]
         wait: u64,
     },
+    /// List transfers still waiting for their receiver.
+    Transfers {
+        #[command(subcommand)]
+        command: transfer_commands::TransfersCommand,
+    },
     /// Find chats and change their read state and settings.
     Chats {
         #[command(subcommand)]
@@ -235,7 +240,7 @@ enum Command {
     Contacts {
         #[command(subcommand)]
         command: Option<ContactCommand>,
-        /// Only list contacts whose name or ID contains this text.
+        /// Only list contacts whose name, remark, ID, label, description or name/remark pinyin (full or initials) contains this text.
         #[arg(long)]
         search: Option<String>,
         /// Continue from the next-page cursor of the previous result.
@@ -246,7 +251,7 @@ enum Command {
     Groups {
         #[command(subcommand)]
         command: Option<GroupCommand>,
-        /// Only list groups whose name or ID contains this text.
+        /// Only list groups whose name, remark, ID or name/remark pinyin (full or initials) contains this text.
         #[arg(long)]
         search: Option<String>,
         /// Continue from the next-page cursor of the previous result.
@@ -556,9 +561,9 @@ enum CatalogCommand {
         /// ID of the contact or group, from the matching list command.
         id: String,
     },
-    /// Find saved entries matching a name or ID.
+    /// Find saved entries matching a name, remark, pinyin or ID; contacts also match label names and description.
     Find {
-        /// Name or ID text to search for.
+        /// Text to search for: a name, remark, pinyin (full or initials) or ID.
         query: String,
     },
     /// Refresh one entry from WeChat.

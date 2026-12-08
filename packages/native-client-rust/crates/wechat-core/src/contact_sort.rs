@@ -31,14 +31,14 @@ pub(crate) struct SortKey {
     id: String,
 }
 
-fn raw_text<'a>(fields: &'a RawFields, column: &str) -> Option<&'a str> {
+pub(crate) fn raw_text<'a>(fields: &'a RawFields, column: &str) -> Option<&'a str> {
     match fields.get(column) {
         Some(SqlValue::Text(value)) => Some(value.as_str()),
         _ => None,
     }
 }
 
-fn non_empty(value: Option<&str>) -> Option<&str> {
+pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|text| !text.is_empty())
 }
 
@@ -69,26 +69,39 @@ fn fold_latin_base(ch: char) -> Option<char> {
     }
 }
 
+/// Append a non-Hanzi character lowercased, with common Latin accents folded.
+fn push_folded(ch: char, out: &mut String) {
+    if let Some(base) = fold_latin_base(ch) {
+        out.push(base);
+    } else {
+        out.extend(ch.to_lowercase());
+    }
+}
+
+/// Derive lowercase full pinyin and initials from display text, for a name
+/// with no stored pinyin. A Hanzi gives its toneless reading and that
+/// reading's first letter; other characters are kept, lowercased and folded,
+/// in both; whitespace is dropped.
+pub(crate) fn derived_pinyin(text: &str) -> (String, String) {
+    let mut full = String::with_capacity(text.len());
+    let mut initials = String::new();
+    for ch in text.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            full.push_str(py.plain());
+            initials.extend(py.plain().chars().next());
+        } else if !ch.is_whitespace() {
+            push_folded(ch, &mut full);
+            push_folded(ch, &mut initials);
+        }
+    }
+    (full, initials)
+}
+
 /// Convert either a server-supplied pinyin value or display text into a
 /// space-stripped, lowercase sort string whose leading byte determines bucket.
 fn normalize_primary(stored_pinyin: Option<&str>, fallback_text: &str) -> (u8, String) {
     let source = non_empty(stored_pinyin).unwrap_or_else(|| fallback_text.trim());
-    let mut primary = String::with_capacity(source.len());
-    for ch in source.chars() {
-        if let Some(py) = ch.to_pinyin() {
-            primary.push_str(py.plain());
-        } else if ch.is_whitespace() {
-            continue;
-        } else if let Some(base) = fold_latin_base(ch) {
-            primary.push(base);
-        } else if ch.is_ascii() {
-            primary.push(ch.to_ascii_lowercase());
-        } else {
-            for lower in ch.to_lowercase() {
-                primary.push(lower);
-            }
-        }
-    }
+    let (primary, _) = derived_pinyin(source);
     let bucket = if primary
         .bytes()
         .next()
