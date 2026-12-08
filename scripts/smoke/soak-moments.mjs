@@ -87,7 +87,7 @@ export class MomentsActivity {
     const liker = fixed ? this.peers[(index + 1) % 2] : undefined;
     if (liker && !this.liked.has(liker)) actions.push({ from: liker, kind: "like" });
     const deleted = (fixed ? index === 1 : random() < 0.5) ? this.comments.shift() : undefined;
-    if (deleted) actions.push({ from: deleted.from, kind: "delete_comment", comment: deleted.id });
+    if (deleted) actions.push({ from: deleted.from, kind: "delete_comment", comment: Number(deleted.id) });
     const added = [];
     for (const [i, action] of actions.entries()) {
       const reply = await this.control({ op: "moment_action", account: this.account, post: this.own, notify: i === actions.length - 1, ...action });
