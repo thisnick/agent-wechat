@@ -240,7 +240,7 @@ export function parseArgs(argv) {
     subcommand,
     name: null,
     baseName: DEFAULT_BASE_NAME,
-    type: "default",
+    type: "large",
     typeExplicit: false,
     ttl: 3600,
     keep: false,
@@ -357,7 +357,7 @@ function usageText() {
   return `Usage:
   node scripts/boat/run.mjs [options] -- <command...>
   node scripts/boat/run.mjs --preset <name> [options]
-  node scripts/boat/run.mjs seed [--type default|large] [--skip-warm-build]
+  node scripts/boat/run.mjs seed [--type default|large|xlarge] [--skip-warm-build]
   node scripts/boat/run.mjs status [--name <sandbox>]
   node scripts/boat/run.mjs stop [--name <sandbox>]
   node scripts/boat/run.mjs delete [--name <sandbox>]
@@ -374,7 +374,7 @@ Presets:
 Options:
   --name <name>             Sandbox name (default: aw-build-<branch>-<path-hash>)
   --base-name <name>        Warm seed sandbox to fork from (default: aw-build-base)
-  --type <size>             Boat machine size: small, default, large, xlarge (default: default)
+  --type <size>             Boat machine size: small, default, large, xlarge (default: large)
   --ttl <secs>              Auto-stop TTL in seconds (default: 3600)
   --keep                    Leave sandbox running after command finishes (default: stop it)
   --committed               Sync committed HEAD only (ignore uncommitted working-tree changes)
