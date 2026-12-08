@@ -8,6 +8,36 @@ pub(crate) struct SessionFence {
     pub(crate) logout_epoch: Option<Vec<u8>>,
 }
 
+/// How the one renewal attempt after a rejected session ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RenewalOutcome {
+    /// WeChat issued a new session.
+    Accepted,
+    /// WeChat answered the renewal with a service code, such as `-100` after
+    /// another device took the account over.
+    Rejected,
+    /// The renewal did not complete, or its result could not be saved.
+    Failed,
+    /// The rejected session came from a renewal and was never accepted.
+    AlreadyRenewed,
+}
+
+struct Renewal {
+    outcome: RenewalOutcome,
+    /// The code WeChat answered the renewal with, when it rejected it.
+    service_code: Option<i32>,
+}
+
+impl Renewal {
+    fn ended(outcome: RenewalOutcome) -> Self {
+        Self {
+            outcome,
+            service_code: None,
+        }
+    }
+}
+
 pub(crate) fn authentication_required(error: &anyhow::Error) -> bool {
     auth_rejected(error) || codes::AUTH_REQUIRED.is_in(error)
 }
@@ -106,11 +136,98 @@ impl Core {
                 if logged_out || self.store.runtime(account, "logged-out")?.is_some() {
                     Err(error.context(codes::AUTH_REQUIRED))
                 } else {
+                    // Also the result after a renewal: the caller's session was
+                    // replaced, so it runs again on the renewed one.
                     bail!(codes::SESSION_SUPERSEDED)
                 }
             }
+            Ok(value) => {
+                self.session_accepted(account, &fence);
+                Ok(value)
+            }
             result => result,
         }
+    }
+
+    /// A request succeeded on this session, so a later rejection of it may be
+    /// renewed again.
+    fn session_accepted(&self, account: &str, fence: &SessionFence) {
+        if let Ok(mut renewed) = self.renewed_sessions.lock() {
+            if renewed.get(account) == Some(&fence.authorization) {
+                renewed.remove(account);
+            }
+        }
+    }
+
+    /// Ask WeChat once for a new session with the saved credentials. WeChat
+    /// answers `-13` both when a session lapsed and when another device took
+    /// the account over; it accepts the renewal only in the first case, and
+    /// refusing it does not disturb the other device. The caller holds the
+    /// account lock, so one rejected session is renewed at most once. A session
+    /// that a renewal produced is not renewed again until a request has been
+    /// accepted on it, so a session WeChat keeps rejecting ends in a sign-out.
+    async fn renew_rejected_session(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        source: &str,
+    ) -> Renewal {
+        let unproven = self
+            .renewed_sessions
+            .lock()
+            .is_ok_and(|renewed| renewed.get(account) == Some(&fence.authorization));
+        if unproven {
+            return Renewal::ended(RenewalOutcome::AlreadyRenewed);
+        }
+        let renewed = async {
+            let state = self.session_state(account, fence)?;
+            let upstream = self.account_upstream(account)?;
+            let state = blocking(move || upstream.renew_session(&state, "agent-wechat")).await?;
+            self.save_state(account, &state)?;
+            authorization(&state)
+        }
+        .await;
+        match renewed {
+            Ok(authorization) => {
+                if let Ok(mut renewed) = self.renewed_sessions.lock() {
+                    renewed.insert(account.to_owned(), authorization);
+                }
+                let _ = self.store.append_event(
+                    account,
+                    "account.connection",
+                    &json!({"state":"renewed","source":source,"serviceCode":-13}),
+                );
+                Renewal::ended(RenewalOutcome::Accepted)
+            }
+            Err(error) => match wechat_protocol::ServiceRejected::find(&error) {
+                Some(rejected) => Renewal {
+                    outcome: RenewalOutcome::Rejected,
+                    service_code: Some(rejected.code),
+                },
+                None => Renewal::ended(RenewalOutcome::Failed),
+            },
+        }
+    }
+
+    /// Sign the account out on this daemon only. The saved credentials, the
+    /// profile and the history stay, and WeChat is not told.
+    pub fn logout_local(&self, account: &str) -> Result<()> {
+        self.sticker_metadata.invalidate_account(account);
+        self.disconnect(account)?;
+        let stamp = now();
+        let mut op = Operation {
+            id: uuid::Uuid::new_v4().to_string(),
+            account_id: account.into(),
+            kind: "logout".into(),
+            state: "queued".into(),
+            result: json!({"remoteOutcome":"not_attempted","localCommitted":true}),
+            created_at: stamp.clone(),
+            updated_at: stamp,
+        };
+        self.store
+            .begin_logout(&op, uuid::Uuid::new_v4().as_bytes())?;
+        op.state = "succeeded".into();
+        self.store.finish_logout(&op)
     }
 
     async fn logout_rejected_session(
@@ -131,14 +248,27 @@ impl Core {
         {
             return Ok(false);
         }
+        // Only a rejection from WeChat is renewed. A local `auth_required`
+        // means no usable session was there to renew.
+        let renewal = if auth_rejected(error) {
+            let renewal = self.renew_rejected_session(account, fence, source).await;
+            if renewal.outcome == RenewalOutcome::Accepted {
+                return Ok(false);
+            }
+            Some(renewal)
+        } else {
+            None
+        };
         self.logout_local(account)?;
-        self.store.append_event(
-            account,
-            "account.connection",
-            &json!({"state":"auth_required","source":source,
-                "serviceCode":if auth_rejected(error) { Some(-13) } else { None },
-                "authentication":"logged_out"}),
-        )?;
+        let mut event = json!({"state":"auth_required","source":source,
+            "serviceCode":if auth_rejected(error) { Some(-13) } else { None },
+            "authentication":"logged_out"});
+        if let Some(renewal) = renewal {
+            event["renewal"] =
+                json!({"outcome":renewal.outcome,"serviceCode":renewal.service_code});
+        }
+        self.store
+            .append_event(account, "account.connection", &event)?;
         Ok(true)
     }
 }
@@ -148,13 +278,49 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
+    /// Answers a renewal with `code`: zero issues a session with new keys, any
+    /// other code rejects it. `-100` is what WeChat answered in a lab run after
+    /// another desktop had taken the account over.
+    struct Renewals {
+        code: i32,
+        calls: AtomicUsize,
+    }
+
+    impl crate::upstream::Upstream for Renewals {
+        fn kind(&self) -> crate::upstream::UpstreamKind {
+            crate::upstream::UpstreamKind::Native
+        }
+        fn renew_session(&self, state: &AccountState, _: &str) -> Result<AccountState> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.code != 0 {
+                return Err(wechat_protocol::ServiceRejected::new(
+                    wechat_protocol::Service::AutomaticAuthentication,
+                    self.code,
+                )
+                .into());
+            }
+            let mut renewed = state.clone();
+            renewed.session_key.fill(100 + u8::try_from(call).unwrap());
+            Ok(renewed)
+        }
+    }
+
     fn core() -> (tempfile::TempDir, Arc<Core>) {
+        let (directory, core, _) = core_renewing(-100);
+        (directory, core)
+    }
+
+    fn core_renewing(code: i32) -> (tempfile::TempDir, Arc<Core>, Arc<Renewals>) {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&directory.path().join("data")).unwrap());
         for account in ["one", "other"] {
             store.create_account(account).unwrap();
         }
-        let core = Core::new(store, None).unwrap();
+        let upstream = Arc::new(Renewals {
+            code,
+            calls: AtomicUsize::new(0),
+        });
+        let core = Core::with_upstream(store, None, upstream.clone()).unwrap();
         for account in ["one", "other"] {
             core.save_state(account, &super::super::tests::state())
                 .unwrap();
@@ -165,7 +331,78 @@ mod tests {
                 .mark_validated_if_active(account, &core.ownership_generation)
                 .unwrap();
         }
-        (directory, core)
+        (directory, core, upstream)
+    }
+
+    fn rejected(service: wechat_protocol::Service) -> anyhow::Error {
+        anyhow::Error::new(wechat_protocol::ServiceRejected::new(service, -13))
+            .context("request failed")
+    }
+
+    #[tokio::test]
+    async fn a_lapsed_session_is_renewed_once_and_stays_signed_in() {
+        let (_directory, core, upstream) = core_renewing(0);
+        let before = core.session_fence("one").unwrap();
+        let lapsed: Result<()> = core
+            .session_request("one", "polling", |_| async {
+                Err(rejected(wechat_protocol::Service::Heartbeat))
+            })
+            .await;
+        assert!(codes::SESSION_SUPERSEDED.is(&lapsed.unwrap_err()));
+        assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(core.account_status("one").unwrap()["authenticated"], true);
+        assert!(core.store.runtime("one", "logged-out").unwrap().is_none());
+        let renewed = core.session_fence("one").unwrap();
+        assert!(renewed != before, "later requests run on the new session");
+        let events = core.store.events("one", 0, 200).unwrap();
+        let connection: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == "account.connection")
+            .map(|event| event.data.clone())
+            .collect();
+        assert_eq!(
+            connection,
+            [json!({"state":"renewed","source":"polling","serviceCode":-13})]
+        );
+
+        // A request accepted on the renewed session lets it be renewed again.
+        core.session_request("one", "sync", |_| async { Ok(()) })
+            .await
+            .unwrap();
+        let again: Result<()> = core
+            .session_request("one", "sync", |_| async {
+                Err(rejected(wechat_protocol::Service::Sync))
+            })
+            .await;
+        assert!(codes::SESSION_SUPERSEDED.is(&again.unwrap_err()));
+        assert_eq!(upstream.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(core.account_status("one").unwrap()["authenticated"], true);
+    }
+
+    #[tokio::test]
+    async fn a_renewed_session_that_is_never_accepted_signs_out() {
+        let (_directory, core, upstream) = core_renewing(0);
+        for _ in 0..2 {
+            let result: Result<()> = core
+                .session_request("one", "push", |_| async {
+                    Err(rejected(wechat_protocol::Service::NativeEnvelope))
+                })
+                .await;
+            assert!(result.is_err());
+        }
+        assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(core.account_status("one").unwrap()["authenticated"], false);
+        let events = core.store.events("one", 0, 200).unwrap();
+        let last = events
+            .iter()
+            .rfind(|event| event.kind == "account.connection")
+            .unwrap();
+        assert_eq!(
+            last.data,
+            json!({"state":"auth_required","source":"push","serviceCode":-13,
+                "authentication":"logged_out",
+                "renewal":{"outcome":"already_renewed","serviceCode":null}})
+        );
     }
 
     #[test]
@@ -264,7 +501,9 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 diagnostic.data,
-                json!({"state":"auth_required","source":source,"serviceCode":-13,"authentication":"logged_out"})
+                json!({"state":"auth_required","source":source,"serviceCode":-13,
+                    "authentication":"logged_out",
+                    "renewal":{"outcome":"rejected","serviceCode":-100}})
             );
             assert_eq!(
                 events

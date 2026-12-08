@@ -193,6 +193,8 @@ pub struct CoreShared {
     pub(crate) push_health: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     /// Wakes an account loop before its next scheduled tick (up to 30 seconds away).
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
+    /// Sessions a renewal produced that no request has been accepted on yet.
+    pub(crate) renewed_sessions: Mutex<BTreeMap<String, [u8; 32]>>,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -434,6 +436,7 @@ impl Core {
                 native_accounts: Mutex::new(BTreeMap::new()),
                 long_links: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
+                renewed_sessions: Mutex::new(BTreeMap::new()),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -849,24 +852,6 @@ impl Core {
             &json!({"accountId":account,"connection":"disconnected"}),
         )?;
         Ok(())
-    }
-    pub fn logout_local(&self, account: &str) -> Result<()> {
-        self.sticker_metadata.invalidate_account(account);
-        self.disconnect(account)?;
-        let stamp = now();
-        let mut op = Operation {
-            id: uuid::Uuid::new_v4().to_string(),
-            account_id: account.into(),
-            kind: "logout".into(),
-            state: "queued".into(),
-            result: json!({"remoteOutcome":"not_attempted","localCommitted":true}),
-            created_at: stamp.clone(),
-            updated_at: stamp,
-        };
-        self.store
-            .begin_logout(&op, uuid::Uuid::new_v4().as_bytes())?;
-        op.state = "succeeded".into();
-        self.store.finish_logout(&op)
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
