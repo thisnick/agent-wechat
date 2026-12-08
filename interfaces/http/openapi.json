@@ -4957,7 +4957,7 @@
                 "type": "null"
               }
             ],
-            "description": "The new comment as the profile now stores it. Only the reply to the\nrequest that created or repeated the comment carries it; read the post\nfor it later."
+            "description": "The new comment as the profile stores it, only in the response to a\n`POST .../comments` made after the comment succeeded (a repeat with\nthe same key). The operation read under `/account-operations` carries\nonly `commentId`; read the post with `GET .../moments/{id}` for the\ncomment itself."
           },
           "commentId": {
             "description": "The new comment's ID, written in decimal, once WeChat accepted it and\nits reply named it.",
@@ -5251,13 +5251,13 @@
           "replyTo": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/MomentReplyTo"
+                "$ref": "#/components/schemas/MomentNoticeReplyTo"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The comment a reply answers."
+            "description": "The comment a reply answers; null for anything but a reply."
           },
           "text": {
             "description": "Comment text; empty for a like.",
@@ -5334,6 +5334,30 @@
         "required": [
           "items",
           "next"
+        ],
+        "type": "object"
+      },
+      "MomentNoticeReplyTo": {
+        "description": "The comment a reply notice answers, as far as the notice names it.",
+        "properties": {
+          "id": {
+            "description": "Its comment ID, written in decimal, or null when the notice does not\nname it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "Its author, or null when the notice does not name them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "user"
         ],
         "type": "object"
       },

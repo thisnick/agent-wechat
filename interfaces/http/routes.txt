@@ -715,7 +715,7 @@ response MomentCommentOperation.id | string, required | Operation ID, to look th
 response MomentCommentOperation.kind | string, required | Always `moment_comment`.
 response MomentCommentOperation.result | object, required | The comment's progress.
 response MomentCommentOperation.result.code | string, required, nullable | The error code when the comment failed or needs review.
-response MomentCommentOperation.result.comment | object, required, nullable | The new comment as the profile now stores it. Only the reply to the request that created or repeated the comment carries it; read the post for it later.
+response MomentCommentOperation.result.comment | object, required, nullable | The new comment as the profile stores it, only in the response to a `POST .../comments` made after the comment succeeded (a repeat with the same key). The operation read under `/account-operations` carries only `commentId`; read the post with `GET .../moments/{id}` for the comment itself.
 response MomentCommentOperation.result.comment.at | integer, required, format int64 | When, in Unix seconds.
 response MomentCommentOperation.result.comment.id | string, required | Comment ID, written in decimal.
 response MomentCommentOperation.result.comment.imageCount | integer, required, min 0, format uint32 | Number of photos in the comment.
@@ -747,9 +747,9 @@ response MomentNoticePage.items[].id | string, required | Notice ID: the row's o
 response MomentNoticePage.items[].kind | string, required, values like|comment|reply|mention|other | What happened.
 response MomentNoticePage.items[].momentId | string, required | The post's ID, an unsigned 64-bit number written in decimal.
 response MomentNoticePage.items[].relatedToMe | boolean, required | Whether it concerns this account: a mention, a reply to one of its comments, or one WeChat flags as concerning it.
-response MomentNoticePage.items[].replyTo | object, required, nullable | The comment a reply answers.
-response MomentNoticePage.items[].replyTo.id | string, required | Its comment ID, written in decimal.
-response MomentNoticePage.items[].replyTo.user | string, required | Its author.
+response MomentNoticePage.items[].replyTo | object, required, nullable | The comment a reply answers; null for anything but a reply.
+response MomentNoticePage.items[].replyTo.id | string, required, nullable | Its comment ID, written in decimal, or null when the notice does not name it.
+response MomentNoticePage.items[].replyTo.user | string, required, nullable | Its author, or null when the notice does not name them.
 response MomentNoticePage.items[].text | string, required | Comment text; empty for a like.
 response MomentNoticePage.items[].unread | boolean, required | Whether it is unread. Notices of a muted post arrive read.
 response MomentNoticePage.next | string, required, nullable | The `before` value for the next page, or null at the end.

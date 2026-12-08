@@ -479,12 +479,14 @@ field wechat_profile::MomentNoticeRecord::create_time | u32 | `create_time`, in 
 field wechat_profile::MomentNoticeRecord::feed_id | u64 | `feed_id`: the post's ID.
 field wechat_profile::MomentNoticeRecord::from_nickname | alloc::string::String | `from_nickname`.
 field wechat_profile::MomentNoticeRecord::from_username | alloc::string::String | `from_username`: who acted.
-field wechat_profile::MomentNoticeRecord::has_reference | bool | Whether the notice stores an answered comment (`serialized_ref_buf` is not empty).
+field wechat_profile::MomentNoticeRecord::has_reference | bool | Whether `serialized_ref_buf` is not empty. WeChat can send an answered-comment action that names nothing with a plain comment, so this alone does not make a reply; see [`Self::is_reply`].
 field wechat_profile::MomentNoticeRecord::is_relative_me | bool | `is_relative_me`.
 field wechat_profile::MomentNoticeRecord::is_unread | bool | `is_unread`.
 field wechat_profile::MomentNoticeRecord::kind | u32 | `type`: 1 like, 2 comment, 4 mention.
 field wechat_profile::MomentNoticeRecord::local_id | i64 | `local_id`: the row's own ID, never reused.
-field wechat_profile::MomentNoticeRecord::reference_username | alloc::string::String | The answered comment's author (field 1 of `serialized_ref_buf`).
+field wechat_profile::MomentNoticeRecord::reference_comment_id | i32 | The answered comment's own 32-bit ID (field 10 of `serialized_ref_buf`), or 0.
+field wechat_profile::MomentNoticeRecord::reference_comment_id2 | u64 | The answered comment's own 64-bit ID (field 13 of `serialized_ref_buf`), or 0.
+field wechat_profile::MomentNoticeRecord::reference_username | alloc::string::String | The answered comment's author (field 1 of `serialized_ref_buf`), or empty.
 field wechat_profile::MomentNoticeRecord::reply_comment_id | i32 | The action's `ReplyCommentId` (field 9 of `serialized_comment_buf`).
 field wechat_profile::MomentNoticeRecord::reply_comment_id2 | u64 | The action's `ReplyCommentId2` (field 12 of `serialized_comment_buf`).
 field wechat_profile::MomentNoticeRecord::to_username | alloc::string::String | `to_username`.
@@ -822,7 +824,8 @@ fn wechat_profile::MmkvRecords::string_value | fn(&self, name: &str) -> wechat_p
 fn wechat_profile::MomentMedia::enc_key | fn(&self) -> core::option::Option<u64> | The `<enc key>` that decrypts the download, when `<enc>` says to use it.
 fn wechat_profile::MomentMedia::is_video | fn(&self) -> bool | Whether this item is a video.
 fn wechat_profile::MomentMediaVariant::kind | fn(self) -> u32 | The kind number in the cache file name.
-fn wechat_profile::MomentNoticeRecord::is_reply | fn(&self) -> bool | Whether the notice is a reply to another comment, as its stored action says: a comment with an answered comment or a reply comment ID.
+fn wechat_profile::MomentNoticeRecord::is_reply | fn(&self) -> bool | Whether the notice is a reply to another comment: a comment whose stored action names the comment it answers, by a reply comment ID or an answered-comment action that names a user or comment. An answered-comment action that names nothing does not make a reply, as the official client's related-to-me rule reads only its user.
+fn wechat_profile::MomentNoticeRecord::replied_comment | fn(&self) -> (i32, u64) | The (32-bit, 64-bit) IDs of the comment a reply answers: the action's reply comment IDs when set, otherwise the answered-comment action's own IDs; (0, 0) when the notice names neither.
 fn wechat_profile::MomentPost::parse | fn(content: &str) -> wechat_profile::Result<Self> | Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
 fn wechat_profile::OwnedReaderCache::read | fn(&mut self, location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<wechat_profile::reader::ProfileReader> | The caller must own the profile and hold its account gate until the returned reader is dropped. This path may update SQLite's WAL index. Offline inspection must continue to use `ProfileReader::open` instead.
 fn wechat_profile::OwnedReaderCache::read_snapshot | fn(&mut self, location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<wechat_profile::reader::ProfileReader> | Establish every database snapshot while the caller excludes profile writes. Each checked-out cache belongs to one request; nested queries use a second connection pinned at the same barrier rather than opening a later view.

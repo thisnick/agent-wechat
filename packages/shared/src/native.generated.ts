@@ -4224,9 +4224,9 @@ text: string,
  */
 commentId: string | null,
 /**
- * The comment a reply answers.
+ * The comment a reply answers; null for anything but a reply.
  */
-replyTo: MomentReplyTo | null,
+replyTo: MomentNoticeReplyTo | null,
 /**
  * When, in Unix seconds.
  */
@@ -4241,6 +4241,16 @@ unread: boolean,
  */
 relatedToMe: boolean, };
 export type MomentNoticeKind = "like" | "comment" | "reply" | "mention" | "other";
+export type MomentNoticeReplyTo = {
+/**
+ * Its comment ID, written in decimal, or null when the notice does not
+ * name it.
+ */
+id: string | null,
+/**
+ * Its author, or null when the notice does not name them.
+ */
+user: string | null, };
 export type MomentNoticePage = {
 /**
  * Notices, newest first.
@@ -4265,9 +4275,11 @@ replyTo: string | null,
  */
 commentId: string | null,
 /**
- * The new comment as the profile now stores it. Only the reply to the
- * request that created or repeated the comment carries it; read the post
- * for it later.
+ * The new comment as the profile stores it, only in the response to a
+ * `POST .../comments` made after the comment succeeded (a repeat with
+ * the same key). The operation read under `/account-operations` carries
+ * only `commentId`; read the post with `GET .../moments/{id}` for the
+ * comment itself.
  */
 comment: MomentComment | null,
 /**
