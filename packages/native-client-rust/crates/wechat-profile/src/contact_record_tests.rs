@@ -452,3 +452,42 @@ fn profiles_read_raw_values_and_rows_without_a_rebuild() {
         ContactProfile::default()
     );
 }
+
+#[test]
+fn a_saved_buffer_that_does_not_parse_reads_as_empty() {
+    let (_directory, location, keys, options) = fixture();
+    // A truncated varint: the official parser leaves such a buffer empty.
+    insert_saved(&location, &keys, "peer", &bytes("08"));
+    assert!(
+        saved_contact_field_controls(&location, &keys, "peer", &options)
+            .unwrap()
+            .is_empty()
+    );
+    let input = record(&location, &keys, &options, "peer", None);
+    apply_contact_record(&location, &keys, &input, None, &options).unwrap();
+    assert_eq!(
+        saved_extra(&location, &keys, "peer"),
+        bytes("10025001f20100")
+    );
+}
+
+#[test]
+fn a_wecom_row_reads_as_no_profile_details() {
+    let (_directory, location, keys, _options) = fixture();
+    let db = database(&location, &keys);
+    // An OpenIM-format buffer: {4: {1: 1, 2: "{}"}, 5: 1}.
+    db.execute(
+        "INSERT INTO contact(username,local_type,extra_buffer) \
+         VALUES('w@openim',5,?1),('k@kefu.openim',7,?1)",
+        [bytes("2206080112027b7d2801")],
+    )
+    .unwrap();
+    drop(db);
+    let reader = reader(&location, &keys);
+    for name in ["w@openim", "k@kefu.openim"] {
+        assert_eq!(
+            contact_profile(&reader.contact(name).unwrap()).unwrap(),
+            ContactProfile::default()
+        );
+    }
+}

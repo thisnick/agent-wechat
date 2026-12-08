@@ -407,19 +407,14 @@ impl Core {
         let mut count = 0;
         let mut rejected_slots = 0;
         let mut apply = |record: &ContactRecord, path: RecordPath| -> Result<()> {
-            self.invalidate_contact_pinning(account, record, id)?;
-            if self.contact_pin_superseded(account, record, id)? {
-                self.store.discard_metadata(account, id)?;
-                bail!(codes::CONTACT_PIN_PROJECTION_SUPERSEDED);
-            }
-            self.invalidate_contact_privacy(account, record, id)?;
-            self.invalidate_contact_notifications(account, record, id)?;
+            // Read the record before marking anything uncertain. One the
+            // official parser couldn't read either is reported and left
+            // out, the contact's state untouched; the rest of the reply is
+            // still saved.
             let target = (&location, &keys, &options);
             let projection = match self.contact_record_projection(account, target, record, path) {
                 Ok(projection) => projection,
                 Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
-                    // The official parser couldn't read this record either;
-                    // the rest of the reply is still saved.
                     self.store.append_event_once(
                         account,
                         &format!("contact-record-unreadable:{id}:{}", record.username),
@@ -430,6 +425,13 @@ impl Core {
                 }
                 Err(error) => return Err(error),
             };
+            self.invalidate_contact_pinning(account, record, id)?;
+            if self.contact_pin_superseded(account, record, id)? {
+                self.store.discard_metadata(account, id)?;
+                bail!(codes::CONTACT_PIN_PROJECTION_SUPERSEDED);
+            }
+            self.invalidate_contact_privacy(account, record, id)?;
+            self.invalidate_contact_notifications(account, record, id)?;
             let pin =
                 super::contact_record::written_flag(&projection).map(|flag| flag & 0x800 != 0);
             // Inspect the previous flag and update ordering before the row's

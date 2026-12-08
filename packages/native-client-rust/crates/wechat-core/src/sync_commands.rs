@@ -305,6 +305,19 @@ impl Core {
         let contact = wechat_protocol::wire::decode_contact_record(&command.payload)?;
         let fields_applied = format!("contact-fields:{receipt}");
         if self.store.runtime(account, &fields_applied)?.is_none() {
+            // Read the record before marking anything uncertain, so a record
+            // this build can't read is skipped without touching the
+            // contact's state.
+            let controls_readable =
+                wechat_protocol::contact_fields::contact_field_controls(&contact.raw).is_ok();
+            let projection = if controls_readable {
+                match self.contact_projection_or_skip(step, target, &contact)? {
+                    Some(projection) => Some(projection),
+                    None => return Ok(()),
+                }
+            } else {
+                None
+            };
             self.invalidate_contact_pinning(account, &contact, receipt)?;
             if self.contact_pin_superseded(account, &contact, receipt)? {
                 // A newer revision of this contact exists, so this
@@ -322,7 +335,7 @@ impl Core {
             }
             self.invalidate_contact_privacy(account, &contact, receipt)?;
             self.invalidate_contact_notifications(account, &contact, receipt)?;
-            if wechat_protocol::contact_fields::contact_field_controls(&contact.raw).is_err() {
+            let Some(projection) = projection else {
                 // Field controls this build can't read leave it unknown
                 // which saved values the record keeps, so none of it is
                 // applied. Its uncertain state stays marked above; a
@@ -340,10 +353,8 @@ impl Core {
                     &contact.username,
                     "contact_update_control_unreadable",
                 );
-            }
-            if !self.apply_contact_fields(step, target, &contact, &fields_applied)? {
-                return Ok(());
-            }
+            };
+            self.apply_contact_fields(step, target, &contact, &projection, &fields_applied)?;
         }
         // A queued group refresh writes the group's details by itself
         // when it succeeds (`refresh_incoming_groups`); this command
@@ -355,48 +366,65 @@ impl Core {
         Ok(())
     }
 
-    /// Replace a contact's row with a record's, after applying the pin
-    /// change it makes, then settle its uncertain state and announce it.
-    /// Returns `false` when the record was skipped instead, which finishes
-    /// the command.
-    fn apply_contact_fields(
+    /// The row a record gives. A record the official parser couldn't read
+    /// either (a malformed nested message) is skipped as handled instead,
+    /// with its raw bytes kept, so the batch isn't held; a group still gets
+    /// its refresh. Returns `None` then, which finishes the command.
+    fn contact_projection_or_skip(
         &self,
         step: SyncStep<'_>,
         target: ProfileTarget<'_>,
         contact: &ContactRecord,
-        fields_applied: &str,
-    ) -> Result<bool> {
+    ) -> Result<Option<wechat_profile::ContactRecordProjection>> {
         let SyncStep {
             account,
             command,
             receipt,
             origin,
         } = step;
+        match self.contact_record_projection(
+            account,
+            (target.location, target.keys, target.options),
+            contact,
+            crate::runtime::contact_record::RecordPath::Contacts,
+        ) {
+            Ok(projection) => Ok(Some(projection)),
+            Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
+                if contact.username.ends_with("@chatroom") {
+                    self.queue_incoming_group(account, contact, receipt, origin)?;
+                }
+                let mut blocked = command_blocker(command);
+                blocked.classification = "contact_update";
+                blocked.reason = "contact_record_unreadable";
+                self.skip_unsupported_command(account, command, receipt, origin, &blocked)?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Replace a contact's row with a record's, after applying the pin
+    /// change it makes, then settle its uncertain state and announce it.
+    fn apply_contact_fields(
+        &self,
+        step: SyncStep<'_>,
+        target: ProfileTarget<'_>,
+        contact: &ContactRecord,
+        projection: &wechat_profile::ContactRecordProjection,
+        fields_applied: &str,
+    ) -> Result<()> {
+        let SyncStep {
+            account,
+            receipt,
+            origin,
+            ..
+        } = step;
         let ProfileTarget {
             location,
             keys,
             options,
         } = target;
-        let projection = match self.contact_record_projection(
-            account,
-            (location, keys, options),
-            contact,
-            crate::runtime::contact_record::RecordPath::Contacts,
-        ) {
-            Ok(projection) => projection,
-            Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
-                // A record the official parser couldn't read either (a
-                // malformed nested message): skipped as handled, with its
-                // raw bytes kept, so the batch isn't held.
-                let mut blocked = command_blocker(command);
-                blocked.classification = "contact_update";
-                blocked.reason = "contact_record_unreadable";
-                self.skip_unsupported_command(account, command, receipt, origin, &blocked)?;
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        };
-        let flag = crate::runtime::contact_record::written_flag(&projection);
+        let flag = crate::runtime::contact_record::written_flag(projection);
         // Inspect the saved flag and update the chat's ordering before the
         // row's replacement can erase evidence that pin state transitioned.
         let pin = flag.map(|flag| flag & 0x800 != 0);
@@ -425,7 +453,7 @@ impl Core {
                 )?;
             }
         }
-        self.save_contact_record(account, (location, keys, options), contact, &projection)?;
+        self.save_contact_record(account, (location, keys, options), contact, projection)?;
         self.settle_contact_privacy_projection(account, contact, receipt)?;
         if let Some(flag) = flag {
             self.settle_contact_relationship(account, &contact.username, flag & 1 != 0, receipt)?;
@@ -468,7 +496,7 @@ impl Core {
             self.store.append_event_once(account,&format!("group-fields:{receipt}"),"group.updated",&json!({"groupId":contact.username,"origin":origin,"source":"remote_sync","profileProjection":"partial"}))?;
         }
         self.store.put_runtime(account, fields_applied, b"1")?;
-        Ok(true)
+        Ok(())
     }
 
     /// Command 5: save a message row and everything that follows from it.

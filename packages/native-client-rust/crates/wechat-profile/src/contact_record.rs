@@ -15,6 +15,8 @@
 //!
 //! Fields this build doesn't rebuild are kept byte for byte: 13, 39 and 42,
 //! which Linux derives for business and app accounts, and any unknown number.
+//! A saved `extra_buffer` that doesn't parse reads as empty, as the official
+//! parser leaves it.
 use crate::known_tables::check_known_table;
 use crate::projection::{
     apply_row, business_fields, checked_identity, identity, map_id, nullable_fields, ownership,
@@ -247,9 +249,16 @@ pub fn saved_contact_field_controls(
         .collect::<std::result::Result<Vec<_>, _>>()?;
     match rows.as_slice() {
         [] => Ok(Vec::new()),
-        [extra] => saved_controls(extra.as_deref().unwrap_or_default()),
+        [extra] => Ok(readable_controls(extra.as_deref().unwrap_or_default())),
         _ => Err(ProfileError::InvalidMetadata),
     }
+}
+
+/// The saved controls, or none when the saved `extra_buffer` (or its field 43)
+/// can't be read: the official parser then leaves the whole `ContactExtData`
+/// empty, so a record replaces it.
+fn readable_controls(extra: &[u8]) -> Vec<ContactFieldControl> {
+    saved_controls(extra).unwrap_or_default()
 }
 
 fn saved_controls(extra: &[u8]) -> Result<Vec<ContactFieldControl>> {
@@ -367,7 +376,7 @@ pub fn apply_contact_record(
         .as_ref()
         .map(|row| row.extra.as_slice())
         .unwrap_or_default();
-    if saved_controls(saved_extra)? != input.plan.saved {
+    if readable_controls(saved_extra) != input.plan.saved {
         return Err(ProfileError::InvalidMetadata);
     }
     let mut fields = if saved.is_some() {
@@ -459,7 +468,8 @@ fn rebuilt_extra(
     business: Option<&BusinessContactProjection>,
 ) -> Result<Vec<u8>> {
     let mut saved_fields: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
-    for chunk in proto_chunks(saved)? {
+    // A saved buffer that doesn't parse has nothing to carry forward.
+    for chunk in proto_chunks(saved).unwrap_or_default() {
         let number = u32::try_from(chunk.field).map_err(|_| ProfileError::InvalidMetadata)?;
         saved_fields
             .entry(number)
@@ -556,9 +566,14 @@ pub struct ContactProfile {
 }
 
 /// Read the profile details saved in a contact row's `extra_buffer`. A row
-/// without one reads as empty and not rebuilt. Text that isn't valid UTF-8
-/// reads as `None`; repeated fields read as the last one, as protobuf does.
+/// without one reads as empty and not rebuilt, and so does a WeCom
+/// (`@openim`, `@kefu.openim`) row, whose `extra_buffer` holds another
+/// format. Text that isn't valid UTF-8 reads as `None`; repeated fields read
+/// as the last one, as protobuf does.
 pub fn contact_profile(contact: &Contact) -> Result<ContactProfile> {
+    if contact.username.contains("@openim") || contact.username.contains("@kefu.openim") {
+        return Ok(ContactProfile::default());
+    }
     let extra = contact_extra(contact)?.unwrap_or_default();
     let mut profile = ContactProfile::default();
     let text = |value: &[u8]| {

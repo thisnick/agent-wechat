@@ -174,6 +174,30 @@ fn a_wecom_record_replaces_the_columns_and_keeps_its_extra_buffer() {
     assert_eq!(column(&contact, "nick_name").as_deref(), Some("WeCom"));
     assert_eq!(column(&contact, "local_type").as_deref(), Some("5"));
     assert_eq!(extra(&contact), [0x08, 0x01]);
+    // A WeCom customer-service contact keeps its own format too:
+    // {1: {1: "k@kefu.openim"}, 2: {1: "Kefu"}}.
+    wechat_profile::apply_contact_patch(
+        &location,
+        &keys,
+        &wechat_profile::ContactProjection {
+            username: "k@kefu.openim".into(),
+            fields: [("extra_buffer".into(), SqlValue::Blob("CAE=".into()))]
+                .into_iter()
+                .collect(),
+        },
+        &core.write_options("one", "seed-kefu").unwrap(),
+    )
+    .unwrap();
+    core.apply_sync_command(
+        "one",
+        &command(2, "0a0f0a0d6b406b6566752e6f70656e696d12060a044b656675"),
+        "kefu",
+        "live",
+    )
+    .unwrap();
+    let kefu = saved(&core, "k@kefu.openim");
+    assert_eq!(column(&kefu, "nick_name").as_deref(), Some("Kefu"));
+    assert_eq!(extra(&kefu), [0x08, 0x01]);
 }
 
 #[test]
@@ -238,8 +262,16 @@ fn a_record_with_a_malformed_nested_message_is_skipped_with_its_bytes_kept() {
         .runtime("one", "sync-control:bad")
         .unwrap()
         .is_some());
-    // The saved row is unchanged.
+    // The saved row is unchanged, and nothing about the contact was marked
+    // uncertain.
     assert_eq!(column(&saved(&core, "peer"), "flag").as_deref(), Some("1"));
+    for key in [
+        "contact-notifications-unresolved:peer",
+        "contact-pinning-unresolved:peer",
+        "contact-privacy-unresolved:peer",
+    ] {
+        assert!(core.store.runtime("one", key).unwrap().is_none(), "{key}");
+    }
 }
 
 #[test]

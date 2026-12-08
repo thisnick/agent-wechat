@@ -287,11 +287,11 @@ pub(super) enum RecordPath {
     GroupMetadata,
 }
 
-/// Whether the record is a WeCom contact. Linux keeps another format in a
-/// WeCom row's `extra_buffer`, which this build doesn't rebuild: such a
+/// Whether the record is a WeCom contact (`@openim`, `@kefu.openim`). Linux
+/// keeps another format in a WeCom row's `extra_buffer`, which this build doesn't rebuild: such a
 /// record replaces the row's columns and keeps its `extra_buffer`.
 fn wecom(record: &ContactRecord) -> bool {
-    record.username.ends_with("@openim")
+    crate::peer_classification::openim_peer(&record.username)
 }
 
 /// The flag column a projection writes, `None` when its controls keep the
@@ -345,7 +345,9 @@ impl Core {
             ));
         }
         let incoming = match path {
-            RecordPath::Contacts => record_controls(record)?,
+            RecordPath::Contacts => {
+                record_controls(record).context(codes::INVALID_CONTACT_RECORD)?
+            }
             RecordPath::GroupMetadata => None,
         };
         let saved = wechat_profile::saved_contact_field_controls(
