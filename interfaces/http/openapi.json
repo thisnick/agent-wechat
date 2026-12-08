@@ -1896,6 +1896,744 @@
         },
         "type": "object"
       },
+      "Favorite": {
+        "description": "One favorite with the fields of its type.",
+        "properties": {
+          "chatHistory": {
+            "description": "The messages, for a saved chat history. Null for other types.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteChatMessage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "When the saved message or item was created, in Unix seconds. Null when unknown.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dataItems": {
+            "description": "Attachments and entries, in saved order. Empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteDataItem"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "Description or text; a link's page description when the favorite has\nnone of its own. Null when there is none or the favorite is pending.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Favorite ID. Pass it to `GET /favorites/{id}`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The link, for a link favorite. Null otherwise."
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteLocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The location, for a location favorite. Null otherwise."
+          },
+          "source": {
+            "$ref": "#/components/schemas/FavoriteSource",
+            "description": "Where the favorite was saved from."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FavoriteStatus",
+            "description": "Whether the favorite's details are stored yet."
+          },
+          "tags": {
+            "description": "The favorite's tags, in the order WeChat lists them.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagRef"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Title; a link's page title when the favorite has none of its own.\nNull when there is none or the favorite is pending.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/FavoriteType",
+            "description": "What the favorite is."
+          },
+          "typeCode": {
+            "description": "WeChat's number for the type, also for types this build does not name.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "When the favorite last changed, in Unix seconds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "typeCode",
+          "title",
+          "description",
+          "tags",
+          "source",
+          "createdAt",
+          "updatedAt",
+          "status",
+          "link",
+          "location",
+          "dataItems",
+          "chatHistory"
+        ],
+        "type": "object"
+      },
+      "FavoriteChatMessage": {
+        "description": "One message of a saved chat history.",
+        "properties": {
+          "description": {
+            "description": "The message text or description. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderName": {
+            "description": "The sender's display name as saved. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentAt": {
+            "description": "When the message was sent, in Unix seconds. Null when unknown.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "time": {
+            "description": "The time text shown with the message, as saved. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/FavoriteDataType",
+            "description": "What the message is."
+          }
+        },
+        "required": [
+          "type",
+          "senderName",
+          "time",
+          "sentAt",
+          "description"
+        ],
+        "type": "object"
+      },
+      "FavoriteDataItem": {
+        "description": "One attachment or entry inside a favorite. Its content is not downloaded.",
+        "properties": {
+          "description": {
+            "description": "Description or text. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "description": "File format, such as `pdf`. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "Size in bytes. Null when unknown.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Title, such as a file name. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/FavoriteDataType",
+            "description": "What the entry is."
+          },
+          "typeCode": {
+            "description": "WeChat's number for the entry type. Null when the entry has none.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "typeCode",
+          "title",
+          "description",
+          "format",
+          "size"
+        ],
+        "type": "object"
+      },
+      "FavoriteDataType": {
+        "description": "What one attachment or entry inside a favorite is.",
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "Text.",
+            "type": "string"
+          },
+          {
+            "const": "image",
+            "description": "A picture.",
+            "type": "string"
+          },
+          {
+            "const": "voice",
+            "description": "A voice message.",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "A video.",
+            "type": "string"
+          },
+          {
+            "const": "link",
+            "description": "A web page or article link.",
+            "type": "string"
+          },
+          {
+            "const": "location",
+            "description": "A location.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A music card.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "A file.",
+            "type": "string"
+          },
+          {
+            "const": "sight",
+            "description": "A short video.",
+            "type": "string"
+          },
+          {
+            "const": "chat_history",
+            "description": "Chat messages saved together, inside another favorite.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A note.",
+            "type": "string"
+          },
+          {
+            "const": "channels",
+            "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A type this build does not name; `typeCode` gives its number.",
+            "type": "string"
+          }
+        ]
+      },
+      "FavoriteLink": {
+        "description": "A link saved as a favorite.",
+        "properties": {
+          "description": {
+            "description": "The page description. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The page title. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "The page address. Null when the favorite carries none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "title",
+          "description"
+        ],
+        "type": "object"
+      },
+      "FavoriteList": {
+        "description": "One page of favorites, newest change first.",
+        "properties": {
+          "items": {
+            "description": "Favorites on this page.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteSummary"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Cursor of the next page. Null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Storage usage, once WeChat has reported it since the daemon started. Null before that."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "FavoriteLocation": {
+        "description": "A location saved as a favorite.",
+        "properties": {
+          "label": {
+            "description": "Address text. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latitude": {
+            "description": "Latitude in degrees, as saved. Null when missing.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "longitude": {
+            "description": "Longitude in degrees, as saved. Null when missing.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "poiName": {
+            "description": "Place name. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "poiName",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "FavoriteQuery": {
+        "additionalProperties": false,
+        "description": "Filters and paging for the Favorites list.",
+        "properties": {
+          "cursor": {
+            "description": "`nextCursor` from the previous page of the same filters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Page size, from 1 to 200. The default is 50.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tag": {
+            "description": "Only favorites with this tag ID, from `GET /favorite-tags`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only favorites of this type, such as `link` or `chat_history`. `other` is refused."
+          }
+        },
+        "type": "object"
+      },
+      "FavoriteSource": {
+        "description": "Where a favorite was saved from, with account IDs as stored.",
+        "properties": {
+          "chat": {
+            "description": "ID of the group it was saved from. Null when it was not saved from a group.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "ID of the account whose message or post was saved. Null when unknown.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceId": {
+            "description": "WeChat's own identifier for the saved message or source. Null when none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "from",
+          "chat",
+          "sourceId"
+        ],
+        "type": "object"
+      },
+      "FavoriteStatus": {
+        "description": "Whether a favorite's details have been read from WeChat yet.",
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "Known from sync; only its type and times are available until its details\nare read.",
+            "type": "string"
+          },
+          {
+            "const": "complete",
+            "description": "Details are stored.",
+            "type": "string"
+          }
+        ]
+      },
+      "FavoriteSummary": {
+        "description": "One favorite in a list.",
+        "properties": {
+          "createdAt": {
+            "description": "When the saved message or item was created, in Unix seconds. Null when unknown.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "Description or text; a link's page description when the favorite has\nnone of its own. Null when there is none or the favorite is pending.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Favorite ID. Pass it to `GET /favorites/{id}`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FavoriteSource",
+            "description": "Where the favorite was saved from."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FavoriteStatus",
+            "description": "Whether the favorite's details are stored yet."
+          },
+          "tags": {
+            "description": "The favorite's tags, in the order WeChat lists them.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagRef"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Title; a link's page title when the favorite has none of its own.\nNull when there is none or the favorite is pending.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/FavoriteType",
+            "description": "What the favorite is."
+          },
+          "typeCode": {
+            "description": "WeChat's number for the type, also for types this build does not name.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "When the favorite last changed, in Unix seconds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "typeCode",
+          "title",
+          "description",
+          "tags",
+          "source",
+          "createdAt",
+          "updatedAt",
+          "status"
+        ],
+        "type": "object"
+      },
+      "FavoriteTag": {
+        "description": "A Favorites tag.",
+        "properties": {
+          "id": {
+            "description": "Tag ID. Pass it as `tag` to list the tag's favorites.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "itemCount": {
+            "description": "How many favorites carry the tag.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Tag name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "itemCount"
+        ],
+        "type": "object"
+      },
+      "FavoriteTagRef": {
+        "description": "A tag on a favorite.",
+        "properties": {
+          "id": {
+            "description": "Tag ID.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Tag name. Null when the tag itself has not been synced yet.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "FavoriteTags": {
+        "description": "Every Favorites tag, in WeChat's order.",
+        "properties": {
+          "tags": {
+            "description": "The tags.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTag"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "type": "object"
+      },
+      "FavoriteType": {
+        "description": "What a favorite is.",
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "A text message.",
+            "type": "string"
+          },
+          {
+            "const": "image",
+            "description": "A picture.",
+            "type": "string"
+          },
+          {
+            "const": "voice",
+            "description": "A voice message.",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "A video.",
+            "type": "string"
+          },
+          {
+            "const": "link",
+            "description": "A web page or article link.",
+            "type": "string"
+          },
+          {
+            "const": "location",
+            "description": "A location.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A music card.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "A file.",
+            "type": "string"
+          },
+          {
+            "const": "chat_history",
+            "description": "Several chat messages saved together.",
+            "type": "string"
+          },
+          {
+            "const": "sight",
+            "description": "A short video.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A note written in Favorites.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "channels",
+            "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A type this build does not name; `typeCode` gives its number.",
+            "type": "string"
+          }
+        ]
+      },
+      "FavoriteUsage": {
+        "description": "Favorites storage usage, as WeChat last reported it to this daemon.",
+        "properties": {
+          "totalBytes": {
+            "description": "Bytes available in total.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usedBytes": {
+            "description": "Bytes in use.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "usedBytes",
+          "totalBytes"
+        ],
+        "type": "object"
+      },
       "ForwardKeyQuery": {
         "additionalProperties": false,
         "description": "Query parameters for looking up a message-forward operation by its idempotency key.",
@@ -10314,6 +11052,175 @@
         ]
       }
     },
+    "/v1/accounts/{a}/favorite-tags": {
+      "get": {
+        "operationId": "favoriteTags",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteTags"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the saved Favorites tags with how many favorites carry each.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteTags"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites": {
+      "get": {
+        "operationId": "favorites",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "favoriteQuery",
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteList"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}": {
+      "get": {
+        "operationId": "favorite",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Favorite"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read one saved favorite with the fields of its type. Attachments are described, not downloaded.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Favorite"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/forget-credentials": {
       "post": {
         "operationId": "forgetCredentials",
@@ -15411,6 +16318,10 @@
     {
       "description": "The replayable event log and stream.",
       "name": "events"
+    },
+    {
+      "description": "Saved Favorites and their tags, read from the account's profile.",
+      "name": "favorites"
     },
     {
       "description": "Saved groups, their members and group changes.",

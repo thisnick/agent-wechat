@@ -267,6 +267,47 @@ pub(crate) fn inspect(c: &Connection, database: &str) -> Result<SchemaReport> {
     })
 }
 
+/// Check that the named tables of an open database have the column
+/// definitions, indexes and (no) triggers of this crate's `layout` for them.
+/// `layout` is the relative path a layout is registered under.
+pub(crate) fn check_layout_tables(c: &Connection, layout: &str, tables: &[&str]) -> Result<()> {
+    let sql = crate::initialize::LAYOUTS
+        .iter()
+        .find(|x| x.0 == layout)
+        .ok_or(ProfileError::WritesUnsupported)?
+        .1;
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(sql)?;
+    let expected = inspect(&expected, layout)?;
+    let actual = inspect(c, layout)?;
+    let index = |t: &TableSchema| {
+        t.indexes
+            .iter()
+            .map(|i| (i.name.clone(), i.unique, i.partial, i.columns.clone()))
+            .collect::<Vec<_>>()
+    };
+    for table in tables {
+        let a = actual
+            .tables
+            .iter()
+            .find(|t| t.name == *table)
+            .ok_or_else(|| ProfileError::UnsupportedSchema(layout.into()))?;
+        let e = expected
+            .tables
+            .iter()
+            .find(|t| t.name == *table)
+            .ok_or(ProfileError::InvalidMetadata)?;
+        // Supported writes name their columns. Physical order is not compatibility
+        // evidence; validate the same column definitions and constraints by name.
+        let columns_match = a.columns.len() == e.columns.len()
+            && a.columns.iter().all(|column| e.columns.contains(column));
+        if !columns_match || !a.triggers.is_empty() || index(a) != index(e) {
+            return Err(ProfileError::UnsupportedSchema(layout.into()));
+        }
+    }
+    Ok(())
+}
+
 impl SchemaReport {
     pub fn supports(&self, capability: &str) -> bool {
         self.readable_capabilities.iter().any(|v| v == capability)
