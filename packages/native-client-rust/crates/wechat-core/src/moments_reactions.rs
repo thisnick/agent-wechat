@@ -240,13 +240,15 @@ impl Core {
         .context("account worker stopped")?
     }
 
-    /// The stored post as the API returns it.
+    /// The stored post as the API returns it, with its share card.
     async fn stored_moment_payload(self: &Arc<Self>, account: &str, id: u64) -> Result<Moment> {
         let post = self.moment_post(account, id, false).await?;
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
-            Ok(moments_view::moment(&post, own.as_deref()))
+            let reader = core.profile_reader_owned(&a)?;
+            let cards = moments_view::cards(&reader, [(id, &post)])?;
+            Ok(moments_view::moment(&post, cards.get(&id), own.as_deref()))
         })
         .await
     }

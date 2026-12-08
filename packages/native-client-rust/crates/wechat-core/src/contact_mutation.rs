@@ -1,7 +1,9 @@
 //! Contact mutations: what can be asked, admission against the canonical rows
 //! and idempotency keys, and the single WeChat request each one submits. Label
-//! edits take no key from the caller; each request gets its own.
-//! `contact_mutation_finish.rs` reads the reply and saves the result.
+//! edits take no key from the caller; each request gets its own. A friend
+//! request to a WeCom person sends up to three requests, one step at a time
+//! (`contact_wecom.rs`). `contact_mutation_finish.rs` reads the reply and
+//! saves the result.
 use super::*;
 
 /// Account contact/request mutation; requests refer to exact opaque handles and versions.
@@ -140,6 +142,10 @@ pub(super) struct Attempt {
     /// lag a change made on another device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) label_set_unchanged: bool,
+    /// For a friend request to a WeCom person: its requests, sent one step at
+    /// a time instead of `rpc`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) wecom: Option<super::wecom::WecomSend>,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipts {
@@ -150,6 +156,9 @@ pub(super) struct Receipts {
     /// from WeChat just before sending: that label. Nothing was sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reused_label: Option<wechat_protocol::contact_labels::ContactLabel>,
+    /// A WeCom friend request: the raw reply of each step, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) wecom_replies: Vec<Vec<u8>>,
 }
 
 impl Core {
@@ -221,6 +230,7 @@ impl Core {
         self.ensure_contact_privacy_guard_capacity(account, &action, None)?;
         let state = self.account_state(account)?;
         let (rpc, target) = self.contact_mutation_rpc(account, &action, &state)?;
+        let wecom = super::wecom::wecom_send(&action, target.as_ref())?;
         let label_set_unchanged = self.label_set_unchanged(account, &action)?;
         self.write_options(account, "contact-admission")?;
         let (cipher, epoch) = self.authorized_contact_admission(account)?;
@@ -244,6 +254,7 @@ impl Core {
             owner: self.ownership_generation.clone(),
             epoch,
             label_set_unchanged,
+            wecom,
         };
         self.store.create_contact_mutation(
             &op,
@@ -285,16 +296,21 @@ impl Core {
                         None,
                     )?;
                 }
-                let rpc = wechat_protocol::send_contact_request_rpc(
-                    state,
-                    &SendContactRequest {
-                        target: resolved.target.clone(),
-                        message: message.clone(),
-                        privacy: *privacy,
-                    },
-                )?;
+                // A WeCom person's requests are prepared by `wecom_send`.
+                let rpc = if super::wecom::is_wecom(&resolved.target.username) {
+                    None
+                } else {
+                    Some(wechat_protocol::send_contact_request_rpc(
+                        state,
+                        &SendContactRequest {
+                            target: resolved.target.clone(),
+                            message: message.clone(),
+                            privacy: *privacy,
+                        },
+                    )?)
+                };
                 target = Some(resolved.target);
-                Some(rpc)
+                rpc
             }
             ContactMutation::AcceptRequest {
                 id,
@@ -332,16 +348,21 @@ impl Core {
                         ticket: row.ticket,
                         scene: row.scene,
                     };
-                    let rpc = wechat_protocol::accept_contact_request_rpc(
-                        state,
-                        &AcceptContactRequest {
-                            target: t.clone(),
-                            privacy: match action {
-                                ContactMutation::AcceptRequest { privacy, .. } => *privacy,
-                                _ => None,
+                    let privacy = match action {
+                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
+                        _ => None,
+                    };
+                    let rpc = if super::wecom::is_wecom(&t.username) {
+                        super::wecom::wecom_accept_rpc(&t, privacy.as_ref())?
+                    } else {
+                        wechat_protocol::accept_contact_request_rpc(
+                            state,
+                            &AcceptContactRequest {
+                                target: t.clone(),
+                                privacy,
                             },
-                        },
-                    )?;
+                        )?
+                    };
                     target = Some(t);
                     Some(rpc)
                 } else {
@@ -598,6 +619,15 @@ impl Core {
                 .username;
             self.ensure_no_pending_contact_privacy(account, username)?;
             self.ensure_no_active_contact_privacy(account, username, Some(id))?;
+        }
+        if attempt.wecom.is_some() {
+            let session = super::wecom::ContactSession {
+                state,
+                expected,
+                fence,
+                desired,
+            };
+            return self.execute_wecom_send(account, id, &attempt, receipts, session, permit);
         }
         ensure!(
             self.store.begin_contact_step(

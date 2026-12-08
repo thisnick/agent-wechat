@@ -17,6 +17,9 @@
 //!   [`stage_moment_edit`]).
 use crate::{ProfileError, Result};
 
+#[cfg(test)]
+#[path = "sns_post_cards_tests.rs"]
+mod card_tests;
 #[path = "sns_db.rs"]
 mod db;
 #[path = "sns_media.rs"]
@@ -27,6 +30,8 @@ mod model;
 mod notices;
 #[path = "sns_post.rs"]
 mod post;
+#[path = "sns_post_cards.rs"]
+mod post_cards;
 #[path = "sns_reader.rs"]
 mod reader;
 #[path = "sns_xml.rs"]
@@ -47,6 +52,7 @@ pub use media::*;
 pub use model::*;
 pub use notices::*;
 pub use post::*;
+pub use post_cards::*;
 pub use reader::*;
 pub use sync::*;
 

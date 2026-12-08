@@ -445,7 +445,8 @@ wx contacts requests send --message | required, takes <MESSAGE> | Owner-supplied
 wx contacts requests send --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipientRef from discovery on this account
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
-wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find
+wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
+wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
 wx contacts set | - | Change a contact's privacy settings, remark or labels; keep omitted settings
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
 wx contacts set --clear-labels | switch | Remove all labels from this contact

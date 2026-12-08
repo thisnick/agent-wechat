@@ -695,16 +695,18 @@ impl Core {
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
-            let rows = core
-                .profile_reader_owned(&a)?
-                .moments(&timeline, before, limit)?;
+            let reader = core.profile_reader_owned(&a)?;
+            let rows = reader.moments(&timeline, before, limit)?;
+            let posts = rows.iter().filter_map(|r| Some((r.tid, r.post.as_ref()?)));
+            let cards = moments_view::cards(&reader, posts)?;
             let full = rows.len() == limit;
             let mut items = Vec::new();
             let mut last = None;
             let mut ended = false;
             for row in rows {
                 if let Some(post) = &row.post {
-                    items.push(moments_view::moment(post, own.as_deref()));
+                    let card = cards.get(&row.tid);
+                    items.push(moments_view::moment(post, card, own.as_deref()));
                 }
                 let gap = row.break_flag != 0;
                 last = Some((row.tid, gap));
@@ -788,7 +790,9 @@ impl Core {
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
-            Ok(moments_view::moment(&post, own.as_deref()))
+            let reader = core.profile_reader_owned(&a)?;
+            let cards = moments_view::cards(&reader, [(id, &post)])?;
+            Ok(moments_view::moment(&post, cards.get(&id), own.as_deref()))
         })
         .await
     }

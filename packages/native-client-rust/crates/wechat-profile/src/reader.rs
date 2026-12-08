@@ -371,7 +371,7 @@ impl ProfileReader {
     pub fn require_writable(&self) -> Result<()> {
         Err(ProfileError::WritesUnsupported)
     }
-    fn role(&self, basename: &str, capability: &str) -> Result<&str> {
+    pub(crate) fn role(&self, basename: &str, capability: &str) -> Result<&str> {
         let candidates: Vec<_> = self
             .snapshot
             .inventory

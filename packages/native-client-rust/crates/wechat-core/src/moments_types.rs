@@ -21,7 +21,9 @@ pub struct Moment {
     /// Photos or the video, in post order. Their content is at
     /// `/moments/{id}/media/{index}/content`.
     pub media: Vec<MomentMediaItem>,
-    /// The shared link, article or Channels post, for a post that shares one.
+    /// What the post shares, for a post that shares something: a link, an
+    /// article, a Channels post or live stream, a song, a Ting item, a Mini
+    /// Program, a LiteApp or a note.
     pub share: Option<MomentShare>,
     /// Where the post was made, when it names a place or city.
     pub location: Option<MomentLocation>,
@@ -49,6 +51,20 @@ pub enum MomentKind {
     Article,
     /// A shared Channels post.
     Channels,
+    /// A shared song.
+    Music,
+    /// A shared Ting audio item.
+    TingListen,
+    /// A shared Ting category or playlist.
+    TingCategory,
+    /// A shared Channels live stream.
+    ChannelsLive,
+    /// A shared Mini Program card.
+    MiniProgram,
+    /// A shared LiteApp card.
+    LiteApp,
+    /// A shared note from Favorites.
+    Note,
     /// Another kind of post; its text, media and share card are shown when present.
     Other,
 }
@@ -79,19 +95,50 @@ pub enum MomentMediaKind {
     Video,
 }
 
-/// A shared link, article or Channels post.
+/// What a post shares: a link, an article, a Channels post or another card.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentShare {
     /// What is shared.
     pub kind: MomentShareKind,
-    /// Title, or the Channels post's text.
+    /// Title, or the Channels post's or live stream's text.
     pub title: String,
     /// The account or Channels author it comes from, when given.
     pub source: Option<String>,
-    /// The page address; article addresses keep only their public parameters.
-    /// Absent for Channels posts.
+    /// The page address, http or https; article addresses keep only their
+    /// public parameters. Absent for Channels posts and live streams, Ting
+    /// items and notes, which open in WeChat rather than at an address.
     pub url: Option<String>,
+    /// A second line: a song's singer, or the shared item's description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subtitle: Option<String>,
+    /// A song's album.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub album: Option<String>,
+    /// A song's audio address, http or https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub audio_url: Option<String>,
+    /// A song's low-bandwidth audio address, http or https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub low_audio_url: Option<String>,
+    /// A cover image address given by the card itself, http or https. Photos
+    /// stored with the post are served by the media route instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cover_url: Option<String>,
+    /// The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_id: Option<String>,
+    /// The shared item's ID: a Ting item or category ID, or a Channels live
+    /// stream ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub item_id: Option<String>,
 }
 
 /// What a post shares.
@@ -104,6 +151,20 @@ pub enum MomentShareKind {
     Article,
     /// A Channels post.
     Channels,
+    /// A song.
+    Music,
+    /// A Ting audio item.
+    TingListen,
+    /// A Ting category or playlist.
+    TingCategory,
+    /// A Channels live stream.
+    ChannelsLive,
+    /// A Mini Program card.
+    MiniProgram,
+    /// A LiteApp card.
+    LiteApp,
+    /// A note from Favorites.
+    Note,
 }
 
 /// Where a post was made.

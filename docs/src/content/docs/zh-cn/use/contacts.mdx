@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "c7f8177d4203"
+sourceHash: "c9d741e2d997"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -69,6 +69,36 @@ Idempotency-Key: add-alice-1
 
 </TabItem>
 </Tabs>
+
+## 添加企业微信联系人 \{#add-a-wecom-contact}
+
+企业微信（WeCom）用户的 ID 以 `@openim` 结尾。你可以添加你所在某个群聊中的用户，或收到其企业微信联系人名片的用户。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx --json contacts search MEMBER_ID@openim --group GROUP_ID@chatroom
+wx --json contacts requests send RECIPIENT_REF \
+  --message "你好，我是 Alice" --idempotency-key add-wecom-1
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+POST /v1/accounts/ACCOUNT_ID/search/contacts
+{ "query": "MEMBER_ID@openim", "groupId": "GROUP_ID@chatroom" }
+```
+
+对于企业微信名片，请通过 `GET /v1/accounts/ACCOUNT_ID/messages/MESSAGE_ID` 读取名片消息。其 `summary.recipientRef` 的用法相同。发送申请请使用 `POST /contact-requests`，方法同上。
+
+</TabItem>
+</Tabs>
+
+搜索结果中会有 `"source": "wecom"`。如果不指定群聊，只有账号已经查找过的企业微信用户才能搜到，否则会失败并返回 `wecom_context_required`。
+
+微信会直接添加此人，或将你的打招呼内容作为申请发送。已完成操作的 `result.wecomOutcome` 会说明是哪一种：`added`（微信同步后，此人会出现在你的联系人中）或 `request_sent`（已发送申请）。
 
 ## 通过或删除 \{#accept-or-remove}
 
@@ -253,6 +283,8 @@ Idempotency-Key: privacy-alice-1
 - “已发送”表示申请已被记录，并不能证明该申请在微信中仍处于待处理状态。
 - 删除申请记录不会撤销申请，也不会通知对方。
 - 通过好友申请不会授予 OpenClaw 访问其聊天的权限。请参见[OpenClaw 访问权限](/openclaw/access/)。
+- 企业微信申请只提供**不看对方的朋友圈**选项。选择另外两项会失败并返回 `wecom_privacy_unsupported`。
+- 通过企业微信用户的申请尚未在微信中测试。
 </Aside>
 
 所有参数请参阅 [`wx contacts` 参考](/reference/cli/contacts/)，所有路由请参阅[联系人 HTTP 参考](/reference/http/contacts/)。
