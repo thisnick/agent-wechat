@@ -200,6 +200,11 @@ enum Command {
         #[arg(long, default_value_t = 30, conflicts_with = "detach")]
         wait: u64,
     },
+    /// List transfers still waiting for their receiver.
+    Transfers {
+        #[command(subcommand)]
+        command: transfer_commands::TransfersCommand,
+    },
     /// Find chats and change their read state and settings.
     Chats {
         #[command(subcommand)]
@@ -590,28 +595,28 @@ enum ChatCommand {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Unpin an ordinary direct chat or group.
     Unpin {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Mute a direct chat or group.
     Mute {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Unmute a direct chat or group.
     Unmute {
         /// Chat ID from wx chats list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// List chats with optional pagination and kind filtering.
     List {
@@ -659,6 +664,17 @@ struct MutationOptions {
     /// Reuse this key when retrying so the daemon applies the request only once.
     #[arg(long)]
     idempotency_key: Option<String>,
+    /// Return as soon as the work is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for completion; the work keeps running after the wait ends.
+    #[arg(long, default_value_t = 30, conflicts_with = "detach")]
+    wait: u64,
+}
+/// Options for a change that sets a value. Repeating it leaves the same
+/// result, so it takes no idempotency key: run the command again to retry.
+#[derive(Args)]
+struct SettingOptions {
     /// Return as soon as the work is queued instead of waiting for it.
     #[arg(long)]
     detach: bool,

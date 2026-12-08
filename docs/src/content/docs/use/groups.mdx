@@ -46,7 +46,7 @@ Refresh returns `202` with an operation. Poll `GET /accounts/$ACCOUNT/account-op
 
 ## Edit a group
 
-Each change returns an operation. Send an `Idempotency-Key` with every change so a retry after a lost response does not apply it twice.
+Each change returns an operation. Changes others can see and that can't be taken back (creating a group, renaming it, adding or removing members, leaving, publishing an announcement) need an `Idempotency-Key`: after a lost response, send the same request with the same key and you get the original operation back instead of a second change. Settings changes (a remark, saving to Contacts, your display name, mute, pin and clearing the announcement) leave the same result when repeated, so they need no key and any key you send is ignored.
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -61,9 +61,9 @@ wx groups create wxid_alice wxid_bob --name 'Book club' --idempotency-key group-
 wx groups rename '123456@chatroom' 'Book club' --idempotency-key group-name-001
 wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
 wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
-wx groups my-name '123456@chatroom' 'Sam' --idempotency-key group-my-name-001
+wx groups my-name '123456@chatroom' 'Sam'
 wx groups announce '123456@chatroom' 'Hike on Saturday, meet at 9' --idempotency-key group-announce-001
-wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
+wx groups clear-announcement '123456@chatroom'
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
 
@@ -83,7 +83,7 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-
   "$WX/accounts/$ACCOUNT/groups/123456@chatroom"
 ```
 
-Find a change by its key with `GET /accounts/$ACCOUNT/group-mutations/by-idempotency-key?key=...`. Member, my-name, announcement and leave routes are listed in the [groups reference](/reference/http/groups/).
+Member, my-name, announcement and leave routes are listed in the [groups reference](/reference/http/groups/).
 
 </TabItem>
 </Tabs>
@@ -93,10 +93,10 @@ Find a change by its key with `GET /accounts/$ACCOUNT/group-mutations/by-idempot
 A remark is your private name for a group. Only this account sees it, and WeChat shows it in place of the shared group name. Clear it with `--clear`, or over HTTP with an empty string. Saving a group to Contacts lists it under **Contacts → Groups** in WeChat, so it is easy to find after its chat leaves the chat list. You stay a member whether the group is saved or not, and `wx groups get` shows the setting as `savedToContacts`.
 
 ```bash
-wx groups remark '123456@chatroom' 'Weekend hikes' --idempotency-key group-remark-001
-wx groups remark '123456@chatroom' --clear --idempotency-key group-remark-002
-wx groups save-to-contacts '123456@chatroom' --idempotency-key group-save-001
-wx groups remove-from-contacts '123456@chatroom' --idempotency-key group-unsave-001
+wx groups remark '123456@chatroom' 'Weekend hikes'
+wx groups remark '123456@chatroom' --clear
+wx groups save-to-contacts '123456@chatroom'
+wx groups remove-from-contacts '123456@chatroom'
 ```
 
 Over HTTP, send `PATCH /accounts/$ACCOUNT/groups/GROUP_ID` with exactly one of `{"name": ...}`, `{"remark": ...}` or `{"savedToContacts": true}` (`false` to remove it from Contacts).
@@ -113,7 +113,7 @@ Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, u
 
 ### Notifications
 
-Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`, using the same `--idempotency-key` option. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.
+Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`. These set a value, so they take no idempotency key; run the command again to retry. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.
 
 ## Mention group members
 

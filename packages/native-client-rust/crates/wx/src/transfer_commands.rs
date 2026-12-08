@@ -1,4 +1,5 @@
-//! `wx messages transfer accept|refuse`: act on a transfer this account received.
+//! `wx messages transfer accept|refuse`, which act on a transfer this account
+//! received, and `wx transfers list`, which lists transfers still pending.
 use super::*;
 
 #[derive(Subcommand)]
@@ -44,4 +45,34 @@ pub(crate) async fn run(r: &Remote, command: TransferCommand) -> Result<Value> {
         _ => {}
     }
     Ok(result)
+}
+
+/// Which transfers to list.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum ListDirection {
+    /// Transfers this account sent that the other side hasn't accepted yet.
+    Sent,
+    /// Transfers sent to this account, which it can accept or send back.
+    Received,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum TransfersCommand {
+    /// List transfers still waiting for their receiver, newest first, with each transfer's request message.
+    List {
+        /// Only transfers you sent, or only those sent to you.
+        #[arg(long, value_enum)]
+        direction: Option<ListDirection>,
+    },
+}
+
+/// Run `wx transfers`.
+pub(crate) async fn transfers(r: &Remote, command: TransfersCommand) -> Result<Value> {
+    let TransfersCommand::List { direction } = command;
+    let direction = direction.map(|direction| match direction {
+        ListDirection::Sent => "sent".to_owned(),
+        ListDirection::Received => "received".to_owned(),
+    });
+    r.get(&query(r.path("transfers")?, &[("direction", direction)]))
+        .await
 }

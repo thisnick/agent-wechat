@@ -94,11 +94,11 @@ Search ignores letter case, and every word must match, so `invoice march` finds 
 <TabItem label="CLI">
 
 ```bash
-wx chats pin CHAT_ID --idempotency-key pin-001
-wx chats unpin CHAT_ID --idempotency-key unpin-001
+wx chats pin CHAT_ID
+wx chats unpin CHAT_ID
 ```
 
-If the response is lost, run the same command again with the same key.
+A pin sets a value, so it takes no idempotency key. If the response is lost, run the command again.
 
 </TabItem>
 <TabItem label="HTTP API">

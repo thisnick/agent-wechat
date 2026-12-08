@@ -1,6 +1,7 @@
 //! Read-time additions to a normalized message that need the profile reader:
-//! a payment's saved status, a shared contact card's matched contact, and a
-//! pat's sentence filled in with current names.
+//! a shared contact card's matched contact and a pat's sentence filled in with
+//! current names. A payment's saved status is added from a page's batch of
+//! statuses (`payments::PaymentStatuses`) before these.
 use crate::Core;
 use serde_json::Value;
 
@@ -22,9 +23,6 @@ impl Core {
         include_card_recipient_ref: bool,
         value: &mut Value,
     ) {
-        if crate::payments::payment_message(msg) {
-            crate::payments::apply_saved_status(reader, msg, value);
-        }
         if matches!(msg.message_type, 42 | 66 | 67) {
             self.enrich_contact_card_summary(
                 account,

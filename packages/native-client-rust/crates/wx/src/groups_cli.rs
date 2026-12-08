@@ -55,7 +55,7 @@ pub(crate) enum GroupCommand {
         #[arg(long)]
         clear: bool,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Publish a text-only group announcement. WeChat lets only the owner and administrators publish.
     Announce {
@@ -79,14 +79,14 @@ pub(crate) enum GroupCommand {
         /// Group ID from wx groups list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Stop listing a group under Contacts → Groups. You stay a member of the group.
     RemoveFromContacts {
         /// Group ID from wx groups list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Leave a group while retaining local history.
     Leave {
@@ -102,13 +102,13 @@ pub(crate) enum GroupCommand {
         /// Your new display name in this group.
         display_name: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Clear a group's announcement when permitted.
     ClearAnnouncement {
         /// Group ID from wx groups list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
 }

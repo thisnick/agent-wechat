@@ -3348,6 +3348,10 @@ sent: boolean,
  */
 transferStatus?: TransferStatus,
 /**
+ * Why WeChat refused, for a `refused` outcome. Omitted otherwise.
+ */
+refusal?: TransferRefusal,
+/**
  * WeChat's base result code when it refused the action there, for example
  * a sign-in problem. Omitted otherwise.
  */
@@ -3361,6 +3365,32 @@ retcode?: string,
  * Omitted when WeChat sent none.
  */
 errorMessage?: string, };
+export type TransferRefusal = "real_name_required" | "other";
+export type NativeTransferQuery = {
+/**
+ * Only transfers this account sent, or only those sent to it.
+ */
+direction: TransferDirection | null, };
+export type NativeTransfer = {
+/**
+ * Whether this account sent the transfer or received it.
+ */
+direction: TransferDirection,
+/**
+ * When the transfer stops being claimable and goes back to the payer. Null when unknown.
+ */
+expiresAt: string | null,
+/**
+ * The transfer's request message, with its amount and memo in the summary. Accept or refuse a
+ * received transfer through this message's ID.
+ */
+message: NativeMessage, };
+export type NativeTransferPage = {
+/**
+ * The pending transfers.
+ */
+items: Array<NativeTransfer>, };
+export type TransferDirection = "sent" | "received";
 export type NativeReadRequest = {
 /**
  * The chat's `readStateVersion` from when you read it. The request is refused if the chat has

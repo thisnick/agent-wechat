@@ -208,7 +208,7 @@ Text, photos, videos, files, stickers, locations, links, quoted replies, forward
 
 ## Accept or send back a transfer
 
-Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` from `wx messages list CHAT_ID --json`.
+Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id`. `wx transfers list --direction received` (`GET /transfers?direction=received`) lists the transfers waiting for you with their messages; `--direction sent` lists the ones you sent that haven't been accepted yet. You can also find the message with `wx messages list CHAT_ID --json`.
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
@@ -236,7 +236,7 @@ The result's `outcome` says how it ended:
 | `outcome` | Meaning |
 | --- | --- |
 | `done` | WeChat carried out the action. `transferStatus` shows the new status. |
-| `refused` | WeChat refused, for example because the account hasn't verified its real name for WeChat Pay. `errorMessage` says why. Fix it and try again. |
+| `refused` | WeChat refused. `refusal` is `real_name_required` when the account hasn't completed real-name verification for WeChat Pay (complete it on the phone under Me → Pay and Services → Wallet → ID Info, then try again), or `other`; `errorMessage` gives WeChat's text. |
 | `settled` | The transfer was already accepted, sent back or expired, so nothing was sent. |
 | `unknown` | The reply was lost and the transfer still shows as pending. Check it in WeChat on your phone. Running the command again is safe: it checks the transfer first. |
 

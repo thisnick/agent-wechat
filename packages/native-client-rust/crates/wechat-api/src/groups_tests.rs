@@ -135,7 +135,6 @@ const NOT_CACHED: Expected = (404, Some("media_not_cached"));
 const INVALID: Expected = (400, Some("invalid_request"));
 const GROUP_ID: Expected = (400, Some("invalid_group_identity"));
 const NO_KEY: Expected = (400, Some("idempotency_key_required"));
-const BAD_KEY: Expected = (400, Some("invalid_group_idempotency_key"));
 const REJECTED: Expected = (400, None);
 
 fn cases() -> Vec<Case> {
@@ -176,27 +175,6 @@ fn cases() -> Vec<Case> {
             [GROUP_ID; 3],
         ),
         case("POST", "group-sync", None, None, changed),
-        case(
-            "GET",
-            "group-mutations/by-idempotency-key?key=k",
-            None,
-            None,
-            [ACCOUNT, NOT_FOUND, NOT_FOUND],
-        ),
-        case(
-            "GET",
-            "group-mutations/by-idempotency-key?key=",
-            None,
-            None,
-            [BAD_KEY; 3],
-        ),
-        case(
-            "GET",
-            "group-mutations/by-idempotency-key",
-            None,
-            None,
-            [REJECTED; 3],
-        ),
         case("POST", "groups", members(), k, changed),
         case("POST", "groups", Some(json!({"members":[]})), k, changed),
         case("POST", "groups", members(), None, [NO_KEY; 3]),
@@ -349,7 +327,6 @@ async fn group_routes_keep_their_allowed_methods() {
         ("GET", format!("groups/{ROOM}/members/refresh")),
         ("POST", format!("groups/{ROOM}/members/peer")),
         ("GET", "group-sync".to_owned()),
-        ("POST", "group-mutations/by-idempotency-key".to_owned()),
     ] {
         let uri = format!("/v1/accounts/one/{tail}");
         let (status, headers, _) = send(&app, method, &uri, None, None).await;
@@ -367,13 +344,15 @@ async fn group_routes_keep_their_allowed_methods() {
             r#"GET groups/room%40chatroom/members/refresh => 405 Some("POST")"#,
             r#"POST groups/room%40chatroom/members/peer => 405 Some("GET,HEAD")"#,
             r#"GET group-sync => 405 Some("POST")"#,
-            r#"POST group-mutations/by-idempotency-key => 405 Some("GET,HEAD")"#,
         ]
     );
 }
 
+/// Every group change needs the admin scope. Changes others can see also need
+/// an Idempotency-Key; settings changes (own display name, mute, pin, clearing
+/// the announcement) don't.
 #[tokio::test]
-async fn every_group_mutation_requires_account_admin_and_a_key() {
+async fn every_group_change_requires_admin_and_visible_ones_a_key() {
     let temp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
     store.create_account("one").unwrap();
@@ -389,42 +368,71 @@ async fn every_group_mutation_requires_account_admin_and_a_key() {
         )
         .unwrap();
     let app = crate::router(Core::new(store, None).unwrap(), token);
-    for (method, path, body) in [
-        ("POST", "groups", json!({"members":["peer"]})),
-        ("PATCH", "groups/room%40chatroom", json!({"name":"New"})),
-        ("POST", "groups/room%40chatroom/leave", json!({})),
+    let visible = StatusCode::BAD_REQUEST;
+    // Without a login, a change the daemon admits stops at auth_required.
+    let setting = StatusCode::CONFLICT;
+    for (method, path, body, without_key) in [
+        ("POST", "groups", json!({"members":["peer"]}), visible),
+        (
+            "PATCH",
+            "groups/room%40chatroom",
+            json!({"name":"New"}),
+            visible,
+        ),
+        (
+            "PATCH",
+            "groups/room%40chatroom",
+            json!({"remark":"Hikes"}),
+            setting,
+        ),
+        ("POST", "groups/room%40chatroom/leave", json!({}), visible),
         (
             "POST",
             "groups/room%40chatroom/members",
             json!({"members":["peer"]}),
+            visible,
         ),
         (
             "DELETE",
             "groups/room%40chatroom/members",
             json!({"members":["peer"]}),
+            visible,
         ),
         (
             "PUT",
             "groups/room%40chatroom/my-name",
             json!({"displayName":"Me"}),
+            setting,
         ),
-        ("DELETE", "groups/room%40chatroom/announcement", json!({})),
+        (
+            "DELETE",
+            "groups/room%40chatroom/announcement",
+            json!({}),
+            setting,
+        ),
         (
             "PUT",
             "groups/room%40chatroom/announcement",
             json!({"text":"Hike on Saturday"}),
+            visible,
         ),
         (
             "PUT",
             "threads/room%40chatroom/notifications",
             json!({"muted":true}),
+            setting,
         ),
-        ("PUT", "threads/room%40chatroom/pin", json!({"pinned":true})),
-        ("PUT", "threads/peer/pin", json!({"pinned":false})),
+        (
+            "PUT",
+            "threads/room%40chatroom/pin",
+            json!({"pinned":true}),
+            setting,
+        ),
+        ("PUT", "threads/peer/pin", json!({"pinned":false}), setting),
     ] {
         for (bearer, key, status) in [
             (&read, Some("key"), StatusCode::FORBIDDEN),
-            (&token.to_string(), None, StatusCode::BAD_REQUEST),
+            (&token.to_string(), None, without_key),
         ] {
             let mut request = Request::builder()
                 .method(method)
@@ -439,32 +447,9 @@ async fn every_group_mutation_requires_account_admin_and_a_key() {
                 .oneshot(request.body(Body::from(body.to_string())).unwrap())
                 .await
                 .unwrap();
-            assert_eq!(response.status(), status, "{method} {path}");
+            assert_eq!(response.status(), status, "{method} {path} {body}");
         }
     }
-}
-
-#[tokio::test]
-async fn the_by_key_lookup_returns_the_recorded_change() {
-    let (_temp, core, app) = setup();
-    let op = wechat_store::Operation {
-        id: "op_group_by_key".into(),
-        account_id: "one".into(),
-        kind: "group_mutation".into(),
-        state: "queued".into(),
-        result: json!({"profileProjection":"pending"}),
-        created_at: "2026-12-04T00:00:00Z".into(),
-        updated_at: "2026-12-04T00:00:00Z".into(),
-    };
-    core.store
-        .create_group_mutation(&op, "k", &"0".repeat(64), b"{}", b"[]")
-        .unwrap();
-    let uri = "/v1/accounts/one/group-mutations/by-idempotency-key?key=k";
-    let (status, _, body) = send(&app, "GET", uri, None, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["id"], "op_group_by_key");
-    assert_eq!(body["kind"], "group_mutation");
-    assert_eq!(body["state"], "queued");
 }
 
 /// A change submitted while the daemon shuts down is refused as unavailable,

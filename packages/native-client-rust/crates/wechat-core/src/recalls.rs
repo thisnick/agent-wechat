@@ -693,7 +693,9 @@ impl Core {
         own: Option<&str>,
         reader: &wechat_profile::ProfileReader,
     ) -> Result<Value> {
-        self.normalize_recalled_with_quote_status(account, msg, own, reader, None, false, true)
+        self.normalize_recalled_with_quote_status(
+            account, msg, own, reader, None, None, false, true,
+        )
     }
 
     pub(crate) fn normalize_recalled_batch<'a>(
@@ -755,6 +757,7 @@ impl Core {
             .into_iter()
             .filter(|target| !recalled.contains(target))
             .collect();
+        let payments = crate::payments::PaymentStatuses::load(reader, &messages);
         reader.visit_messages_by_server_ids::<anyhow::Error>(&missing, own, |original| {
             // Normal rows need no second per-target journal read. An official
             // recall or a pending own row still uses the existing observer to
@@ -787,6 +790,7 @@ impl Core {
                 own,
                 reader,
                 Some(quoted_recalled),
+                Some(&payments),
                 marker_absent,
                 false,
             )
@@ -801,6 +805,7 @@ impl Core {
         own: Option<&str>,
         reader: &wechat_profile::ProfileReader,
         quoted_status: Option<bool>,
+        payments: Option<&crate::payments::PaymentStatuses>,
         marker_absent: bool,
         include_card_recipient_ref: bool,
     ) -> Result<Value> {
@@ -845,6 +850,7 @@ impl Core {
             .then(|| msg.clone());
         let mut value = crate::profile::normalized_message(account, msg, own, reader.generation())?;
         if let Some(original) = enrich {
+            crate::payments::add_saved_status(reader, payments, &original, &mut value);
             let card_ref = include_card_recipient_ref;
             self.enrich_normalized(account, reader, &original, own, card_ref, &mut value);
         }

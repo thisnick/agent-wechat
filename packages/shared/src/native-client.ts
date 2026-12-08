@@ -10,6 +10,8 @@ import type {
   NativeContactRequestSend,
   NativeContactRequestAccept,
   NativeContactUpdate,
+  NativeTransferPage,
+  TransferDirection,
   TransferActionResult,
   TextMentions,
 } from "./native.generated.js";
@@ -325,6 +327,11 @@ export class NativeWeChatClient {
       throw new Error("Native recall operation identity is invalid");
     return operation;
   }
+  /** Transfers still waiting for their receiver, newest first, read from the saved profile. */
+  pendingTransfers(accountId: string, direction?: TransferDirection, signal?: AbortSignal): Promise<NativeTransferPage> {
+    const query = direction ? `?${new URLSearchParams({ direction })}` : "";
+    return this.request(`v1/accounts/${id(accountId)}/transfers${query}`, { signal });
+  }
   /**
    * Accept or send back the transfer in a received message. The daemon checks the transfer is still pending,
    * sends the action once and checks again; the result says how it ended. Calling it again is safe: it checks first.
@@ -528,16 +535,21 @@ export class NativeWeChatClient {
     path: string,
     method: string,
     body: unknown,
-    key: string,
+    key: string | undefined,
     action: string,
     target: string | null,
     signal?: AbortSignal,
   ): Promise<NativeOperation> {
-    if (typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("A stable group idempotency key is required");
+    // Settings changes (own display name, mute, pin, clearing the
+    // announcement) set a value, so the daemon needs no key for them; every
+    // other group change does.
+    const repeatable = ["my_name", "mute", "pin", "clear_announcement"].includes(action);
+    if (key === undefined ? !repeatable : typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))
+      throw new Error("A stable group idempotency key is required");
     const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/${path}`, {
       method,
       body: JSON.stringify(body),
-      headers: { "Idempotency-Key": key },
+      ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
       signal,
     });
     const result = operation?.result as Record<string, unknown> | undefined;
@@ -570,21 +582,18 @@ export class NativeWeChatClient {
   removeGroupMembers(accountId: string, groupId: string, members: string[], key: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `groups/${id(groupId)}/members`, "DELETE", { members }, key, "remove_members", groupId, signal);
   }
-  setMyGroupName(accountId: string, groupId: string, displayName: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+  setMyGroupName(accountId: string, groupId: string, displayName: string, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `groups/${id(groupId)}/my-name`, "PUT", { displayName }, key, "my_name", groupId, signal);
   }
-  clearGroupAnnouncement(accountId: string, groupId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+  clearGroupAnnouncement(accountId: string, groupId: string, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `groups/${id(groupId)}/announcement`, "DELETE", {}, key, "clear_announcement", groupId, signal);
   }
-  setThreadMuted(accountId: string, threadId: string, muted: boolean, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+  setThreadMuted(accountId: string, threadId: string, muted: boolean, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `threads/${id(threadId)}/notifications`, "PUT", { muted }, key, "mute", threadId, signal);
   }
-  setThreadPinned(accountId: string, threadId: string, pinned: boolean, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+  setThreadPinned(accountId: string, threadId: string, pinned: boolean, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     if (typeof pinned !== "boolean") throw new Error("Thread pinned state must be a boolean");
     return this.groupMutation(accountId, `threads/${id(threadId)}/pin`, "PUT", { pinned }, key, "pin", threadId, signal);
-  }
-  groupMutationByKey(accountId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.request(`v1/accounts/${id(accountId)}/group-mutations/by-idempotency-key?${new URLSearchParams({ key })}`, { signal });
   }
   refreshAvatar(accountId: string, username: string, options: { roomId?: string } = {}): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/avatars/${id(username)}/refresh`, { method: "POST", body: JSON.stringify(options) });

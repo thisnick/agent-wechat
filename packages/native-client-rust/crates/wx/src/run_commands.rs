@@ -277,18 +277,17 @@ async fn auth(
     })
 }
 
-async fn chats(r: &Remote, settings: &settings::File, command: ChatCommand) -> Result<Value> {
+async fn chats(r: &Remote, command: ChatCommand) -> Result<Value> {
     Ok(match command {
         ChatCommand::Pin { id, options } => {
-            client_actions::pin_thread(r, settings, &id, true, options).await?
+            client_actions::pin_thread(r, &id, true, options).await?
         }
         ChatCommand::Unpin { id, options } => {
-            client_actions::pin_thread(r, settings, &id, false, options).await?
+            client_actions::pin_thread(r, &id, false, options).await?
         }
         ChatCommand::Mute { id, options } => {
-            client_actions::mutation(
+            client_actions::setting(
                 r,
-                settings,
                 reqwest::Method::PUT,
                 &format!("threads/{}/notifications", encode(&id)),
                 json!({"muted":true}),
@@ -297,9 +296,8 @@ async fn chats(r: &Remote, settings: &settings::File, command: ChatCommand) -> R
             .await?
         }
         ChatCommand::Unmute { id, options } => {
-            client_actions::mutation(
+            client_actions::setting(
                 r,
-                settings,
                 reqwest::Method::PUT,
                 &format!("threads/{}/notifications", encode(&id)),
                 json!({"muted":false}),
@@ -689,7 +687,8 @@ pub(crate) async fn dispatch(
             let op = r.post(&r.path("sync")?, json!({})).await?;
             wait_operation(r, op, if detach { 0 } else { wait }).await?
         }
-        Command::Chats { command } => chats(r, settings, command).await?,
+        Command::Chats { command } => chats(r, command).await?,
+        Command::Transfers { command } => transfer_commands::transfers(r, command).await?,
         Command::MediaJobs { command } => job_commands::media_jobs(r, command).await?,
         Command::AccountOperations { command } => job_commands::operation(r, command).await?,
         Command::Messages { command } => {

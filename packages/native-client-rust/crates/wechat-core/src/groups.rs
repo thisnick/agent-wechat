@@ -596,15 +596,23 @@ impl Core {
         step: usize,
         code: &str,
     ) -> Result<Operation> {
-        op.state = "needs_review".into();
+        // A settings change whose reply never arrived can simply be sent
+        // again, so it ends as a retryable failure instead of waiting for
+        // review; the attempt itself is still never sent twice. A reply that
+        // arrived but couldn't be verified stays for review, so repair can
+        // still confirm it from the kept bytes.
+        let repeatable =
+            crate::group_change_is_repeatable(&attempt.action) && receipts.replies.len() <= step;
+        op.state = if repeatable { "failed" } else { "needs_review" }.into();
+        op.result["retryable"] = json!(repeatable);
         op.updated_at = now();
         op.result["remoteOutcome"] = json!("unknown");
         op.result["code"] = json!(code);
         if self.project_group_receipts(&op, attempt, receipts).is_ok() {
             op.result["profileProjection"] = json!("partial");
         }
-        self.store
-            .advance_group_mutation(&op, "needs_review", step)?;
+        let phase = if repeatable { "failed" } else { "needs_review" };
+        self.store.advance_group_mutation(&op, phase, step)?;
         Ok(op)
     }
     fn hold_group(&self, account: &str, id: &str) -> Result<Operation> {
