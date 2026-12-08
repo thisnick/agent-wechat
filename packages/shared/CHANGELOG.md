@@ -1,5 +1,11 @@
 # @agent-wechat/shared
 
+## 3.4.0
+
+### Minor Changes
+
+- [#1085](https://github.com/thisnick/agent-wechat/pull/1085) [`2b1476c`](https://github.com/thisnick/agent-wechat/commit/2b1476ca4480150c5c35b4a5f8b396a7c1cea983) Thanks [@thisnick](https://github.com/thisnick)! - The TypeScript SDK now has a method for every daemon route, and a test keeps it that way: it calls each SDK method against a recording `fetch` and fails when a route in `interfaces/http/routes.txt` has no method, or a method sends a request no route answers. New methods: `contactLabels`, `refreshContactLabels`, `createContactLabel`, `renameContactLabel` and `deleteContactLabel`; `moments`, `moment` and `momentMediaContent`; `lookupGroup` (a live member list), `groupQrCode` (the image and its `X-QR-Code-Url` text), `setGroupRemark` and `setGroupSavedToContacts` (no idempotency key, like the other settings changes) and `publishGroupAnnouncement` (which needs one); `messageImage` (a saved image at a chosen quality); and, for administration, `health`, `tokens`, `issueToken`, `revokeToken`, `shutdownDaemon`, `storageUsage`, `profileSchema` and `recoverProjection`. The generated contracts now include `StorageUsage` and its row types, `TokenRequest`, and the Moments query types `MomentsQuery`, `MomentQuery` and `MomentMediaQuery`, which these methods take. The HTTP listings now name the SDK types of the storage, Moments and token routes. `POST /v1/accounts/{account}/disconnect` has no method of its own, because `disconnect()` already calls the equivalent `POST …/auth/disconnect`.
+
 ## 3.3.0
 
 ### Minor Changes

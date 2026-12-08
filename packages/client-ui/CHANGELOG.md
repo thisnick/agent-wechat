@@ -1,5 +1,12 @@
 # @agent-wechat/client-ui
 
+## 0.13.1
+
+### Patch Changes
+
+- Updated dependencies [[`2b1476c`](https://github.com/thisnick/agent-wechat/commit/2b1476ca4480150c5c35b4a5f8b396a7c1cea983)]:
+  - @agent-wechat/shared@3.4.0
+
 ## 0.13.0
 
 ### Minor Changes
