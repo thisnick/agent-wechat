@@ -222,7 +222,10 @@ pub(crate) fn parse(
         _ if crate::music_cards::is_music_video(subtype) => {}
         _ => return None,
     }
-    let music = wechat_protocol::music_card::parse_music_card(content);
+    // Only song and music-video cards carry music details; ordinary link cards skip the parse.
+    let music = (subtype == 3 || crate::music_cards::is_music_video(subtype))
+        .then(|| wechat_protocol::music_card::parse_music_card(content))
+        .flatten();
     let card = LinkCard {
         // A music card's title and address fall back to its album name and low-bandwidth page,
         // as the official client reads them.
