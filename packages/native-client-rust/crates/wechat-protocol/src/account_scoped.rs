@@ -129,7 +129,7 @@ impl RequestScope {
         }
     }
 
-    fn account(&self) -> Result<AccountState> {
+    pub(crate) fn account(&self) -> Result<AccountState> {
         self.lock()?
             .parts
             .as_ref()
@@ -324,6 +324,15 @@ impl AsyncAccountRequest {
     scoped!(
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
+    scoped!(
+        /// Fetch the normal-domain Moments CDN upload configuration.
+        moments_sns_cdn_config(route: crate::moments::SnsNormalCdnRoute) -> crate::media::CdnConfig);
+    scoped!(
+        /// Upload one prepared Moments image or video to a normal-domain SNS CDN route.
+        moments_upload_media(
+            route: crate::moments::SnsNormalCdnRoute,
+            request: &crate::moments::SnsUploadRequest
+        ) -> crate::moments::SnsUploadReceipt);
     scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);

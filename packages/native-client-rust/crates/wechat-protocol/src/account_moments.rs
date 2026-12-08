@@ -56,4 +56,44 @@ impl NativeClient {
         )
         .await
     }
+
+    /// Fetch the normal-domain Moments CDN upload configuration (`getcdndns`, CGI 379).
+    pub async fn moments_sns_cdn_config(
+        &self,
+        route: moments::SnsNormalCdnRoute,
+    ) -> Result<crate::media::CdnConfig> {
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::CDN_CONFIG_CGI,
+                    Cow::Borrowed(moments::CDN_CONFIG_PATH),
+                    moments::cdn_config_request(state)?,
+                ))
+            },
+            move |state, raw| moments::decode_sns_normal_cdn_config(&raw, state, route),
+        )
+        .await
+    }
+
+    /// Upload one prepared Moments image or video to a normal-domain SNS CDN route.
+    pub async fn moments_upload_media(
+        &self,
+        route: moments::SnsNormalCdnRoute,
+        request: &moments::SnsUploadRequest,
+    ) -> Result<moments::SnsUploadReceipt> {
+        let config = self.moments_sns_cdn_config(route).await?;
+        moments::upload_sns_media_async(
+            &config,
+            request,
+            self.transport.streams.as_ref(),
+            self.transport.clock.as_ref(),
+            |_, _| {
+                if let Some(scope) = &self.scope {
+                    let _ = scope.account()?;
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
 }
