@@ -5924,6 +5924,68 @@
         ],
         "type": "object"
       },
+      "NativeTransfer": {
+        "additionalProperties": false,
+        "description": "One transfer still waiting for its receiver.",
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/TransferDirection",
+            "description": "Whether this account sent the transfer or received it."
+          },
+          "expiresAt": {
+            "description": "When the transfer stops being claimable and goes back to the payer. Null when unknown.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "$ref": "#/components/schemas/NativeMessage",
+            "description": "The transfer's request message, with its amount and memo in the summary. Accept or refuse a\nreceived transfer through this message's ID."
+          }
+        },
+        "required": [
+          "direction",
+          "expiresAt",
+          "message"
+        ],
+        "type": "object"
+      },
+      "NativeTransferPage": {
+        "additionalProperties": false,
+        "description": "Transfers still waiting for their receiver, newest first, at most 200.",
+        "properties": {
+          "items": {
+            "description": "The pending transfers.",
+            "items": {
+              "$ref": "#/components/schemas/NativeTransfer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "NativeTransferQuery": {
+        "additionalProperties": false,
+        "description": "Pending-transfer filters. Both directions are included when omitted.",
+        "properties": {
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferDirection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only transfers this account sent, or only those sent to it."
+          }
+        },
+        "type": "object"
+      },
       "NativeUploadRelease": {
         "description": "Result of deleting an upload.",
         "properties": {
@@ -7443,6 +7505,21 @@
           "sent"
         ],
         "type": "object"
+      },
+      "TransferDirection": {
+        "description": "Which way a transfer goes for this account.",
+        "oneOf": [
+          {
+            "const": "sent",
+            "description": "This account sent it and the other side hasn't accepted it yet.",
+            "type": "string"
+          },
+          {
+            "const": "received",
+            "description": "Someone sent it to this account, which can accept or send it back.",
+            "type": "string"
+          }
+        ]
       },
       "TransferStatus": {
         "description": "Status carried inside a WeChat Transfer message row.",
@@ -15199,6 +15276,66 @@
         "summary": "Mark a chat as read when its read-state version still matches the one in the body.",
         "tags": [
           "threads"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/transfers": {
+      "get": {
+        "operationId": "pendingTransfers",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "nativeTransferQuery",
+            "schema": {
+              "$ref": "#/components/schemas/NativeTransferQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTransferPage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List transfers still waiting for their receiver, sent or received, from the saved profile. Each item carries its request message; accept or refuse through that message.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeTransferPage"
+          }
         ]
       }
     },
