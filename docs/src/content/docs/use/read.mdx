@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
+description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -291,4 +291,27 @@ Add `author=WXID` for an album and `before=NEXT` for older posts.
 </TabItem>
 </Tabs>
 
-The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. Liking, commenting and posting are not available yet.
+The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments). Posting is not available yet.
+
+### Moments notices
+
+When someone likes or comments on your posts, replies to your comments or mentions you, WeChat tells the daemon, which stores the notice in the profile as the official client does. List them newest first:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments notices --unread
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unread=true"
+```
+
+</TabItem>
+</Tabs>
+
+Each notice says whether it is a `like`, `comment`, `reply` or `mention`, who sent it, the post's ID and whether it is unread. Pass `next` as `--before` (`before=` in the HTTP API) for older notices. Notices of a post you muted arrive already read, and a deleted comment's notice disappears.
