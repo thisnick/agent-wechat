@@ -69,7 +69,7 @@ fn text(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<String
     })
 }
 
-fn has_table(schema: &SchemaReport, table: &str, columns: &[&str]) -> Result<bool> {
+pub(crate) fn has_table(schema: &SchemaReport, table: &str, columns: &[&str]) -> Result<bool> {
     let Some(table) = schema.tables.iter().find(|item| item.name == table) else {
         return Ok(false);
     };
