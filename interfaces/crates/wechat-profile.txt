@@ -713,7 +713,7 @@ field wechat_profile::StagedMomentError::create_time | u32 | `creat_time`, in Un
 field wechat_profile::StagedMomentError::error_type | u32 | `error_type`: [`MOMENT_ERROR_LIKE`] to [`MOMENT_ERROR_COMMENT_REFUSED`].
 field wechat_profile::StagedMomentError::packed_info | alloc::vec::Vec<u8> | `packed_info_data`: a serialized `micromsg.SnsErrorMessagePackedInfo`.
 field wechat_profile::StagedMomentError::tid | u64 | `tid`: the post's ID.
-field wechat_profile::StagedMomentNotice::client_id | alloc::string::String | `client_id`: duplicates of a stored client ID are not added; notices with an empty one all are.
+field wechat_profile::StagedMomentNotice::client_id | alloc::string::String | `client_id`: duplicates of a stored client ID are not added. A notice with an empty one is not added when a notice of the same post and type holds the same action bytes.
 field wechat_profile::StagedMomentNotice::comment64_id | u64 | `comment64_id`.
 field wechat_profile::StagedMomentNotice::comment_buf | alloc::vec::Vec<u8> | `serialized_comment_buf`: the action's protobuf bytes.
 field wechat_profile::StagedMomentNotice::comment_flag | u32 | `comment_flag`.

@@ -105,8 +105,9 @@ pub struct StagedMomentNotice {
     pub ref_buf: Vec<u8>,
     /// `comment_id`.
     pub comment_id: i32,
-    /// `client_id`: duplicates of a stored client ID are not added; notices
-    /// with an empty one all are.
+    /// `client_id`: duplicates of a stored client ID are not added. A notice
+    /// with an empty one is not added when a notice of the same post and type
+    /// holds the same action bytes.
     pub client_id: String,
     /// `comment64_id`.
     pub comment64_id: u64,
@@ -384,8 +385,9 @@ pub fn apply_moment_error(
 /// Apply what one Moments sync reply writes, in order, in one transaction.
 ///
 /// Writes only `sns/sns.db` and is safe to repeat: the top row is set again,
-/// a notice whose client ID is stored is not added twice, and deletions and
-/// mute changes leave the same state. Requires exclusive ownership and a
+/// a notice already stored (by client ID, or by its action bytes when its
+/// client ID is empty) is not added twice, and deletions and mute changes
+/// leave the same state. Requires exclusive ownership and a
 /// durable intent.
 pub fn apply_moments_sync(
     location: &ProfileLocation,
@@ -546,14 +548,26 @@ fn put_notice(tx: &Transaction<'_>, n: &StagedMomentNotice) -> Result<()> {
         return Err(ProfileError::ResourceLimit);
     }
     // The official client skips a notice whose client ID is already stored.
-    // An empty client ID names no notice, so such notices are all added here
-    // rather than collapsed into the first one.
-    let stored: bool = !n.client_id.is_empty()
-        && tx.query_row(
+    // An empty client ID names no notice, so it would collapse every such
+    // notice into the first one. Such a notice is instead taken as stored when
+    // a notice of the same post and type holds the same action bytes, which
+    // carry who acted, when, the text and the comment IDs. Applying a staged
+    // reply again after a restart then adds nothing; the one difference from
+    // adding every such notice is that byte-identical actions are kept once.
+    let stored: bool = if n.client_id.is_empty() {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE client_id='' AND feed_id IS ?1 \
+             AND type=?2 AND serialized_comment_buf=?3)",
+            params![tid_parts(n.feed_id).0, n.kind, n.comment_buf],
+            |r| r.get(0),
+        )?
+    } else {
+        tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE client_id=?1)",
             [&n.client_id],
             |r| r.get(0),
-        )?;
+        )?
+    };
     if stored {
         return Ok(());
     }

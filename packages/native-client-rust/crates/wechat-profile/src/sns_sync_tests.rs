@@ -75,6 +75,12 @@ fn notice(kind: u32, client_id: &str, flag: u32, refer: Option<&str>) -> StagedM
     )
 }
 
+/// The notice with other action bytes: `SnsAction {1 "wxid_other", 5 Type 1}`.
+fn other_action(mut notice: StagedMomentNotice) -> StagedMomentNotice {
+    notice.comment_buf = b"\x0a\x0awxid_other\x28\x01".to_vec();
+    notice
+}
+
 type Row = (
     i64,
     i64,
@@ -140,13 +146,15 @@ fn notices_follow_the_official_column_mapping_and_are_added_once() {
             Some("wxid_other"),
         )),
         MomentSyncWrite::Notice(notice(MOMENT_ACTION_COMMENT, "c1", 0, None)),
-        // Two notices without a client ID are both kept.
+        // Two notices without a client ID are both kept when their actions
+        // differ, and once when their action bytes are the same.
         MomentSyncWrite::Notice(notice(MOMENT_ACTION_LIKE, "", 0, None)),
+        MomentSyncWrite::Notice(other_action(notice(MOMENT_ACTION_LIKE, "", 0, None))),
         MomentSyncWrite::Notice(notice(MOMENT_ACTION_LIKE, "", 0, None)),
     ];
     apply_moments_sync(&location, &keys, &writes, &options).unwrap();
-    // A replay of the notices with client IDs adds nothing.
-    apply_moments_sync(&location, &keys, &writes[..5], &options).unwrap();
+    // A replay adds nothing, also for the notices without a client ID.
+    apply_moments_sync(&location, &keys, &writes, &options).unwrap();
     let rows = notice_rows(&location, &keys);
     assert_eq!(rows.len(), 6);
     let rows: Vec<_> = rows.into_iter().filter(|r| !r.9.is_empty()).collect();
@@ -221,6 +229,29 @@ fn a_deleted_comment_marks_its_comment_and_mention_notices() {
         .unwrap();
     let clients: Vec<_> = read.iter().map(|n| n.feed_id).collect();
     assert_eq!(clients, [BIG + 2, BIG + 1]);
+}
+
+#[test]
+fn a_comment_and_its_deletion_in_one_reply_end_deleted_and_a_replay_changes_nothing() {
+    let (_temp, location, keys, options) = profile();
+    // The reply's writes in the order they are applied: notices, then the
+    // deleted comment. The comment's notice has no client ID.
+    let writes = [
+        MomentSyncWrite::Notice(notice(MOMENT_ACTION_COMMENT, "", 0, None)),
+        MomentSyncWrite::Notice(notice(MOMENT_ACTION_LIKE, "l1", 0, None)),
+        MomentSyncWrite::RetractComment {
+            feed_id: BIG + 1,
+            comment_id: 12,
+            comment64_id: 0,
+        },
+    ];
+    let state = |rows: Vec<Row>| rows.iter().map(|r| (r.1, r.3, r.12)).collect::<Vec<_>>();
+    apply_moments_sync(&location, &keys, &writes, &options).unwrap();
+    let applied = state(notice_rows(&location, &keys));
+    assert_eq!(applied, [(2, 0, 1), (1, 1, 0)]);
+    // Applied again after a restart: no second comment notice, still deleted.
+    apply_moments_sync(&location, &keys, &writes, &options).unwrap();
+    assert_eq!(state(notice_rows(&location, &keys)), applied);
 }
 
 #[test]
