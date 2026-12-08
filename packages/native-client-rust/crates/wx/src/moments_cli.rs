@@ -191,10 +191,15 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
             let retry = || {
                 format!("comment outcome unavailable; retry only with --idempotency-key {key} and the same text")
             };
-            let op = r
+            let op = match r
                 .request(reqwest::Method::POST, &path, Some(body), Some(&key))
                 .await
-                .with_context(retry)?;
+            {
+                Ok(op) => op,
+                // The daemon refused the request, so no comment job exists.
+                Err(error) if refused_before_job(&error) => return Err(error),
+                Err(error) => return Err(error.context(retry())),
+            };
             let wait = if options.detach { 0 } else { options.wait };
             let mut op = wait_operation(r, op, wait).await.with_context(retry)?;
             op["idempotencyKey"] = key.into();
@@ -209,4 +214,11 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
             r.request(reqwest::Method::DELETE, &path, None, None).await
         }
     }
+}
+
+/// Whether the daemon answered a comment request with a refusal: a request,
+/// sign-in or account error, given before any comment job exists. Any other
+/// failure (no answer, or a server error) leaves the outcome unknown.
+fn refused_before_job(error: &anyhow::Error) -> bool {
+    matches!(crate::outcome::describe(error).exit, 4 | 5 | 9)
 }
