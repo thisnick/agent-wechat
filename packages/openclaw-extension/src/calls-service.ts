@@ -603,12 +603,20 @@ export class NativeCallService {
   }
   /** Group members on the outbound allowlist, offered to an owner-level conference's voice model to invite. */
   private async conferenceInvitees(active: Owned): Promise<CallPerson[] | undefined> {
+    const { groupId } = active;
     const native = this.account.native;
-    const policy = active.groupId ? this.groupPolicy(active.groupId) : undefined;
-    if (!native || !policy || active.policyAtAdmission !== "owner" || policy.voice.outboundPolicy !== "allowlist" || !this.capabilities.conferenceInvite)
+    const policy = groupId ? this.groupPolicy(groupId) : undefined;
+    if (
+      !groupId ||
+      !native ||
+      !policy ||
+      active.policyAtAdmission !== "owner" ||
+      policy.voice.outboundPolicy !== "allowlist" ||
+      !this.capabilities.conferenceInvite
+    )
       return;
     const host = await (this.dependencies.host ?? ensureNativeHost)(native);
-    return resolveCallInvitees(host.client, native.accountId, active.groupId!, policy.voice.outboundAllowTo, MAX_CALL_INVITEES, active.abort.signal);
+    return resolveCallInvitees(host.client, native.accountId, groupId, policy.voice.outboundAllowTo, MAX_CALL_INVITEES, active.abort.signal);
   }
   private async openVoice(active: Owned): Promise<void> {
     const runInBackgroundContext = this.dependencies.runInBackgroundContext;
@@ -691,11 +699,12 @@ export class NativeCallService {
           },
           control: {
             // The goodbye plays out before the hang-up, as when the owner asks the agent to hang up.
-            hangup: async (reason) => {
+            hangup: async (reason, cancel) => {
               if (!this.current(active) || !active.claimed || active.endStarted) throw Error("No owned call can be ended");
               this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=voice-requested reason=${reason}`);
-              await waitForSpeechPlayed(() => active.output?.playbackState() ?? [], active.abort.signal);
-              if (this.current(active) && !active.endStarted) await this.end();
+              await waitForSpeechPlayed(() => active.output?.playbackState() ?? [], AbortSignal.any([active.abort.signal, cancel]));
+              if (cancel.aborted) this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=voice-cancelled`);
+              else if (this.current(active) && !active.endStarted) await this.end();
             },
             invite: async (contactIds, assertCurrent) => {
               await this.invite(contactIds, {

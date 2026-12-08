@@ -25,7 +25,7 @@ import {
 } from "./calls-permissions.ts";
 import { DEFAULT_ACCOUNT_ID, resolveWeChatAccount } from "./types.ts";
 import { callRosterInstructions, callContextMessage, type CallContextSnapshot, type CallContextChange, type CallPerson } from "./calls-context.ts";
-import { createCallControl, type CallControlPort } from "./calls-control.ts";
+import { createCallControl, type VoiceCallControl } from "./calls-control.ts";
 import { SUMMARY_INSTRUCTIONS, callConsultGuidance, callVoiceInstructions, fastContextEscape, fastContextMessage } from "./calls-voice-instructions.ts";
 
 export type StreamingPcmResampler = { process(chunk: Buffer): Buffer; flush(): Buffer };
@@ -39,7 +39,7 @@ export type VoiceCallbacks = {
    * whole turn so far when `snapshot`; `final` ends the turn. It also arrives while closing. */
   transcript?(role: "user" | "assistant", text: string, final: boolean, snapshot: boolean): void;
   /** Hang-up and invitations for the voice model's own call-control tools. */
-  control?: CallControlPort;
+  control?: VoiceCallControl;
 };
 /** The session a call's consultations run in, and whether it is the owner's. */
 export type CallBinding = { sessionKey: string; owner: boolean; toolPolicy?: CallToolPolicy; policyReason?: CallPolicyReason; summaryAllowed?: boolean };
@@ -672,7 +672,11 @@ export async function prepareOpenClawCallVoice(
             sendAudio: continuous
               ? callbacks.audio
               : (audio: Buffer, metadata?: { itemId?: string }) => callbacks.audio(audio, { itemId: metadata?.itemId || `reply-${unlabeledReply}` }),
-            clearAudio: (reason?: string) => clearOutput(budgetInterruption ? "output-budget" : reason),
+            clearAudio: (reason?: string) => {
+              // Speech over the goodbye keeps the call going; an output-budget cut does not.
+              if (reason === "barge-in" && !budgetInterruption) control.interrupted();
+              clearOutput(budgetInterruption ? "output-budget" : reason);
+            },
             ...(continuous ? {} : { getPlaybackState: callbacks.playbackState }),
           },
           onResponseDone: () => {

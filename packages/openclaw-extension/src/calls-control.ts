@@ -10,14 +10,15 @@ export type CallHangupReason = (typeof CALL_HANGUP_REASONS)[number];
 export const MAX_CALL_INVITEES = 50;
 /** The longest a hang-up waits for the goodbye to finish playing. */
 const GOODBYE_MAX_MS = 8000;
-/** Output must stay empty this long: the provider can still be streaming the goodbye's last chunks. */
-const GOODBYE_QUIET_MS = 400;
+/** Output must stay empty this long: the provider can still be streaming the goodbye, or about to start it. */
+const GOODBYE_QUIET_MS = 700;
 const GOODBYE_POLL_MS = 50;
 
 /** The call service's side of the control tools, bound to one call. */
-export type CallControlPort = {
-  /** Ends this call, or leaves this conference, once the speech already queued (the goodbye) has played. */
-  hangup(reason: CallHangupReason): Promise<void>;
+export type VoiceCallControl = {
+  /** Ends this call, or leaves this conference, once the speech already queued (the goodbye) has played.
+   * After `cancel` aborts, it returns without hanging up. */
+  hangup(reason: CallHangupReason, cancel: AbortSignal): Promise<void>;
   /** Invites contacts into this conference. `assertCurrent` throws once the requesting authority has ended. */
   invite?(contactIds: string[], assertCurrent: () => void): Promise<void>;
 };
@@ -34,6 +35,8 @@ export type CallControl = {
   instructions?: string;
   handles(name: string): boolean;
   run(callId: string, name: string, args: unknown, submit: Submit): Promise<void>;
+  /** Someone spoke over the voice model: a hang-up still waiting for its goodbye is cancelled. */
+  interrupted(): void;
 };
 
 /**
@@ -42,7 +45,7 @@ export type CallControl = {
  * for an owner-level conference, and each use checks that authority again.
  */
 export function createCallControl(options: {
-  port?: CallControlPort;
+  port?: VoiceCallControl;
   conference: boolean;
   invitees?: CallPerson[];
   /** Whether the call still has owner authority. */
@@ -53,12 +56,12 @@ export function createCallControl(options: {
   suppressible(): boolean;
 }): CallControl {
   const { port } = options;
-  if (!port) return { tools: [], handles: () => false, run: async () => {} };
+  if (!port) return { tools: [], handles: () => false, run: async () => {}, interrupted() {} };
   const sendInvite = options.conference ? port.invite : undefined;
   const invitees = sendInvite ? (options.invitees ?? []).slice(0, MAX_CALL_INVITEES) : [];
   const offered = new Set(invitees.map((person) => person.contactId));
   const seen = new Set<string>();
-  let ending = false;
+  let ending: AbortController | undefined;
   let inviting = false;
   const tools: RealtimeTool[] = [
     {
@@ -99,7 +102,7 @@ export function createCallControl(options: {
   const instructions = [
     `To hang up, say a short goodbye first, then call ${END_CALL_TOOL}; the call ends once your goodbye has played. Saying goodbye alone does not end the call.`,
     options.conference ? `In this conference ${END_CALL_TOOL} leaves only you; the others stay connected.` : undefined,
-    `Hang up when the caller asks you to, or once you have both said goodbye.`,
+    `Hang up when the caller asks you to, or once you have both said goodbye. If someone speaks before your goodbye has played, the call continues.`,
     invitees.length
       ? `To invite someone into this conference when asked, call ${INVITE_TOOL}. Say that an invitation was sent only after its result confirms it; a later call update tells you when someone joins.`
       : undefined,
@@ -110,17 +113,28 @@ export function createCallControl(options: {
     if (ending) return;
     const value = args && typeof args === "object" ? (args as { reason?: unknown }).reason : undefined;
     const reason = CALL_HANGUP_REASONS.find((item) => item === value) ?? "other";
-    ending = true;
+    const cancel = new AbortController();
+    ending = cancel;
     // A result the provider answers would talk over the goodbye; without suppression, none is sent.
-    if (options.suppressible()) await submit({ status: "ending" }, { suppressResponse: true });
+    const suppressible = options.suppressible();
     try {
-      await port.hangup(reason);
+      if (suppressible) await submit({ status: "ending" }, { suppressResponse: true });
+      await port.hangup(reason, cancel.signal);
     } catch {
-      ending = false;
-      await submit({ error: "The call could not be ended." });
+      ending = undefined;
+      return submit({ error: "The call could not be ended." });
     }
+    if (!cancel.signal.aborted) return;
+    // Someone spoke before the goodbye finished. A provider that answers results hears why the call goes on;
+    // one that took the suppressed result simply answers what was said.
+    ending = undefined;
+    if (!suppressible)
+      return submit({
+        status: "cancelled",
+        message: `Someone spoke before your goodbye finished, so the call continues. Answer them, and call ${END_CALL_TOOL} again when the call should end.`,
+      });
   };
-  const invite = async (send: NonNullable<CallControlPort["invite"]>, args: unknown, submit: Submit) => {
+  const invite = async (send: NonNullable<VoiceCallControl["invite"]>, args: unknown, submit: Submit) => {
     const ids = args && typeof args === "object" ? (args as { contactIds?: unknown }).contactIds : undefined;
     if (
       !Array.isArray(ids) ||
@@ -159,6 +173,9 @@ export function createCallControl(options: {
       seen.add(callId);
       if (name === END_CALL_TOOL) return hangUp(args, submit);
       if (name === INVITE_TOOL && sendInvite && invitees.length) return invite(sendInvite, args, submit);
+    },
+    interrupted() {
+      ending?.abort();
     },
   };
 }

@@ -452,6 +452,9 @@ test("owner consultation controls its conference without a chat-requester grant 
 });
 
 test("an owner conference's voice model can invite allowlisted members through the service and hangs up after its goodbye", async (t) => {
+  // A held clock keeps queued speech from playing until the test moves it on.
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
   const cfg = conferenceConfiguration(true) as ReturnType<typeof conferenceConfiguration> & { commands?: { ownerAllowFrom: string[] } };
   const voiceConfig = cfg.channels["agent-wechat"].calls.voice as unknown as { conferences: { groups: Record<string, { toolPolicy?: string }> } };
   Object.assign(voiceConfig, { toolPolicy: "owner", allowConsultSessionPersistence: true, outboundAllowTo: ["allowed-peer", "contact-a"] });
@@ -486,12 +489,25 @@ test("an owner conference's voice model can invite allowlisted members through t
     /revocation/,
   );
   assert.equal(client.invited.length, 1, "destination allowlists and the caller's authority are checked before each invitation");
-  const hangup = control.hangup("caller_asked");
-  await delay(0);
-  assert.equal(client.ends, 0, "the hang-up waits for queued speech to play out");
+  const cancel = new AbortController();
+  const cancelled = control.hangup("conversation_finished", cancel.signal);
+  cancel.abort();
+  await cancelled;
+  assert.equal(client.ends, 0, "speech over the goodbye cancels the hang-up");
+  // One second of goodbye at 16 kHz.
+  voice.state.callbacks?.audio(Buffer.alloc(32000), { itemId: "goodbye" });
+  const started = now;
+  const hangup = control.hangup("caller_asked", new AbortController().signal);
+  await delay(100);
+  assert.equal(client.ends, 0, "the hang-up waits while the clock is held");
+  while (client.ends === 0 && now - started < 10_000) {
+    now += 20;
+    await delay(5);
+  }
   await hangup;
   assert.equal(client.ends, 1);
-  await assert.rejects(control.hangup("other"), /No owned call/);
+  assert.ok(now - started >= 1700, "it waits for the whole goodbye, then the quiet period, before hanging up");
+  await assert.rejects(control.hangup("other", new AbortController().signal), /No owned call/);
   assert.equal(client.ends, 1);
 });
 
