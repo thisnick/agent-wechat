@@ -916,6 +916,9 @@ field wechat_protocol::favorites::FavoriteTagChange::name | alloc::string::Strin
 field wechat_protocol::favorites::FavoriteTagChange::seq | u32 | The tag's sequence number.
 field wechat_protocol::favorites::FavoriteTagRename::id | u32 | Tag id.
 field wechat_protocol::favorites::FavoriteTagRename::name | alloc::string::String | New name, 1 to [`TAG_NAME_LIMIT`] characters.
+field wechat_protocol::favorites::FavoriteTextItem::created_at | u32 | When the favorite was made, in Unix seconds (`<createtime>`).
+field wechat_protocol::favorites::FavoriteTextItem::own_username | alloc::string::String | The account's own ID (`<fromusr>`).
+field wechat_protocol::favorites::FavoriteTextItem::text | alloc::string::String | The text, written as given (`<desc>`).
 field wechat_protocol::favorites::FavoriteTouchReply::raw | alloc::vec::Vec<u8> | The complete reply.
 field wechat_protocol::favorites::FavoriteTouchReply::ret | i32 | The server's result: 0 when it changed the favorite.
 field wechat_protocol::favorites::FavoriteTouchReply::update_seq | u32 | New server sequence of the favorite, or 0.
@@ -1953,6 +1956,10 @@ fn wechat_protocol::favorites::FavoriteSourceType::code | fn(self) -> u32 | The 
 fn wechat_protocol::favorites::FavoriteSyncPage::continues | fn(&self) -> bool | True when the caller should read another page from [`Self::next_key`]: the continue flag is set and the page carried commands.
 fn wechat_protocol::favorites::FavoriteSyncPage::is_empty | fn(&self) -> bool | True when the page carried no commands at all, applied or skipped.
 fn wechat_protocol::favorites::FavoriteSyncPage::stores_key | fn(&self) -> bool | True when [`Self::next_key`] should be stored together with this page's changes. A page with no commands ends paging and its key is not stored.
+fn wechat_protocol::favorites::FavoriteTextItem::item_type | fn(&self) -> u32 | The favorite type (`MM_FAV_ITEM_TYPE`): text.
+fn wechat_protocol::favorites::FavoriteTextItem::source_id | fn(&self) -> alloc::string::String | The source ID: the lowercase hex MD5 of the text's UTF-8 bytes.
+fn wechat_protocol::favorites::FavoriteTextItem::source_type | fn(&self) -> wechat_protocol::favorites::add::FavoriteSourceType | The source type: [`FavoriteSourceType::Note`].
+fn wechat_protocol::favorites::FavoriteTextItem::xml | fn(&self) -> anyhow::Result<alloc::string::String> | The `<favitem>` XML the official client sends: control fields, the text, and a source naming only the account and the time.
 fn wechat_protocol::favorites::PreparedFavoriteUpload::key_hex | fn(&self) -> alloc::string::String | The AES key as the item's XML carries it: 32 lowercase hex digits.
 fn wechat_protocol::favorites::PreparedFavoriteUpload::prepare | fn(raw: &[u8], file_type: wechat_protocol::favorites::media_files::FavoriteFileType, file_key: &str) -> anyhow::Result<Self> | Encrypt `raw` with a new random key.
 fn wechat_protocol::favorites::PreparedFavoriteUpload::with_key | fn(raw: &[u8], file_type: wechat_protocol::favorites::media_files::FavoriteFileType, file_key: &str, key: &[u8]) -> anyhow::Result<Self> | Encrypt `raw` with `key`.
@@ -2363,6 +2370,7 @@ impl core::clone::Clone for wechat_protocol::favorites::FavoriteTagBinding | imp
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteTagChange | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteTagRename | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
@@ -2562,6 +2570,7 @@ impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTagBinding | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTagChange | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTagRename | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::AppMsgSendParams | impl | -
@@ -2709,6 +2718,7 @@ impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagBinding | i
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagChange | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagRename | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
@@ -2927,6 +2937,7 @@ impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTagBinding | impl 
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTagChange | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTagRename | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
@@ -3182,6 +3193,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteT
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTagChange | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTagRename | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
@@ -3326,6 +3338,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTa
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTagChange | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTagOperation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTagRename | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTextItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteTouchReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoritesInfo | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::PreparedFavoriteUpload | impl<'de> | -
@@ -3456,6 +3469,7 @@ impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTagBindi
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTagChange | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTagRename | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTextItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTouchReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoritesInfo | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
@@ -3722,6 +3736,7 @@ struct wechat_protocol::favorites::FavoriteSyncPage | struct { public fields } |
 struct wechat_protocol::favorites::FavoriteTagBinding | struct { public fields } | One tag added to or removed from one item.
 struct wechat_protocol::favorites::FavoriteTagChange | struct { public fields } | One tag change from the tag stream.
 struct wechat_protocol::favorites::FavoriteTagRename | struct { public fields } | A new name for one tag.
+struct wechat_protocol::favorites::FavoriteTextItem | struct { public fields } | A text favorite that comes from no chat. The official client gives it source type 6 and, as its source ID, the MD5 of the text, so adding the same text again finds the favorite that already holds it.
 struct wechat_protocol::favorites::FavoriteTouchReply | struct { public fields } | The reply to a request that moves a favorite's time (CGI 426).
 struct wechat_protocol::favorites::FavoritesInfo | struct { public fields } | The account's Favorites storage usage and configuration (CGI 438).
 struct wechat_protocol::favorites::PreparedFavoriteUpload | struct { public fields } | One file encrypted for the Favorites CDN storage.
@@ -4008,6 +4023,7 @@ variant wechat_protocol::favorites::FavoriteSkipReason::Unrequested | - | A deta
 variant wechat_protocol::favorites::FavoriteSkipReason::UnsupportedCommand | - | The command id is not one this build applies on the stream read.
 variant wechat_protocol::favorites::FavoriteSourceType::Chat | - | A one-to-one chat, including File Transfer and the chat with oneself (21).
 variant wechat_protocol::favorites::FavoriteSourceType::Group | - | A group chat (22).
+variant wechat_protocol::favorites::FavoriteSourceType::Note | - | Text or a note made in Favorites itself, from no chat (6).
 variant wechat_protocol::favorites::FavoriteSourceType::OfficialAccount | - | A chat with an official account (23).
 variant wechat_protocol::favorites::FavoriteSyncScene::Login | - | Catching up after login.
 variant wechat_protocol::favorites::FavoriteSyncScene::Notified | - | The server announced a Favorites change on the persistent connection.

@@ -2070,16 +2070,25 @@
       },
       "FavoriteAddInput": {
         "additionalProperties": false,
-        "description": "A chat message to add to Favorites.",
+        "description": "What to add to Favorites: a chat message, or a piece of text on its own.\nGive exactly one of the two.",
         "properties": {
           "messageId": {
-            "description": "ID of the message, from the message list: a text, link, location,\npicture or video. Adding a message that is already a favorite moves\nthat favorite to the top, as WeChat does.",
-            "type": "string"
+            "default": null,
+            "description": "ID of a message, from the message list: a text, link, location,\npicture or video. Adding a message that is already a favorite moves\nthat favorite to the top, as WeChat does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": null,
+            "description": "Text to save as a text favorite of its own, from no chat, as the\nofficial client saves such text (at most 512 KiB). Adding the same text\nagain moves its favorite to the top.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
-        "required": [
-          "messageId"
-        ],
         "type": "object"
       },
       "FavoriteChange": {
@@ -12527,7 +12536,7 @@
             ]
           }
         ],
-        "summary": "Add a chat message (a text, link, location, picture or video) to Favorites on WeChat. Adding it again moves its favorite to the top.",
+        "summary": "Add a chat message (a text, link, location, picture or video), or a piece of text, to Favorites on WeChat. Adding the same again moves its favorite to the top.",
         "tags": [
           "favorites"
         ],

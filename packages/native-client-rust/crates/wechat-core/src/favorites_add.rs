@@ -129,7 +129,7 @@ enum AddSource {
 
 /// The favorite one add builds.
 enum AddItem {
-    Chat(FavoriteChatItem),
+    Chat(Box<FavoriteChatItem>),
     Text(FavoriteTextItem),
 }
 
@@ -653,7 +653,7 @@ impl Core {
         };
         Ok(AddDraft {
             source_id: item.source.source_id(),
-            item: AddItem::Chat(item),
+            item: AddItem::Chat(Box::new(item)),
         })
     }
 }

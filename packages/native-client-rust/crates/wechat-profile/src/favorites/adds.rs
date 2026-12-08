@@ -3,8 +3,7 @@
 //! server's answer on that row. The item stream and item details that follow
 //! a successful add then update the row like any other.
 use super::{
-    item_rows, open, remove_rows, stored_item_id, FavoriteSyncStatus,
-    FavoriteUploadStatus, MAX_XML,
+    item_rows, open, remove_rows, stored_item_id, FavoriteSyncStatus, FavoriteUploadStatus, MAX_XML,
 };
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
