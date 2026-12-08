@@ -51,7 +51,8 @@ fn head(title: &str, singer: &str, subtype: u32) -> String {
 }
 
 /// A sent song card, written by hand from the tag layout of the official Linux 4.1.13.26
-/// client's forward of a song card (not produced by our encoder). Values are synthetic.
+/// client's forward of a song card (not produced by our encoder), without the empty
+/// `<tingListenItem>` the forward adds. Values are synthetic.
 const SENT_SONG_TAIL: &str = concat!(
     "<mediatagname></mediatagname><messageext></messageext><messageaction></messageaction>",
     "<content></content><contentattr>0</contentattr>",
@@ -64,7 +65,6 @@ const SENT_SONG_TAIL: &str = concat!(
     "<fileext></fileext><aeskey></aeskey></appattach>",
     "<extinfo></extinfo><sourceusername></sourceusername><sourcedisplayname></sourcedisplayname>",
     "<thumburl>https://example.invalid/cover.jpg</thumburl><md5></md5><statextstr></statextstr>",
-    "<tingListenItem><listenId></listenId><type>1</type><listenItem></listenItem></tingListenItem>",
     "<musicShareItem><mid>mid123</mid><mvSingerName>Singer</mvSingerName>",
     "<mvAlbumName>Album</mvAlbumName><musicDuration>215000</musicDuration></musicShareItem>",
     "</appmsg><fromusername>wxid_sender</fromusername>",
@@ -153,11 +153,13 @@ fn a_song_card_without_song_details_has_no_music_share_item() {
     let xml = music_card_xml("wxid_sender", &bare).unwrap();
     assert!(xml.contains("<type>3</type>") && xml.contains(r#"<appmsg appid="" sdkver="0">"#));
     assert!(!xml.contains("musicShareItem") && !xml.contains("tingListenItem"));
-    // A song card without a length still writes `musicDuration`, as the official forward does.
+    // A song card without a length leaves `musicDuration` out instead of writing 0, and never
+    // carries the forward's empty `<tingListenItem>`.
     let mut with_mid = bare.clone();
     with_mid.mid = Some("m".into());
     let xml = music_card_xml("wxid_sender", &with_mid).unwrap();
-    assert!(xml.contains("<musicDuration>0</musicDuration></musicShareItem>"));
+    assert!(xml.contains("<mvAlbumName></mvAlbumName></musicShareItem>"));
+    assert!(!xml.contains("musicDuration") && !xml.contains("tingListenItem"));
     assert_eq!(
         parse_music_card(&format!("<msg>{xml}</msg>"))
             .unwrap()

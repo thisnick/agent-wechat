@@ -411,21 +411,22 @@ impl VideoFields<'_> {
     }
 }
 
-/// A song card's `<musicShareItem>`, as the official client forwards it: these four tags only,
-/// with `musicDuration` always written. A card that carries one also gets an empty
-/// `<tingListenItem>` of type `1` ahead of it, which the official client adds when it reads such
-/// a card and then forwards.
+/// A song card's `<musicShareItem>`, with the four tags the official client forwards (`mid`,
+/// `mvSingerName`, `mvAlbumName`, `musicDuration`). `musicDuration` is written only when known.
+///
+/// The official Linux client also adds an empty `<tingListenItem>` of type `1` when it forwards
+/// such a card (an artifact of its reader). A new card leaves it out: on the phone, a song card
+/// carrying it did not play, while a card without it played its `dataurl`.
 fn write_song_item(w: &mut XmlWriter, song: &SongFields<'_>) {
-    w.element("tingListenItem", &[], |w| {
-        w.text_elements(&[("listenId", ""), ("type", "1"), ("listenItem", "")]);
-    });
     w.element("musicShareItem", &[], |w| {
         w.text_elements(&[
             ("mid", song.mid),
             ("mvSingerName", song.singer),
             ("mvAlbumName", song.album),
-            ("musicDuration", song.duration.unwrap_or("0")),
         ]);
+        if let Some(duration) = song.duration {
+            w.text_element("musicDuration", duration);
+        }
     });
 }
 
