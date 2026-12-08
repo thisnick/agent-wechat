@@ -354,9 +354,14 @@ fn source_repair_reaches_rows_after_many_it_cannot_repair() {
         .unwrap();
     }
     let content: String = db
-        .query_row("SELECT content FROM fav_db_item WHERE server_id=0", [], |r| r.get(0))
+        .query_row(
+            "SELECT content FROM fav_db_item WHERE server_id=0",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
-    db.execute("DELETE FROM fav_db_item WHERE server_id=0", []).unwrap();
+    db.execute("DELETE FROM fav_db_item WHERE server_id=0", [])
+        .unwrap();
     db.execute(
         "INSERT INTO fav_db_item(server_id,type,content,source_id) VALUES(900,1,?1,'')",
         [content],

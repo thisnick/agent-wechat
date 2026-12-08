@@ -204,7 +204,11 @@ fn repair_sources_once(
         std::sync::OnceLock::new();
     let repaired = REPAIRED.get_or_init(Default::default);
     let key = location.root().to_path_buf();
-    if repaired.lock().map_err(|_| anyhow::anyhow!("Favorites repair state is poisoned"))?.contains(&key) {
+    if repaired
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Favorites repair state is poisoned"))?
+        .contains(&key)
+    {
         return Ok(());
     }
     repair()?;

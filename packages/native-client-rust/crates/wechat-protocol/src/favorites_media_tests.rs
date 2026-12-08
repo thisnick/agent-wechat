@@ -175,20 +175,28 @@ fn stored_media_reads_a_hand_written_video_item() {
         </dataitem></datalist><taglist/><tagidlist/></favitem>";
     let stored = stored_favorite_media(xml).unwrap();
     assert_eq!(stored.created_at, 1_800_000_123);
-    let FavoriteMessageContent::Video(media) = stored.content else {
+    let crate::favorites::FavoriteMessageContent::Video(media) = stored.content else {
         panic!("not a video");
     };
     assert_eq!((media.data_id.as_str(), media.duration), ("d1", 7));
     let data = media.data.unwrap();
     assert_eq!((data.url.as_str(), data.key.as_str()), ("file-a", "k&1"));
     assert_eq!(
-        (data.digest.head256md5.as_str(), data.digest.full_md5.as_str(), data.digest.size),
+        (
+            data.digest.head256md5.as_str(),
+            data.digest.full_md5.as_str(),
+            data.digest.size
+        ),
         ("eeee", "ffff", 2048)
     );
     let thumb = media.thumb.unwrap();
     assert_eq!((thumb.url.as_str(), thumb.key.as_str()), ("thumb-a", "tk"));
     assert_eq!(
-        (thumb.digest.head256md5.as_str(), thumb.digest.full_md5.as_str(), thumb.digest.size),
+        (
+            thumb.digest.head256md5.as_str(),
+            thumb.digest.full_md5.as_str(),
+            thumb.digest.size
+        ),
         ("aaaa", "bbbb", 12)
     );
 }
