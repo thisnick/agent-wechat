@@ -537,4 +537,33 @@ mod tests {
         assert_eq!(video.kind, MomentKind::Channels);
         assert!(video.share.unwrap().url.is_none());
     }
+
+    #[test]
+    fn live_streams_read_either_stored_form() {
+        for tag in ["finderLive", "finderLiveInvite"] {
+            let m = staged(
+                &format!(
+                    "<contentStyle>34</contentStyle><{tag}><finderLiveID>42</finderLiveID>\
+                     <nickname>Host</nickname><desc>Live</desc>\
+                     <coverUrl>https://finder.invalid/c.jpg</coverUrl></{tag}>"
+                ),
+                "",
+            );
+            assert_eq!(m.kind, MomentKind::ChannelsLive, "{tag}");
+            let share = m.share.unwrap();
+            assert_eq!(
+                (
+                    share.title.as_str(),
+                    share.source.as_deref(),
+                    share.item_id.as_deref()
+                ),
+                ("Live", Some("Host"), Some("42"))
+            );
+            assert_eq!(
+                share.cover_url.as_deref(),
+                Some("https://finder.invalid/c.jpg")
+            );
+            assert!(share.url.is_none());
+        }
+    }
 }

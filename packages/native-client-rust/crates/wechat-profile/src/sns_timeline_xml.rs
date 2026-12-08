@@ -171,20 +171,31 @@ fn write_content(x: &mut Xml, c: Src<'_, '_>, overlay: &TimelineOverlay) {
         }
         x.close("mediaList");
     }
-    for (tag, write) in CONTENT_PARTS {
+    write_parts(x, c, FINDER_PARTS);
+    write_finder_live(x, c);
+    write_parts(x, c, CONTENT_PARTS);
+    x.close("ContentObject");
+}
+
+type Part = fn(&mut Xml, Src<'_, '_>);
+
+/// Write each part the post XML has, in order.
+fn write_parts(x: &mut Xml, c: Src<'_, '_>, parts: &[(&str, Part)]) {
+    for (tag, write) in parts {
         let part = c.child(tag);
         if part.present() {
             write(x, part);
         }
     }
-    x.close("ContentObject");
 }
 
-type Part = fn(&mut Xml, Src<'_, '_>);
-const CONTENT_PARTS: &[(&str, Part)] = &[
+/// The parts written before a live stream.
+const FINDER_PARTS: &[(&str, Part)] = &[
     ("finderFeed", write_finder_feed),
     ("finderMegaVideo", write_finder_mega_video),
-    ("finderLiveInvite", write_finder_live_invite),
+];
+/// The parts written after a live stream.
+const CONTENT_PARTS: &[(&str, Part)] = &[
     ("tingListenItem", write_ting_listen),
     ("tingCategoryItem", write_ting_category),
     ("musicShareItem", write_music_share),
@@ -500,8 +511,31 @@ fn write_finder_mega_video(x: &mut Xml, f: Src<'_, '_>) {
     x.close("finderMegaVideo");
 }
 
-fn write_finder_live_invite(x: &mut Xml, f: Src<'_, '_>) {
-    x.open("finderLiveInvite");
+/// A Channels live stream, stored as `<finderLive>` or `<finderLiveInvite>`
+/// after the name the server used. The official reader reads `<finderLive>`
+/// and then `<finderLiveInvite>`, which replaces it, so an invite wins when
+/// the server sends both. Each name has its own extra children.
+fn write_finder_live(x: &mut Xml, c: Src<'_, '_>) {
+    let invite = c.child("finderLiveInvite").present();
+    let tag = if invite {
+        "finderLiveInvite"
+    } else {
+        "finderLive"
+    };
+    let f = c.child(tag);
+    if !f.present() {
+        return;
+    }
+    // One stored field fills `<coverUrl>` and, under `<finderLive>`,
+    // `<media><coverUrl>`; the reader takes `<media><coverUrl>` over
+    // `<coverUrl>` there.
+    let media = f.child("media");
+    let cover = if !invite && media.child("coverUrl").present() {
+        media.str("coverUrl")
+    } else {
+        f.str("coverUrl")
+    };
+    x.open(tag);
     texts_if(
         x,
         f,
@@ -510,28 +544,22 @@ fn write_finder_live_invite(x: &mut Xml, f: Src<'_, '_>) {
             "finderUsername",
             "finderObjectID",
             "finderNonceID",
-            "coverUrl",
-            "nickname",
-            "headUrl",
-            "desc",
-            "liveStatus",
-            "extFlag",
-            "liveSourceTypeStr",
-            "ecSource",
-            "authIconTypeStr",
-            "authIconUrl",
         ],
     );
-    let media = f.child("media");
-    if media.present() {
+    x.text_if("coverUrl", cover);
+    texts_if(x, f, &["nickname", "headUrl", "desc"]);
+    if invite {
+        texts_if(x, f, &["liveMicId", "liveMicSdkUserId"]);
+    } else {
+        texts_if(x, f, &["liveStatus", "authIconUrl", "authIconTypeStr"]);
+        // Always written, with the two sizes.
         x.open("media");
-        x.text_if("coverUrl", media.str("coverUrl"));
+        x.text_if("coverUrl", cover);
         x.number("width", as_u32(media.str("width")));
         x.number("height", as_u32(media.str("height")));
         x.close("media");
     }
-    texts_if(x, f, &["liveMicId", "liveMicSdkUserId"]);
-    x.close("finderLiveInvite");
+    x.close(tag);
 }
 
 fn write_ting_listen(x: &mut Xml, t: Src<'_, '_>) {
