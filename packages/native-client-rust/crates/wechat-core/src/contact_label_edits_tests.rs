@@ -284,6 +284,7 @@ async fn create_rename_and_delete_fetch_the_list_again_and_a_repeated_create_reu
     assert_eq!(reused.result["profileProjection"], "complete");
     assert_eq!(calls(&server), [639, 635, 639, 639]);
     assert_eq!(saved(&core), [(1, "Work".into()), (2, "Book club".into())]);
+    assert!(core.contact_label_refresh("one").is_none());
 
     // Renaming a label to its current name sends nothing.
     let (op, _) = core
@@ -302,6 +303,7 @@ async fn create_rename_and_delete_fetch_the_list_again_and_a_repeated_create_reu
     assert_eq!(done.result["changed"], false);
     assert_eq!(done.result["remoteOutcome"], "not_applicable");
     assert_eq!(calls(&server).len(), 4);
+    assert!(core.contact_label_refresh("one").is_none());
 
     let (op, _) = core
         .admit_contact(
@@ -378,8 +380,9 @@ async fn setting_a_contacts_labels_waits_for_contact_sync_and_writes_nothing() {
     assert!(core.contact_label_refresh("one").is_none());
     // Once WeChat sends the contact back, the same set is sent again, since
     // the saved copy can lag a change made on the phone, but it is reported
-    // as unchanged.
-    sync_peer_labels(&core, "2,1");
+    // as unchanged: compared as a set, without IDs the label list lacks,
+    // which a contact read leaves out too.
+    sync_peer_labels(&core, "1,2,9");
     let (op, _) = core
         .admit_contact("one", set_labels(&core, vec![2, 1]), "same-set-key")
         .unwrap();
@@ -431,6 +434,8 @@ async fn a_lost_reply_needs_review_and_is_never_sent_again() {
     core.repair_contact_mutations("one").unwrap();
     assert_eq!(calls(&server), [637]);
     assert_eq!(operation(&core, &op).state, "needs_review");
+    // The saved list may be behind WeChat now: a fetch is queued for the tick.
+    assert!(core.contact_label_refresh("one").is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -554,6 +559,8 @@ async fn a_refused_edit_fails_without_fetching_the_list() {
     assert_eq!(done.result["serviceCode"], -1);
     assert_eq!(*server.calls.lock().unwrap(), [636]);
     assert_eq!(saved(&core), [(1, "Work".into())]);
+    // The list is fetched on the account's tick, not right away.
+    assert!(core.contact_label_refresh("one").is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

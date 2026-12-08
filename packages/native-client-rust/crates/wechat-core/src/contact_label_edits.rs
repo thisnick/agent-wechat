@@ -132,8 +132,9 @@ impl Core {
         })
     }
 
-    /// Whether a contact's labels already equal the requested set in the saved
-    /// profile; false for other mutations.
+    /// Whether a contact's labels, as a contact read shows them (saved IDs
+    /// that are in the saved label list), are already the requested set, in
+    /// any order; false for other mutations.
     pub(super) fn label_set_unchanged(
         &self,
         account: &str,
@@ -147,8 +148,23 @@ impl Core {
         else {
             return Ok(false);
         };
-        let contact = self.profile_reader_owned(account)?.contact(username)?;
-        Ok(crate::runtime::contact_labels::saved_label_ids(&contact) == *label_ids)
+        let reader = self.profile_reader_owned(account)?;
+        let names = crate::runtime::contact_labels::saved_label_names(&reader);
+        let shown: std::collections::BTreeSet<u32> =
+            crate::runtime::contact_labels::saved_label_ids(&reader.contact(username)?)
+                .into_iter()
+                .filter(|id| names.contains_key(id))
+                .collect();
+        Ok(shown == label_ids.iter().copied().collect())
+    }
+
+    /// After a create, rename or delete whose reply was lost or refused,
+    /// queue a label list fetch, so a retry is checked against what WeChat
+    /// has rather than a saved list that may be behind.
+    pub(super) fn queue_label_refresh_after_edit(&self, account: &str, action: &ContactMutation) {
+        if edits_label_list(action) {
+            self.queue_contact_label_refresh(account);
+        }
     }
 
     /// Before a create is sent, fetch the label list from WeChat and save it,
@@ -170,8 +186,8 @@ impl Core {
 
     /// After WeChat accepts a create, rename or delete, fetch the label list
     /// again while the network permit is held, so the next edit sees it. A
-    /// failed fetch is queued for the account's tick; losing the account lock
-    /// while the fetch ran stops the mutation.
+    /// failed fetch, or a refused edit, queues a fetch for the account's tick;
+    /// losing the account lock while the fetch ran stops the mutation.
     pub(super) fn refetch_labels_after_edit(
         &self,
         account: &str,
@@ -179,7 +195,11 @@ impl Core {
         receipts: &Receipts,
         permit: &mut crate::account_network::AccountNetworkPermit,
     ) -> Result<()> {
-        if !edits_label_list(&attempt.action) {
+        // Nothing was sent for a reused create or a rename to the same name.
+        if !edits_label_list(&attempt.action)
+            || attempt.rpc.is_none()
+            || receipts.reused_label.is_some()
+        {
             return Ok(());
         }
         let accepted = receipts
@@ -189,6 +209,7 @@ impl Core {
             .and_then(|fields| wechat_protocol::protobuf::base_code(&fields).ok())
             == Some(0);
         if !accepted {
+            self.queue_contact_label_refresh(account);
             return Ok(());
         }
         if let Err(error) = self.refetch_contact_labels(account, permit) {

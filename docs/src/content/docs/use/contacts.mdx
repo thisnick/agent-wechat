@@ -202,7 +202,7 @@ Each change returns an operation. Creating, renaming and deleting a label take n
 
 A name can't be blank, longer than 36 characters (an emoji counts as two), or contain `、，；,;`, and a rename can't take another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact.
 
-Retrying a label change is safe. Creating a name that a label already has returns that label (`result.reused` is true) instead of making a second one, renaming a label to its current name changes nothing, and deleting a label that is already gone returns `contact_label_not_found` (404), which a retry can treat as done.
+Retrying a label change is safe. Creating a name that a label already has returns that label (`result.reused` is true) instead of making a second one, renaming a label to its current name changes nothing, and deleting a label that is already gone returns `contact_label_not_found` (404), which a retry can treat as done. Retries are checked against the saved label list, which is fetched from WeChat again after each change, including one whose reply was lost or refused.
 
 WeChat doesn't announce labels renamed or deleted on another device. The list is fetched again when the daemon starts, after your own changes, when a contact names a label it doesn't know, and with `wx contacts labels refresh` (`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`).
 

@@ -112,16 +112,7 @@ pub(crate) async fn labels(r: &Remote, command: ContactLabelCommand) -> Result<V
         ),
     };
     let op = r.request(method, &r.path(&path)?, body, None).await?;
-    wait_operation_checked(r, op, options.seconds(), |op| {
-        if op["accountId"].as_str() != Some(r.account()?)
-            || op["kind"] != "contact_mutation"
-            || op["id"].as_str().is_none_or(str::is_empty)
-        {
-            bail!("contact label operation identity unverified");
-        }
-        Ok(())
-    })
-    .await
+    wait_operation(r, op, options.seconds()).await
 }
 
 #[cfg(test)]

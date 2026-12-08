@@ -611,10 +611,13 @@ impl Core {
             codes::CONTACT_STEP_CONFLICT
         );
         receipts.reply = if let (Some(rpc), None) = (&attempt.rpc, &receipts.reused_label) {
-            Some(permit.transfer(self, account, || {
+            let reply = permit.transfer(self, account, || {
                 // Through the account upstream, so the simulator can serve contact edits.
                 self.account_upstream(account)?
                     .contact_rpc_raw(&mut state, rpc)
+            });
+            Some(reply.inspect_err(|_| {
+                self.queue_label_refresh_after_edit(account, &attempt.action);
             })?)
         } else {
             None
