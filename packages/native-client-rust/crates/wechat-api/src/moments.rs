@@ -12,6 +12,26 @@ pub(super) fn routes() -> Router<App> {
         )
 }
 
+/// TypeScript declarations of the Moments payloads, which `contracts::typescript`
+/// appends after its own.
+pub(crate) fn declarations() -> [String; 12] {
+    use ts_rs::TS;
+    [
+        wechat_core::Moment::decl(),
+        wechat_core::MomentKind::decl(),
+        wechat_core::MomentMediaItem::decl(),
+        wechat_core::MomentMediaKind::decl(),
+        wechat_core::MomentShare::decl(),
+        wechat_core::MomentShareKind::decl(),
+        wechat_core::MomentLocation::decl(),
+        wechat_core::MomentLike::decl(),
+        wechat_core::MomentComment::decl(),
+        wechat_core::MomentReplyTo::decl(),
+        wechat_core::MomentSticker::decl(),
+        wechat_core::MomentPage::decl(),
+    ]
+}
+
 /// Log a Moments request that failed for a reason other than a client
 /// error (a bad request, a missing token or scope, or something not found),
 /// with its error chain: codes and decoder or service messages, never post

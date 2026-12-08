@@ -854,18 +854,6 @@ pub fn typescript() -> String {
         wechat_core::GroupNoteSendRequest::decl(),
         wechat_core::StickerSyncRequest::decl(),
         wechat_core::StickerSyncScope::decl(),
-        wechat_core::Moment::decl(),
-        wechat_core::MomentKind::decl(),
-        wechat_core::MomentMediaItem::decl(),
-        wechat_core::MomentMediaKind::decl(),
-        wechat_core::MomentShare::decl(),
-        wechat_core::MomentShareKind::decl(),
-        wechat_core::MomentLocation::decl(),
-        wechat_core::MomentLike::decl(),
-        wechat_core::MomentComment::decl(),
-        wechat_core::MomentReplyTo::decl(),
-        wechat_core::MomentSticker::decl(),
-        wechat_core::MomentPage::decl(),
         wechat_core::FavoriteType::decl(),
         wechat_core::FavoriteDataType::decl(),
         wechat_core::FavoriteStatus::decl(),
@@ -1054,7 +1042,7 @@ pub fn typescript() -> String {
         wechat_store::OwnedMediaSource::decl(),
     ];
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
-    for declaration in declarations {
+    for declaration in declarations.into_iter().chain(crate::moments::declarations()) {
         output.push_str("export ");
         output.push_str(&declaration);
         output.push('\n');
