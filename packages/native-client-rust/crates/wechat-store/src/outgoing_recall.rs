@@ -111,35 +111,6 @@ pub(crate) fn finish_projection_in_transaction(
     Ok(())
 }
 
-/// The network admission check of a one-attempt claim: the account is still
-/// connected, signed in with the same saved login, owned by this daemon and
-/// not logged out since the attempt was prepared.
-pub(crate) fn authorization_current(
-    tx: &rusqlite::Transaction<'_>,
-    expected_state: &[u8],
-    epoch: Option<&[u8]>,
-    owner: &str,
-) -> Result<()> {
-    let value = |key: &str| -> Result<Option<Vec<u8>>> {
-        Ok(tx
-            .query_row("SELECT value FROM runtime WHERE key=?1", [key], |r| {
-                r.get(0)
-            })
-            .optional()?)
-    };
-    let accepted = format!("{:x}", Sha256::digest(expected_state));
-    if value("logged-out")?.is_some()
-        || value("desired")?.as_deref() != Some(b"connected")
-        || value("validated-generation")?.as_deref() != Some(owner.as_bytes())
-        || value("account-state")?.as_deref() != Some(expected_state)
-        || value("saved-login-accepted-state-generation")?.as_deref() != Some(accepted.as_bytes())
-        || value("logout-epoch")?.as_deref() != epoch
-    {
-        bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
-    }
-    Ok(())
-}
-
 impl Store {
     pub fn message_recall_by_key(
         &self,
@@ -273,7 +244,24 @@ impl Store {
             if record.phase != "queued" {
                 return Ok(false);
             }
-            authorization_current(&tx, expected_state, epoch, owner)?;
+            let value = |key: &str| -> Result<Option<Vec<u8>>> {
+                Ok(tx
+                    .query_row("SELECT value FROM runtime WHERE key=?1", [key], |r| {
+                        r.get(0)
+                    })
+                    .optional()?)
+            };
+            let accepted = format!("{:x}", Sha256::digest(expected_state));
+            if value("logged-out")?.is_some()
+                || value("desired")?.as_deref() != Some(b"connected")
+                || value("validated-generation")?.as_deref() != Some(owner.as_bytes())
+                || value("account-state")?.as_deref() != Some(expected_state)
+                || value("saved-login-accepted-state-generation")?.as_deref()
+                    != Some(accepted.as_bytes())
+                || value("logout-epoch")?.as_deref() != epoch
+            {
+                bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
+            }
             let mut op = record.operation;
             op.state = "running".into();
             op.updated_at = chrono::Utc::now().to_rfc3339();
@@ -592,7 +580,7 @@ mod tests {
         store
             .control("a", |db| {
                 db.execute_batch(
-                    "ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE call_actions;DROP TABLE call_sessions;DROP INDEX apply_intents_stream;ALTER TABLE apply_intents DROP COLUMN stream;DROP TABLE group_mutations;DROP TABLE recall_keys;DROP TABLE outgoing_recalls;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;DROP TABLE payment_actions;PRAGMA user_version=5;",
+                    "ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE call_actions;DROP TABLE call_sessions;DROP INDEX apply_intents_stream;ALTER TABLE apply_intents DROP COLUMN stream;DROP TABLE group_mutations;DROP TABLE recall_keys;DROP TABLE outgoing_recalls;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=5;",
                 )?;
                 Ok(())
             })

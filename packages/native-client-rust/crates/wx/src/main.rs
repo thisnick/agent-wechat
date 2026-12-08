@@ -1,3 +1,4 @@
+mod contact_labels_cli;
 mod contact_requests_cli;
 use anyhow::{bail, Context, Result};
 use clap::{Args, FromArgMatches, Parser, Subcommand};
@@ -398,6 +399,11 @@ enum ContactCommand {
         /// Discovery query, distinct from local contacts find.
         query: String,
     },
+    /// List or refresh the account's contact labels (tags).
+    Labels {
+        #[command(subcommand)]
+        command: contact_labels_cli::ContactLabelCommand,
+    },
     /// Inspect, send, accept or locally delete friend-request conversations.
     Requests {
         #[command(subcommand)]
@@ -696,6 +702,29 @@ enum GroupCommand {
         id: String,
         /// New shared name for the group.
         name: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// Set your private name for a group, which only this account sees.
+    Remark {
+        /// Group ID from wx groups list.
+        id: String,
+        /// Your private name for the group; outer spaces are removed. A remark cannot be cleared.
+        remark: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
+    SaveToContacts {
+        /// Group ID from wx groups list.
+        id: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// Stop listing a group under Contacts → Groups. You stay a member of the group.
+    RemoveFromContacts {
+        /// Group ID from wx groups list.
+        id: String,
         #[command(flatten)]
         options: MutationOptions,
     },

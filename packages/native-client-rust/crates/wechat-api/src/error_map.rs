@@ -136,11 +136,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
     ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
     ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
-    // Accepting or refusing a transfer: a bad request, a transfer another
-    // action holds, or a message that isn't a pending received transfer.
-    ("invalid_transfer_action_request", StatusCode::BAD_REQUEST),
-    ("transfer_action_conflict", StatusCode::CONFLICT),
-    ("transfer_target_changed", StatusCode::CONFLICT),
+    // Accepting or refusing a transfer: WeChat not answering the status check
+    // (nothing was sent), or a message that isn't a pending transfer this
+    // account received.
+    ("transfer_status_unavailable", StatusCode::BAD_GATEWAY),
     ("transfer_target_unavailable", StatusCode::CONFLICT),
 ];
 

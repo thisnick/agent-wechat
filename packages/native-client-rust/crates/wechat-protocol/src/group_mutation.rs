@@ -45,6 +45,23 @@ pub enum GroupMutation {
         thread_id: String,
         pinned: bool,
     },
+    /// Set this account's private name for a joined group. Only this account
+    /// sees it. Clearing a remark is not supported: Linux sending one was
+    /// never observed.
+    Remark {
+        /// The joined group, ending in `@chatroom`.
+        group_id: String,
+        /// New remark, up to 256 bytes with no outer whitespace.
+        remark: String,
+    },
+    /// Show or hide a joined group under Contacts → Groups. Membership is
+    /// unchanged either way.
+    SaveToContacts {
+        /// The joined group, ending in `@chatroom`.
+        group_id: String,
+        /// True to save the group to Contacts, false to remove it.
+        saved: bool,
+    },
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +131,18 @@ fn title(value: &str, empty: bool) -> Result<()> {
     );
     Ok(())
 }
+/// A group remark is set, never cleared, and has no outer whitespace: Linux
+/// trims it before sending.
+fn remark_text(value: &str) -> Result<()> {
+    ensure!(
+        !value.is_empty()
+            && value.trim() == value
+            && value.len() <= MAX_CONTACT_REMARK_BYTES
+            && !value.chars().any(char::is_control),
+        "invalid_group_text"
+    );
+    Ok(())
+}
 impl GroupMutation {
     pub fn target(&self) -> Option<&str> {
         match self {
@@ -124,7 +153,9 @@ impl GroupMutation {
             | Self::AddMembers { group_id, .. }
             | Self::RemoveMembers { group_id, .. }
             | Self::MyName { group_id, .. }
-            | Self::ClearAnnouncement { group_id } => Some(group_id),
+            | Self::ClearAnnouncement { group_id }
+            | Self::Remark { group_id, .. }
+            | Self::SaveToContacts { group_id, .. } => Some(group_id),
         }
     }
     pub fn validate(&self, own: &str) -> Result<()> {
@@ -150,6 +181,7 @@ impl GroupMutation {
             }
             Self::Rename { name, .. } => title(name, false)?,
             Self::MyName { display_name, .. } => title(display_name, true)?,
+            Self::Remark { remark, .. } => remark_text(remark)?,
             _ => {}
         }
         Ok(())
@@ -226,30 +258,9 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
     let flag = u32::try_from(p::scalar(&fields, 8)?)?;
     ensure!(flag & 1 != 0, "ordinary_contact_required");
     let flag = (flag & !0x200) | if muted { 0x200 } else { 0 };
-    let mut payload = Vec::new();
-    let mut at = 0;
-    while at < record.raw.len() {
-        let start = at;
-        let tag = p::read_varint(&record.raw, &mut at)?;
-        match tag & 7 {
-            0 => {
-                p::read_varint(&record.raw, &mut at)?;
-            }
-            1 => at += 8,
-            2 => {
-                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at += length;
-            }
-            5 => at += 4,
-            _ => bail!("invalid_contact_snapshot"),
-        }
-        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
-        if tag >> 3 == 8 {
-            payload.extend(p::uint(8, flag.into()));
-        } else {
-            payload.extend_from_slice(&record.raw[start..at]);
-        }
-    }
+    let payload = p::rewrite_fields(&record.raw, |number| {
+        (number == 8).then(|| p::uint(8, flag.into()))
+    })?;
     oplog(2, payload)
 }
 
@@ -303,32 +314,13 @@ pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<
         // restores the prior secondary value, unlike notification unmute.
         new_flag &= !0x10000080;
     }
-    let mut payload = Vec::new();
-    let mut at = 0;
-    while at < record.raw.len() {
-        let start = at;
-        let tag = p::read_varint(&record.raw, &mut at)?;
-        match tag & 7 {
-            0 => {
-                p::read_varint(&record.raw, &mut at)?;
-            }
-            1 => at += 8,
-            2 => {
-                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at += length;
-            }
-            5 => at += 4,
-            _ => bail!("invalid_contact_snapshot"),
-        }
-        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
-        match tag >> 3 {
-            7 => payload.extend(p::uint(7, u64::from(u32::MAX))),
-            8 => payload.extend(p::uint(8, new_flag.into())),
-            82 => payload.extend(p::uint(82, u64::MAX)),
-            83 => payload.extend(p::uint(83, secondary.into())),
-            _ => payload.extend_from_slice(&record.raw[start..at]),
-        }
-    }
+    let payload = p::rewrite_fields(&record.raw, |number| match number {
+        7 => Some(p::uint(7, u64::from(u32::MAX))),
+        8 => Some(p::uint(8, new_flag.into())),
+        82 => Some(p::uint(82, u64::MAX)),
+        83 => Some(p::uint(83, secondary.into())),
+        _ => None,
+    })?;
     let mut requests = Vec::new();
     if group && pinned && folded {
         requests.push(oplog(
@@ -339,6 +331,65 @@ pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<
     requests.push(oplog(2, payload)?);
     Ok(requests)
 }
+
+/// Build the Linux full-contact write (oplog opcode 2, `ModContact`) for a
+/// group remark or save-to-contacts change. `record` must be WeChat's current
+/// copy of the group from an exact lookup.
+///
+/// Linux builds this payload from its own contact fields rather than copying
+/// the received record: the avatar buffer (field 6) is sent empty, the member
+/// count (field 14) is 0, the member list (field 15) is left out, and both
+/// flag masks (fields 7 and 82) are all ones. A remark replaces field 10 and
+/// sends its phonetic fields 11 and 12 empty; save-to-contacts changes only
+/// bit 0x1 of the primary flags (field 8). Every other field is copied.
+pub fn group_contact_request(record: &ContactRecord, action: &GroupMutation) -> Result<GroupRpc> {
+    group(&record.username)?;
+    ensure!(
+        action.target() == Some(record.username.as_str())
+            && wire::decode_contact_record(&record.raw)?.username == record.username,
+        "contact_identity_mismatch"
+    );
+    let fields = p::decode(&record.raw)?;
+    for number in 1..=14 {
+        ensure!(
+            p::optional(&fields, number)?.is_some(),
+            "contact_snapshot_incomplete"
+        );
+    }
+    let controlled = controlled_contact_fields(&record.raw)?;
+    let secondary_mask = p::scalar(&fields, 82)?;
+    ensure!(
+        p::scalar(&fields, 7)? == u64::from(u32::MAX)
+            && (secondary_mask == u64::MAX || secondary_mask == u64::from(u32::MAX))
+            && !controlled.contains(&8)
+            && !controlled.contains(&83),
+        "contact_flags_unresolved"
+    );
+    let flag = u32::try_from(p::scalar(&fields, 8)?)?;
+    // Without bit 0x2 WeChat no longer counts this account as a member.
+    ensure!(flag & 2 != 0, "ordinary_group_required");
+    let (remark, flag) = match action {
+        GroupMutation::Remark { remark, .. } => {
+            remark_text(remark)?;
+            (Some(remark.as_str()), flag)
+        }
+        GroupMutation::SaveToContacts { saved, .. } => (None, (flag & !1) | u32::from(*saved)),
+        _ => bail!("invalid_group_operation"),
+    };
+    let payload = p::rewrite_fields(&record.raw, |number| match number {
+        6 => Some(p::bytes(6, &p::uint(1, 0))),
+        7 => Some(p::uint(7, u64::from(u32::MAX))),
+        8 => Some(p::uint(8, flag.into())),
+        10 => remark.map(|remark| p::bytes(10, &sk(remark))),
+        11 | 12 => remark.map(|_| p::bytes(number, &sk(""))),
+        14 => Some(p::uint(14, 0)),
+        15 => Some(vec![]),
+        82 => Some(p::uint(82, u64::MAX)),
+        _ => None,
+    })?;
+    oplog(2, payload)
+}
+
 /// Steps are separate requests. An uncertain step must stop the entire flow.
 /// A known cleanup rejection can be retained while a later quit is attempted.
 pub fn group_mutation_requests(
@@ -357,7 +408,9 @@ pub fn group_mutation_requests(
         body,
     };
     Ok(match action {
-        GroupMutation::Pin { .. } => bail!("contact_snapshot_required"),
+        GroupMutation::Pin { .. }
+        | GroupMutation::Remark { .. }
+        | GroupMutation::SaveToContacts { .. } => bail!("contact_snapshot_required"),
         GroupMutation::Create { members, name } => {
             let mut fields = vec![
                 p::bytes(1, &base()?),
@@ -886,5 +939,118 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// Hand-written `ModContact` for a joined group (not produced by our
+    /// encoder): fields 1-15 with an avatar buffer, a member count of 3 and
+    /// one member entry, notify field 17, a 32-bit secondary mask and flags.
+    const GROUP_RECORD: &[u8] = &[
+        0x0a, 0x0c, 0x0a, 0x0a, b'r', b'@', b'c', b'h', b'a', b't', b'r', b'o', b'o',
+        b'm', // 1
+        0x12, 0x03, 0x0a, 0x01, b'G', // 2
+        0x1a, 0x02, 0x0a, 0x00, // 3
+        0x22, 0x02, 0x0a, 0x00, // 4
+        0x28, 0x00, // 5
+        0x32, 0x05, 0x08, 0x01, 0x12, 0x01, 0xff, // 6: buffer {1: 1, 2: ff}
+        0x38, 0xff, 0xff, 0xff, 0xff, 0x0f, // 7: u32::MAX
+        0x40, 0x82, 0x10, // 8: 0x802
+        0x48, 0x00, // 9
+        0x52, 0x02, 0x0a, 0x00, // 10
+        0x5a, 0x02, 0x0a, 0x00, // 11
+        0x62, 0x02, 0x0a, 0x00, // 12
+        0x68, 0x00, // 13
+        0x70, 0x03, // 14: 3 members
+        0x7a, 0x03, 0x0a, 0x01, b'a', // 15: one member entry
+        0x88, 0x01, 0x01, // 17
+        0x90, 0x05, 0xff, 0xff, 0xff, 0xff, 0x0f, // 82: u32::MAX
+        0x98, 0x05, 0x00, // 83
+    ];
+    fn mod_contact(rpc: &GroupRpc) -> Vec<u8> {
+        assert_eq!((rpc.cgi, rpc.opcode), (681, Some(2)));
+        assert_eq!(rpc.path, "/cgi-bin/micromsg-bin/oplog");
+        let outer = p::decode(&rpc.body).unwrap();
+        let list = p::decode(p::data(&outer, 1).unwrap()).unwrap();
+        assert_eq!(p::scalar(&list, 1).unwrap(), 1);
+        let item = p::decode(p::data(&list, 2).unwrap()).unwrap();
+        assert_eq!(p::scalar(&item, 1).unwrap(), 2);
+        p::unbuffer(p::data(&item, 2).unwrap()).unwrap()
+    }
+    /// Expected payload with fields 8, 10, 11 and 12 supplied by the caller.
+    fn expected_group_write(flag: &[u8], remark: &[u8]) -> Vec<u8> {
+        let mut out = GROUP_RECORD[..29].to_vec(); // fields 1-5
+        out.extend([0x32, 0x02, 0x08, 0x00]); // 6: empty buffer
+        out.extend([0x38, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x40]); // 7, then the tag of 8
+        out.extend(flag);
+        out.extend([0x48, 0x00]); // 9
+        out.extend(remark); // 10, 11, 12
+        out.extend([0x68, 0x00, 0x70, 0x00]); // 13; 14 sent as 0; 15 left out
+        out.extend([0x88, 0x01, 0x01]); // 17 copied
+        out.extend([0x90, 0x05]); // 82: u64::MAX
+        out.extend([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        out.extend([0x98, 0x05, 0x00]); // 83 copied
+        out
+    }
+    #[test]
+    fn group_contact_writes_follow_the_linux_mod_contact_shape() {
+        assert_eq!(GROUP_RECORD[29], 0x32);
+        let record = wire::decode_contact_record(GROUP_RECORD).unwrap();
+        let empty_remark = [
+            0x52, 0x02, 0x0a, 0x00, 0x5a, 0x02, 0x0a, 0x00, 0x62, 0x02, 0x0a, 0x00,
+        ];
+        let save = |saved| GroupMutation::SaveToContacts {
+            group_id: "r@chatroom".into(),
+            saved,
+        };
+        let rpc = group_contact_request(&record, &save(true)).unwrap();
+        assert_eq!(
+            mod_contact(&rpc),
+            expected_group_write(&[0x83, 0x10], &empty_remark)
+        );
+        let rpc = group_contact_request(&record, &save(false)).unwrap();
+        assert_eq!(
+            mod_contact(&rpc),
+            expected_group_write(&[0x82, 0x10], &empty_remark)
+        );
+
+        let remark = GroupMutation::Remark {
+            group_id: "r@chatroom".into(),
+            remark: "Team".into(),
+        };
+        let rpc = group_contact_request(&record, &remark).unwrap();
+        let mut fields = vec![0x52, 0x06, 0x0a, 0x04, b'T', b'e', b'a', b'm'];
+        fields.extend([0x5a, 0x02, 0x0a, 0x00, 0x62, 0x02, 0x0a, 0x00]);
+        assert_eq!(
+            mod_contact(&rpc),
+            expected_group_write(&[0x82, 0x10], &fields)
+        );
+    }
+    #[test]
+    fn group_contact_writes_reject_unsafe_input() {
+        let record = wire::decode_contact_record(GROUP_RECORD).unwrap();
+        let remark = |group: &str, text: &str| GroupMutation::Remark {
+            group_id: group.into(),
+            remark: text.into(),
+        };
+        for text in ["", " Team", "Team ", "a\nb", &"x".repeat(257)] {
+            assert!(group_contact_request(&record, &remark("r@chatroom", text)).is_err());
+            assert!(remark("r@chatroom", text).validate("wxid_self").is_err());
+        }
+        assert!(group_contact_request(&record, &remark("other@chatroom", "Team")).is_err());
+        let rename = GroupMutation::Rename {
+            group_id: "r@chatroom".into(),
+            name: "Team".into(),
+        };
+        assert!(group_contact_request(&record, &rename).is_err());
+        // Bit 0x2 marks a joined group; without it there is nothing to write.
+        let mut left = GROUP_RECORD.to_vec();
+        left[43] = 0x80;
+        let left = wire::decode_contact_record(&left).unwrap();
+        assert!(group_contact_request(&left, &remark("r@chatroom", "Team")).is_err());
+        // A record without the member count (field 14) is incomplete.
+        let mut partial = GROUP_RECORD.to_vec();
+        assert_eq!(&partial[61..63], &[0x70, 0x03]);
+        partial.drain(61..63);
+        let partial = wire::decode_contact_record(&partial).unwrap();
+        assert!(group_contact_request(&partial, &remark("r@chatroom", "Team")).is_err());
     }
 }

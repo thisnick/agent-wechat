@@ -1,137 +1,49 @@
 //! `wx messages transfer accept|refuse`, which act on a transfer this account
 //! received, and `wx transfers list`, which lists transfers still pending.
 use super::*;
-use sha2::{Digest, Sha256};
 
 #[derive(Subcommand)]
 pub(crate) enum TransferCommand {
-    /// Accept the transfer in a message you received. It moves money and is sent once, never again.
+    /// Accept the transfer in a message you received. It moves money: the daemon checks the transfer is still pending, sends the action once, then checks again.
     Accept(TransferArgs),
-    /// Send back the transfer in a message you received. It is sent once, never again.
+    /// Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again.
     Refuse(TransferArgs),
 }
 
 #[derive(Args)]
 pub(crate) struct TransferArgs {
-    /// Message ID of the transfer, from wx messages list --json (the id field).
+    /// Message ID of the transfer, from wx messages list --json or wx transfers list (the id field).
     id: String,
-    /// Exact server ID of the message, from wx messages list --json (serverId).
-    #[arg(long)]
-    server_id: String,
-    /// Reuse this key when retrying so the daemon applies the request only once. After WeChat refuses the action, pass a new key to try again.
-    #[arg(long)]
-    idempotency_key: Option<String>,
-    /// Return as soon as the work is queued instead of waiting for it.
-    #[arg(long)]
-    detach: bool,
-    /// Seconds to wait for completion; the work keeps running after the wait ends.
-    #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-    wait: u64,
 }
 
-const KIND: &str = "transfer_action";
-
-fn verify(
-    r: &Remote,
-    operation: &Value,
-    args: &TransferArgs,
-    action: &str,
-    expected_id: Option<&str>,
-) -> Result<()> {
-    if operation["accountId"].as_str() != Some(r.account()?)
-        || operation["kind"] != KIND
-        || operation["id"].as_str().is_none_or(str::is_empty)
-        || expected_id.is_some_and(|id| operation["id"].as_str() != Some(id))
-        || operation["result"]["messageId"].as_str() != Some(args.id.as_str())
-        || operation["result"]["serverId"].as_str() != Some(args.server_id.as_str())
-        || operation["result"]["action"].as_str() != Some(action)
-    {
-        return Err(outcome::failure(
-            8,
-            "transfer_result_unverified",
-            "Transfer operation identity could not be verified; inspect the retained receipt before another action",
-        ));
-    }
-    Ok(())
-}
-
-/// Submit the action once, keeping a private receipt so a retry with the same
-/// key finds the same operation instead of sending again.
-pub(crate) async fn run(
-    r: &Remote,
-    config: &settings::File,
-    command: TransferCommand,
-) -> Result<Value> {
+/// Accept or refuse, and print how it ended. Exits 8 when the outcome is
+/// unknown and 9 when WeChat refused. Running the command again is safe: the
+/// daemon checks the transfer first.
+pub(crate) async fn run(r: &Remote, command: TransferCommand) -> Result<Value> {
     let (action, args) = match command {
         TransferCommand::Accept(args) => ("accept", args),
         TransferCommand::Refuse(args) => ("refuse", args),
     };
-    let exact = args
-        .server_id
-        .parse::<u64>()
-        .is_ok_and(|value| value > 0 && value.to_string() == args.server_id);
-    if args.id.is_empty() || args.id.len() > 8192 || !exact {
-        bail!("invalid transfer message or exact server ID");
+    if args.id.is_empty() || args.id.len() > 8192 {
+        bail!("invalid transfer message ID");
     }
-    if args.wait > 900 {
-        bail!("wait must be at most 900 seconds");
-    }
-    let hash = format!(
-        "{:x}",
-        Sha256::digest(format!("{action}\0{}", args.server_id))
-    );
-    let key = args.idempotency_key.clone().unwrap_or_else(|| {
-        format!(
-            "transfer-{action}-{:x}",
-            Sha256::digest(format!("{}\0{}", args.id, args.server_id))
+    // Up to three WeChat round trips, each of which WeChat may take long to answer.
+    let response = r
+        .response_with_timeout(
+            reqwest::Method::POST,
+            &r.path(&format!("messages/{}/transfer/{action}", encode(&args.id)))?,
+            None,
+            None,
+            Duration::from_secs(400),
         )
-    });
-    let (path, mut saved) = client_actions::receipt(
-        config,
-        r,
-        &args.id,
-        KIND,
-        &hash,
-        &key,
-        Some(&args.server_id),
-    )?;
-    eprintln!("Transfer receipt: {}", path.display());
-    let op = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
-            .await?
-    } else {
-        saved["state"] = json!("submitting");
-        client_actions::write_replace(&path, &saved)?;
-        let op = r
-            .request(
-                reqwest::Method::POST,
-                &r.path(&format!("messages/{}/transfer/{action}", encode(&args.id)))?,
-                Some(json!({"serverId": args.server_id})),
-                Some(&key),
-            )
-            .await
-            .with_context(|| {
-                format!(
-                    "transfer response unavailable; keep the same target and key from receipt {} and inspect the daemon before another action",
-                    path.display()
-                )
-            })?;
-        verify(r, &op, &args, action, None)?;
-        saved["operationId"] = op["id"].clone();
-        saved["state"] = json!("accepted_by_daemon");
-        client_actions::write_replace(&path, &saved)?;
-        op
-    };
-    let operation_id = saved["operationId"]
-        .as_str()
-        .context("invalid transfer operation receipt")?
-        .to_owned();
-    let wait = if args.detach { 0 } else { args.wait };
-    let mut result = wait_operation_checked(r, op, wait, |value| {
-        verify(r, value, &args, action, Some(&operation_id))
-    })
-    .await?;
-    result["receiptPath"] = json!(path);
+        .await?;
+    let result: Value = serde_json::from_slice(&bounded_bytes(response, 1024 * 1024).await?)?;
+    // As for operations: unknown asks for a check (8), a refusal failed (9).
+    match result["outcome"].as_str() {
+        Some("unknown") => outcome::set_exit(8),
+        Some("refused") => outcome::set_exit(9),
+        _ => {}
+    }
     Ok(result)
 }
 

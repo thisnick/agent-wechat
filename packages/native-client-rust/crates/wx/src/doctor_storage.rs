@@ -17,7 +17,6 @@ pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mu
         ("contacts", count("contactMutationsNeedReview")),
         ("recalls", count("recallsNeedReview")),
         ("forwards", count("messageForwardsNeedReview")),
-        ("transfers", count("paymentActionsNeedReview")),
     ];
     let total_review: i64 = reviews.iter().map(|(_, n)| n).sum();
 
@@ -49,7 +48,7 @@ pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mu
             kinds.join(", ")
         ));
         next.push(
-            "Check the chat or transfer on your phone before retrying anything in needs_review."
+            "Check the chat on your phone before retrying anything in needs_review."
                 .into(),
         );
     }

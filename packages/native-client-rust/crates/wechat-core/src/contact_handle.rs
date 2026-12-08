@@ -193,6 +193,17 @@ impl ContactAccount {
             },
         )
     }
+    /// The account's contact labels as saved in the profile.
+    pub async fn labels(&self) -> Result<Value> {
+        self.read(|core, account| core.contact_labels_page(account))
+            .await
+    }
+    /// Start a metadata operation that fetches the account's contact labels
+    /// from WeChat and rewrites the profile's list.
+    pub fn refresh_labels(&self) -> Result<Operation> {
+        self.core
+            .start_metadata(&self.account, MetadataAction::ContactLabels {})
+    }
     /// Start a metadata operation that syncs the contact list, up to `max_pages` pages.
     pub fn sync(&self, max_pages: u32) -> Result<Operation> {
         self.core

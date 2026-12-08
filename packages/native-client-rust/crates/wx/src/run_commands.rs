@@ -69,6 +69,7 @@ async fn contacts(
         ContactCommand::Requests { command } => {
             contact_requests_cli::requests(r, settings, command).await
         }
+        ContactCommand::Labels { command } => contact_labels_cli::labels(r, command).await,
         ContactCommand::Set {
             id,
             privacy,
@@ -469,7 +470,7 @@ async fn messages(
             client_actions::recall(r, settings, id, server_id, idempotency_key, detach, wait)
                 .await?
         }
-        MessageCommand::Transfer(command) => transfer_commands::run(r, settings, command).await?,
+        MessageCommand::Transfer(command) => transfer_commands::run(r, command).await?,
         MessageCommand::Watch { after, cursor_file } => {
             events::watch(r, after, cursor_file, true, output.is_json()).await?;
             return Ok(None);

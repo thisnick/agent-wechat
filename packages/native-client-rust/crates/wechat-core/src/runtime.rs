@@ -8,6 +8,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "contact_labels.rs"]
+mod contact_labels;
 #[path = "contact_remarks.rs"]
 mod contact_remarks;
 #[path = "contact_sync.rs"]
@@ -164,6 +166,8 @@ pub struct CoreShared {
     pub(crate) projection_command_attempts: std::sync::atomic::AtomicUsize,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
+    /// Queued contact label list fetches, per account (`contact_labels.rs`).
+    pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
     pub(crate) startup_profiles_recovered: AtomicBool,
     pub(crate) media_storage_maintained: AtomicBool,
     pub(crate) gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -432,6 +436,7 @@ impl Core {
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
+                contact_label_refreshes: Mutex::new(BTreeMap::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),
                 ownership_generation: uuid::Uuid::new_v4().to_string(),
@@ -464,7 +469,6 @@ impl Core {
             core.store.recover_uncertain_sends(&account.id)?;
             core.store.recover_media_jobs(&account.id)?;
             core.store.recover_message_recalls(&account.id)?;
-            core.store.recover_payment_actions(&account.id)?;
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
@@ -852,8 +856,7 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        // A recall or transfer action is one submission that can't be taken back.
-        if op.kind == "message_recall" || op.kind == wechat_store::TRANSFER_ACTION {
+        if op.kind == "message_recall" {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {
@@ -2577,6 +2580,9 @@ impl Core {
                     )?;
                 }
                 core.refresh_contact_remarks(&owned, true)?;
+                // A failed label refresh is kept with its reason and retried
+                // later; it never stops the tick.
+                let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
                 if core.store.pending_sync_count(&owned)? == 0 {
                     if core.push_connected(&owned) {
                         core.publish_profile_checkpoint(&owned)?;

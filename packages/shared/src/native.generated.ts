@@ -1974,7 +1974,47 @@ remarkPending?: boolean,
  * `ordinary_contact_required` (not supported for this contact),
  * `profile_identity_unavailable` or `contact_flags_unresolved`.
  */
-privacyUnavailable?: string, };
+privacyUnavailable?: string,
+/**
+ * The contact's labels (tags), in the order the contact's saved list names
+ * them. Empty when none are saved.
+ */
+labels: Array<NativeContactLabelRef>, };
+export type NativeContactLabelRef = {
+/**
+ * Label ID, as in `GET /contact-labels`.
+ */
+id: number,
+/**
+ * Label name. Null until the account's label list includes this ID
+ * (a refresh is queued when a contact names an unknown label).
+ */
+name: string | null, };
+export type NativeContactLabel = {
+/**
+ * Label ID assigned by WeChat.
+ */
+id: number,
+/**
+ * Label name.
+ */
+name: string,
+/**
+ * Position in the list WeChat last returned, from 0.
+ */
+sortOrder: bigint, };
+export type NativeContactLabelList = {
+/**
+ * Every label, in `sortOrder` order.
+ */
+items: Array<NativeContactLabel>,
+/**
+ * True while a fetch from WeChat is queued: after the daemon starts, or when a
+ * contact names a label not in this list. It runs once the account is
+ * connected. WeChat doesn't announce label changes made on other devices;
+ * `POST /contact-labels/refresh` fetches them.
+ */
+refreshPending: boolean, };
 export type NativeGroup = {
 /**
  * Group ID, ending with `@chatroom`. It is the same as `roomId`.
@@ -2025,6 +2065,11 @@ muted?: boolean | null,
  * when the saved data does not say.
  */
 minimized?: boolean | null,
+/**
+ * True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and
+ * false when it is not. Null when the saved data does not say.
+ */
+savedToContacts?: boolean | null,
 /**
  * True when this account is still a member of the group and false when it is not. Null when
  * the saved data does not say.
@@ -2293,11 +2338,22 @@ limit: number | null,
  * Exact continuation from the same query.
  */
 cursor: string | null, };
-export type NativeGroupNameRequest = {
+export type NativeGroupUpdate = {
 /**
- * The new group name. It must not be blank and can be up to 512 bytes.
+ * New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
  */
-name: string, };
+name?: string,
+/**
+ * Your private name for the group, which only this account sees, up to
+ * 256 bytes with no outer whitespace. A remark can be set or changed but
+ * not cleared.
+ */
+remark?: string,
+/**
+ * True to show the group under Contacts → Groups in WeChat, false to
+ * hide it there. Membership is unchanged either way.
+ */
+savedToContacts?: boolean, };
 export type NativeGroupMembersRequest = {
 /**
  * IDs of the contacts, from 1 to 40, without repeats and without this account's own ID.
@@ -2969,37 +3025,39 @@ export type NativeRecallRequest = {
  * message in the URL.
  */
 serverId: string, };
-export type NativeTransferActionRequest = {
+export type TransferActionOutcome = "done" | "refused" | "settled" | "unknown";
+export type TransferActionResult = {
 /**
- * The message's `serverId`, copied as a string. The action is refused if it does not match the
- * message in the URL.
+ * The transfer message the action was for.
  */
-serverId: string, };
-export type NativeTransferQuery = {
+messageId: string,
 /**
- * Only transfers this account sent, or only those sent to it.
+ * How the action ended.
  */
-direction: TransferDirection | null, };
-export type NativeTransfer = {
+outcome: TransferActionOutcome,
 /**
- * Whether this account sent the transfer or received it.
+ * Whether the accept or refuse request was sent to WeChat.
  */
-direction: TransferDirection,
+sent: boolean,
 /**
- * When the transfer stops being claimable and goes back to the payer. Null when unknown.
+ * The transfer's status from WeChat's last answer. Omitted when no status
+ * query was answered.
  */
-expiresAt: string | null,
+transferStatus?: TransferStatus,
 /**
- * The transfer's request message, with its amount and memo in the summary. Accept or refuse a
- * received transfer through this message's ID.
+ * WeChat's base result code when it refused the action there, for example
+ * a sign-in problem. Omitted otherwise.
  */
-message: NativeMessage, };
-export type NativeTransferPage = {
+serviceCode?: number,
 /**
- * The pending transfers.
+ * WeChat's result code for a refused action. Omitted otherwise.
  */
-items: Array<NativeTransfer>, };
-export type TransferDirection = "sent" | "received";
+retcode?: string,
+/**
+ * WeChat's message for a refused action, in the account's language.
+ * Omitted when WeChat sent none.
+ */
+errorMessage?: string, };
 export type NativeReadRequest = {
 /**
  * The chat's `readStateVersion` from when you read it. The request is refused if the chat has

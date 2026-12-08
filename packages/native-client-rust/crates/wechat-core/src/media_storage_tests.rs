@@ -166,7 +166,7 @@ fn downgrade_to_embedded_payloads(dir: &tempfile::TempDir) {
         let _ = cleared;
     }
     db.execute_batch(
-        "UPDATE media_assets SET profile_key=NULL;ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;DROP TABLE payment_actions;PRAGMA user_version=12;",
+        "UPDATE media_assets SET profile_key=NULL;ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=12;",
     )
     .unwrap();
 }
@@ -677,4 +677,54 @@ async fn indexed_voice_metadata_is_readable_from_a_read_only_snapshot() {
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].1.as_ref().unwrap().len(), assets.len());
+}
+
+/// A chat image download keeps a WXGF original whose preview can't be made, as sticker paths
+/// already did.
+#[test]
+fn wxgf_original_without_a_readable_first_frame_is_kept_without_a_preview() {
+    let (_dir, core) = tests::test_core();
+    // Header of the version-2 fixture with no fixed delay, then a bare length prefix
+    // where the frame header belongs: the layout of an old synthetic sticker the lab
+    // daemon stored. Inspection accepts its header; the still reader cannot walk it.
+    let fixture = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
+    let mut raw = fixture[..19].to_vec();
+    raw[16..19].copy_from_slice(&[0, 0, 0]);
+    let hevc = &fixture[28..];
+    raw.extend_from_slice(&(hevc.len() as u32).to_be_bytes());
+    raw.extend_from_slice(hevc);
+    let (mime, _) = validate_asset_bytes(MediaKind::Image, MediaVariant::Original, &raw).unwrap();
+    assert_eq!(mime, "image/x-wxgf");
+    let asset: MediaAsset = serde_json::from_value(json!({
+        "id":"asset_old_wxgf", "accountId":"one", "kind":"image", "variant":"original",
+        "state":"pending", "retryable":true, "officialWriteback":"unsupported", "expiresAt":1
+    }))
+    .unwrap();
+    core.store
+        .put_media_asset(
+            "one",
+            &MediaAssetRecord {
+                id: asset.id.clone(),
+                message_id: None,
+                variant: "original".into(),
+                kind: "image".into(),
+                metadata: serde_json::to_value(&asset).unwrap(),
+                plan: vec![],
+                payload: None,
+            },
+        )
+        .unwrap();
+    let available = core
+        .cache_asset(
+            "one",
+            &asset.id,
+            &raw,
+            &mime,
+            Some(MediaVariant::Original),
+            Some(1),
+        )
+        .unwrap();
+    assert_eq!(available.state, "available");
+    assert!(available.preview.is_none());
+    assert_eq!(core.media_content("one", &asset.id).unwrap().bytes, raw);
 }

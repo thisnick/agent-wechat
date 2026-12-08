@@ -337,6 +337,43 @@ pub struct NativeContact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy_unavailable: Option<String>,
+    /// The contact's labels (tags), in the order the contact's saved list names
+    /// them. Empty when none are saved.
+    #[serde(default)]
+    pub labels: Vec<NativeContactLabelRef>,
+}
+/// A label on one contact.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeContactLabelRef {
+    /// Label ID, as in `GET /contact-labels`.
+    pub id: u32,
+    /// Label name. Null until the account's label list includes this ID
+    /// (a refresh is queued when a contact names an unknown label).
+    pub name: Option<String>,
+}
+/// One of the account's contact labels (tags), as saved in the profile.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeContactLabel {
+    /// Label ID assigned by WeChat.
+    pub id: u32,
+    /// Label name.
+    pub name: String,
+    /// Position in the list WeChat last returned, from 0.
+    pub sort_order: i64,
+}
+/// The account's contact labels, read from the profile without asking WeChat.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeContactLabelList {
+    /// Every label, in `sortOrder` order.
+    pub items: Vec<NativeContactLabel>,
+    /// True while a fetch from WeChat is queued: after the daemon starts, or when a
+    /// contact names a label not in this list. It runs once the account is
+    /// connected. WeChat doesn't announce label changes made on other devices;
+    /// `POST /contact-labels/refresh` fetches them.
+    pub refresh_pending: bool,
 }
 /// A group chat saved in the account's profile.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -384,6 +421,11 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub minimized: Option<bool>,
+    /// True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and
+    /// false when it is not. Null when the saved data does not say.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub saved_to_contacts: Option<bool>,
     /// True when this account is still a member of the group and false when it is not. Null when
     /// the saved data does not say.
     #[serde(default)]
@@ -451,12 +493,26 @@ pub struct NativeGroupCreateRequest {
     #[ts(optional)]
     pub name: Option<String>,
 }
-/// Request to rename a group.
+/// Change one setting of a group: its shared name, your private remark for
+/// it, or whether it is saved to Contacts. Send exactly one field.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NativeGroupNameRequest {
-    /// The new group name. It must not be blank and can be up to 512 bytes.
-    pub name: String,
+pub struct NativeGroupUpdate {
+    /// New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// Your private name for the group, which only this account sees, up to
+    /// 256 bytes with no outer whitespace. A remark can be set or changed but
+    /// not cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remark: Option<String>,
+    /// True to show the group under Contacts → Groups in WeChat, false to
+    /// hide it there. Membership is unchanged either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub saved_to_contacts: Option<bool>,
 }
 /// Members to add to or remove from a group.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -676,14 +732,6 @@ pub struct NativeRecallRequest {
     /// message in the URL.
     pub server_id: String,
 }
-/// Request to accept or refuse the transfer in a message this account received.
-#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NativeTransferActionRequest {
-    /// The message's `serverId`, copied as a string. The action is refused if it does not match the
-    /// message in the URL.
-    pub server_id: String,
-}
 /// Pending-transfer filters. Both directions are included when omitted.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -878,6 +926,9 @@ pub fn typescript() -> String {
         NativeThreadMessage::decl(),
         NativeThreadAvatarMember::decl(),
         NativeContact::decl(),
+        NativeContactLabelRef::decl(),
+        NativeContactLabel::decl(),
+        NativeContactLabelList::decl(),
         NativeGroup::decl(),
         NativeGroupMember::decl(),
         NativeGroupMemberLookup::decl(),
@@ -893,7 +944,7 @@ pub fn typescript() -> String {
         NativeContactRequest::decl(),
         NativeContactRequestPage::decl(),
         NativeContactRequestQuery::decl(),
-        NativeGroupNameRequest::decl(),
+        NativeGroupUpdate::decl(),
         NativeGroupMembersRequest::decl(),
         NativeGroupMyNameRequest::decl(),
         NativeThreadNotificationsRequest::decl(),
@@ -937,7 +988,8 @@ pub fn typescript() -> String {
         wechat_core::MessageDownloadPreview::decl(),
         wechat_core::MessageDownload::decl(),
         NativeRecallRequest::decl(),
-        NativeTransferActionRequest::decl(),
+        wechat_core::TransferActionOutcome::decl(),
+        wechat_core::TransferActionResult::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),

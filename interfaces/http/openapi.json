@@ -3785,6 +3785,14 @@
             "description": "Contact ID. It is the same as `username`.",
             "type": "string"
           },
+          "labels": {
+            "default": [],
+            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved.",
+            "items": {
+              "$ref": "#/components/schemas/NativeContactLabelRef"
+            },
+            "type": "array"
+          },
           "nickname": {
             "description": "The name the contact chose for themselves. Null when none is saved.",
             "type": [
@@ -3854,7 +3862,78 @@
           "nickname",
           "remark",
           "alias",
-          "relation"
+          "relation",
+          "labels"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabel": {
+        "description": "One of the account's contact labels (tags), as saved in the profile.",
+        "properties": {
+          "id": {
+            "description": "Label ID assigned by WeChat.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Label name.",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "Position in the list WeChat last returned, from 0.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sortOrder"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabelList": {
+        "description": "The account's contact labels, read from the profile without asking WeChat.",
+        "properties": {
+          "items": {
+            "description": "Every label, in `sortOrder` order.",
+            "items": {
+              "$ref": "#/components/schemas/NativeContactLabel"
+            },
+            "type": "array"
+          },
+          "refreshPending": {
+            "description": "True while a fetch from WeChat is queued: after the daemon starts, or when a\ncontact names a label not in this list. It runs once the account is\nconnected. WeChat doesn't announce label changes made on other devices;\n`POST /contact-labels/refresh` fetches them.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "refreshPending"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabelRef": {
+        "description": "A label on one contact.",
+        "properties": {
+          "id": {
+            "description": "Label ID, as in `GET /contact-labels`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Label name. Null until the account's label list includes this ID\n(a refresh is queued when a contact names an unknown label).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -4430,6 +4509,14 @@
           "roomId": {
             "description": "Group ID, the same as `id`.",
             "type": "string"
+          },
+          "savedToContacts": {
+            "default": null,
+            "description": "True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and\nfalse when it is not. Null when the saved data does not say.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4444,6 +4531,7 @@
           "remark",
           "muted",
           "minimized",
+          "savedToContacts",
           "isInGroup",
           "myDisplayName"
         ],
@@ -4656,20 +4744,6 @@
         ],
         "type": "object"
       },
-      "NativeGroupNameRequest": {
-        "additionalProperties": false,
-        "description": "Request to rename a group.",
-        "properties": {
-          "name": {
-            "description": "The new group name. It must not be blank and can be up to 512 bytes.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
       "NativeGroupPage": {
         "description": "One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other\nfields describe the saved data the list was read from.",
         "properties": {
@@ -4710,6 +4784,34 @@
           "sourceGeneration",
           "asOfEventCursor"
         ],
+        "type": "object"
+      },
+      "NativeGroupUpdate": {
+        "additionalProperties": false,
+        "description": "Change one setting of a group: its shared name, your private remark for\nit, or whether it is saved to Contacts. Send exactly one field.",
+        "properties": {
+          "name": {
+            "description": "New shared group name that every member sees. It must not be blank and can be up to 512 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remark": {
+            "description": "Your private name for the group, which only this account sees, up to\n256 bytes with no outer whitespace. A remark can be set or changed but\nnot cleared.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "savedToContacts": {
+            "description": "True to show the group under Contacts → Groups in WeChat, false to\nhide it there. Membership is unchanged either way.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NativeIdentity": {
@@ -5820,82 +5922,6 @@
           "deleted",
           "version"
         ],
-        "type": "object"
-      },
-      "NativeTransfer": {
-        "additionalProperties": false,
-        "description": "One transfer still waiting for its receiver.",
-        "properties": {
-          "direction": {
-            "$ref": "#/components/schemas/TransferDirection",
-            "description": "Whether this account sent the transfer or received it."
-          },
-          "expiresAt": {
-            "description": "When the transfer stops being claimable and goes back to the payer. Null when unknown.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "message": {
-            "$ref": "#/components/schemas/NativeMessage",
-            "description": "The transfer's request message, with its amount and memo in the summary. Accept or refuse a\nreceived transfer through this message's ID."
-          }
-        },
-        "required": [
-          "direction",
-          "expiresAt",
-          "message"
-        ],
-        "type": "object"
-      },
-      "NativeTransferActionRequest": {
-        "additionalProperties": false,
-        "description": "Request to accept or refuse the transfer in a message this account received.",
-        "properties": {
-          "serverId": {
-            "description": "The message's `serverId`, copied as a string. The action is refused if it does not match the\nmessage in the URL.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "serverId"
-        ],
-        "type": "object"
-      },
-      "NativeTransferPage": {
-        "additionalProperties": false,
-        "description": "Transfers still waiting for their receiver, newest first, at most 200.",
-        "properties": {
-          "items": {
-            "description": "The pending transfers.",
-            "items": {
-              "$ref": "#/components/schemas/NativeTransfer"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "NativeTransferQuery": {
-        "additionalProperties": false,
-        "description": "Pending-transfer filters. Both directions are included when omitted.",
-        "properties": {
-          "direction": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TransferDirection"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Only transfers this account sent, or only those sent to it."
-          }
-        },
         "type": "object"
       },
       "NativeUploadRelease": {
@@ -7337,20 +7363,86 @@
         ],
         "type": "object"
       },
-      "TransferDirection": {
-        "description": "Which way a transfer goes for this account.",
+      "TransferActionOutcome": {
+        "description": "How an accept or refuse ended.",
         "oneOf": [
           {
-            "const": "sent",
-            "description": "This account sent it and the other side hasn't accepted it yet.",
+            "const": "done",
+            "description": "WeChat carried out the action.",
             "type": "string"
           },
           {
-            "const": "received",
-            "description": "Someone sent it to this account, which can accept or send it back.",
+            "const": "refused",
+            "description": "WeChat refused the action; `errorMessage` says why. Nothing changed.",
+            "type": "string"
+          },
+          {
+            "const": "settled",
+            "description": "The transfer was already settled, so nothing was sent; or the reply was\nlost and the transfer turned out settled another way.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "The action was sent but its reply was lost, and the transfer still\nshows as pending. Check the transfer in WeChat on your phone before\ntrying again.",
             "type": "string"
           }
         ]
+      },
+      "TransferActionResult": {
+        "description": "The result of accepting or refusing a received transfer.",
+        "properties": {
+          "errorMessage": {
+            "description": "WeChat's message for a refused action, in the account's language.\nOmitted when WeChat sent none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageId": {
+            "description": "The transfer message the action was for.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TransferActionOutcome",
+            "description": "How the action ended."
+          },
+          "retcode": {
+            "description": "WeChat's result code for a refused action. Omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent": {
+            "description": "Whether the accept or refuse request was sent to WeChat.",
+            "type": "boolean"
+          },
+          "serviceCode": {
+            "description": "WeChat's base result code when it refused the action there, for example\na sign-in problem. Omitted otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "transferStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The transfer's status from WeChat's last answer. Omitted when no status\nquery was answered."
+          }
+        },
+        "required": [
+          "messageId",
+          "outcome",
+          "sent"
+        ],
+        "type": "object"
       },
       "TransferStatus": {
         "description": "Status carried inside a WeChat Transfer message row.",
@@ -8527,6 +8619,106 @@
         "summary": "Record how far a named consumer has read the event stream. It never marks messages read.",
         "tags": [
           "events"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contact-labels": {
+      "get": {
+        "operationId": "contactLabels",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContactLabelList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the account's contact labels as saved in the profile, without asking WeChat.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContactLabelList"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contact-labels/refresh": {
+      "post": {
+        "operationId": "refreshContactLabels",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Fetch the account's contact labels from WeChat and save them in the profile. Poll the returned operation.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
         ]
       }
     },
@@ -10715,7 +10907,7 @@
         ]
       },
       "patch": {
-        "operationId": "renameGroup",
+        "operationId": "updateGroup",
         "parameters": [
           {
             "description": "Account ID or alias.",
@@ -10751,7 +10943,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NativeGroupNameRequest"
+                "$ref": "#/components/schemas/NativeGroupUpdate"
               }
             }
           },
@@ -10782,7 +10974,7 @@
             ]
           }
         ],
-        "summary": "Rename a group.",
+        "summary": "Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts.",
         "tags": [
           "groups"
         ],
@@ -12934,39 +13126,18 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NativeTransferActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "202": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NativeOperation"
+                  "$ref": "#/components/schemas/TransferActionResult"
                 }
               }
             },
-            "description": "Accepted. The work continues in the background."
+            "description": "Success."
           },
           "4XX": {
             "$ref": "#/components/responses/Error"
@@ -12982,13 +13153,13 @@
             ]
           }
         ],
-        "summary": "Accept the transfer in a message you received. It moves money and is sent once, never again; poll the returned operation, which ends at needs_review when the outcome is unknown.",
+        "summary": "Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
         "tags": [
           "messages"
         ],
         "x-agent-wechat-sdk-response": [
           {
-            "$ref": "#/components/schemas/NativeOperation"
+            "$ref": "#/components/schemas/TransferActionResult"
           }
         ]
       }
@@ -13014,39 +13185,18 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NativeTransferActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "202": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NativeOperation"
+                  "$ref": "#/components/schemas/TransferActionResult"
                 }
               }
             },
-            "description": "Accepted. The work continues in the background."
+            "description": "Success."
           },
           "4XX": {
             "$ref": "#/components/responses/Error"
@@ -13062,13 +13212,13 @@
             ]
           }
         ],
-        "summary": "Send back the transfer in a message you received. It is sent once, never again; poll the returned operation, which ends at needs_review when the outcome is unknown.",
+        "summary": "Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
         "tags": [
           "messages"
         ],
         "x-agent-wechat-sdk-response": [
           {
-            "$ref": "#/components/schemas/NativeOperation"
+            "$ref": "#/components/schemas/TransferActionResult"
           }
         ]
       }
@@ -15049,66 +15199,6 @@
         "summary": "Mark a chat as read when its read-state version still matches the one in the body.",
         "tags": [
           "threads"
-        ]
-      }
-    },
-    "/v1/accounts/{a}/transfers": {
-      "get": {
-        "operationId": "pendingTransfers",
-        "parameters": [
-          {
-            "description": "Account ID or alias.",
-            "in": "path",
-            "name": "a",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The fields of this object are separate query parameters.",
-            "explode": true,
-            "in": "query",
-            "name": "nativeTransferQuery",
-            "schema": {
-              "$ref": "#/components/schemas/NativeTransferQuery"
-            },
-            "style": "form"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NativeTransferPage"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": [
-              "read"
-            ]
-          }
-        ],
-        "summary": "List transfers still waiting for their receiver, sent or received, from the saved profile. Each item carries its request message; accept or refuse through that message.",
-        "tags": [
-          "messages"
-        ],
-        "x-agent-wechat-sdk-response": [
-          {
-            "$ref": "#/components/schemas/NativeTransferPage"
-          }
         ]
       }
     },
