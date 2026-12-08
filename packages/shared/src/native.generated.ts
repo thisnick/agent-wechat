@@ -1608,7 +1608,7 @@ export type LinkMusic = {
  */
 subtype: number,
 /**
- * Singer.
+ * Singer: the card's song singer, else its description.
  */
 singer: string | null,
 /**
@@ -1616,27 +1616,27 @@ singer: string | null,
  */
 album: string | null,
 /**
- * Cover image address.
+ * Cover image address: the song cover, else the card's thumbnail address.
  */
 coverUrl: string | null,
 /**
- * Audio stream address.
+ * Audio stream address: the stream, else the lower-bitrate stream.
  */
 dataUrl: string | null,
 /**
- * Lower-bitrate audio stream address.
+ * Lower-bitrate audio stream address, as the card states it.
  */
 lowDataUrl: string | null,
 /**
- * Lower-bandwidth page address.
+ * Lower-bandwidth page address, as the card states it.
  */
 lowUrl: string | null,
 /**
- * Source app ID.
+ * App ID. WeChat shows the icon and name registered under it below the card.
  */
 appId: string | null,
 /**
- * Source app name.
+ * App name as the card states it. WeChat doesn't show it.
  */
 appName: string | null,
 /**
@@ -1644,9 +1644,10 @@ appName: string | null,
  */
 mid: string | null,
 /**
- * Song length in milliseconds.
+ * Song length as the card's `musicDuration` gives it. Its unit is set by the source app and
+ * has not been verified.
  */
-durationMs: number | null,
+duration: number | null,
 /**
  * Lyrics.
  */
@@ -1663,6 +1664,10 @@ mvNonceId: string | null,
  * Channels nickname of the music video's maker.
  */
 mvMakerNickname: string | null,
+/**
+ * Channels username of the music video's maker.
+ */
+mvMakerUsername: string | null,
 /**
  * Address that operates the music video.
  */
@@ -3223,7 +3228,9 @@ export type MusicSendRequest = {
  */
 threadId: string,
 /**
- * `3` for a song card (the default) or `76` for a music-video card.
+ * `3` for a song card (the default) or `76` for a music-video card. The official Linux
+ * client can't send or show a music-video card, so how one looks to the recipient is
+ * unverified.
  */
 subtype?: number,
 /**
@@ -3243,7 +3250,8 @@ singer?: string,
  */
 album?: string,
 /**
- * Cover image address. Optional.
+ * Cover image address: an http or https address without a port, a fragment or a private IP
+ * address. It is also the card's thumbnail address. Optional.
  */
 coverUrl?: string,
 /**
@@ -3259,37 +3267,39 @@ lowDataUrl?: string,
  */
 lowUrl?: string,
 /**
- * Source app ID: letters, digits, `_` and `-`. Optional.
+ * App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it
+ * below the card, and no footer without one. Optional.
  */
 appId?: string,
-/**
- * Source app name shown under the card. Optional.
- */
-appName?: string,
 /**
  * Song ID in the source app. Optional.
  */
 mid?: string,
 /**
- * Song length in milliseconds. Optional.
+ * Song length, written as given to the card's `musicDuration`. Its unit is set by the source
+ * app and has not been verified. Optional.
  */
-durationMs?: number,
+duration?: number,
 /**
  * Lyrics. Optional.
  */
 lyric?: string,
 /**
- * Channels object ID of a music video. Optional.
+ * Channels object ID of the music video. Required on a music-video card.
  */
 mvObjectId?: string,
 /**
- * Channels nonce ID of a music video. Optional.
+ * Channels nonce ID of the music video. Required on a music-video card.
  */
 mvNonceId?: string,
 /**
  * Channels nickname of the music video's maker. Optional.
  */
 mvMakerNickname?: string,
+/**
+ * Channels username of the music video's maker. Optional.
+ */
+mvMakerUsername?: string,
 /**
  * Address that operates the music video. Optional.
  */

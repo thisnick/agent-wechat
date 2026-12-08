@@ -2991,7 +2991,7 @@
         "type": "object"
       },
       "LinkMusic": {
-        "description": "The song details of a received music card. Addresses are http or https only; nothing is\nfetched from them.",
+        "description": "The song details of a received music card. Addresses are http or https only; nothing is\nfetched from them. Where a field names two sources, the second is used when the first is\nmissing, as the official client reads the card.",
         "properties": {
           "album": {
             "description": "Album name.",
@@ -3001,35 +3001,35 @@
             ]
           },
           "appId": {
-            "description": "Source app ID.",
+            "description": "App ID. WeChat shows the icon and name registered under it below the card.",
             "type": [
               "string",
               "null"
             ]
           },
           "appName": {
-            "description": "Source app name.",
+            "description": "App name as the card states it. WeChat doesn't show it.",
             "type": [
               "string",
               "null"
             ]
           },
           "coverUrl": {
-            "description": "Cover image address.",
+            "description": "Cover image address: the song cover, else the card's thumbnail address.",
             "type": [
               "string",
               "null"
             ]
           },
           "dataUrl": {
-            "description": "Audio stream address.",
+            "description": "Audio stream address: the stream, else the lower-bitrate stream.",
             "type": [
               "string",
               "null"
             ]
           },
-          "durationMs": {
-            "description": "Song length in milliseconds.",
+          "duration": {
+            "description": "Song length as the card's `musicDuration` gives it. Its unit is set by the source app and\nhas not been verified.",
             "format": "uint32",
             "minimum": 0,
             "type": [
@@ -3038,14 +3038,14 @@
             ]
           },
           "lowDataUrl": {
-            "description": "Lower-bitrate audio stream address.",
+            "description": "Lower-bitrate audio stream address, as the card states it.",
             "type": [
               "string",
               "null"
             ]
           },
           "lowUrl": {
-            "description": "Lower-bandwidth page address.",
+            "description": "Lower-bandwidth page address, as the card states it.",
             "type": [
               "string",
               "null"
@@ -3067,6 +3067,13 @@
           },
           "mvMakerNickname": {
             "description": "Channels nickname of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerUsername": {
+            "description": "Channels username of the music video's maker.",
             "type": [
               "string",
               "null"
@@ -3094,7 +3101,7 @@
             ]
           },
           "singer": {
-            "description": "Singer.",
+            "description": "Singer: the card's song singer, else its description.",
             "type": [
               "string",
               "null"
@@ -3118,11 +3125,12 @@
           "appId",
           "appName",
           "mid",
-          "durationMs",
+          "duration",
           "lyric",
           "mvObjectId",
           "mvNonceId",
           "mvMakerNickname",
+          "mvMakerUsername",
           "mvOperationUrl"
         ],
         "type": "object"
@@ -8284,15 +8292,7 @@
               },
               "appId": {
                 "default": null,
-                "description": "Source app ID: letters, digits, `_` and `-`. Optional.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "appName": {
-                "default": null,
-                "description": "Source app name shown under the card. Optional.",
+                "description": "App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it\nbelow the card, and no footer without one. Optional.",
                 "type": [
                   "string",
                   "null"
@@ -8300,7 +8300,7 @@
               },
               "coverUrl": {
                 "default": null,
-                "description": "Cover image address. Optional.",
+                "description": "Cover image address: an http or https address without a port, a fragment or a private IP\naddress. It is also the card's thumbnail address. Optional.",
                 "type": [
                   "string",
                   "null"
@@ -8314,9 +8314,9 @@
                   "null"
                 ]
               },
-              "durationMs": {
+              "duration": {
                 "default": null,
-                "description": "Song length in milliseconds. Optional.",
+                "description": "Song length, written as given to the card's `musicDuration`. Its unit is set by the source\napp and has not been verified. Optional.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
@@ -8368,9 +8368,17 @@
                   "null"
                 ]
               },
+              "mvMakerUsername": {
+                "default": null,
+                "description": "Channels username of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "mvNonceId": {
                 "default": null,
-                "description": "Channels nonce ID of a music video. Optional.",
+                "description": "Channels nonce ID of the music video. Required on a music-video card.",
                 "type": [
                   "string",
                   "null"
@@ -8378,7 +8386,7 @@
               },
               "mvObjectId": {
                 "default": null,
-                "description": "Channels object ID of a music video. Optional.",
+                "description": "Channels object ID of the music video. Required on a music-video card.",
                 "type": [
                   "string",
                   "null"
@@ -8402,7 +8410,7 @@
               },
               "subtype": {
                 "default": null,
-                "description": "`3` for a song card (the default) or `76` for a music-video card.",
+                "description": "`3` for a song card (the default) or `76` for a music-video card. The official Linux\nclient can't send or show a music-video card, so how one looks to the recipient is\nunverified.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": [
