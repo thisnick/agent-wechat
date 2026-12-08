@@ -62,6 +62,7 @@ wx groups rename '123456@chatroom' 'Book club' --idempotency-key group-name-001
 wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
 wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
 wx groups my-name '123456@chatroom' 'Sam' --idempotency-key group-my-name-001
+wx groups announce '123456@chatroom' 'Hike on Saturday, meet at 9' --idempotency-key group-announce-001
 wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
@@ -156,7 +157,7 @@ Use either `userIds` or `all: true`. Check `canMentionAll` on `GET /accounts/$AC
 To mention someone from OpenClaw, see [Mention people](/openclaw/tools/#mention-people-in-a-group).
 
 <Aside title="Good to know">
-- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Publishing an announcement, changing administrators, transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
+- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Only the group owner and administrators can publish an announcement; announcements are text only, up to 2000 characters, with no images or files. Changing administrators, transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
 - Mentions work in saved groups with ordinary text. Direct chats and media messages reject them.
 - A text message can hold up to 64 KiB, and a quote reply up to 16 KiB, counting the mention names. A mention-everyone send from a member who isn't the owner or an administrator is refused.
 - A queued mention send checks membership and permission again before it goes out.
