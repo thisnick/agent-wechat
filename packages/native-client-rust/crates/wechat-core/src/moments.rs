@@ -530,9 +530,11 @@ impl Core {
         if let Some(below) = extra {
             wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
         }
-        // Only a stored page may be answered with "unchanged" later, and only
-        // its session is sent again.
-        if let Some(md5) = first_page_md5 {
+        // Only a page whose every post was stored may be answered with
+        // "unchanged" later: a post kept instead (one that failed to store or
+        // could not be decoded) may be the newest, and no "unchanged" reply
+        // would bring it. Only a stored reply's session is sent again.
+        if let Some(md5) = first_page_md5.filter(|_| failed == 0 && skipped.is_empty()) {
             self.remember_first_page(account, timeline, md5);
         }
         self.remember_session(account, session);

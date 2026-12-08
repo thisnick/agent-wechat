@@ -385,3 +385,44 @@ async fn the_feed_session_is_kept_once_its_reply_is_stored_and_the_feed_has_no_e
         .unwrap();
     assert_eq!(core.moments_memory("one").session, b"s3");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_page_hash_is_kept_only_when_every_post_was_stored() {
+    let (_temporary, core) = fixture();
+    let t = |n: u64| BIG + n;
+    let feed = MomentTimeline::Feed;
+    let good = "<TimelineObject><username>wxid_friend</username><contentDesc>new</contentDesc></TimelineObject>";
+    let first = |objects: Vec<SnsObject>, skipped: Vec<SkippedObject>, md5: &str| FetchedPage {
+        first_page_md5: Some(md5.into()),
+        ..fetched(objects, skipped)
+    };
+    // The newest post failed to store: its row is kept without content, so
+    // an "unchanged" reply must not settle this page.
+    let page = first(
+        vec![server_post(t(9), "<broken"), server_post(t(8), good)],
+        vec![],
+        "h1",
+    );
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    assert_eq!(core.moments_memory("one").feed_md5, "");
+    // A post skipped with its ID: the same.
+    let skipped = SkippedObject {
+        index: 0,
+        id: Some(t(9)),
+        error: "SnsObject field 3: wrong length".into(),
+    };
+    let page = first(vec![server_post(t(8), good)], vec![skipped], "h2");
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    assert_eq!(core.moments_memory("one").feed_md5, "");
+    // Every post stored: the hash is kept.
+    let page = first(
+        vec![server_post(t(9), good), server_post(t(8), good)],
+        vec![],
+        "h3",
+    );
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    assert_eq!(core.moments_memory("one").feed_md5, "h3");
+}
