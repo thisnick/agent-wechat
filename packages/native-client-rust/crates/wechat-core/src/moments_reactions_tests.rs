@@ -226,6 +226,51 @@ async fn a_comment_job_keeps_its_key_client_id_and_new_comment() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_accepted_comment_without_a_readable_post_reads_the_post_again() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    let mut before = post(BIG + 1, "wxid_author");
+    before.comments = vec![own_comment(41, "hello")];
+    store(&core, before.clone()).await;
+    // Accepted, but the reply holds no post; the post read again holds the
+    // earlier comment with the same text and the new one.
+    *lab.comment.lock().unwrap() = Some(Ok(None));
+    let mut after = before;
+    after.comments.push(own_comment(42, "hello"));
+    lab.posts.lock().unwrap().insert(BIG + 1, after);
+    let id = (BIG + 1).to_string();
+    let op = core
+        .comment_moment("one", &id, input("hello", None), "key-read-back")
+        .await
+        .unwrap();
+    assert_eq!(
+        settled(&core, &op.id).await.phase,
+        MomentCommentPhase::Succeeded
+    );
+    let mut done = None;
+    for _ in 0..400 {
+        let again = core
+            .comment_moment("one", &id, input("hello", None), "key-read-back")
+            .await
+            .unwrap();
+        if result(&again).comment_id.is_some() {
+            done = Some(result(&again));
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let done = done.expect("the new comment's ID from the post read again");
+    assert_eq!(done.comment_id.as_deref(), Some("42"));
+    assert_eq!(done.comment.unwrap().text, "hello");
+    let reads = lab
+        .asked()
+        .iter()
+        .filter(|r| matches!(r, MomentsRequest::ObjectDetail(_)))
+        .count();
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_uncertain_comment_needs_review_and_is_never_resent() {
     let lab = Arc::new(MomentsLab::default());
     let (_temporary, core) = fixture(lab.clone());

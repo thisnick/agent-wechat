@@ -141,8 +141,8 @@ impl Core {
         .await
     }
 
-    /// Send one Moments like, comment, unlike or comment deletion through the
-    /// account's session, once.
+    /// Send one Moments request (a like, comment, unlike, comment deletion or
+    /// single-post read) through the account's session, once.
     pub(crate) async fn moments_send(
         self: &Arc<Self>,
         account: &str,

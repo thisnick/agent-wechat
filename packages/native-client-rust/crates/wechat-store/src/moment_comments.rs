@@ -69,6 +69,7 @@ impl MomentCommentPhase {
                     Self::Submitting,
                     Self::Succeeded | Self::Failed | Self::NeedsReview
                 )
+                | (Self::Succeeded, Self::Succeeded)
         )
     }
 }
@@ -299,7 +300,8 @@ impl Store {
 
     /// Move a comment to `phase` with the operation `op` (its state is set
     /// from the phase). Only forward moves are allowed: queued to submitting
-    /// or failed, submitting to succeeded, failed or needs review.
+    /// or failed, submitting to succeeded, failed or needs review. A succeeded
+    /// comment may be written again as succeeded, to fill in its result.
     pub fn finish_moment_comment(
         &self,
         op: &Operation,

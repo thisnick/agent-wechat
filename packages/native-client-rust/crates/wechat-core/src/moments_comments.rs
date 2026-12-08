@@ -9,7 +9,8 @@
 //! The comment is sent once: when WeChat may have it but the outcome is
 //! unknown the job stops at `needs_review` and is never resent. Nothing is
 //! written to the profile before WeChat accepts it; its reply's post is then
-//! stored as a single post.
+//! stored as a single post. When the reply holds no post that can be read, the
+//! post is read again (CGI 210) for the new comment's ID.
 use crate::account_network::AccountNetworkPermit;
 use crate::moments::{coded, parse_id, INTENT};
 use crate::moments_reactions::{check_comment_id, find_comment, next_sequence, now, refusal};
@@ -389,11 +390,55 @@ impl Core {
                 .context("account worker stopped")?
             })
             .await?;
-        if let Some(object) = object {
-            self.store_reaction_post(account, plan.id, Some(object))
-                .await?;
+        match object {
+            Some(object) => {
+                self.store_reaction_post(account, plan.id, Some(object))
+                    .await?;
+            }
+            None => self.read_back_new_comment(account, id, &plan).await,
         }
         Ok(())
+    }
+
+    /// After WeChat accepted a comment whose reply held no post that could be
+    /// read, read the post again with the single-post request, store it and
+    /// take the new comment's ID from it: this account's newest comment with
+    /// the text that the post did not hold before. Nothing is done for a job
+    /// that did not succeed or already has its ID; a failed read leaves the
+    /// job succeeded without one.
+    async fn read_back_new_comment(self: &Arc<Self>, account: &str, id: &str, plan: &CommentPlan) {
+        let Ok(record) = self.store.moment_comment(account, id) else {
+            return;
+        };
+        let has_id = serde_json::from_value::<MomentCommentResult>(record.operation.result.clone())
+            .is_ok_and(|r| r.comment_id.is_some());
+        if record.phase != MomentCommentPhase::Succeeded || has_id {
+            return;
+        }
+        let read = async {
+            let object = self
+                .moments_send(account, MomentsRequest::ObjectDetail(plan.id))
+                .await
+                .and_then(MomentsReply::object_detail)?;
+            let Some(object) = object else {
+                return Ok(());
+            };
+            let comment = plan.new_comment(&object);
+            self.store_reaction_post(account, plan.id, Some(object))
+                .await?;
+            if comment.is_some() {
+                let mut op = record.operation;
+                set(&mut op, |r| r.comment_id = comment)?;
+                self.store
+                    .finish_moment_comment(&op, MomentCommentPhase::Succeeded)?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = read.await {
+            let code = ErrorCode::of(&error)
+                .map_or(codes::MOMENTS_REQUEST_FAILED.as_str(), |c| c.as_str());
+            eprintln!("[wechat-moments] reading a commented post again failed with {code}");
+        }
     }
 
     /// Record what WeChat answered a sent comment: accepted with the new
