@@ -10,6 +10,7 @@
 //! for it. The labels themselves are saved in the official profile, and the
 //! last list reply is kept sealed as a raw receipt.
 use super::*;
+use wechat_profile::{KeyFile, ProfileLocation, WriteOptions};
 use wechat_protocol::contact_labels::{self as labels, ContactLabel};
 
 /// Runtime key of the sealed raw CGI 639 reply last applied.
