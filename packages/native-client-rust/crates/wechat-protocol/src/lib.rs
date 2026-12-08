@@ -97,6 +97,7 @@ pub mod location;
 pub mod media;
 pub mod media_send;
 pub mod mmtls;
+pub mod moments;
 mod notice;
 pub mod openim;
 pub mod pat;

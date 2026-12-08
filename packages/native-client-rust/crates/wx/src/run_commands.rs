@@ -74,8 +74,16 @@ async fn contacts(
             id,
             privacy,
             remark,
+            labels,
             options,
-        } => contact_requests_cli::set_contact(r, settings, id, privacy, remark, options).await,
+        } => {
+            let change = contact_requests_cli::ContactChange {
+                privacy,
+                remark,
+                labels,
+            };
+            contact_requests_cli::set_contact(r, settings, id, change, options).await
+        }
         ContactCommand::Remove { id, options } => {
             client_actions::mutation(
                 r,
@@ -649,6 +657,7 @@ pub(crate) async fn dispatch(
             status
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
+        Command::Moments { command } => moments_cli::run(r, command).await?,
         Command::Favorites { command } => favorites_cli::run(r, command).await?,
         Command::Contacts {
             command,

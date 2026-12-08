@@ -62,6 +62,11 @@ payloads! {
     "FavoriteTagsChange" => wechat_core::FavoriteTagsChange,
     "FavoriteChange" => wechat_core::FavoriteChange,
     "StickerLanguageQuery" => crate::stickers::StickerLanguageQuery,
+    "MomentsQuery" => crate::moments::MomentsQuery,
+    "MomentQuery" => crate::moments::MomentQuery,
+    "MomentMediaQuery" => crate::moments::MomentMediaQuery,
+    "MomentPage" => wechat_core::MomentPage,
+    "Moment" => wechat_core::Moment,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -118,6 +123,7 @@ payloads! {
     "NativeContactPrivacySettings" => crate::contracts::NativeContactPrivacySettings,
     "NativeContactUpdate" => crate::contracts::NativeContactUpdate,
     "NativeContactLabelList" => crate::contracts::NativeContactLabelList,
+    "NativeContactLabelName" => crate::contracts::NativeContactLabelName,
     "NativeContactRequestAccept" => crate::contracts::NativeContactRequestAccept,
     "NativeContactRequestSend" => crate::contracts::NativeContactRequestSend,
     "NativeContactRequestVersion" => crate::contracts::NativeContactRequestVersion,
@@ -338,12 +344,14 @@ fn param_doc(path: &str, name: &str) -> String {
         "call" => "Call ID.",
         "stickerId" => "Stable content identity of an item in the selected pack.",
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+        "index" => "Position of the photo or video in the post, from 0.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
                 "tokens" => "Token ID.",
                 "account-operations" => "Account operation ID.",
                 "contact-requests" => "Opaque friend request conversation ID from list/get.",
+                "contact-labels" => "Contact label ID, from `GET /contact-labels`.",
                 "threads" => "Chat ID.",
                 "messages" => "Message ID.",
                 "avatars" | "contacts" => "Contact ID.",
@@ -356,6 +364,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "sticker-preparations" => "Preparation job ID.",
                 "uploads" => "Upload source ID.",
                 "downloads" => "Ephemeral download bundle ID.",
+                "moments" => "Moments post ID, an unsigned 64-bit number in decimal.",
                 "favorites" => "Favorite ID, from the Favorites list.",
                 "favorite-tags" => "Favorites tag ID, from the tag list.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
@@ -569,6 +578,10 @@ const TAGS: &[(&str, &str)] = &[
         "Saved stickers, official packs and temporary media preparation.",
     ),
     ("messages", "Saved messages, sending and recall."),
+    (
+        "moments",
+        "Moments: the feed, albums, posts and their photos and videos.",
+    ),
     ("system", "Daemon health, status and shutdown."),
     ("threads", "Chats, read state and chat settings."),
     (

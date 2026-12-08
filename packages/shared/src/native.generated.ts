@@ -2275,7 +2275,8 @@ remarkPending?: boolean,
 privacyUnavailable?: string,
 /**
  * The contact's labels (tags), in the order the contact's saved list names
- * them. Empty when none are saved.
+ * them. Empty when none are saved. A label not in the account's label list
+ * (deleted, or not fetched yet) is left out, as the official client does.
  */
 labels: Array<NativeContactLabelRef>, };
 export type NativeContactLabelRef = {
@@ -2284,10 +2285,9 @@ export type NativeContactLabelRef = {
  */
 id: number,
 /**
- * Label name. Null until the account's label list includes this ID
- * (a refresh is queued when a contact names an unknown label).
+ * Label name.
  */
-name: string | null, };
+name: string, };
 export type NativeContactLabel = {
 /**
  * Label ID assigned by WeChat.
@@ -2313,6 +2313,13 @@ items: Array<NativeContactLabel>,
  * `POST /contact-labels/refresh` fetches them.
  */
 refreshPending: boolean, };
+export type NativeContactLabelName = {
+/**
+ * Not blank, at most 36 UTF-16 units and none of `、，；,;`. Creating a
+ * label with the name of an existing one returns that label; renaming a
+ * label to another label's name is refused.
+ */
+name: string, };
 export type NativeGroup = {
 /**
  * Group ID, ending with `@chatroom`. It is the same as `roomId`.
@@ -2485,7 +2492,7 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send either `privacy` or `remark` in one request.
+ * Send one of `privacy`, `remark` and `labelIds` in one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -2493,6 +2500,12 @@ privacy?: NativeContactPrivacySettings,
  * it keeps the current remark. Outer whitespace is removed.
  */
 remark?: string | null,
+/**
+ * The contact's complete new set of labels, as IDs from
+ * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
+ * change when WeChat sends the contact back through contact sync.
+ */
+labelIds?: Array<number>,
 /**
  * Version from the contact's `privacyVersion` on this account.
  */
@@ -3792,3 +3805,198 @@ sha256: string,
  * When the upload was stored, as an RFC 3339 time.
  */
 createdAt: string, };
+export type Moment = {
+/**
+ * Post ID, an unsigned 64-bit number written in decimal.
+ */
+id: string,
+/**
+ * Author's WeChat ID.
+ */
+author: string,
+/**
+ * Author's display name as stored with the post, when known.
+ */
+authorName: string | null,
+/**
+ * Creation time in Unix seconds.
+ */
+createdAt: bigint,
+/**
+ * Post text; empty when the post has none.
+ */
+text: string,
+/**
+ * What the post holds.
+ */
+kind: MomentKind,
+/**
+ * Photos or the video, in post order. Their content is at
+ * `/moments/{id}/media/{index}/content`.
+ */
+media: Array<MomentMediaItem>,
+/**
+ * The shared link, article or Channels post, for a post that shares one.
+ */
+share: MomentShare | null,
+/**
+ * Where the post was made, when it names a place or city.
+ */
+location: MomentLocation | null,
+/**
+ * Likes, oldest first.
+ */
+likes: Array<MomentLike>,
+/**
+ * Comments, oldest first; deleted comments are left out.
+ */
+comments: Array<MomentComment>,
+/**
+ * Whether this account likes the post, read from the like list.
+ */
+likedByMe: boolean, };
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentMediaItem = {
+/**
+ * Position in the post, used in the content route.
+ */
+index: number,
+/**
+ * Photo or video.
+ */
+kind: MomentMediaKind,
+/**
+ * Width in pixels, when advertised.
+ */
+width: number | null,
+/**
+ * Height in pixels, when advertised.
+ */
+height: number | null,
+/**
+ * Video length in seconds, when advertised.
+ */
+durationSeconds: number | null, };
+export type MomentMediaKind = "image" | "video";
+export type MomentShare = {
+/**
+ * What is shared.
+ */
+kind: MomentShareKind,
+/**
+ * Title, or the Channels post's text.
+ */
+title: string,
+/**
+ * The account or Channels author it comes from, when given.
+ */
+source: string | null,
+/**
+ * The page address; article addresses keep only their public parameters.
+ * Absent for Channels posts.
+ */
+url: string | null, };
+export type MomentShareKind = "link" | "article" | "channels";
+export type MomentLocation = {
+/**
+ * Place name.
+ */
+name: string | null,
+/**
+ * Place address.
+ */
+address: string | null,
+/**
+ * City.
+ */
+city: string | null,
+/**
+ * Latitude, when given.
+ */
+latitude: number | null,
+/**
+ * Longitude, when given.
+ */
+longitude: number | null, };
+export type MomentLike = {
+/**
+ * Who liked the post.
+ */
+user: string,
+/**
+ * Their display name, when given.
+ */
+name: string | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint, };
+export type MomentComment = {
+/**
+ * Comment ID, written in decimal.
+ */
+id: string,
+/**
+ * Who commented.
+ */
+user: string,
+/**
+ * Their display name, when given.
+ */
+name: string | null,
+/**
+ * Comment text.
+ */
+text: string,
+/**
+ * The comment this one replies to.
+ */
+replyTo: MomentReplyTo | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint,
+/**
+ * Number of photos in the comment.
+ */
+imageCount: number,
+/**
+ * Stickers in the comment.
+ */
+stickers: Array<MomentSticker>, };
+export type MomentReplyTo = {
+/**
+ * Its comment ID, written in decimal.
+ */
+id: string,
+/**
+ * Its author.
+ */
+user: string, };
+export type MomentSticker = {
+/**
+ * Sticker MD5.
+ */
+md5: string,
+/**
+ * Width, when given.
+ */
+width: number | null,
+/**
+ * Height, when given.
+ */
+height: number | null, };
+export type MomentPage = {
+/**
+ * Posts, newest first.
+ */
+items: Array<Moment>,
+/**
+ * The `before` value for the next page, or null at the end.
+ */
+next: string | null,
+/**
+ * The server's footer text for an album that ends on this page, such as
+ * a limit on what the author shows; null otherwise.
+ */
+notice: string | null, };

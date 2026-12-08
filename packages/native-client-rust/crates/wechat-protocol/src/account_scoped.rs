@@ -316,6 +316,15 @@ impl AsyncAccountRequest {
     }
 
     scoped!(
+        /// Read one page of the account's Moments feed.
+        moments_timeline(request: &crate::moments::TimelineRequest) -> crate::moments::TimelinePage);
+    scoped!(
+        /// Read one page of one person's Moments album.
+        moments_user_page(request: &crate::moments::UserPageRequest) -> crate::moments::UserPage);
+    scoped!(
+        /// Read one Moments post; `None` when the server returns no post.
+        moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
+    scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);
     scoped!(

@@ -346,6 +346,15 @@ impl crate::upstream::Upstream for BoundUpstream {
         scene: wechat_protocol::favorites::FavoriteSyncScene
     ) -> wechat_protocol::favorites::FavoriteSyncPage => favorites_sync_page);
     forward!(favorites_batch_get(ids: &[u32]) -> wechat_protocol::favorites::FavoriteBatch => favorites_batch_get);
+    fn moments(
+        &self,
+        state: &mut AccountState,
+        request: &crate::moments_upstream::MomentsRequest,
+    ) -> Result<crate::moments_upstream::MomentsReply> {
+        mirror(&self.client, state, async |scoped| {
+            request.send(scoped).await
+        })
+    }
     forward!(favorites_delete(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete);
     forward!(favorites_bind_tags(bindings: &[wechat_protocol::favorites::FavoriteTagBinding]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_bind_tags);
     forward!(favorites_rename_tags(renames: &[wechat_protocol::favorites::FavoriteTagRename]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_rename_tags);

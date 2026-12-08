@@ -19,6 +19,7 @@ mod http_route_table;
 #[cfg(test)]
 mod http_route_types;
 mod media;
+mod moments;
 mod read_state;
 mod routing;
 #[cfg(test)]
@@ -958,6 +959,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())
+        .merge(moments::routes())
         .merge(contact_labels::routes())
         .merge(call_routes())
         .with_state(app.clone());

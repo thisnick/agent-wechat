@@ -829,3 +829,84 @@ fn new_groups_get_the_same_ids_in_every_run() {
         assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 }
+
+#[test]
+fn contact_labels_are_kept_and_a_contacts_labels_come_back_through_sync() {
+    use wechat_protocol::contact_labels as labels;
+    let scratch = wechat_platform::private_tempdir("simulator-contact-labels-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let state = authorization("personal", session.generation, device()).unwrap();
+    let send = |request: wechat_protocol::ContactRpc| {
+        engine
+            .request(Request::ContactMutation {
+                session: session.clone(),
+                request,
+            })
+            .map(|reply| serde_json::from_value::<Vec<u8>>(reply).unwrap())
+    };
+    let list = || {
+        labels::decode_label_list(&send(labels::label_list_request(&state).unwrap()).unwrap())
+            .unwrap()
+    };
+    assert!(list().is_empty());
+    let created = labels::decode_added_labels(
+        &send(labels::add_labels_request(&state, &["Work", "Family"]).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        created
+            .iter()
+            .map(|l| (l.id, l.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, "Work"), (2, "Family")]
+    );
+    // A name already in the list is refused.
+    assert!(send(labels::add_labels_request(&state, &["Work"]).unwrap()).is_err());
+    labels::decode_label_ack(
+        &send(
+            labels::rename_label_request(
+                &state,
+                &labels::ContactLabel {
+                    id: 1,
+                    name: "Office".into(),
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list()[0].name, "Office");
+
+    let head = engine.snapshot().unwrap()["accounts"][0]["head"]
+        .as_u64()
+        .unwrap();
+    let assign = |ids: Vec<u32>| {
+        labels::modify_contact_labels_request(
+            &state,
+            &[labels::ContactLabelAssignment {
+                username: "sim_mei".into(),
+                label_ids: ids,
+            }],
+        )
+        .unwrap()
+    };
+    labels::decode_label_ack(&send(assign(vec![2, 1])).unwrap()).unwrap();
+    assert!(send(assign(vec![9])).is_err());
+    let field_61 =
+        || labels::contact_label_list(&refreshed_contact(&engine, &session, "sim_mei")).unwrap();
+    assert_eq!(field_61().as_deref(), Some("2,1"));
+    // Deleting a label the contact has sends the contact again without it.
+    labels::decode_label_ack(&send(labels::delete_labels_request(&state, &[2]).unwrap()).unwrap())
+        .unwrap();
+    assert_eq!(field_61().as_deref(), Some("1"));
+    assert_eq!(list().len(), 1);
+    let synced = engine
+        .request(Request::Sync {
+            session: session.clone(),
+            cursor: encode_cursor(head).unwrap(),
+        })
+        .unwrap();
+    assert_eq!(synced["commands"].as_array().unwrap().len(), 2);
+}

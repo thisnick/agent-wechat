@@ -1279,6 +1279,7 @@ async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
             ContactUpdate {
                 privacy: Some(ContactPrivacySettings::default()),
                 remark: Some(Some("x".into())),
+                label_ids: None,
                 expected_version: version.clone(),
             },
             "one_contact_change_per_request",
@@ -1287,6 +1288,7 @@ async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
             ContactUpdate {
                 privacy: None,
                 remark: None,
+                label_ids: None,
                 expected_version: version.clone(),
             },
             "no_contact_change",
@@ -1297,6 +1299,7 @@ async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
                 remark: Some(Some(
                     "x".repeat(wechat_protocol::MAX_CONTACT_REMARK_BYTES + 1),
                 )),
+                label_ids: None,
                 expected_version: version.clone(),
             },
             "invalid_contact_input",
@@ -1305,6 +1308,7 @@ async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
             ContactUpdate {
                 privacy: None,
                 remark: Some(Some("line\nbreak".into())),
+                label_ids: None,
                 expected_version: version,
             },
             "invalid_contact_input",

@@ -1,4 +1,28 @@
 use super::*;
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct ContactRemarkOptions {
+    /// Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command.
+    #[arg(long, conflicts_with_all = ["clear_remark", "chats_only", "hide_my_posts", "hide_their_posts"])]
+    pub(crate) remark: Option<String>,
+    /// Clear your private name for this contact.
+    #[arg(long, conflicts_with_all = ["chats_only", "hide_my_posts", "hide_their_posts"])]
+    pub(crate) clear_remark: bool,
+}
+
+#[derive(Args, Clone, Copy, Default)]
+pub(crate) struct ContactPrivacyOptions {
+    /// Whether to restrict this relationship to chats (true or false).
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub(crate) chats_only: Option<bool>,
+    /// Whether to hide your posts from this contact (true or false).
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub(crate) hide_my_posts: Option<bool>,
+    /// Whether to hide this contact's posts (true or false).
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub(crate) hide_their_posts: Option<bool>,
+}
+
 pub async fn requests(
     r: &Remote,
     config: &settings::File,
@@ -144,6 +168,21 @@ fn checked_remark(value: &Value) -> Result<Value> {
         _ => bail!("invalid contact remark"),
     }
 }
+/// A saved label ID list: distinct non-zero IDs.
+fn checked_label_ids(value: &Value) -> Result<Value> {
+    let ids = value.as_array().context("invalid contact labels")?;
+    let mut seen = std::collections::HashSet::new();
+    for id in ids {
+        let id = id
+            .as_u64()
+            .filter(|id| *id != 0 && *id < u64::from(u32::MAX))
+            .context("invalid contact label ID")?;
+        if !seen.insert(id) || seen.len() > 4096 {
+            bail!("invalid contact labels");
+        }
+    }
+    Ok(value.clone())
+}
 fn checked_update_body(value: &Value) -> Result<Value> {
     let version = value["expectedVersion"]
         .as_str()
@@ -154,6 +193,8 @@ fn checked_update_body(value: &Value) -> Result<Value> {
     }
     let body = if value.get("remark").is_some() {
         json!({"remark":checked_remark(&value["remark"])?,"expectedVersion":version})
+    } else if value.get("labelIds").is_some() {
+        json!({"labelIds":checked_label_ids(&value["labelIds"])?,"expectedVersion":version})
     } else {
         json!({"privacy":checked_privacy(&value["privacy"])?,"expectedVersion":version})
     };
@@ -201,32 +242,68 @@ async fn intent_lock(
     Ok((path, guard))
 }
 
+/// The change `wx contacts set` asks for: privacy settings, the remark or labels.
+pub(crate) struct ContactChange {
+    pub(crate) privacy: ContactPrivacyOptions,
+    pub(crate) remark: ContactRemarkOptions,
+    pub(crate) labels: contact_labels_cli::ContactLabelOptions,
+}
+
+/// The caller's input for one change. Privacy, the remark and labels are
+/// separate WeChat requests, so one command changes one of them.
+fn caller_change(change: ContactChange) -> Result<Value> {
+    let inputs = [
+        partial_privacy(change.privacy),
+        remark_input(change.remark),
+        change.labels.input(),
+    ];
+    let mut supplied = inputs.into_iter().flatten();
+    let Some(input) = supplied.next() else {
+        bail!("supply a privacy setting, a remark or labels");
+    };
+    if supplied.next().is_some() {
+        return Err(outcome::failure(
+            2,
+            "one_contact_change_per_request",
+            "change privacy, the remark and labels in separate commands",
+        ));
+    }
+    Ok(input)
+}
+
+/// The request body for the caller's input against the contact's current
+/// version; privacy merges into the contact's current settings.
+fn resolved_body(caller_input: &Value, contact: &Value, version: &str) -> Result<Value> {
+    for field in ["remark", "labelIds"] {
+        if let Some(value) = caller_input.get(field) {
+            let mut body = serde_json::Map::new();
+            body.insert(field.into(), value.clone());
+            body.insert("expectedVersion".into(), json!(version));
+            return checked_update_body(&Value::Object(body));
+        }
+    }
+    let mut merged = checked_privacy(&contact["privacy"])?;
+    for (name, value) in caller_input
+        .as_object()
+        .context("invalid contact update input")?
+    {
+        merged[name] = value.clone();
+    }
+    checked_update_body(&json!({"privacy":merged,"expectedVersion":version}))
+}
+
 /// Freeze a partial edit against one snapshot before submitting its keyed mutation.
 pub async fn set_contact(
     r: &Remote,
     config: &settings::File,
     id: String,
-    privacy: ContactPrivacyOptions,
-    remark: ContactRemarkOptions,
+    change: ContactChange,
     mut options: MutationOptions,
 ) -> Result<Value> {
     if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
         bail!("invalid contact identity");
     }
-    // Privacy and the remark are separate WeChat requests, so one command
-    // changes one of them.
-    let caller_input = match (partial_privacy(privacy), remark_input(remark)) {
-        (Some(privacy), None) => privacy,
-        (None, Some(remark)) => remark,
-        (Some(_), Some(_)) => {
-            return Err(outcome::failure(
-                2,
-                "one_contact_change_per_request",
-                "change privacy and the remark in separate commands",
-            ))
-        }
-        (None, None) => bail!("supply a privacy setting or a remark"),
-    };
+    let caller_input = caller_change(change)?;
     if options.wait > 900 {
         bail!("wait must be at most 900 seconds");
     }
@@ -267,7 +344,7 @@ pub async fn set_contact(
             return Err(outcome::failure(
                 9,
                 "ordinary_contact_required",
-                "only a friend's privacy and remark can be changed",
+                "only a friend's privacy, remark and labels can be changed",
             ));
         }
         if contact["privacyPending"].as_bool().unwrap_or(false) {
@@ -292,26 +369,13 @@ pub async fn set_contact(
                 .filter(|code| KNOWN.contains(code))
                 .unwrap_or("contact_privacy_unresolved");
             let message = if code == "ordinary_contact_required" {
-                "this contact's privacy and remark can't be changed here".to_owned()
+                "this contact's privacy, remark and labels can't be changed here".to_owned()
             } else {
                 format!("this contact can't be edited yet ({code}); run `wx contacts refresh {id}` and try again")
             };
             return Err(outcome::failure(9, code, &message));
         };
-        let body = if caller_input.get("remark").is_some() {
-            checked_update_body(
-                &json!({"remark":caller_input["remark"],"expectedVersion":version}),
-            )?
-        } else {
-            let mut merged = checked_privacy(&contact["privacy"])?;
-            for (name, value) in caller_input
-                .as_object()
-                .context("invalid contact update input")?
-            {
-                merged[name] = value.clone();
-            }
-            checked_update_body(&json!({"privacy":merged,"expectedVersion":version}))?
-        };
+        let body = resolved_body(&caller_input, &contact, version)?;
         intent["resolvedBody"] = body.clone();
         client_actions::write_replace(&path, &intent)?;
         body
@@ -602,8 +666,16 @@ mod tests {
                 id,
                 privacy,
                 remark,
+                labels,
                 options,
-            } => set_contact(remote, config, id, privacy, remark, options).await,
+            } => {
+                let change = ContactChange {
+                    privacy,
+                    remark,
+                    labels,
+                };
+                set_contact(remote, config, id, change, options).await
+            }
             _ => panic!("privacy or request command required"),
         }
     }

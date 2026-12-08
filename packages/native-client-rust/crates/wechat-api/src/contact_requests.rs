@@ -58,7 +58,7 @@ async fn one(
     checked::<contracts::NativeContactRequest>(value)
 }
 /// The 202 response for an admitted contact mutation.
-fn accepted(operation: Operation) -> ApiResult<(StatusCode, Json<Value>)> {
+pub(super) fn accepted(operation: Operation) -> ApiResult<(StatusCode, Json<Value>)> {
     Ok((
         StatusCode::ACCEPTED,
         checked::<contracts::NativeOperation>(
@@ -137,6 +137,7 @@ async fn update_contact(
     let update = wechat_core::ContactUpdate {
         privacy: input.privacy.map(privacy_settings),
         remark: input.remark,
+        label_ids: input.label_ids,
         expected_version: input.expected_version,
     };
     accepted(

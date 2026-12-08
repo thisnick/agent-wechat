@@ -48,6 +48,14 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+mod moments;
+mod moments_album;
+mod moments_media;
+pub use moments::MomentQuery;
+mod moments_types;
+pub use moments_types::*;
+pub mod moments_upstream;
+mod moments_view;
 pub use mention_send::{TextMentionPosition, TextMentions};
 /// What to do with a received transfer, for [`Core::act_on_transfer`].
 pub use wechat_protocol::payments::TransferAction;
