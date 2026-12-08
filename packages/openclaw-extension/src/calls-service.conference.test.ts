@@ -451,6 +451,58 @@ test("owner consultation controls its conference without a chat-requester grant 
   assert.equal(client.ends, 1, "an old invocation cannot hang up the next call even with the same session and synthetic call ID");
 });
 
+test("an owner conference's voice model can invite allowlisted members through the service and hangs up after its goodbye", async (t) => {
+  const cfg = conferenceConfiguration(true) as ReturnType<typeof conferenceConfiguration> & { commands?: { ownerAllowFrom: string[] } };
+  const voiceConfig = cfg.channels["agent-wechat"].calls.voice as unknown as { conferences: { groups: Record<string, { toolPolicy?: string }> } };
+  Object.assign(voiceConfig, { toolPolicy: "owner", allowConsultSessionPersistence: true, outboundAllowTo: ["allowed-peer", "contact-a"] });
+  voiceConfig.conferences.groups[conferenceGroup].toolPolicy = "owner";
+  cfg.commands = { ownerAllowFrom: [`agent-wechat:${conferenceGroup}`] };
+  const client = new ConferenceControl();
+  const voice = voiceFactory();
+  const runtime = { config: { current: () => cfg } } as unknown as PluginRuntime;
+  const account = resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
+  assert.ok(account);
+  const service = new NativeCallService(account, cfg, runtime, { client, prepareVoice: async () => voice.prepared, host: cachedHost });
+  await service.start();
+  t.after(() => service.stop());
+  client.eventsQueue.push({ type: "conference.invitations", invitations: [conferenceInvitation] });
+  await until(() => client.attaches === 1);
+  assert.deepEqual(voice.state.contexts[0].invitees, [
+    { contactId: "allowed-peer", name: "Room allowed-peer" },
+    { contactId: "contact-a", name: "Room contact-a" },
+  ]);
+  const control = voice.state.callbacks?.control;
+  assert.ok(control?.invite);
+  await control.invite(["allowed-peer"], () => {});
+  assert.deepEqual(client.invited, [["allowed-peer"]]);
+  await assert.rejects(
+    control.invite(["unlisted"], () => {}),
+    /permitted/,
+  );
+  await assert.rejects(
+    control.invite(["allowed-peer"], () => {
+      throw Error("synthetic revocation");
+    }),
+    /revocation/,
+  );
+  assert.equal(client.invited.length, 1, "destination allowlists and the caller's authority are checked before each invitation");
+  const hangup = control.hangup("caller_asked");
+  await delay(0);
+  assert.equal(client.ends, 0, "the hang-up waits for queued speech to play out");
+  await hangup;
+  assert.equal(client.ends, 1);
+  await assert.rejects(control.hangup("other"), /No owned call/);
+  assert.equal(client.ends, 1);
+});
+
+test("a read-only conference offers its voice model nobody to invite", async (t) => {
+  const { service, client, voice } = await conferenceFixture(true);
+  t.after(() => service.stop());
+  client.eventsQueue.push({ type: "conference.invitations", invitations: [conferenceInvitation] });
+  await until(() => client.attaches === 1);
+  assert.equal(voice.state.contexts[0].invitees, undefined);
+});
+
 test("protocol v3 audio-only OpenClaw ignores video offers and stays healthy alongside conference video participants", async (t) => {
   let now = 100;
   t.mock.method(performance, "now", () => now);

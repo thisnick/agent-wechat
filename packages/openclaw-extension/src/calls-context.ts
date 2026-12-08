@@ -57,6 +57,26 @@ export async function resolveCallParticipant(
   return { contactId, name: label(member?.roomDisplayName || member?.displayName, contactId) };
 }
 
+/** The group's members among `contactIds`, with their names, read from cached records. Others can't be invited into its conference. */
+export async function resolveCallInvitees(
+  client: CallDirectory,
+  accountId: string,
+  groupId: string,
+  contactIds: string[],
+  limit: number,
+  signal?: AbortSignal,
+): Promise<CallPerson[]> {
+  const ids = [...new Set(contactIds)].filter((id) => id !== "*" && !id.endsWith("@chatroom")).slice(0, limit);
+  const people = await Promise.all(
+    ids.map(async (contactId) => {
+      const result = await client.groupMember(accountId, groupId, contactId, signal).catch(() => undefined);
+      const member = result?.member?.username === contactId ? result.member : undefined;
+      return member ? { contactId, name: label(member.roomDisplayName || member.displayName, contactId) } : undefined;
+    }),
+  );
+  return people.filter((person) => person !== undefined);
+}
+
 /** One per call. Snapshot and delta revisions share a clock; several different
  * participants can change at the same revision. Replays must not greet twice. */
 export class CallContextTracker {
