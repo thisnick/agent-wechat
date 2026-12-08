@@ -110,20 +110,6 @@ impl SimulatorUpstream {
     }
 }
 impl Upstream for SimulatorUpstream {
-    fn contact_patch(
-        &self,
-        record: &wechat_protocol::ContactRecord,
-    ) -> Result<wechat_profile::ContactProjection> {
-        // Synthetic fixtures describe active contacts. The production mapper
-        // deliberately preserves unknown local deletion state.
-        let mut patch = wechat_core::upstream::native_contact_patch(record)?;
-        patch.fields.insert(
-            "delete_flag".into(),
-            wechat_profile::SqlValue::Integer("0".into()),
-        );
-        Ok(patch)
-    }
-
     fn group_mutation_raw(
         &self,
         state: &mut AccountState,

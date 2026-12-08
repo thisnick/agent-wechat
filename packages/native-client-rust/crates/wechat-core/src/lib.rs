@@ -9,7 +9,9 @@ pub mod call_types;
 pub mod calls;
 mod catalog_search;
 mod contact_cards;
+mod contact_profile;
 pub use contact_cards::ContactCardSendRequest;
+pub use contact_profile::{ContactGender, ContactRegion, ContactSource, ContactSourceKind};
 mod contact_sort;
 pub mod downloads;
 pub use downloads::{

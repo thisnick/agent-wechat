@@ -371,6 +371,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_CONTACT_INPUT, 400, "invalid_contact_input"),
     (codes::INVALID_CONTACT_OPERATION, 400, "invalid_request"),
+    (codes::INVALID_CONTACT_RECORD, 400, "invalid_request"),
     (
         codes::INVALID_CONTACT_REQUEST_ID,
         400,

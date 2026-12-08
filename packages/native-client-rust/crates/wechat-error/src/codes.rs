@@ -142,6 +142,7 @@ codes! {
     INVALID_CONTACT_IDEMPOTENCY_KEY = "invalid_contact_idempotency_key",
     INVALID_CONTACT_INPUT = "invalid_contact_input",
     INVALID_CONTACT_OPERATION = "invalid_contact_operation",
+    INVALID_CONTACT_RECORD = "invalid_contact_record",
     INVALID_CONTACT_REQUEST_ID = "invalid_contact_request_id",
     INVALID_CONTACT_TRANSITION = "invalid_contact_transition",
     INVALID_CONTACT_UNAVAILABLE_LEDGER = "invalid_contact_unavailable_ledger",

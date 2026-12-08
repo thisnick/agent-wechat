@@ -42,6 +42,8 @@ mod big_xml;
 pub use big_xml::*;
 mod contact_labels;
 pub use contact_labels::*;
+mod contact_record;
+pub use contact_record::*;
 mod contact_requests;
 pub use contact_requests::*;
 mod dat;

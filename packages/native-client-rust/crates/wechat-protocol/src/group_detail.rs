@@ -1,66 +1,15 @@
 use super::*;
 
-/// Extract only the proved field-control IDs. Version ordering is deliberately
-/// not guessed: callers preserve these fields and retain the unresolved update.
+/// The ModContact field numbers that a record's field controls (field 89)
+/// list, in any group and at any version. See
+/// [`contact_fields::contact_field_controls`](crate::contact_fields::contact_field_controls)
+/// for the versions.
 pub fn controlled_contact_fields(raw: &[u8]) -> Result<Vec<u32>> {
-    let f = p::decode(raw)?;
-    let Some(raw) = p::optional_data(&f, 89)? else {
-        return Ok(vec![]);
-    };
-    let list = p::decode(raw)?;
-    let mut controls = 0u32;
-    let mut ids = std::collections::BTreeSet::new();
-    for field in list.iter().filter(|f| f.number == 2) {
-        controls += 1;
-        ensure!(controls <= 256, "contact_control_limit");
-        let p::Value::Bytes(raw) = &field.value else {
-            bail!("invalid_contact_control");
-        };
-        let info = p::decode(raw)?;
-        for n in [1, 3] {
-            if let Some(value) = p::optional(&info, n)? {
-                let p::Value::Varint(v) = value else {
-                    bail!("invalid_contact_control");
-                };
-                u32::try_from(*v)?;
-            }
-        }
-        if let Some(value) = p::optional(&info, 2)? {
-            ensure!(
-                matches!(value, p::Value::Varint(_)),
-                "invalid_contact_control"
-            );
-        }
-        let mut count = 0u32;
-        for field in info.iter().filter(|f| f.number == 4) {
-            count += 1;
-            ensure!(count <= 256, "contact_control_limit");
-            let p::Value::Bytes(raw) = &field.value else {
-                bail!("invalid_contact_control");
-            };
-            let field = p::decode(raw)?;
-            let id = u32::try_from(p::scalar(&field, 1)?)?;
-            ensure!(
-                field.len() == 1
-                    && matches!(
-                        id,
-                        8 | 10 | 11 | 12 | 27 | 59 | 60 | 61 | 62 | 68 | 83 | 84 | 87
-                    ),
-                "unsupported_contact_update_control"
-            );
-            ids.insert(id);
-        }
-        if let Some(p::Value::Varint(n)) = p::optional(&info, 3)? {
-            ensure!(*n == u64::from(count), "contact_control_count_mismatch");
-        }
-    }
-    match p::optional(&list, 1)? {
-        None => {}
-        Some(p::Value::Varint(n)) => {
-            ensure!(*n == u64::from(controls), "contact_control_count_mismatch")
-        }
-        _ => bail!("invalid_contact_control"),
-    }
+    let ids: std::collections::BTreeSet<u32> = crate::contact_fields::contact_field_controls(raw)?
+        .into_iter()
+        .flatten()
+        .flat_map(|control| control.fields)
+        .collect();
     Ok(ids.into_iter().collect())
 }
 
@@ -111,7 +60,7 @@ pub fn decode_group_detail(raw: &[u8], group: &str) -> Result<GroupDetail> {
 mod tests {
     use super::*;
     #[test]
-    fn contact_controls_preserve_ids_without_guessing_version_order() {
+    fn contact_controls_list_each_field_number_once() {
         let info = |count, id| {
             p::message(&[
                 p::uint(1, 1),
@@ -130,8 +79,11 @@ mod tests {
             controlled_contact_fields(&wrap(vec![info(1, 68), info(1, 10), info(1, 10)])).unwrap(),
             [10, 68]
         );
-        assert!(controlled_contact_fields(&wrap(vec![info(2, 10)])).is_err());
-        assert!(controlled_contact_fields(&wrap(vec![info(1, 999)])).is_err());
+        // Counts aren't checked and any field number is listed, as on Linux.
+        assert_eq!(
+            controlled_contact_fields(&wrap(vec![info(2, 10), info(1, 999)])).unwrap(),
+            [10, 999]
+        );
         assert!(controlled_contact_fields(&p::bytes(89, &p::bytes(1, b"wrong type"))).is_err());
     }
     #[test]

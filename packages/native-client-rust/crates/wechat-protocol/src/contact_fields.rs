@@ -1,9 +1,7 @@
 //! Readers for individual fields of contact sync commands (ModContact,
-//! command 2, and DelContact, command 4) on Linux 4.1.13.26.
-use crate::{
-    controlled_contact_fields, ordinary_identity, protobuf as p, wire, ContactPrivacySettings,
-    ContactRecord,
-};
+//! command 2, and DelContact, command 4) and of their field controls
+//! (ModContact field 89) on Linux 4.1.13.26.
+use crate::{controlled_contact_fields, protobuf as p, ContactRecord};
 use anyhow::{bail, ensure, Result};
 
 /// Error text for a DelContact whose optional fields 2/3 are not varints.
@@ -78,123 +76,88 @@ pub fn contact_pin_patch(record: &ContactRecord) -> Result<Option<bool>> {
     })
 }
 
-const FRIEND_PRIVACY_MASK: u32 = 0x810100;
+/// Bound on entries per list and fields per entry.
+const MAX_CONTROLS: usize = 256;
 
-/// Extended profile details extracted from a `ModContact` protobuf record.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ContactProfileExtras {
-    /// Contact gender (`1` = male, `2` = female) from `ModContact` field `5`.
-    pub sex: Option<u32>,
-    /// Province label from `ModContact` field `19`.
-    pub province: Option<String>,
-    /// City label from `ModContact` field `20`.
-    pub city: Option<String>,
-    /// Country code or label from `ModContact` field `38`.
-    pub country: Option<String>,
-    /// Profile signature/bio from `ModContact` field `21`.
-    pub signature: Option<String>,
-    /// Add-friend source code from `ModContact` field `27` (`Source`), falling back to field `18` (`AddContactScene`).
-    pub source: Option<i32>,
-    /// Friend creation timestamp (Unix seconds) from `ModContact` field `87` (`ContactCreateTime`).
-    pub contact_create_time: Option<u32>,
-    /// Friend privacy settings decoded from field `8` when field `7` covers `0x810100` and field `8` is not version-controlled.
-    pub friend_privacy: Option<ContactPrivacySettings>,
+/// One entry of a ModContact's field controls (field 89, `FieldUpdateCtrlInfo`):
+/// the version WeChat stamped on a group of fields.
+///
+/// Linux 4.1.13.26 saves the newest entry of each group in the contact's
+/// `extra_buffer` (field 43). An update whose version for a saved group is not
+/// newer keeps the saved values of the fields that entry lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ContactFieldControl {
+    /// Group ID (field 1).
+    pub group_id: u32,
+    /// Version (field 2). 0 when absent; Linux ignores such an entry.
+    pub version: u64,
+    /// The ModContact field numbers the entry covers (field 4).
+    pub fields: Vec<u32>,
+    /// The entry's bytes as received, which the profile saves verbatim.
+    pub raw: Vec<u8>,
 }
 
-fn clean_contact_text(bytes: &[u8], max_bytes: usize) -> Option<String> {
-    let raw = std::str::from_utf8(bytes).ok()?.trim();
-    if raw.is_empty() || raw.len() > max_bytes {
-        return None;
+/// The field controls (field 89) of a ModContact record, in order. `None` when
+/// the record has no field 89, which on Linux also clears the saved controls.
+///
+/// Read as Linux 4.1.13.26 reads them: the counts (list field 1, entry field 3)
+/// are not checked, and any field number is kept, although Linux keeps saved
+/// values for 13 of them only. Fails on a malformed list.
+pub fn contact_field_controls(raw: &[u8]) -> Result<Option<Vec<ContactFieldControl>>> {
+    let fields = p::decode(raw)?;
+    let Some(list) = p::optional_data(&fields, 89)? else {
+        return Ok(None);
+    };
+    let list = p::decode(list)?;
+    let mut controls = Vec::new();
+    for entry in list.iter().filter(|field| field.number == 2) {
+        ensure!(controls.len() < MAX_CONTROLS, "contact_control_limit");
+        let p::Value::Bytes(entry) = &entry.value else {
+            bail!("invalid_contact_control");
+        };
+        controls.push(field_control(entry)?);
     }
-    if raw
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-    {
-        return None;
+    if !matches!(p::optional(&list, 1)?, None | Some(p::Value::Varint(_))) {
+        bail!("invalid_contact_control");
     }
-    Some(raw.to_owned())
+    Ok(Some(controls))
 }
 
-/// Extract optional gender, region, signature, add-source (`ModContact` field `27` with field `18`
-/// fallback), contact creation time (field `87`), and friend privacy settings from an authenticated
-/// `ModContact` record.
-pub fn contact_profile_extras(record: &ContactRecord) -> Result<ContactProfileExtras> {
-    ordinary_identity(&record.username)?;
-    ensure!(
-        !record.username.ends_with("@chatroom"),
-        "non_group_contact_required"
-    );
-    ensure!(
-        wire::decode_contact_record(&record.raw)?.username == record.username,
-        "contact_identity_mismatch"
-    );
-    let fields = p::decode(&record.raw)?;
-    let controlled = controlled_contact_fields(&record.raw)?;
-
-    let varint = |number| match p::optional(&fields, number)? {
-        Some(p::Value::Varint(v)) => Ok(Some(*v)),
-        Some(_) => bail!("invalid_contact_field_wire_type"),
-        None => Ok(None),
-    };
-    let text = |number, max_bytes| -> Result<Option<String>> {
-        Ok(p::optional_data(&fields, number)?.and_then(|b| clean_contact_text(b, max_bytes)))
-    };
-    let signed_varint = |number| -> Result<Option<i32>> {
-        Ok(varint(number)?.and_then(|v| {
-            let signed = v as u32 as i32;
-            if v <= u32::MAX as u64 || (signed < 0 && v == signed as i64 as u64) {
-                Some(signed).filter(|&s| s != 0)
-            } else {
-                None
-            }
-        }))
-    };
-
-    let sex = varint(5)?
-        .and_then(|v| u32::try_from(v).ok())
-        .filter(|v| matches!(v, 1 | 2));
-    let province = text(19, 128)?;
-    let city = text(20, 128)?;
-    let signature = text(21, 512)?;
-    let country = text(38, 128)?;
-    let source = match (!controlled.contains(&27))
-        .then(|| signed_varint(27))
-        .transpose()?
-        .flatten()
-    {
-        Some(v) => Some(v),
-        None => signed_varint(18)?,
-    };
-    let contact_create_time = if controlled.contains(&87) {
-        None
-    } else {
-        varint(87)?
-            .and_then(|v| u32::try_from(v).ok())
-            .filter(|&t| t > 0)
-    };
-
-    let mask = varint(7)?.and_then(|v| u32::try_from(v).ok());
-    let primary = if controlled.contains(&8) {
-        None
-    } else {
-        varint(8)?.and_then(|v| u32::try_from(v).ok())
-    };
-    let friend_privacy = match (mask, primary) {
-        (Some(m), Some(flags)) if (m & FRIEND_PRIVACY_MASK) == FRIEND_PRIVACY_MASK => {
-            Some(ContactPrivacySettings::from_contact_flags(flags))
+fn field_control(raw: &[u8]) -> Result<ContactFieldControl> {
+    let info = p::decode(raw)?;
+    let small = |number| -> Result<Option<u32>> {
+        match p::optional(&info, number)? {
+            None => Ok(None),
+            Some(p::Value::Varint(value)) => Ok(Some(u32::try_from(*value)?)),
+            Some(_) => bail!("invalid_contact_control"),
         }
-        _ => None,
     };
-
-    Ok(ContactProfileExtras {
-        sex,
-        province,
-        city,
-        country,
-        signature,
-        source,
-        contact_create_time,
-        friend_privacy,
+    let group_id = small(1)?.unwrap_or_default();
+    small(3)?;
+    let version = match p::optional(&info, 2)? {
+        None => 0,
+        Some(p::Value::Varint(value)) => *value,
+        Some(_) => bail!("invalid_contact_control"),
+    };
+    let mut fields = Vec::new();
+    for field in info.iter().filter(|field| field.number == 4) {
+        ensure!(fields.len() < MAX_CONTROLS, "contact_control_limit");
+        let p::Value::Bytes(item) = &field.value else {
+            bail!("invalid_contact_control");
+        };
+        let item = p::decode(item)?;
+        match p::optional(&item, 1)? {
+            None => {}
+            Some(p::Value::Varint(number)) => fields.push(u32::try_from(*number)?),
+            Some(_) => bail!("invalid_contact_control"),
+        }
+    }
+    Ok(ContactFieldControl {
+        group_id,
+        version,
+        fields,
+        raw: raw.to_vec(),
     })
 }
 

@@ -1,18 +1,20 @@
 use super::*;
 use wechat_protocol::{protobuf as p, wire::SyncCommand};
 
-/// A pushed ModContact for "peer" with a label list in field 61 and, when
-/// `controlled`, a field 89 control naming field 61.
-fn push(list: &str, controlled: bool) -> SyncCommand {
+/// A pushed ModContact for "peer" (a friend) with a label list in field 61
+/// and, with `version`, a field 89 control naming field 61.
+fn push(list: &str, version: Option<u64>) -> SyncCommand {
     let mut fields = vec![
         p::bytes(1, &p::bytes(1, b"peer")),
         p::bytes(2, &p::bytes(1, b"Peer nickname")),
+        p::uint(7, u64::from(u32::MAX)),
+        p::uint(8, 3),
         p::bytes(61, list.as_bytes()),
     ];
-    if controlled {
+    if let Some(version) = version {
         let control = p::message(&[
             p::uint(1, 1),
-            p::uint(2, 7),
+            p::uint(2, version),
             p::uint(3, 1),
             p::bytes(4, &p::uint(1, 61)),
         ])
@@ -57,7 +59,7 @@ fn saved_list(core: &Core) -> Option<String> {
 #[test]
 fn a_pushed_label_list_is_saved_and_an_unknown_label_fetches_the_list() {
     let (_temp, mut core) = super::super::groups::tests::fixture();
-    core.apply_sync_command("one", &push(",1,2", false), "labels-1", "live")
+    core.apply_sync_command("one", &push(",1,2", None), "labels-1", "live")
         .unwrap();
     // Saved verbatim, leading empty segment included, as the official client does.
     assert_eq!(saved_list(&core).as_deref(), Some(",1,2"));
@@ -80,7 +82,7 @@ fn a_pushed_label_list_is_saved_and_an_unknown_label_fetches_the_list() {
         vec![(2, "b", 0), (1, "a2", 1)]
     );
     // Known labels now: a later list naming them queues nothing.
-    core.apply_sync_command("one", &push("1", false), "labels-2", "live")
+    core.apply_sync_command("one", &push("1", None), "labels-2", "live")
         .unwrap();
     assert_eq!(saved_list(&core).as_deref(), Some("1"));
     assert!(core.contact_label_refresh("one").is_none());
@@ -89,12 +91,20 @@ fn a_pushed_label_list_is_saved_and_an_unknown_label_fetches_the_list() {
 }
 
 #[test]
-fn a_version_controlled_label_list_is_left_to_the_exact_lookup() {
+fn a_label_list_under_a_version_that_is_not_newer_keeps_the_saved_list() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    core.apply_sync_command("one", &push("1,2", true), "labels-controlled", "live")
+    // The first version seen for the group is accepted.
+    core.apply_sync_command("one", &push("1,2", Some(7)), "labels-v7", "live")
         .unwrap();
-    assert_eq!(saved_list(&core), None);
-    assert!(core.contact_label_refresh("one").is_none());
+    assert_eq!(saved_list(&core).as_deref(), Some("1,2"));
+    // The same version again keeps the saved list.
+    core.apply_sync_command("one", &push("3", Some(7)), "labels-v7-again", "live")
+        .unwrap();
+    assert_eq!(saved_list(&core).as_deref(), Some("1,2"));
+    // A newer one replaces it.
+    core.apply_sync_command("one", &push("3", Some(8)), "labels-v8", "live")
+        .unwrap();
+    assert_eq!(saved_list(&core).as_deref(), Some("3"));
 }
 
 #[test]
@@ -110,14 +120,13 @@ fn a_refresh_queued_before_logout_is_dropped_without_fetching() {
 }
 
 #[test]
-fn a_label_list_that_cannot_be_saved_never_holds_the_contact_update() {
+fn a_label_list_is_saved_as_received() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    // A control character: refused by the profile writer.
-    core.apply_sync_command("one", &push("1\n2", false), "labels-bad", "live")
+    // Linux saves field 61 without checking it, a control character included.
+    core.apply_sync_command("one", &push("1\n2", None), "labels-raw", "live")
         .unwrap();
-    assert!(core.store.runtime("one", "labels-bad").unwrap().is_some());
-    assert_eq!(saved_list(&core), None);
-    // The contact's other fields are saved.
+    assert!(core.store.runtime("one", "labels-raw").unwrap().is_some());
+    assert_eq!(saved_list(&core).as_deref(), Some("1\n2"));
     let contact = core
         .profile_reader_owned("one")
         .unwrap()

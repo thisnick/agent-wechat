@@ -313,8 +313,8 @@ mod tests {
             id: 2,
             payload: p::message(&[
                 p::bytes(1, &p::bytes(1, b"peer")),
-                p::uint(7, 512),
-                p::uint(8, if muted { 512 } else { 0 }),
+                p::uint(7, u64::from(u32::MAX)),
+                p::uint(8, 3 | if muted { 512 } else { 0 }),
             ])
             .unwrap(),
         }];

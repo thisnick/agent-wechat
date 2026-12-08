@@ -558,25 +558,6 @@ impl Core {
         blocked.reason = reason;
         self.skip_unsupported_command(account, command, receipt, origin, &blocked)
     }
-    /// Whether a business-account record has the contact type (0 to 4) the
-    /// business writer requires, from the record or the saved contact row.
-    fn business_contact_type_known(
-        &self,
-        account: &str,
-        username: &str,
-        patch: &ContactProjection,
-    ) -> Result<bool> {
-        let local_type = match patch.fields.get("local_type") {
-            Some(SqlValue::Integer(value)) => value.parse::<i64>().ok(),
-            Some(_) => None,
-            None => match self.profile_reader(account)?.contact(username) {
-                Ok(saved) => saved.local_type,
-                Err(wechat_profile::ProfileError::NotCached) => None,
-                Err(error) => return Err(error.into()),
-            },
-        };
-        Ok(matches!(local_type, Some(0..=4)))
-    }
     fn apply_sync_command_once(
         &self,
         account: &str,
@@ -603,7 +584,9 @@ impl Core {
             self.retain_ignored_sync_control(account, command, receipt, origin)?;
             return Ok(());
         }
-        if !matches!(command.id, 2 | 5) {
+        // Linux handles commands 2 and 17 alike: both carry a ModContact
+        // (dispatch 0x6226f90 to HandleRespContact 0x786c1e0).
+        if !matches!(command.id, 2 | 5 | 17) {
             return Err(command_blocker(command).into());
         }
         let state = self.account_state(account)?;
@@ -622,7 +605,7 @@ impl Core {
             keys: &keys,
             options: &options,
         };
-        if command.id == 2 {
+        if matches!(command.id, 2 | 17) {
             return self.apply_contact_command(step, target);
         }
         let message = parsed.context(codes::MISSING_PARSED_MESSAGE)?;
@@ -2155,7 +2138,7 @@ pub(crate) mod encrypted_roundtrip {
     }
 
     #[test]
-    fn a_business_record_the_writer_refuses_is_skipped_with_its_bytes_kept() {
+    fn a_business_record_without_flags_is_saved_with_contact_type_0() {
         let temporary = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -2163,8 +2146,15 @@ pub(crate) mod encrypted_roundtrip {
         core.configure_profile_format_key(&[9; 16]).unwrap();
         core.install_login_state("one", &state(), None).unwrap();
         core.ensure_managed_profile("one", &state()).unwrap();
-        // A new business account (verify bit 8) with no contact type: the
-        // business writer needs a type of 0 to 4 and refuses the row.
+        let local_type = || {
+            core.profile_reader("one")
+                .unwrap()
+                .contact("gh_synthetic_business")
+                .unwrap()
+                .local_type
+        };
+        // A new business account (verify bit 8) with no flags: Linux derives
+        // contact type 0, which the business writer accepts.
         let command = SyncCommand {
             id: 2,
             payload: p::message(&[
@@ -2175,24 +2165,12 @@ pub(crate) mod encrypted_roundtrip {
         };
         core.apply_sync_command("one", &command, "projected:biz-fixture:0", "live")
             .unwrap();
-        let label: Value = serde_json::from_slice(
-            &store
-                .runtime("one", "skipped-control:projected:biz-fixture:0")
-                .unwrap()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(label["reason"], "business_contact_unwritable");
-        let key = "sync-control:projected:biz-fixture:0";
-        assert_eq!(
-            *core
-                .vault
-                .open_record("one", key, &store.runtime("one", key).unwrap().unwrap())
-                .unwrap(),
-            command.payload
-        );
-        // With a full flag the record carries contact type 1, and the business
-        // writer saves it normally.
+        assert!(store
+            .runtime("one", "skipped-control:projected:biz-fixture:0")
+            .unwrap()
+            .is_none());
+        assert_eq!(local_type(), Some(0));
+        // With a full flag the record carries contact type 1.
         let complete = SyncCommand {
             id: 2,
             payload: p::message(&[
@@ -2205,18 +2183,7 @@ pub(crate) mod encrypted_roundtrip {
         };
         core.apply_sync_command("one", &complete, "projected:biz-fixture:1", "live")
             .unwrap();
-        assert!(store
-            .runtime("one", "skipped-control:projected:biz-fixture:1")
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            core.profile_reader("one")
-                .unwrap()
-                .contact("gh_synthetic_business")
-                .unwrap()
-                .local_type,
-            Some(1)
-        );
+        assert_eq!(local_type(), Some(1));
     }
 
     #[test]

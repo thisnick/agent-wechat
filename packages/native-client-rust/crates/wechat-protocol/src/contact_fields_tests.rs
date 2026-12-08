@@ -65,82 +65,89 @@ fn mute_and_pin_read_only_understood_masks() {
 }
 
 #[test]
-fn contact_profile_extras_reads_literal_source_and_create_time_wire_bytes() {
-    // {1: {1: "peer"}, 5: 2, 26: 9, 27: 17, 87: 1742774400}
-    // Field 26 (Level=9) must be ignored in favor of field 27 (Source=17).
-    let wire = hex::decode("0a060a04706565722802d00109d80111b80580c182bf06").unwrap();
-    let extras = contact_profile_extras(&record("peer", &wire)).unwrap();
-    assert_eq!(extras.sex, Some(2));
-    assert_eq!(extras.source, Some(17));
-    assert_eq!(extras.contact_create_time, Some(1_742_774_400));
-
-    // When field 27 is absent, field 18 (AddContactScene=14) acts as fallback.
-    // {1: {1: "peer"}, 18: 14, 26: 9}
-    let fallback_wire = hex::decode("0a060a047065657290010ed00109").unwrap();
-    let fallback = contact_profile_extras(&record("peer", &fallback_wire)).unwrap();
-    assert_eq!(fallback.source, Some(14));
+fn field_controls_keep_each_entry_with_its_version_and_bytes() {
+    // ModContact {89: {1: 2, 2: {1: 1, 2: 7, 3: 3, 4: {1: 10}, 4: {1: 11}, 4: {1: 12}},
+    // 2: {1: 4, 2: 9, 3: 1, 4: {1: 87}}}}. The first entry has the shape the official
+    // Linux 4.1.13.26 client saved in a contact's extra_buffer field 43 (remark fields
+    // in group 1); the group and version numbers are made up.
+    let first = hex::decode("0801100718032202080a2202080b2202080c").unwrap();
+    let second = hex::decode("08041009180122020857").unwrap();
+    let raw = hex::decode(concat!(
+        "ca0522",
+        "0802",
+        "1212",
+        "0801100718032202080a2202080b2202080c",
+        "120a",
+        "08041009180122020857"
+    ))
+    .unwrap();
+    let controls = contact_field_controls(&raw).unwrap().unwrap();
+    assert_eq!(controls.len(), 2);
+    assert_eq!(
+        (
+            controls[0].group_id,
+            controls[0].version,
+            &controls[0].fields[..]
+        ),
+        (1, 7, &[10, 11, 12][..])
+    );
+    assert_eq!(controls[0].raw, first);
+    assert_eq!(
+        (
+            controls[1].group_id,
+            controls[1].version,
+            &controls[1].fields[..]
+        ),
+        (4, 9, &[87][..])
+    );
+    assert_eq!(controls[1].raw, second);
+    assert_eq!(controlled_contact_fields(&raw).unwrap(), [10, 11, 12, 87]);
 }
 
 #[test]
-fn contact_profile_extras_respects_controlled_flags_and_rejects_invalid_records() {
-    let raw = p::message(&[
-        p::bytes(1, &p::message(&[p::bytes(1, b"peer_friend")]).unwrap()),
-        p::uint(5, 1),
-        p::uint(7, u64::from(u32::MAX)),
-        p::uint(8, 0x800000 | 0x1),
-        p::bytes(19, b"Example Province"),
-        p::bytes(20, b"Example City"),
-        p::bytes(21, b"Example Bio"),
-        p::uint(27, 17),
-        p::bytes(38, b"CN"),
-        p::uint(87, 1_742_774_400),
-    ])
-    .unwrap();
-    let extras = contact_profile_extras(&record("peer_friend", &raw)).unwrap();
-    assert_eq!(extras.sex, Some(1));
-    assert_eq!(extras.province.as_deref(), Some("Example Province"));
-    assert_eq!(extras.city.as_deref(), Some("Example City"));
-    assert_eq!(extras.country.as_deref(), Some("CN"));
-    assert_eq!(extras.signature.as_deref(), Some("Example Bio"));
-    assert_eq!(extras.source, Some(17));
-    assert_eq!(extras.contact_create_time, Some(1_742_774_400));
+fn field_controls_read_like_linux_and_reject_only_malformed_lists() {
+    // {2: {1: "x"}}: a ModContact without field 89.
     assert_eq!(
-        extras.friend_privacy,
-        Some(crate::ContactPrivacySettings {
-            chats_only: true,
-            hide_my_posts: false,
-            hide_their_posts: false,
-        })
+        contact_field_controls(&hex::decode("12030a0178").unwrap()).unwrap(),
+        None
     );
-
-    // Version-controlled fields 8, 27, 87 suppress friend_privacy, source(27), and create_time(87).
-    let controlled_fields = p::message(&[
-        p::bytes(1, &p::message(&[p::bytes(1, b"peer_friend")]).unwrap()),
-        p::uint(7, u64::from(u32::MAX)),
-        p::uint(8, 0x800000 | 0x1),
-        p::uint(27, 17),
-        p::uint(87, 1_742_774_400),
-        p::bytes(
-            89,
-            &p::message(&[p::bytes(
-                2,
-                &p::message(&[
-                    p::bytes(4, &p::message(&[p::uint(1, 8)]).unwrap()),
-                    p::bytes(4, &p::message(&[p::uint(1, 27)]).unwrap()),
-                    p::bytes(4, &p::message(&[p::uint(1, 87)]).unwrap()),
-                ])
-                .unwrap(),
-            )])
-            .unwrap(),
-        ),
-    ])
+    // {89: {1: 0}}: an empty list is present, not absent.
+    assert_eq!(
+        contact_field_controls(&hex::decode("ca05020800").unwrap()).unwrap(),
+        Some(vec![])
+    );
+    // An entry without a version reads as version 0.
+    let unversioned = contact_field_controls(&hex::decode("ca05080801120408011800").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (unversioned[0].version, unversioned[0].fields.len()),
+        (0, 0)
+    );
+    // Counts that don't match (list says 7, entry says 5) and field numbers
+    // Linux keeps nothing for (9, 999) are read as they are.
+    let loose = contact_field_controls(
+        &hex::decode("ca05130807120f08031002180522020809220308e707").unwrap(),
+    )
+    .unwrap()
     .unwrap();
-    let suppressed = contact_profile_extras(&record("peer_friend", &controlled_fields)).unwrap();
-    assert_eq!(suppressed.friend_privacy, None);
-    assert_eq!(suppressed.source, None);
-    assert_eq!(suppressed.contact_create_time, None);
-
-    // Reject groups and mismatched identities.
-    assert!(contact_profile_extras(&record("g@chatroom", &raw)).is_err());
-    assert!(contact_profile_extras(&record("other_peer", &raw)).is_err());
+    assert_eq!(
+        loose,
+        vec![ContactFieldControl {
+            group_id: 3,
+            version: 2,
+            fields: vec![9, 999],
+            raw: hex::decode("08031002180522020809220308e707").unwrap(),
+        }]
+    );
+    for bad in [
+        "ca0504120208ff",               // truncated entry
+        "ca05030a0178",                 // list count is text
+        "ca050b12090801100122030a0178", // field number is text
+    ] {
+        assert!(
+            contact_field_controls(&hex::decode(bad).unwrap()).is_err(),
+            "{bad}"
+        );
+    }
 }

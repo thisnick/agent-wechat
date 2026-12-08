@@ -1,0 +1,113 @@
+use super::*;
+use std::sync::Mutex;
+use wechat_protocol::{protobuf as p, wire::SyncCommand};
+
+/// A friend's whole record: mask 0xffffffff, flags 1, gender 1.
+fn record(username: &str) -> Vec<u8> {
+    p::message(&[
+        p::bytes(1, &p::bytes(1, username.as_bytes())),
+        p::uint(5, 1),
+        p::uint(7, u64::from(u32::MAX)),
+        p::uint(8, 1),
+    ])
+    .unwrap()
+}
+
+/// Answers contact lookups with each requested friend's record and keeps
+/// the requests; fails them all while `fail` is set.
+#[derive(Default)]
+struct Lookups {
+    requests: Mutex<Vec<Vec<String>>>,
+    fail: bool,
+}
+impl crate::upstream::Upstream for Lookups {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
+        self.requests.lock().unwrap().push(ids.to_vec());
+        if self.fail {
+            bail!("lookup unavailable");
+        }
+        let mut fields = vec![p::bytes(1, &p::int32(1, 0)), p::uint(2, ids.len() as u64)];
+        fields.extend(ids.iter().map(|id| p::bytes(3, &record(id))));
+        fields.extend(ids.iter().map(|_| p::uint(4, 0)));
+        p::message(&fields)
+    }
+}
+
+fn use_upstream(core: &mut Arc<Core>, upstream: Arc<Lookups>) {
+    Arc::get_mut(&mut Arc::get_mut(core).unwrap().shared)
+        .unwrap()
+        .upstream = upstream;
+}
+
+fn rebuilt(core: &Core, username: &str) -> bool {
+    let contact = core
+        .profile_reader_owned("one")
+        .unwrap()
+        .contact(username)
+        .unwrap();
+    wechat_profile::contact_profile(&contact).unwrap().rebuilt
+}
+
+#[test]
+fn friends_saved_before_whole_records_are_looked_up_once_after_catch_up() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    // "peer" already has a whole record; "other" was saved by an older build.
+    core.apply_sync_command(
+        "one",
+        &SyncCommand {
+            id: 2,
+            payload: record("peer"),
+        },
+        "peer-record",
+        "live",
+    )
+    .unwrap();
+    let lookups = Arc::new(Lookups::default());
+    use_upstream(&mut core, lookups.clone());
+    // Nothing runs before the account's history has caught up.
+    assert_eq!(core.backfill_contact_profiles("one").unwrap(), None);
+    assert!(lookups.requests.lock().unwrap().is_empty());
+
+    core.queue_contact_profile_backfill("one").unwrap();
+    assert!(!rebuilt(&core, "other"));
+    assert_eq!(core.backfill_contact_profiles("one").unwrap(), None);
+    assert_eq!(
+        *lookups.requests.lock().unwrap(),
+        vec![vec!["other".to_string()]]
+    );
+    assert!(rebuilt(&core, "other"));
+    // Done for good: a later start doesn't look anyone up again.
+    assert!(core.store.runtime("one", DONE_KEY).unwrap().is_some());
+    core.queue_contact_profile_backfill("one").unwrap();
+    assert_eq!(core.backfill_contact_profiles("one").unwrap(), None);
+    assert!(!core.backfill_accounts().contains("one"));
+    assert_eq!(lookups.requests.lock().unwrap().len(), 1);
+    // The lookup queue is separate from the remark lookups'.
+    assert!(core
+        .store
+        .contact_remark_refreshes("one")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_failed_lookup_keeps_the_queue_for_a_later_pass() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let lookups = Arc::new(Lookups {
+        fail: true,
+        ..Default::default()
+    });
+    use_upstream(&mut core, lookups.clone());
+    core.queue_contact_profile_backfill("one").unwrap();
+    let delay = core.backfill_contact_profiles("one").unwrap();
+    assert!(delay.is_some_and(|delay| delay >= 1));
+    assert_eq!(lookups.requests.lock().unwrap().len(), 1);
+    assert!(core.store.runtime("one", DONE_KEY).unwrap().is_none());
+    assert!(core.store.runtime("one", QUEUE_KEY).unwrap().is_some());
+    // The retry waits: an immediate pass sends nothing.
+    core.backfill_contact_profiles("one").unwrap();
+    assert_eq!(lookups.requests.lock().unwrap().len(), 1);
+}

@@ -325,8 +325,9 @@ pub struct NativeContact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy_pending: Option<bool>,
-    /// True while the remark is being fetched from WeChat after it changed, from
-    /// this account or another device. Edits are still accepted meanwhile.
+    /// True while the contact is being fetched from WeChat: after this account
+    /// changed the remark, or after an update the daemon couldn't read. Edits are
+    /// still accepted meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remark_pending: Option<bool>,
@@ -341,6 +342,21 @@ pub struct NativeContact {
     /// them. Empty when none are saved.
     #[serde(default)]
     pub labels: Vec<NativeContactLabelRef>,
+    /// The contact's gender, as their profile shows it. Null when they don't show one.
+    #[serde(default)]
+    pub gender: Option<wechat_core::ContactGender>,
+    /// Where the contact says they are, as WeChat sent it. Null when not set.
+    #[serde(default)]
+    pub region: Option<wechat_core::ContactRegion>,
+    /// The contact's "What's Up" text. Null when not set.
+    #[serde(default)]
+    pub signature: Option<String>,
+    /// How the contact was added. Null when WeChat sent none.
+    #[serde(default)]
+    pub source: Option<wechat_core::ContactSource>,
+    /// When the contact was added, in RFC 3339. Null when WeChat sent no time.
+    #[serde(default)]
+    pub added_at: Option<String>,
 }
 /// A label on one contact.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -920,6 +936,10 @@ pub fn typescript() -> String {
         NativeThread::decl(),
         NativeThreadMessage::decl(),
         NativeThreadAvatarMember::decl(),
+        wechat_core::ContactGender::decl(),
+        wechat_core::ContactRegion::decl(),
+        wechat_core::ContactSourceKind::decl(),
+        wechat_core::ContactSource::decl(),
         NativeContact::decl(),
         NativeContactLabelRef::decl(),
         NativeContactLabel::decl(),

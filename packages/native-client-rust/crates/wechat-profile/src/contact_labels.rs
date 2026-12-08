@@ -134,15 +134,10 @@ pub fn replace_contact_labels(
 /// Read a contact's label ID list from its `extra_buffer` field 30,
 /// verbatim. `None` when the row has no extra buffer or no field 30.
 pub fn contact_label_list(contact: &Contact) -> Result<Option<String>> {
-    let extra = match contact.raw_fields.get("extra_buffer") {
-        None | Some(SqlValue::Null) => return Ok(None),
-        Some(SqlValue::Blob(value) | SqlValue::TextBytes(value)) => STANDARD
-            .decode(value)
-            .map_err(|_| ProfileError::InvalidMetadata)?,
-        Some(SqlValue::Text(value)) => value.as_bytes().to_vec(),
-        Some(_) => return Err(ProfileError::InvalidMetadata),
-    };
-    label_list_in(&extra)
+    match crate::contact_record::contact_extra(contact)? {
+        None => Ok(None),
+        Some(extra) => label_list_in(&extra),
+    }
 }
 
 fn label_list_in(extra: &[u8]) -> Result<Option<String>> {

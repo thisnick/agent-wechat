@@ -119,7 +119,12 @@ pub fn apply_contact_business_patch(
     })
 }
 
-fn checked_identity(connection: &Connection, table: &str, id: i64, username: &str) -> Result<bool> {
+pub(crate) fn checked_identity(
+    connection: &Connection,
+    table: &str,
+    id: i64,
+    username: &str,
+) -> Result<bool> {
     let mut statement = connection.prepare(&format!(
         "SELECT id,username FROM {} WHERE id=?1 OR username=?2 LIMIT 3",
         quote_identifier(table)
@@ -155,7 +160,7 @@ fn replace_service_type(extra: &[u8], service_type: i32) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn business_fields(username: &str, business: &BusinessContactProjection) -> RawFields {
+pub(crate) fn business_fields(username: &str, business: &BusinessContactProjection) -> RawFields {
     let mut fields = RawFields::new();
     fields.insert("username".into(), SqlValue::Text(username.to_owned()));
     for (name, value) in [

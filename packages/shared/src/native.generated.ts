@@ -2262,8 +2262,9 @@ privacyVersion?: string,
  */
 privacyPending?: boolean,
 /**
- * True while the remark is being fetched from WeChat after it changed, from
- * this account or another device. Edits are still accepted meanwhile.
+ * True while the contact is being fetched from WeChat: after this account
+ * changed the remark, or after an update the daemon couldn't read. Edits are
+ * still accepted meanwhile.
  */
 remarkPending?: boolean,
 /**
@@ -2277,7 +2278,27 @@ privacyUnavailable?: string,
  * The contact's labels (tags), in the order the contact's saved list names
  * them. Empty when none are saved.
  */
-labels: Array<NativeContactLabelRef>, };
+labels: Array<NativeContactLabelRef>,
+/**
+ * The contact's gender, as their profile shows it. Null when they don't show one.
+ */
+gender: ContactGender | null,
+/**
+ * Where the contact says they are, as WeChat sent it. Null when not set.
+ */
+region: ContactRegion | null,
+/**
+ * The contact's "What's Up" text. Null when not set.
+ */
+signature: string | null,
+/**
+ * How the contact was added. Null when WeChat sent none.
+ */
+source: ContactSource | null,
+/**
+ * When the contact was added, in RFC 3339. Null when WeChat sent no time.
+ */
+addedAt: string | null, };
 export type NativeContactLabelRef = {
 /**
  * Label ID, as in `GET /contact-labels`.
