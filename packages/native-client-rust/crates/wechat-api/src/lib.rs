@@ -843,9 +843,9 @@ async fn ack(
     ))
 }
 /// Request to issue an API token.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TokenRequest {
+pub(crate) struct TokenRequest {
     /// A label for the token.
     name: String,
     /// Account IDs the token can use, or `*` for every account.
@@ -853,6 +853,7 @@ struct TokenRequest {
     /// Scopes the token grants: `read`, `send`, `media`, `login`, `calls`, `admin` and so on.
     scopes: Vec<String>,
     /// Unix time in seconds when the token stops working. Omit it for no expiry.
+    #[ts(optional, type = "number")]
     expires_at: Option<i64>,
 }
 async fn issue_token(
