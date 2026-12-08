@@ -358,23 +358,20 @@ wx contacts find <QUERY> | position 1, required | Text to search for: a name, re
 wx contacts get | - | Show a saved entry by ID
 wx contacts get <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx contacts labels | - | List, refresh, create, rename or delete the account's contact labels (tags)
-wx contacts labels create | - | Create a label. The result's `label` carries the new label's ID
+wx contacts labels create | - | Create a label, or return the label that already has the name. The result's `label` carries its ID. Running it again is safe
 wx contacts labels create --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx contacts labels create --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts labels create --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx contacts labels create <NAME> | position 1, required | Label name: not blank, at most 36 UTF-16 units, none of `、，；,;`, and not the name of another label
-wx contacts labels delete | - | Delete a label. It no longer shows on any contact that had it
+wx contacts labels create <NAME> | position 1, required | Label name: not blank, at most 36 UTF-16 units and none of `、，；,;`
+wx contacts labels delete | - | Delete a label. It no longer shows on any contact that had it. A label that is already gone is reported as `contact_label_not_found`
 wx contacts labels delete --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx contacts labels delete --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts labels delete --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts labels delete <ID> | position 1, required | Label ID from `wx contacts labels list`
 wx contacts labels list | - | List the account's contact labels saved in the profile, without asking WeChat
 wx contacts labels refresh | - | Fetch the account's contact labels from WeChat and save them. Labels renamed or deleted on another device show up only after a refresh
 wx contacts labels refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts labels refresh --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx contacts labels rename | - | Rename a label
+wx contacts labels rename | - | Rename a label. It can't take the name of another label
 wx contacts labels rename --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx contacts labels rename --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts labels rename --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts labels rename <ID> | position 1, required | Label ID from `wx contacts labels list`
 wx contacts labels rename <NAME> | position 2, required | New name, under the same rules as `create`

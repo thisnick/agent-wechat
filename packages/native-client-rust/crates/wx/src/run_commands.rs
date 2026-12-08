@@ -69,9 +69,7 @@ async fn contacts(
         ContactCommand::Requests { command } => {
             contact_requests_cli::requests(r, settings, command).await
         }
-        ContactCommand::Labels { command } => {
-            contact_labels_cli::labels(r, settings, command).await
-        }
+        ContactCommand::Labels { command } => contact_labels_cli::labels(r, command).await,
         ContactCommand::Set {
             id,
             privacy,

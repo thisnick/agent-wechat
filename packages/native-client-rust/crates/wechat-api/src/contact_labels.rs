@@ -2,6 +2,12 @@
 //! refresh from WeChat, and creating, renaming and deleting labels. A
 //! contact's own labels are part of `NativeContact` and change through
 //! `PATCH /contacts/{id}`.
+//!
+//! Creating, renaming and deleting take no `Idempotency-Key` (one sent is
+//! ignored): each request is its own operation, and retrying is safe. A create
+//! for a name a label already has returns that label, a rename to the current
+//! name sends nothing, and deleting a label that is gone returns 404
+//! `contact_label_not_found`.
 use super::*;
 #[cfg(test)]
 use crate::http_route_table::{Body, Idempotency, Route, Scope};
@@ -53,13 +59,13 @@ pub(crate) const ROUTES: &[Route] = &[
         id: "createContactLabel",
         tag: "contacts",
         scope: Scope::One("admin"),
-        idempotency: Idempotency::Required,
+        idempotency: Idempotency::No,
         request: Body::Type("NativeContactLabelName"),
         query: Body::None,
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Create a contact label. The finished operation's result carries the new label's ID and name.",
+        summary: "Create a contact label, or return the label that already has the name. The finished operation's result carries the label's ID and name, and `reused` when it already existed. Takes no idempotency key; retrying is safe.",
     },
     Route {
         method: "PATCH",
@@ -67,13 +73,13 @@ pub(crate) const ROUTES: &[Route] = &[
         id: "renameContactLabel",
         tag: "contacts",
         scope: Scope::One("admin"),
-        idempotency: Idempotency::Required,
+        idempotency: Idempotency::No,
         request: Body::Type("NativeContactLabelName"),
         query: Body::None,
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Rename a saved contact label, addressed by its ID.",
+        summary: "Rename a saved contact label, addressed by its ID. Takes no idempotency key; renaming a label to its current name sends nothing.",
     },
     Route {
         method: "DELETE",
@@ -81,13 +87,13 @@ pub(crate) const ROUTES: &[Route] = &[
         id: "deleteContactLabel",
         tag: "contacts",
         scope: Scope::One("admin"),
-        idempotency: Idempotency::Required,
+        idempotency: Idempotency::No,
         request: Body::None,
         query: Body::None,
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Delete a saved contact label, addressed by its ID. WeChat removes it from its contacts.",
+        summary: "Delete a saved contact label, addressed by its ID. WeChat removes it from its contacts. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.",
     },
 ];
 
@@ -122,37 +128,31 @@ async fn create(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path(a): Path<String>,
-    headers: HeaderMap,
     Json(input): Json<contracts::NativeContactLabelName>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
     let contacts = app.core.contact_account(&a);
-    contact_requests::accepted(contacts.create_label(key, input.name).await?)
+    contact_requests::accepted(contacts.create_label(input.name).await?)
 }
 
 async fn rename(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
     Json(input): Json<contracts::NativeContactLabelName>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
     let id = label_id(&id)?;
     let contacts = app.core.contact_account(&a);
-    contact_requests::accepted(contacts.rename_label(key, id, input.name).await?)
+    contact_requests::accepted(contacts.rename_label(id, input.name).await?)
 }
 
 async fn remove(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
     let id = label_id(&id)?;
-    contact_requests::accepted(app.core.contact_account(&a).delete_label(key, id).await?)
+    contact_requests::accepted(app.core.contact_account(&a).delete_label(id).await?)
 }

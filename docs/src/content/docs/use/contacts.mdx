@@ -195,12 +195,14 @@ DELETE /v1/accounts/ACCOUNT_ID/contact-labels/7
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "expectedVersion": "PRIVACY_VERSION" }
 ```
 
-The changes take an `Idempotency-Key` header and return an operation. A finished create has the new label's ID and name in its `result.label`. `labelIds` replaces all of the contact's labels; `[]` removes them. Each contact has a `labels` list with the ID and name of each of its labels.
+Each change returns an operation. Creating, renaming and deleting a label take no `Idempotency-Key`; changing a contact's labels takes one, like its other settings. A finished create has the label's ID and name in its `result.label`. `labelIds` replaces all of the contact's labels; `[]` removes them. Each contact has a `labels` list with the ID and name of each of its labels.
 
 </TabItem>
 </Tabs>
 
-A name can't be blank, longer than 36 characters (an emoji counts as two), contain `、，；,;`, or repeat another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact.
+A name can't be blank, longer than 36 characters (an emoji counts as two), or contain `、，；,;`, and a rename can't take another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact.
+
+Retrying a label change is safe. Creating a name that a label already has returns that label (`result.reused` is true) instead of making a second one, renaming a label to its current name changes nothing, and deleting a label that is already gone returns `contact_label_not_found` (404), which a retry can treat as done.
 
 WeChat doesn't announce labels renamed or deleted on another device. The list is fetched again when the daemon starts, after your own changes, when a contact names a label it doesn't know, and with `wx contacts labels refresh` (`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`).
 

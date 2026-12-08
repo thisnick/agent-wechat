@@ -9,37 +9,56 @@ pub(crate) enum ContactLabelCommand {
     /// Fetch the account's contact labels from WeChat and save them. Labels renamed or
     /// deleted on another device show up only after a refresh.
     Refresh {
-        /// Return as soon as the work is queued instead of waiting for it.
-        #[arg(long)]
-        detach: bool,
-        /// Seconds to wait for completion; the work keeps running after the wait ends.
-        #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-        wait: u64,
+        #[command(flatten)]
+        options: LabelWaitOptions,
     },
-    /// Create a label. The result's `label` carries the new label's ID.
+    /// Create a label, or return the label that already has the name. The result's `label`
+    /// carries its ID. Running it again is safe.
     Create {
-        /// Label name: not blank, at most 36 UTF-16 units, none of `、，；,;`, and
-        /// not the name of another label.
+        /// Label name: not blank, at most 36 UTF-16 units and none of `、，；,;`.
         name: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: LabelWaitOptions,
     },
-    /// Rename a label.
+    /// Rename a label. It can't take the name of another label.
     Rename {
         /// Label ID from `wx contacts labels list`.
         id: u32,
         /// New name, under the same rules as `create`.
         name: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: LabelWaitOptions,
     },
-    /// Delete a label. It no longer shows on any contact that had it.
+    /// Delete a label. It no longer shows on any contact that had it. A label that is already
+    /// gone is reported as `contact_label_not_found`.
     Delete {
         /// Label ID from `wx contacts labels list`.
         id: u32,
         #[command(flatten)]
-        options: MutationOptions,
+        options: LabelWaitOptions,
     },
+}
+
+/// How long a label command waits for its operation. Label edits take no idempotency key: each
+/// run is its own operation.
+#[derive(Args, Clone, Copy)]
+pub(crate) struct LabelWaitOptions {
+    /// Return as soon as the work is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for completion; the work keeps running after the wait ends.
+    #[arg(long, default_value_t = 30, conflicts_with = "detach")]
+    wait: u64,
+}
+
+impl LabelWaitOptions {
+    fn seconds(self) -> u64 {
+        if self.detach {
+            0
+        } else {
+            self.wait
+        }
+    }
 }
 
 /// The label part of `wx contacts set`.
@@ -64,39 +83,45 @@ impl ContactLabelOptions {
     }
 }
 
-pub(crate) async fn labels(
-    r: &Remote,
-    config: &settings::File,
-    command: ContactLabelCommand,
-) -> Result<Value> {
+pub(crate) async fn labels(r: &Remote, command: ContactLabelCommand) -> Result<Value> {
     let (method, path, body, options) = match command {
         ContactLabelCommand::List => return r.get(&r.path("contact-labels")?).await,
-        ContactLabelCommand::Refresh { detach, wait } => {
+        ContactLabelCommand::Refresh { options } => {
             let op = r
                 .post(&r.path("contact-labels/refresh")?, json!({}))
                 .await?;
-            return wait_operation(r, op, if detach { 0 } else { wait }).await;
+            return wait_operation(r, op, options.seconds()).await;
         }
         ContactLabelCommand::Create { name, options } => (
             reqwest::Method::POST,
             "contact-labels".to_owned(),
-            json!({"name":name}),
+            Some(json!({"name":name})),
             options,
         ),
         ContactLabelCommand::Rename { id, name, options } => (
             reqwest::Method::PATCH,
             format!("contact-labels/{id}"),
-            json!({"name":name}),
+            Some(json!({"name":name})),
             options,
         ),
         ContactLabelCommand::Delete { id, options } => (
             reqwest::Method::DELETE,
             format!("contact-labels/{id}"),
-            json!({}),
+            None,
             options,
         ),
     };
-    client_actions::mutation(r, config, method, &path, body, options).await
+    let op = r.request(method, &r.path(&path)?, body, None).await?;
+    wait_operation_checked(r, op, options.seconds(), |op| {
+        if op["accountId"].as_str() != Some(r.account()?)
+            || op["kind"] != "contact_mutation"
+            || op["id"].as_str().is_none_or(str::is_empty)
+        {
+            bail!("contact label operation identity unverified");
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -117,16 +142,12 @@ mod tests {
     }
 
     #[test]
-    fn label_commands_parse_with_the_usual_mutation_options() {
-        assert!(parse(&[
-            "labels",
-            "create",
-            "Work",
-            "--idempotency-key",
-            "k",
-            "--detach"
-        ])
-        .is_ok());
+    fn label_commands_parse_with_wait_options_and_no_key() {
+        assert!(parse(&["labels", "create", "Work", "--detach"]).is_ok());
+        assert!(parse(&["labels", "create", "Work", "--idempotency-key", "k"]).is_err());
+        assert!(parse(&["labels", "delete", "7", "--idempotency-key", "k"]).is_err());
+        assert!(parse(&["labels", "refresh", "--wait", "5"]).is_ok());
+        assert!(parse(&["labels", "create", "Work", "--detach", "--wait", "5"]).is_err());
         assert!(parse(&["labels", "rename", "7", "Office", "--wait", "60"]).is_ok());
         assert!(parse(&["labels", "delete", "7"]).is_ok());
         assert!(parse(&["labels", "delete", "seven"]).is_err());

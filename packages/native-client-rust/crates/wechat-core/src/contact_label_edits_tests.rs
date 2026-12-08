@@ -4,7 +4,8 @@ use wechat_protocol::protobuf as p;
 
 /// A label server: keeps the account's labels, answers CGIs 635 to 639 in the
 /// shapes `wechat_protocol::contact_labels` decodes, and records every CGI it
-/// is asked. `lost` makes every request fail as a lost response would.
+/// is asked. `lost` makes every request fail as a lost response would;
+/// `create_reply_lost` applies a create and then loses its reply.
 #[derive(Default)]
 struct LabelServer {
     labels: Mutex<Vec<(u32, String)>>,
@@ -12,6 +13,7 @@ struct LabelServer {
     lost: bool,
     refuse: bool,
     list_fails: bool,
+    create_reply_lost: bool,
 }
 
 fn base(code: i32) -> Vec<u8> {
@@ -46,7 +48,7 @@ impl crate::upstream::Upstream for LabelServer {
         }
         let fields = p::decode(&request.body)?;
         let mut labels = self.labels.lock().unwrap();
-        Ok(match request.cgi {
+        let reply = match request.cgi {
             639 => list_reply(&labels),
             635 => {
                 let pair = p::decode(p::data(&fields, 3)?)?;
@@ -71,7 +73,11 @@ impl crate::upstream::Upstream for LabelServer {
             }
             638 => p::message(&[base(0)]).unwrap(),
             other => panic!("unexpected CGI {other}"),
-        })
+        };
+        if self.create_reply_lost && request.cgi == 635 {
+            bail!("response lost");
+        }
+        Ok(reply)
     }
 }
 
@@ -152,6 +158,24 @@ async fn execute(core: &Arc<Core>, op: &Operation) -> Result<()> {
     .unwrap()
 }
 
+/// Save `list` as the peer's labels, as contact sync does when WeChat sends
+/// the contact back.
+fn sync_peer_labels(core: &Core, list: &str) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::apply_contact_label_list(
+        &location,
+        &keys,
+        "peer",
+        list,
+        &core.write_options("one", "label-test").unwrap(),
+    )
+    .unwrap();
+}
+
+fn calls(server: &LabelServer) -> Vec<u16> {
+    server.calls.lock().unwrap().clone()
+}
+
 fn operation(core: &Core, op: &Operation) -> Operation {
     core.store
         .contact_mutation("one", &op.id)
@@ -177,7 +201,6 @@ fn label_edits_are_checked_against_the_saved_list_before_admission() {
         (create(&"x".repeat(37)), "contact_label_name_too_long"),
         (create("a,b"), "contact_label_name_invalid_character"),
         (create("工作；"), "contact_label_name_invalid_character"),
-        (create("Work"), "contact_label_name_taken"),
         (rename(9, "Office"), "contact_label_not_found"),
         (rename(1, "Family"), "contact_label_name_taken"),
         (rename(1, ""), "contact_label_name_empty"),
@@ -210,10 +233,12 @@ fn label_edits_are_checked_against_the_saved_list_before_admission() {
         .unwrap();
     let record = core.store.contact_mutation("one", &op.id).unwrap();
     assert!(core.load_contact_attempt(&record).unwrap().0.rpc.is_none());
+    // Creating a saved label's name is admitted: it returns that label.
+    assert!(core.admit_contact("one", create("Work"), "taken").is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn create_rename_and_delete_fetch_the_list_again_and_replay_by_key() {
+async fn create_rename_and_delete_fetch_the_list_again_and_a_repeated_create_reuses_the_label() {
     let (_temp, mut core) = super::super::super::groups::tests::fixture();
     let server = serve(&mut core, LabelServer::default(), &[(1, "Work")]);
 
@@ -231,25 +256,52 @@ async fn create_rename_and_delete_fetch_the_list_again_and_replay_by_key() {
     assert_eq!(done.result["remoteOutcome"], "accepted");
     assert_eq!(done.result["label"], json!({"id":2,"name":"Book club"}));
     assert_eq!(done.result["profileProjection"], "complete");
-    assert_eq!(*server.calls.lock().unwrap(), [635, 639]);
+    assert_eq!(done.result["reused"], false);
+    assert_eq!(done.result["changed"], true);
+    // The list is fetched before the create and again after it.
+    assert_eq!(calls(&server), [639, 635, 639]);
     assert_eq!(saved(&core), [(1, "Work".into()), (2, "Book club".into())]);
     assert!(core.contact_label_refresh("one").is_none());
-    // The same key returns the same operation and sends nothing again.
-    let (replay, created) = core.admit_contact("one", create, "create-key").unwrap();
+    // The same internal key returns the same operation and sends nothing again.
+    let (replay, created) = core
+        .admit_contact("one", create.clone(), "create-key")
+        .unwrap();
     assert!(!created);
     assert_eq!(replay.id, op.id);
     execute(&core, &replay).await.unwrap();
-    assert_eq!(server.calls.lock().unwrap().len(), 2);
-    // A new key for the same name is now a duplicate.
-    assert_eq!(
-        admission_error(
-            &core,
-            ContactMutation::CreateLabel {
-                name: "Book club".into()
-            }
-        ),
-        "contact_label_name_taken"
-    );
+    assert_eq!(calls(&server).len(), 3);
+    // Creating the same name again finishes with the existing label after
+    // fetching the list, without a second create.
+    let (again, created) = core.admit_contact("one", create, "create-again").unwrap();
+    assert!(created);
+    execute(&core, &again).await.unwrap();
+    let reused = operation(&core, &again);
+    assert_eq!(reused.state, "succeeded");
+    assert_eq!(reused.result["reused"], true);
+    assert_eq!(reused.result["changed"], false);
+    assert_eq!(reused.result["remoteOutcome"], "not_applicable");
+    assert_eq!(reused.result["label"], json!({"id":2,"name":"Book club"}));
+    assert_eq!(reused.result["profileProjection"], "complete");
+    assert_eq!(calls(&server), [639, 635, 639, 639]);
+    assert_eq!(saved(&core), [(1, "Work".into()), (2, "Book club".into())]);
+
+    // Renaming a label to its current name sends nothing.
+    let (op, _) = core
+        .admit_contact(
+            "one",
+            ContactMutation::RenameLabel {
+                label_id: 2,
+                name: "Book club".into(),
+            },
+            "same-name-key",
+        )
+        .unwrap();
+    execute(&core, &op).await.unwrap();
+    let done = operation(&core, &op);
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["changed"], false);
+    assert_eq!(done.result["remoteOutcome"], "not_applicable");
+    assert_eq!(calls(&server).len(), 4);
 
     let (op, _) = core
         .admit_contact(
@@ -279,11 +331,13 @@ async fn create_rename_and_delete_fetch_the_list_again_and_replay_by_key() {
     assert_eq!(done.result["labelId"], 1);
     assert_eq!(done.result["profileProjection"], "complete");
     // Unlike the official client, the list is fetched again after a delete.
-    assert_eq!(
-        *server.calls.lock().unwrap(),
-        [635, 639, 637, 639, 636, 639]
-    );
+    assert_eq!(calls(&server), [639, 635, 639, 639, 637, 639, 636, 639]);
     assert_eq!(saved(&core), [(2, "Readers".into())]);
+    // Deleting it again is refused: the label is gone.
+    assert_eq!(
+        admission_error(&core, ContactMutation::DeleteLabel { label_id: 1 }),
+        "contact_label_not_found"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -311,6 +365,7 @@ async fn setting_a_contacts_labels_waits_for_contact_sync_and_writes_nothing() {
     assert_eq!(done.result["labelIds"], json!([2, 1]));
     assert_eq!(done.result["peerId"], "peer");
     assert_eq!(done.result["profileProjection"], "via_contact_sync");
+    assert_eq!(done.result["changed"], true);
     // Only the 638 request: no list fetch, and the contact row is unchanged
     // until WeChat sends the contact back.
     assert_eq!(*server.calls.lock().unwrap(), [638]);
@@ -321,12 +376,28 @@ async fn setting_a_contacts_labels_waits_for_contact_sync_and_writes_nothing() {
         .unwrap();
     assert_eq!(after.raw_fields, before.raw_fields);
     assert!(core.contact_label_refresh("one").is_none());
+    // Once WeChat sends the contact back, the same set is sent again, since
+    // the saved copy can lag a change made on the phone, but it is reported
+    // as unchanged.
+    sync_peer_labels(&core, "2,1");
+    let (op, _) = core
+        .admit_contact("one", set_labels(&core, vec![2, 1]), "same-set-key")
+        .unwrap();
+    execute(&core, &op).await.unwrap();
+    let done = operation(&core, &op);
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["remoteOutcome"], "accepted");
+    assert_eq!(done.result["changed"], false);
+    assert_eq!(calls(&server), [638, 638]);
     // Clearing sends an empty set.
     let (op, _) = core
         .admit_contact("one", set_labels(&core, vec![]), "clear-key")
         .unwrap();
     execute(&core, &op).await.unwrap();
-    assert_eq!(operation(&core, &op).result["labelIds"], json!([]));
+    let done = operation(&core, &op);
+    assert_eq!(done.result["labelIds"], json!([]));
+    assert_eq!(done.result["changed"], true);
+    assert_eq!(calls(&server), [638, 638, 638]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -340,8 +411,9 @@ async fn a_lost_reply_needs_review_and_is_never_sent_again() {
         },
         &[(1, "Work")],
     );
-    let action = ContactMutation::CreateLabel {
-        name: "Book club".into(),
+    let action = ContactMutation::RenameLabel {
+        label_id: 1,
+        name: "Office".into(),
     };
     let (op, _) = core
         .admit_contact("one", action.clone(), "lost-key")
@@ -357,8 +429,104 @@ async fn a_lost_reply_needs_review_and_is_never_sent_again() {
     assert_eq!(replay.state, "needs_review");
     execute(&core, &replay).await.unwrap();
     core.repair_contact_mutations("one").unwrap();
-    assert_eq!(*server.calls.lock().unwrap(), [635]);
+    assert_eq!(calls(&server), [637]);
     assert_eq!(operation(&core, &op).state, "needs_review");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_create_retried_after_a_lost_reply_reuses_the_label_wechat_made() {
+    let (_temp, mut core) = super::super::super::groups::tests::fixture();
+    let server = serve(
+        &mut core,
+        LabelServer {
+            create_reply_lost: true,
+            ..Default::default()
+        },
+        &[(1, "Work")],
+    );
+    let create = ContactMutation::CreateLabel {
+        name: "Book club".into(),
+    };
+    let (op, _) = core.admit_contact("one", create.clone(), "first").unwrap();
+    assert!(execute(&core, &op).await.is_err());
+    core.hold_contact("one", &op.id, None).unwrap();
+    assert_eq!(operation(&core, &op).state, "needs_review");
+    // WeChat made the label, but the saved list doesn't show it.
+    assert_eq!(saved(&core), [(1, "Work".into())]);
+    // The client's retry is a new operation: it finds the label in the list
+    // fetched before sending and finishes with it, without creating another.
+    let (retry, created) = core.admit_contact("one", create, "retry").unwrap();
+    assert!(created);
+    execute(&core, &retry).await.unwrap();
+    let done = operation(&core, &retry);
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["reused"], true);
+    assert_eq!(done.result["label"], json!({"id":2,"name":"Book club"}));
+    assert_eq!(done.result["profileProjection"], "complete");
+    assert_eq!(calls(&server), [639, 635, 639]);
+    assert_eq!(server.labels.lock().unwrap().len(), 2);
+    assert_eq!(saved(&core), [(1, "Work".into()), (2, "Book club".into())]);
+    // The first operation still needs review: it is never sent again.
+    assert_eq!(operation(&core, &op).state, "needs_review");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_create_whose_list_fetch_fails_is_not_sent() {
+    let (_temp, mut core) = super::super::super::groups::tests::fixture();
+    let server = serve(
+        &mut core,
+        LabelServer {
+            list_fails: true,
+            ..Default::default()
+        },
+        &[(1, "Work")],
+    );
+    let (op, _) = core
+        .admit_contact(
+            "one",
+            ContactMutation::CreateLabel {
+                name: "Book club".into(),
+            },
+            "create-key",
+        )
+        .unwrap();
+    let error = execute(&core, &op).await.unwrap_err();
+    // What the worker does with the error: nothing was sent, so it failed.
+    core.hold_contact("one", &op.id, privacy_hold_code(&error))
+        .unwrap();
+    let failed = operation(&core, &op);
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.result["remoteOutcome"], "not_attempted");
+    assert_eq!(calls(&server), [639]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_creates_of_one_name_make_one_label() {
+    let (_temp, mut core) = super::super::super::groups::tests::fixture();
+    let server = serve(&mut core, LabelServer::default(), &[(1, "Work")]);
+    let contacts = core.contact_account("one");
+    // Label edits take no key: each call is its own operation.
+    let (first, second) = tokio::join!(
+        contacts.create_label("Book club".into()),
+        contacts.create_label("Book club".into())
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_ne!(first.id, second.id);
+    // Contact mutations run one at a time; this waits for both to finish.
+    drop(core.lock_operation("one", "group_recall").await.unwrap());
+    let results = [operation(&core, &first), operation(&core, &second)];
+    for done in &results {
+        assert_eq!(done.state, "succeeded");
+        assert_eq!(done.result["label"], json!({"id":2,"name":"Book club"}));
+    }
+    let mut reused: Vec<bool> = results
+        .iter()
+        .map(|done| done.result["reused"].as_bool().unwrap())
+        .collect();
+    reused.sort_unstable();
+    assert_eq!(reused, [false, true]);
+    assert_eq!(calls(&server), [639, 635, 639, 639]);
+    assert_eq!(saved(&core), [(1, "Work".into()), (2, "Book club".into())]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

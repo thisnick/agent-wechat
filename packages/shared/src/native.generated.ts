@@ -2315,8 +2315,9 @@ items: Array<NativeContactLabel>,
 refreshPending: boolean, };
 export type NativeContactLabelName = {
 /**
- * Not blank, at most 36 UTF-16 units, none of `、，；,;`, and not the
- * name of another of the account's saved labels.
+ * Not blank, at most 36 UTF-16 units and none of `、，；,;`. Creating a
+ * label with the name of an existing one returns that label; renaming a
+ * label to another label's name is refused.
  */
 name: string, };
 export type NativeGroup = {

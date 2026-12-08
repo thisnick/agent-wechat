@@ -283,8 +283,10 @@ pub async fn mutation(
     if options.wait > 900 {
         bail!("wait must be at most 900 seconds");
     }
-    let contact = ["contact-requests", "contacts/", "contact-labels"];
-    let kind = if contact.iter().any(|prefix| path.starts_with(prefix)) {
+    let kind = if path == "contact-requests"
+        || path.starts_with("contact-requests/")
+        || path.starts_with("contacts/")
+    {
         "contact_mutation"
     } else {
         "group_mutation"

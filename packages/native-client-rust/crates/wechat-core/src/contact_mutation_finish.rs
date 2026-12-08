@@ -53,7 +53,7 @@ impl Core {
         receipts: &Receipts,
         op: &mut Operation,
     ) -> Result<bool> {
-        if let Some(rpc) = &attempt.rpc {
+        if let (Some(rpc), None) = (&attempt.rpc, &receipts.reused_label) {
             let raw = receipts
                 .reply
                 .as_deref()
@@ -434,7 +434,7 @@ impl Core {
     pub(in crate::runtime) fn repair_contact_mutations(&self, account: &str) -> Result<()> {
         for record in self.store.projecting_contact_mutations(account)? {
             let (a, mut r) = self.load_contact_attempt(&record)?;
-            if a.rpc.is_none() || r.reply.is_some() {
+            if a.rpc.is_none() || r.reply.is_some() || r.reused_label.is_some() {
                 let _ = self.finish_contact(account, &record.operation.id, &a, &mut r);
             }
         }

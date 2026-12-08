@@ -393,7 +393,7 @@ async fn contact_routes_check_the_scope_before_the_key_and_the_account() {
 }
 
 #[tokio::test]
-async fn contact_label_edits_need_admin_a_key_a_numeric_id_and_the_account() {
+async fn contact_label_edits_need_admin_a_numeric_id_and_the_account_but_no_key() {
     let (_temp, core, app) = setup();
     let read = scoped_token(&core, "reader", "read");
     let name = json!({"name":"Work"});
@@ -414,32 +414,24 @@ async fn contact_label_edits_need_admin_a_key_a_numeric_id_and_the_account() {
             })
             .collect::<Vec<_>>()
     };
-    check_as(
-        &app,
-        &read,
-        expect(edits("one"), (403, "forbidden"), Some("k")),
-    )
-    .await;
-    check(
-        &app,
-        expect(edits("one"), (400, "idempotency_key_required"), None),
-    )
-    .await;
-    check(
-        &app,
-        expect(edits("nobody"), (404, "account_not_found"), Some("k")),
-    )
-    .await;
+    check_as(&app, &read, expect(edits("one"), (403, "forbidden"), None)).await;
+    // No key is needed, and a key sent, even one keyed routes refuse, is
+    // ignored: every request reaches the account the same way.
+    for key in [None, Some("k"), Some("")] {
+        check(
+            &app,
+            expect(edits("nobody"), (404, "account_not_found"), key),
+        )
+        .await;
+        check(&app, expect(edits("one"), (409, "auth_required"), key)).await;
+    }
     let bad_id = (400, "contact_label_id_invalid");
     check(
         &app,
         vec![
-            case("PATCH", "nobody/contact-labels/seven", bad_id)
-                .key("k")
-                .body(name.clone()),
-            case("DELETE", "nobody/contact-labels/4294967296", bad_id).key("k"),
+            case("PATCH", "nobody/contact-labels/seven", bad_id).body(name.clone()),
+            case("DELETE", "nobody/contact-labels/4294967296", bad_id),
             case("POST", "nobody/contact-labels", (422, ""))
-                .key("k")
                 .body(json!({"name":"Work","color":"red"})),
             // A name or label list is checked before the account.
             case(
@@ -447,14 +439,12 @@ async fn contact_label_edits_need_admin_a_key_a_numeric_id_and_the_account() {
                 "nobody/contact-labels",
                 (400, "contact_label_name_empty"),
             )
-            .key("k")
             .body(json!({"name":" "})),
             case(
                 "PATCH",
                 "nobody/contact-labels/7",
                 (400, "contact_label_name_invalid_character"),
             )
-            .key("k")
             .body(json!({"name":"a,b"})),
             case("PATCH", "nobody/contacts/peer", bad_id)
                 .key("k")

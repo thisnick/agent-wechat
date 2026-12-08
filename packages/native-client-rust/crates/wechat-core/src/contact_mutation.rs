@@ -1,5 +1,6 @@
 //! Contact mutations: what can be asked, admission against the canonical rows
-//! and idempotency keys, and the single WeChat request each one submits.
+//! and idempotency keys, and the single WeChat request each one submits. Label
+//! edits take no key from the caller; each request gets its own.
 //! `contact_mutation_finish.rs` reads the reply and saves the result.
 use super::*;
 
@@ -53,9 +54,9 @@ pub enum ContactMutation {
         /// Contact version returned with the contact.
         expected_version: String,
     },
-    /// Create one contact label.
+    /// Create one contact label, or return the label that already has the name.
     CreateLabel {
-        /// New label's name; not the name of a saved label.
+        /// New label's name.
         name: String,
     },
     /// Rename one saved contact label.
@@ -134,12 +135,21 @@ pub(super) struct Attempt {
     pub(super) generation: String,
     pub(super) owner: String,
     pub(super) epoch: Option<Vec<u8>>,
+    /// For a contact's labels: the saved set already equalled the requested
+    /// one when admitted. The request is sent anyway, since the saved copy can
+    /// lag a change made on another device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) label_set_unchanged: bool,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipts {
     pub(super) reply: Option<Vec<u8>>,
     pub(super) stage: Option<StagedContactRequest>,
     pub(super) time: Option<i64>,
+    /// A label create that found a label with its name in the list fetched
+    /// from WeChat just before sending: that label. Nothing was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reused_label: Option<wechat_protocol::contact_labels::ContactLabel>,
 }
 
 impl Core {
@@ -211,6 +221,7 @@ impl Core {
         self.ensure_contact_privacy_guard_capacity(account, &action, None)?;
         let state = self.account_state(account)?;
         let (rpc, target) = self.contact_mutation_rpc(account, &action, &state)?;
+        let label_set_unchanged = self.label_set_unchanged(account, &action)?;
         self.write_options(account, "contact-admission")?;
         let (cipher, epoch) = self.authorized_contact_admission(account)?;
         let stamp = now();
@@ -232,6 +243,7 @@ impl Core {
             generation: digest(&cipher),
             owner: self.ownership_generation.clone(),
             epoch,
+            label_set_unchanged,
         };
         self.store.create_contact_mutation(
             &op,
@@ -438,6 +450,27 @@ impl Core {
         );
         Ok((cipher, epoch))
     }
+    /// The account's session and saved login, checked against the ones the
+    /// mutation was admitted under.
+    fn contact_attempt_session(
+        &self,
+        account: &str,
+        attempt: &Attempt,
+    ) -> Result<(AccountState, Vec<u8>)> {
+        let state = self.account_state(account)?;
+        let expected = self
+            .store
+            .runtime(account, "account-state")?
+            .context(codes::AUTH_REQUIRED)?;
+        ensure!(
+            attempt.owner == self.ownership_generation
+                && attempt.generation == digest(&expected)
+                && attempt.own == state.own_username
+                && attempt.uin == state.uin,
+            codes::AUTHORIZATION_GENERATION_CHANGED
+        );
+        Ok((state, expected))
+    }
     pub(super) fn load_contact_attempt(
         &self,
         record: &wechat_store::StoredContactMutation,
@@ -501,19 +534,18 @@ impl Core {
         if matches!(attempt.action, ContactMutation::SendRequest { .. }) {
             self.ensure_request_database(account, id)?;
         }
-        let mut state = self.account_state(account)?;
-        let expected = self
-            .store
-            .runtime(account, "account-state")?
-            .context(codes::AUTH_REQUIRED)?;
-        ensure!(
-            attempt.owner == self.ownership_generation
-                && attempt.generation == digest(&expected)
-                && attempt.own == state.own_username
-                && attempt.uin == state.uin,
-            codes::AUTHORIZATION_GENERATION_CHANGED
-        );
+        let (mut state, mut expected) = self.contact_attempt_session(account, &attempt)?;
         let fence = self.session_fence(account)?;
+        if let ContactMutation::CreateLabel { name } = &attempt.action {
+            receipts.reused_label = self.existing_label_before_create(account, name, permit)?;
+            // The list reply can change the session's cookie: continue from the
+            // session it saved, which must still be the one checked above.
+            state = self.session_state(account, &fence)?;
+            expected = self
+                .store
+                .runtime(account, "account-state")?
+                .context(codes::AUTH_REQUIRED)?;
+        }
         let desired = self.store.runtime(account, "desired")?;
         // Recheck the request version after queueing and before submitting.
         if let ContactMutation::AcceptRequest {
@@ -578,7 +610,7 @@ impl Core {
             )?,
             codes::CONTACT_STEP_CONFLICT
         );
-        receipts.reply = if let Some(rpc) = &attempt.rpc {
+        receipts.reply = if let (Some(rpc), None) = (&attempt.rpc, &receipts.reused_label) {
             Some(permit.transfer(self, account, || {
                 // Through the account upstream, so the simulator can serve contact edits.
                 self.account_upstream(account)?

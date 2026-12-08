@@ -226,23 +226,31 @@ impl ContactAccount {
         self.core
             .start_metadata(&self.account, MetadataAction::ContactLabels {})
     }
-    /// Create a contact label. The finished operation's result carries the new
-    /// label's ID and name.
-    pub async fn create_label(&self, key: &str, name: String) -> Result<Operation> {
+    /// Create a contact label, or return the one that already has the name.
+    /// The finished operation's result carries the label's ID and name, and
+    /// `reused` when it already existed.
+    pub async fn create_label(&self, name: String) -> Result<Operation> {
         wechat_protocol::contact_labels::validate_label_name(&name)?;
-        let action = ContactMutation::CreateLabel { name };
-        self.core.mutate_contact(&self.account, action, key).await
+        self.mutate_label(ContactMutation::CreateLabel { name })
+            .await
     }
     /// Rename a saved contact label.
-    pub async fn rename_label(&self, key: &str, label_id: u32, name: String) -> Result<Operation> {
+    pub async fn rename_label(&self, label_id: u32, name: String) -> Result<Operation> {
         wechat_protocol::contact_labels::validate_label_name(&name)?;
-        let action = ContactMutation::RenameLabel { label_id, name };
-        self.core.mutate_contact(&self.account, action, key).await
+        self.mutate_label(ContactMutation::RenameLabel { label_id, name })
+            .await
     }
     /// Delete a saved contact label; WeChat removes it from its contacts.
-    pub async fn delete_label(&self, key: &str, label_id: u32) -> Result<Operation> {
-        let action = ContactMutation::DeleteLabel { label_id };
-        self.core.mutate_contact(&self.account, action, key).await
+    pub async fn delete_label(&self, label_id: u32) -> Result<Operation> {
+        self.mutate_label(ContactMutation::DeleteLabel { label_id })
+            .await
+    }
+    /// Admit a label edit. Label edits take no idempotency key: each request
+    /// is its own operation, admitted under a new key, so a lost reply still
+    /// stops at `needs_review` and is never sent again.
+    async fn mutate_label(&self, action: ContactMutation) -> Result<Operation> {
+        let key = uuid::Uuid::new_v4().to_string();
+        self.core.mutate_contact(&self.account, action, &key).await
     }
     /// Start a metadata operation that syncs the contact list, up to `max_pages` pages.
     pub fn sync(&self, max_pages: u32) -> Result<Operation> {
