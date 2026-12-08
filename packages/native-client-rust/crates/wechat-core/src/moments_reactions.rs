@@ -224,7 +224,10 @@ impl Core {
             let Some(content) = core.profile_reader_owned(&account)?.moment_content(id)? else {
                 return Ok(());
             };
-            let row = wechat_profile::stage_moment_edit(&content, &edit)?;
+            // Nothing to remove (already gone): the row stays as it is.
+            let Some(row) = wechat_profile::stage_moment_edit(&content, &edit)? else {
+                return Ok(());
+            };
             if row.tid != id {
                 bail!(codes::MOMENTS_REPLY_INVALID);
             }

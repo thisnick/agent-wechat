@@ -271,6 +271,13 @@ async fn a_reply_to_a_stranger_is_refused_before_any_request() {
     let target = request.reply.as_ref().unwrap();
     assert_eq!((target.comment_id, target.username.as_str()), (9, OWN));
     assert!(request.client_id.ends_with('9'));
+    // A comment job is handed to WeChat at once: it cannot be cancelled.
+    let error = core.cancel_operation("one", &op.id).unwrap_err();
+    assert!(codes::OPERATION_CANNOT_CANCEL.is(&error));
+    assert_eq!(
+        core.store.moment_comment("one", &op.id).unwrap().phase,
+        MomentCommentPhase::Succeeded
+    );
     for bad in [input(" ", None), input("x", Some("nine"))] {
         let error = core
             .comment_moment("one", &id, bad, "key-7")
@@ -278,4 +285,23 @@ async fn a_reply_to_a_stranger_is_refused_before_any_request() {
             .unwrap_err();
         assert!(codes::INVALID_MOMENTS_REQUEST.is(&error));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comment_that_cannot_be_sent_is_refused_before_a_job_exists() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    // A post whose author is not an ordinary WeChat ID.
+    store(&core, post(BIG + 1, "bad author")).await;
+    let error = core
+        .comment_moment("one", &(BIG + 1).to_string(), input("hello", None), "key-8")
+        .await
+        .unwrap_err();
+    assert!(codes::INVALID_MOMENTS_REQUEST.is(&error));
+    assert!(core
+        .store
+        .moment_comment_by_key("one", "key-8", None)
+        .unwrap()
+        .is_none());
+    assert!(sent(&lab).is_empty());
 }

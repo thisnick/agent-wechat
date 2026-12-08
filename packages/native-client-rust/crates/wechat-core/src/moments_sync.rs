@@ -1,8 +1,13 @@
 //! The Moments sync (CGI 214 `mmsnssync`), as the official Linux client runs
 //! it: one request per trigger (a push notice, a heartbeat or a NewSync reply
-//! whose selector has [`SYNC_SELECTOR`]), never repeated for its continue
+//! whose selector has
+//! [`SYNC_SELECTOR`](wechat_protocol::moments::SYNC_SELECTOR)), never repeated for its continue
 //! flag, with triggers that arrive while one runs folded into one more run.
-//! Nothing starts it at login, start-up or when Moments are read.
+//! Nothing starts it at login, start-up or when Moments are read. While a
+//! NewSync catch-up runs page by page, a Moments sync waits until its last
+//! page: the official client's later NewSync pages send the key its own
+//! earlier pages returned, so a Moments merge between them never changes
+//! what they send; here every page sends the stored key.
 //!
 //! There is one account sync key, shared with NewSync: the sealed received
 //! cursor. The reply's key is merged into the stored key (union by key ID,
@@ -30,18 +35,22 @@ use wechat_protocol::moments::{
     SYNC_CMD_OBJECT,
 };
 
-pub use wechat_protocol::moments::SYNC_SELECTOR;
-
 /// The durable intent named for Moments sync profile writes.
 const INTENT: &str = "moments-sync";
 
-/// Whether a Moments sync is running for an account, and what was asked for
-/// while it ran.
+/// Whether a Moments sync is running for an account, what was asked for
+/// while it ran, and whether a NewSync catch-up is between pages.
 #[derive(Default)]
 pub(crate) struct SyncRun {
     running: bool,
     request: bool,
     apply: bool,
+    /// The last NewSync page said more pages follow. A Moments sync waits
+    /// until a page says none do; a catch-up stopped early keeps it waiting
+    /// until the next one finishes.
+    newsync_continuing: bool,
+    /// A Moments sync asked for while a catch-up was between pages.
+    deferred: bool,
 }
 
 /// Why a command of a sync reply is left unapplied.
@@ -71,20 +80,22 @@ impl Skipped {
     }
 }
 
-/// Whether a failed single-post read stops applying a staged reply (the
-/// session or the profile is unavailable; it is applied again later) rather
-/// than leaving one post's notices out, as the official client does when its
-/// read fails.
+/// Whether a failed single-post read stops applying a staged reply, which
+/// is then applied again later, rather than leaving that post's notices out.
+/// Only a definite answer from WeChat (a refusal, no such post, or a reply it
+/// accepted but that cannot be read) leaves them out, as the official client
+/// does when its read fails; a transport failure, an unavailable session or
+/// an unwritable profile stops the apply, so an outage never drops notices.
 fn stops_apply(error: &anyhow::Error) -> bool {
     !matches!(
         ErrorCode::of(error),
-        Some(
-            codes::MOMENTS_REJECTED
-                | codes::MOMENTS_REPLY_INVALID
-                | codes::MOMENTS_REQUEST_FAILED
-                | codes::MOMENT_NOT_FOUND
-        )
+        Some(codes::MOMENTS_REJECTED | codes::MOMENTS_REPLY_INVALID | codes::MOMENT_NOT_FOUND)
     )
+}
+
+/// The code to log for a failed Moments step.
+fn code_of(error: &anyhow::Error) -> &'static str {
+    ErrorCode::of(error).map_or(codes::MOMENTS_REQUEST_FAILED.as_str(), |c| c.as_str())
 }
 
 impl Core {
@@ -111,6 +122,48 @@ impl Core {
         }
     }
 
+    /// Take note of a committed NewSync page: whether more pages follow
+    /// (`continuation`), whether its continue flag asks for a Moments sync
+    /// (`moments`), and how much sync work is pending. A Moments sync asked
+    /// for during a catch-up runs once its last page is in; a reply staged
+    /// before a restart is applied then too.
+    pub(crate) fn after_newsync_page(
+        self: &Arc<Self>,
+        account: &str,
+        continuation: bool,
+        moments: bool,
+        pending: usize,
+    ) -> Result<()> {
+        let fire = match self.moments.lock() {
+            Ok(mut memory) => {
+                let run = memory.sync_runs.entry(account.to_owned()).or_default();
+                run.newsync_continuing = continuation;
+                run.deferred |= moments;
+                !continuation && std::mem::take(&mut run.deferred)
+            }
+            Err(_) => false,
+        };
+        if fire {
+            self.request_moments_sync(account, true);
+        } else if !continuation && pending != 0 && self.store.has_pending_moments_sync(account)? {
+            self.request_moments_sync(account, false);
+        }
+        Ok(())
+    }
+
+    /// Whether a NewSync catch-up is between pages; if so, the Moments sync
+    /// is marked to run after its last page.
+    fn defer_during_catch_up(&self, account: &str) -> bool {
+        match self.moments.lock() {
+            Ok(mut memory) => {
+                let run = memory.sync_runs.entry(account.to_owned()).or_default();
+                run.deferred |= run.newsync_continuing;
+                run.newsync_continuing
+            }
+            Err(_) => false,
+        }
+    }
+
     async fn moments_sync_loop(self: Arc<Self>, account: &str) {
         loop {
             let next = match self.moments.lock() {
@@ -130,7 +183,7 @@ impl Core {
                 return;
             };
             if let Err(error) = self.moments_sync_once(account, request).await {
-                let code = ErrorCode::of(&error).map_or("moments_request_failed", |c| c.as_str());
+                let code = code_of(&error);
                 eprintln!("[wechat-moments] Moments sync stopped with {code}: {error:#}");
             }
         }
@@ -169,6 +222,11 @@ impl Core {
                     guard: Some(guard),
                     runtime,
                 };
+                // Between two pages of a NewSync catch-up nothing merges a
+                // key; the last page starts this sync again.
+                if core.defer_during_catch_up(&account) {
+                    return Ok(false);
+                }
                 if core.write_options(&account, INTENT).is_err() {
                     return Ok(false);
                 }
@@ -367,8 +425,10 @@ impl Core {
             Ok(refreshed) => Ok(refreshed.found),
             Err(error) if stops_apply(&error) => Err(error),
             Err(error) => {
-                let code = ErrorCode::of(&error).map_or("moments_request_failed", |c| c.as_str());
-                eprintln!("[wechat-moments] a Moments sync post read failed with {code}; its notices are left out");
+                let code = code_of(&error);
+                eprintln!(
+                    "[wechat-moments] a Moments sync post read failed with {code}; its notices are left out"
+                );
                 Ok(false)
             }
         }

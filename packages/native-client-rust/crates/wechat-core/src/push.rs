@@ -201,13 +201,15 @@ impl Core {
                 .await?;
                 connection = result.0;
                 next_heartbeat = Instant::now() + heartbeat_interval(&result.1);
-                if result.1.selector & crate::moments_sync::SYNC_SELECTOR != 0 {
-                    self.request_moments_sync(account, true);
-                }
-                if result.1.selector & 7 != 0 {
+                // Messages first: a Moments sync never merges a key between
+                // the pages of a NewSync catch-up.
+                if result.1.requests_message_sync() {
                     connection = self
                         .drain_push_sync(account, connection, &fence, 7, "heartbeat")
                         .await?;
+                }
+                if result.1.requests_moments_sync() {
+                    self.request_moments_sync(account, true);
                 }
             }
             let pieces = mailbox.clone();
@@ -235,13 +237,14 @@ impl Core {
                 } else {
                     // A sync notice asks for message work, the Moments sync
                     // or both; a Moments-only notice syncs no messages.
-                    if notification.requests_moments_sync() {
-                        self.request_moments_sync(account, true);
-                    }
+                    // Messages are drained first.
                     if notification.requests_message_sync() {
                         connection = self
                             .drain_push_sync(account, connection, &fence, 1, "native_push")
                             .await?;
+                    }
+                    if notification.requests_moments_sync() {
+                        self.request_moments_sync(account, true);
                     }
                 }
             }
@@ -355,10 +358,7 @@ impl Core {
         }
         self.store.append_event(account,"sync.received",&json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger}))?;
         let pending = self.store.pending_sync_count(account)?;
-        // A Moments reply staged before a restart is applied on the next sync.
-        if moments || (pending != 0 && !self.store.pending_moments_sync(account)?.is_empty()) {
-            self.request_moments_sync(account, moments);
-        }
+        self.after_newsync_page(account, continuation, moments, pending)?;
         Ok(
             json!({"batchId":id,"commandCount":command_count,"continuation":continuation,"projection":projection,"profileProjection":if pending==0{"complete"}else{"pending"},"checkpointProjection":if self.store.pending_cursor_projection(account)?{"pending"}else{"complete"}}),
         )

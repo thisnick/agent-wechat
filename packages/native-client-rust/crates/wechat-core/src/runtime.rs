@@ -848,7 +848,11 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        if op.kind == "message_recall" {
+        // A Moments comment is handed to WeChat as soon as it is admitted.
+        if matches!(
+            op.kind.as_str(),
+            "message_recall" | wechat_store::MOMENT_COMMENT_KIND
+        ) {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {
@@ -2640,11 +2644,8 @@ impl Core {
                     retry_delay,
                 });
             }
-            if heartbeat.selector & crate::moments_sync::SYNC_SELECTOR != 0 {
-                self.request_moments_sync(account, true);
-            }
             if !self.push_connected(account)
-                && (heartbeat.selector & 7 != 0
+                && (heartbeat.requests_message_sync()
                     || self.store.runtime(account, "history-caught-up")?.is_none())
             {
                 for _ in 0..8 {
@@ -2659,6 +2660,9 @@ impl Core {
                         break;
                     }
                 }
+            }
+            if heartbeat.requests_moments_sync() {
+                self.request_moments_sync(account, true);
             }
             self.drain_queued_sends(account).await?;
             return Ok(TickOutcome {

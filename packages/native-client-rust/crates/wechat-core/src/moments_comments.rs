@@ -217,6 +217,11 @@ impl Core {
             reply,
             known,
         };
+        // Everything the request needs is checked before the job exists, so
+        // a job never stops after it was marked as handed to WeChat for a
+        // request that could not be built.
+        wechat_protocol::moments::check_comment_request(&plan.own, &plan.request())
+            .map_err(|_| anyhow::anyhow!(codes::INVALID_MOMENTS_REQUEST))?;
         let op_id = uuid::Uuid::new_v4().to_string();
         let sealed = self.vault.seal(
             account,
@@ -295,9 +300,14 @@ impl Core {
     /// Run a queued comment job once. Failures are recorded on the job.
     async fn run_moment_comment(self: Arc<Self>, account: &str, id: &str) {
         if let Err(error) = self.send_moment_comment(account, id).await {
-            let code = ErrorCode::of(&error).map_or("moments_request_failed", |c| c.as_str());
+            let code = ErrorCode::of(&error)
+                .map_or(codes::MOMENTS_REQUEST_FAILED.as_str(), |c| c.as_str());
             eprintln!("[wechat-moments] a Moments comment stopped with {code}");
             // A job still queued was never sent: it fails as not attempted.
+            // One marked as handed over whose outcome was not recorded needs
+            // review.
+            let unknown = codes::SUBMISSION_OUTCOME_UNKNOWN.as_str();
+            let _ = self.store.interrupt_moment_comment(account, id, unknown);
             if let Ok(record) = self.store.moment_comment(account, id) {
                 if record.phase == MomentCommentPhase::Queued {
                     let mut op = record.operation;
@@ -349,18 +359,31 @@ impl Core {
                     {
                         return Ok(None);
                     }
-                    let reply = permit.transfer(&core, &account, || {
-                        core.moments_read(&account, &mut state, MomentsRequest::Comment(request))
+                    let sent = {
+                        let reply = permit.transfer(&core, &account, || {
+                            core.moments_read(
+                                &account,
+                                &mut state,
+                                MomentsRequest::Comment(request),
+                            )
                             .and_then(MomentsReply::comment)
-                    });
-                    let _ = core.save_network_state(
-                        &account,
-                        &state,
-                        &expected,
-                        &fence,
-                        desired.as_deref(),
-                    );
-                    core.settle_moment_comment(&account, &id, reply)
+                        });
+                        let _ = core.save_network_state(
+                            &account,
+                            &state,
+                            &expected,
+                            &fence,
+                            desired.as_deref(),
+                        );
+                        core.settle_moment_comment(&account, &id, reply)
+                    };
+                    if sent.is_err() {
+                        // Unless its outcome was recorded, a comment marked as
+                        // handed over needs review; it is never sent again.
+                        let unknown = codes::SUBMISSION_OUTCOME_UNKNOWN.as_str();
+                        let _ = core.store.interrupt_moment_comment(&account, &id, unknown);
+                    }
+                    sent
                 })
                 .await
                 .context("account worker stopped")?
@@ -425,7 +448,7 @@ impl Core {
             Err(error) => {
                 set(&mut op, |r| {
                     r.remote_outcome = MomentCommentOutcome::Unknown;
-                    r.code = Some("submission_outcome_unknown".to_owned());
+                    r.code = Some(codes::SUBMISSION_OUTCOME_UNKNOWN.as_str().to_owned());
                 })?;
                 self.store
                     .finish_moment_comment(&op, MomentCommentPhase::NeedsReview)?;

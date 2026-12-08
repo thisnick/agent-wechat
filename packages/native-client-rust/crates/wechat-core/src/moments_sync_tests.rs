@@ -4,6 +4,7 @@ use super::*;
 use crate::moments_upstream::{MomentsReply, MomentsRequest};
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use wechat_protocol::moments::SYNC_SELECTOR;
 use wechat_protocol::protobuf as p;
 use wechat_protocol::AccountState;
 use wechat_store::Store;
@@ -21,6 +22,10 @@ pub(crate) struct MomentsLab {
     pub(crate) asked: Mutex<Vec<MomentsRequest>>,
     /// While set, a sync request waits until it is cleared.
     pub(crate) hold: std::sync::atomic::AtomicBool,
+    /// Service codes the next sync requests are refused with.
+    pub(crate) sync_refusals: Mutex<VecDeque<i32>>,
+    /// While set, a single-post read fails in transport.
+    pub(crate) reads_fail: std::sync::atomic::AtomicBool,
 }
 
 impl MomentsLab {
@@ -50,8 +55,16 @@ impl crate::upstream::Upstream for MomentsLab {
                 while self.hold.load(std::sync::atomic::Ordering::SeqCst) {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
+                if let Some(code) = self.sync_refusals.lock().unwrap().pop_front() {
+                    return Err(rejected(code));
+                }
                 let reply = self.syncs.lock().unwrap().pop_front().unwrap_or_default();
                 Ok(MomentsReply::Sync(reply))
+            }
+            MomentsRequest::ObjectDetail(_)
+                if self.reads_fail.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                anyhow::bail!("connection reset")
             }
             MomentsRequest::ObjectDetail(id) => Ok(MomentsReply::ObjectDetail(
                 self.posts.lock().unwrap().get(id).cloned().map(Box::new),
@@ -533,4 +546,109 @@ fn a_newsync_reply_asking_for_moments_starts_nothing_without_a_runtime() {
         .unwrap();
     assert_eq!(stored_key(&core), [(1, 2)]);
     assert_eq!(lab.syncs_asked(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transport_failure_while_applying_keeps_the_reply_staged() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    let reply = SyncReply {
+        commands: vec![item(
+            SYNC_CMD_ACTION_GROUP,
+            group(BIG + 1, 2, "c", 12, 0, 1),
+        )],
+        key: key(&[(201, 5)]),
+        ..Default::default()
+    };
+    core.stage_moments_reply("one", &reply).unwrap();
+    // The post cannot be read for a network failure: nothing is dropped, the
+    // reply stays staged and the checkpoint keeps waiting.
+    lab.reads_fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = core.apply_staged_moments("one").await.unwrap_err();
+    assert!(codes::MOMENTS_REQUEST_FAILED.is(&error), "{error:#}");
+    assert_eq!(core.store.pending_moments_sync("one").unwrap().len(), 1);
+    assert!(notices(&core).is_empty());
+    // Once WeChat answers, the same reply is applied.
+    lab.reads_fail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    core.apply_staged_moments("one").await.unwrap();
+    assert_eq!(notices(&core).len(), 1);
+    assert!(core.store.pending_moments_sync("one").unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_sync_leaves_the_key_and_the_next_trigger_syncs_again() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    core.restore_cursor("one", &key(&[(1, 100)])).unwrap();
+    lab.sync_refusals.lock().unwrap().push_back(-2006);
+    let error = core.moments_sync_once("one", true).await.unwrap_err();
+    assert!(codes::MOMENTS_REJECTED.is_in(&error), "{error:#}");
+    assert_eq!(stored_key(&core), [(1, 100)]);
+    assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
+    // Nothing is left behind that stops the next trigger.
+    lab.syncs.lock().unwrap().push_back(SyncReply {
+        key: key(&[(201, 5)]),
+        ..Default::default()
+    });
+    core.moments_sync_once("one", true).await.unwrap();
+    assert_eq!(lab.syncs_asked(), 2);
+    assert_eq!(stored_key(&core), [(1, 100), (201, 5)]);
+}
+
+/// Commit a NewSync page with this key value, continue flag and whether more
+/// pages follow, as the sync loops do on a blocking thread.
+async fn commit_page(core: &Arc<Core>, value: u32, flags: u32, continuation: bool) {
+    let core = core.clone();
+    tokio::task::spawn_blocking(move || {
+        let batch = wechat_protocol::wire::SyncBatch {
+            code: 0,
+            flags,
+            cursor: key(&[(1, value)]),
+            commands: vec![],
+            continuation,
+        };
+        core.commit_sync_batch("one", batch, "longlink", "catchup")
+            .unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moments_sync_asked_for_during_a_catch_up_runs_after_its_last_page() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    core.restore_cursor("one", &key(&[(1, 1)])).unwrap();
+    let state = |core: &Core| {
+        let memory = core.moments.lock().unwrap();
+        let run = memory.sync_runs.get("one").unwrap();
+        (run.running, run.deferred, run.newsync_continuing)
+    };
+    // A page that asks for a Moments sync while more pages follow starts
+    // nothing.
+    commit_page(&core, 2, 1 | SYNC_SELECTOR, true).await;
+    assert_eq!(state(&core), (false, true, true));
+    // A Moments sync started by another trigger between the pages sends
+    // nothing and waits too.
+    core.moments_sync_once("one", true).await.unwrap();
+    assert_eq!(lab.syncs_asked(), 0);
+    // The last page starts it.
+    commit_page(&core, 3, 0, false).await;
+    for _ in 0..400 {
+        if lab.syncs_asked() == 1 && !state(&core).0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(lab.syncs_asked(), 1);
+    assert_eq!(state(&core), (false, false, false));
+    // It sent the key the last page left.
+    let asked = lab.asked();
+    assert!(matches!(&asked[0], MomentsRequest::Sync(sent) if sent == &key(&[(1, 3)])));
 }
