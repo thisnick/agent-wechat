@@ -32,6 +32,9 @@ request EventQuery | object, rejects unknown fields | Options for reading the ev
 request EventQuery.after | string, nullable, default null | Return events after this cursor, a decimal string. Defaults to 0, which returns `event_cursor_expired` once older events have been dropped; use `newest` to start at the end.
 request EventQuery.limit | integer, nullable, min 0, format uint | Events per JSON page. Defaults to 100. The stream ignores it.
 request EventQuery.newest | boolean, default false | True to start at the end of the log instead of a cursor: a JSON page holds the most recent events, oldest first, and its `nextCursor` is the newest event's cursor; the stream sends only events added after it connects, unless a `Last-Event-ID` header resumes it. Cannot be combined with `after`.
+request FavoriteAddInput | object, rejects unknown fields | What to add to Favorites: a chat message, or a piece of text on its own. Give exactly one of the two.
+request FavoriteAddInput.messageId | string, nullable, default null | ID of a message, from the message list: a text, link, location, picture or video. Adding a message that is already a favorite moves that favorite to the top, as WeChat does.
+request FavoriteAddInput.text | string, nullable, default null | Text to save as a text favorite of its own, from no chat, as the official client saves such text (at most 512 KiB). Adding the same text again moves its favorite to the top.
 request FavoriteQuery | object, rejects unknown fields | Filters and paging for the Favorites list.
 request FavoriteQuery.cursor | string, nullable | `nextCursor` from the previous page of the same filters.
 request FavoriteQuery.limit | integer, nullable, min 0, format uint | Page size, from 1 to 200. The default is 50.
@@ -133,7 +136,8 @@ request NativeContactRequestSend.recipientRef | string, required | Exact referen
 request NativeContactRequestVersion | object, rejects unknown fields | Precondition for accepting or locally deleting the inspected request.
 request NativeContactRequestVersion.expectedVersion | string, required | Current request version returned by get/list.
 request NativeContactSearchRequest | object, rejects unknown fields | Live WeChat contact discovery input. Email and broad nickname search are not supported.
-request NativeContactSearchRequest.query | string, required | Exact WeChat ID query. Phone lookup has not been verified.
+request NativeContactSearchRequest.groupId | string, nullable | The `@chatroom` group a WeCom person is a member of, to find them there as the official client does when their member card opens. Only for an `@openim` query: without it, an `@openim` query uses the ticket saved for that person, and fails with `wecom_context_required` when none is saved.
+request NativeContactSearchRequest.query | string, required | Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup has not been verified.
 request NativeContactUpdate | object, rejects unknown fields | Update supported contact settings after inspecting their current version.
 request NativeContactUpdate.expectedVersion | string, required | Version from the contact's `privacyVersion` on this account.
 request NativeContactUpdate.labelIds | array of integer, nullable, items min 0, items format uint32 | The contact's complete new set of labels, as IDs from `GET /contact-labels`; `[]` removes all of them. The contact's `labels` change when WeChat sends the contact back through contact sync.
@@ -454,6 +458,52 @@ response Favorite.title | string, required, nullable | Title; a link's page titl
 response Favorite.type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
 response Favorite.typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
 response Favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
+response FavoriteAdd | object | The outcome of adding a chat message to Favorites.
+response FavoriteAdd.favorite | object, required, nullable | The favorite, as `GET /favorites/{id}` returns it. Null when it has no ID yet.
+response FavoriteAdd.favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
+response FavoriteAdd.favorite.chatHistory[] | object | One message of a saved chat history.
+response FavoriteAdd.favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
+response FavoriteAdd.favorite.chatHistory[].senderName | string, required, nullable | The sender's display name as saved. Null when there is none.
+response FavoriteAdd.favorite.chatHistory[].sentAt | integer, required, nullable, min 0, format uint32 | When the message was sent, in Unix seconds. Null when unknown.
+response FavoriteAdd.favorite.chatHistory[].time | string, required, nullable | The time text shown with the message, as saved. Null when there is none.
+response FavoriteAdd.favorite.chatHistory[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the message is.
+response FavoriteAdd.favorite.createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
+response FavoriteAdd.favorite.dataItems | array of object, required | Attachments and entries, in saved order. Empty when there are none.
+response FavoriteAdd.favorite.dataItems[] | object | One attachment or entry inside a favorite. Its content is not downloaded.
+response FavoriteAdd.favorite.dataItems[].description | string, required, nullable | Description or text. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].format | string, required, nullable | File format, such as `pdf`. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].size | integer, required, nullable, min 0, format uint64 | Size in bytes. Null when unknown.
+response FavoriteAdd.favorite.dataItems[].title | string, required, nullable | Title, such as a file name. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the entry is.
+response FavoriteAdd.favorite.dataItems[].typeCode | integer, required, nullable, format int32 | WeChat's number for the entry type. Null when the entry has none.
+response FavoriteAdd.favorite.description | string, required, nullable | Description or text; a link's page description when the favorite has none of its own. Null when there is none or the favorite is pending.
+response FavoriteAdd.favorite.id | integer, required, min 0, format uint32 | Favorite ID. Pass it to `GET /favorites/{id}`.
+response FavoriteAdd.favorite.link | object, required, nullable | The link, for a link favorite. Null otherwise.
+response FavoriteAdd.favorite.link.description | string, required, nullable | The page description. Null when there is none.
+response FavoriteAdd.favorite.link.title | string, required, nullable | The page title. Null when there is none.
+response FavoriteAdd.favorite.link.url | string, required, nullable | The page address. Null when the favorite carries none.
+response FavoriteAdd.favorite.location | object, required, nullable | The location, for a location favorite. Null otherwise.
+response FavoriteAdd.favorite.location.label | string, required, nullable | Address text. Null when there is none.
+response FavoriteAdd.favorite.location.latitude | number, required, nullable, format double | Latitude in degrees, as saved. Null when missing.
+response FavoriteAdd.favorite.location.longitude | number, required, nullable, format double | Longitude in degrees, as saved. Null when missing.
+response FavoriteAdd.favorite.location.poiName | string, required, nullable | Place name. Null when there is none.
+response FavoriteAdd.favorite.source | object, required | Where the favorite was saved from.
+response FavoriteAdd.favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
+response FavoriteAdd.favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
+response FavoriteAdd.favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response FavoriteAdd.favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
+response FavoriteAdd.favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
+response FavoriteAdd.favorite.tags[] | object | A tag on a favorite.
+response FavoriteAdd.favorite.tags[].id | integer, required, min 0, format uint32 | Tag ID.
+response FavoriteAdd.favorite.tags[].name | string, required, nullable | Tag name. Null when the tag itself has not been synced yet.
+response FavoriteAdd.favorite.title | string, required, nullable | Title; a link's page title when the favorite has none of its own. Null when there is none or the favorite is pending.
+response FavoriteAdd.favorite.type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
+response FavoriteAdd.favorite.typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
+response FavoriteAdd.favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
+response FavoriteAdd.id | integer, required, nullable, min 0, format uint32 | Favorite ID. Null when WeChat has not reported one.
+response FavoriteAdd.outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat added the message, or moved the time of the favorite that already holds it, as adding a message again in WeChat does. `refused` when WeChat refused; `serviceCode` gives its result. `unconfirmed` when WeChat's answer was lost and the sync that followed did not show the favorite: adding the message again sends the same request with the same client ID, unless the favorite has arrived by then.
+response FavoriteAdd.profileError | string, required, nullable | Why the profile could not be updated after WeChat answered; null when it was. The next sync updates it.
+response FavoriteAdd.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused; null otherwise.
 response FavoriteChange | object | The outcome of deleting a favorite, or renaming or deleting a tag.
 response FavoriteChange.id | integer, required, min 0, format uint32 | Favorite or tag ID.
 response FavoriteChange.outcome | string, required, values applied|refused|unconfirmed | What happened.
@@ -642,7 +692,7 @@ response Moment.comments[].text | string, required | Comment text.
 response Moment.comments[].user | string, required | Who commented.
 response Moment.createdAt | integer, required, format int64 | Creation time in Unix seconds.
 response Moment.id | string, required | Post ID, an unsigned 64-bit number written in decimal.
-response Moment.kind | string, required, values text|images|video|link|article|channels|other | What the post holds.
+response Moment.kind | string, required, values text|images|video|link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note|other | What the post holds.
 response Moment.likedByMe | boolean, required | Whether this account likes the post, read from the like list.
 response Moment.likes | array of object, required | Likes, oldest first.
 response Moment.likes[] | object | A like.
@@ -662,11 +712,18 @@ response Moment.media[].height | integer, required, nullable, min 0, format uint
 response Moment.media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response Moment.media[].kind | string, required, values image|video | Photo or video.
 response Moment.media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
-response Moment.share | object, required, nullable | The shared link, article or Channels post, for a post that shares one.
-response Moment.share.kind | string, required, values link|article|channels | What is shared.
+response Moment.share | object, required, nullable | What the post shares, for a post that shares something: a link, an article, a Channels post or live stream, a song, a Ting item, a Mini Program, a LiteApp or a note.
+response Moment.share.album | string, nullable | A song's album.
+response Moment.share.appId | string, nullable | The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+response Moment.share.audioUrl | string, nullable | A song's audio address, http or https.
+response Moment.share.coverUrl | string, nullable | A cover image address given by the card itself, http or https. Photos stored with the post are served by the media route instead.
+response Moment.share.itemId | string, nullable | The shared item's ID: a Ting item or category ID, or a Channels live stream ID.
+response Moment.share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note | What is shared.
+response Moment.share.lowAudioUrl | string, nullable | A song's low-bandwidth audio address, http or https.
 response Moment.share.source | string, required, nullable | The account or Channels author it comes from, when given.
-response Moment.share.title | string, required | Title, or the Channels post's text.
-response Moment.share.url | string, required, nullable | The page address; article addresses keep only their public parameters. Absent for Channels posts.
+response Moment.share.subtitle | string, nullable | A second line: a song's singer, or the shared item's description.
+response Moment.share.title | string, required | Title, or the Channels post's or live stream's text.
+response Moment.share.url | string, required, nullable | The page address, http or https; article addresses keep only their public parameters. Absent for Channels posts and live streams, Ting items and notes, which open in WeChat rather than at an address.
 response Moment.text | string, required | Post text; empty when the post has none.
 response MomentPage | object | A page of the feed or an album, newest first.
 response MomentPage.items | array of object, required | Posts, newest first.
@@ -691,7 +748,7 @@ response MomentPage.items[].comments[].text | string, required | Comment text.
 response MomentPage.items[].comments[].user | string, required | Who commented.
 response MomentPage.items[].createdAt | integer, required, format int64 | Creation time in Unix seconds.
 response MomentPage.items[].id | string, required | Post ID, an unsigned 64-bit number written in decimal.
-response MomentPage.items[].kind | string, required, values text|images|video|link|article|channels|other | What the post holds.
+response MomentPage.items[].kind | string, required, values text|images|video|link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note|other | What the post holds.
 response MomentPage.items[].likedByMe | boolean, required | Whether this account likes the post, read from the like list.
 response MomentPage.items[].likes | array of object, required | Likes, oldest first.
 response MomentPage.items[].likes[] | object | A like.
@@ -711,11 +768,18 @@ response MomentPage.items[].media[].height | integer, required, nullable, min 0,
 response MomentPage.items[].media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response MomentPage.items[].media[].kind | string, required, values image|video | Photo or video.
 response MomentPage.items[].media[].width | integer, required, nullable, min 0, format uint32 | Width in pixels, when advertised.
-response MomentPage.items[].share | object, required, nullable | The shared link, article or Channels post, for a post that shares one.
-response MomentPage.items[].share.kind | string, required, values link|article|channels | What is shared.
+response MomentPage.items[].share | object, required, nullable | What the post shares, for a post that shares something: a link, an article, a Channels post or live stream, a song, a Ting item, a Mini Program, a LiteApp or a note.
+response MomentPage.items[].share.album | string, nullable | A song's album.
+response MomentPage.items[].share.appId | string, nullable | The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+response MomentPage.items[].share.audioUrl | string, nullable | A song's audio address, http or https.
+response MomentPage.items[].share.coverUrl | string, nullable | A cover image address given by the card itself, http or https. Photos stored with the post are served by the media route instead.
+response MomentPage.items[].share.itemId | string, nullable | The shared item's ID: a Ting item or category ID, or a Channels live stream ID.
+response MomentPage.items[].share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note | What is shared.
+response MomentPage.items[].share.lowAudioUrl | string, nullable | A song's low-bandwidth audio address, http or https.
 response MomentPage.items[].share.source | string, required, nullable | The account or Channels author it comes from, when given.
-response MomentPage.items[].share.title | string, required | Title, or the Channels post's text.
-response MomentPage.items[].share.url | string, required, nullable | The page address; article addresses keep only their public parameters. Absent for Channels posts.
+response MomentPage.items[].share.subtitle | string, nullable | A second line: a song's singer, or the shared item's description.
+response MomentPage.items[].share.title | string, required | Title, or the Channels post's or live stream's text.
+response MomentPage.items[].share.url | string, required, nullable | The page address, http or https; article addresses keep only their public parameters. Absent for Channels posts and live streams, Ting items and notes, which open in WeChat rather than at an address.
 response MomentPage.items[].text | string, required | Post text; empty when the post has none.
 response MomentPage.next | string, required, nullable | The `before` value for the next page, or null at the end.
 response MomentPage.notice | string, required, nullable | The server's footer text for an album that ends on this page, such as a limit on what the author shows; null otherwise.
@@ -737,12 +801,27 @@ response NativeContact.classification.openIm.applications[] | object | Reference
 response NativeContact.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeContact.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeContact.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeContact.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeContact.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeContact.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeContact.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeContact.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeContact.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeContact.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeContact.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeContact.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeContact.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeContact.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeContact.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeContact.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeContact.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeContact.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeContact.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeContact.classification.openIm.wordings[] | object | A label in one language.
 response NativeContact.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeContact.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContact.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
+response NativeContact.gender | string, required, nullable, values male|female | The contact's gender from their saved details. Null when nothing is saved or the value is neither male nor female. Filled for WeCom (`@openim`) contacts.
 response NativeContact.id | string, required | Contact ID. It is the same as `username`.
 response NativeContact.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContact.labels[] | object | A label on one contact.
@@ -786,12 +865,27 @@ response NativeContactPage.items[]<NativeContact>.classification.openIm.applicat
 response NativeContactPage.items[]<NativeContact>.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeContactPage.items[]<NativeContact>.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[] | object | A label in one language.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContactPage.items[]<NativeContact>.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
+response NativeContactPage.items[]<NativeContact>.gender | string, required, nullable, values male|female | The contact's gender from their saved details. Null when nothing is saved or the value is neither male nor female. Filled for WeCom (`@openim`) contacts.
 response NativeContactPage.items[]<NativeContact>.id | string, required | Contact ID. It is the same as `username`.
 response NativeContactPage.items[]<NativeContact>.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContactPage.items[]<NativeContact>.labels[] | object | A label on one contact.
@@ -886,7 +980,7 @@ response NativeContactSearch.request.peerId | string, required | Saved peer iden
 response NativeContactSearch.request.state | string, required | `contact`, `request_received` or `request_sent`; history is not server pending proof.
 response NativeContactSearch.request.updatedAt | integer, required, format int64 | Current row time in Unix seconds.
 response NativeContactSearch.request.version | string, required | Exact version for accept/delete preconditions.
-response NativeContactSearch.source | string, required | Always `wechat` for this endpoint.
+response NativeContactSearch.source | string, required | `wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.
 response NativeEvent | object | An entry in the account's event log, which keeps only about the most recent 10,000 events.
 response NativeEvent.createdAt | string, required | When the event was recorded, as an RFC 3339 time.
 response NativeEvent.cursor | string, required | Position of the event in the log, a decimal number written as a string that only increases. Pass the last one you handled as `after` to resume.
@@ -908,6 +1002,20 @@ response NativeGroup.classification.openIm.applications[] | object | Reference t
 response NativeGroup.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeGroup.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeGroup.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeGroup.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeGroup.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeGroup.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeGroup.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeGroup.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeGroup.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeGroup.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeGroup.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeGroup.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeGroup.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeGroup.classification.openIm.wordings[] | object | A label in one language.
@@ -941,6 +1049,20 @@ response NativeGroupMemberLookup.member.classification.openIm.applications[] | o
 response NativeGroupMemberLookup.member.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeGroupMemberLookup.member.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeGroupMemberLookup.member.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeGroupMemberLookup.member.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeGroupMemberLookup.member.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeGroupMemberLookup.member.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeGroupMemberLookup.member.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeGroupMemberLookup.member.classification.openIm.wordings[] | object | A label in one language.
@@ -973,6 +1095,20 @@ response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.
 response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeGroupMemberPage.items[]<NativeGroupMember>.classification.openIm.wordings[] | object | A label in one language.
@@ -1011,6 +1147,20 @@ response NativeGroupPage.items[]<NativeGroup>.classification.openIm.applications
 response NativeGroupPage.items[]<NativeGroup>.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeGroupPage.items[]<NativeGroup>.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeGroupPage.items[]<NativeGroup>.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeGroupPage.items[]<NativeGroup>.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeGroupPage.items[]<NativeGroup>.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeGroupPage.items[]<NativeGroup>.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeGroupPage.items[]<NativeGroup>.classification.openIm.wordings[] | object | A label in one language.
@@ -1232,7 +1382,7 @@ response NativeMessage.quote.embeddedSummary.organization | string, nullable, wh
 response NativeMessage.quote.embeddedSummary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeMessage.quote.embeddedSummary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeMessage.quote.embeddedSummary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeMessage.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeMessage.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeMessage.quote.embeddedSummary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeMessage.quote.embeddedSummary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeMessage.quote.embeddedSummary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -1303,7 +1453,7 @@ response NativeMessage.summary.organization | string, nullable, when kind contac
 response NativeMessage.summary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeMessage.summary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeMessage.summary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeMessage.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeMessage.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeMessage.summary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeMessage.summary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeMessage.summary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -1466,7 +1616,7 @@ response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.organiza
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedSummary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -1537,7 +1687,7 @@ response NativeMessagePage.items[]<NativeMessage>.summary.organization | string,
 response NativeMessagePage.items[]<NativeMessage>.summary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeMessagePage.items[]<NativeMessage>.summary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeMessagePage.items[]<NativeMessage>.summary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeMessagePage.items[]<NativeMessage>.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeMessagePage.items[]<NativeMessage>.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeMessagePage.items[]<NativeMessage>.summary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeMessagePage.items[]<NativeMessage>.summary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeMessagePage.items[]<NativeMessage>.summary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -1617,6 +1767,20 @@ response NativeThread.classification.openIm.applications[] | object | Reference 
 response NativeThread.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeThread.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeThread.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeThread.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeThread.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeThread.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeThread.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeThread.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeThread.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeThread.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeThread.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeThread.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeThread.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeThread.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeThread.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeThread.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeThread.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeThread.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeThread.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeThread.classification.openIm.wordings[] | object | A label in one language.
@@ -1669,7 +1833,7 @@ response NativeThread.lastMessage.summary.organization | string, nullable, when 
 response NativeThread.lastMessage.summary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeThread.lastMessage.summary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeThread.lastMessage.summary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeThread.lastMessage.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeThread.lastMessage.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeThread.lastMessage.summary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeThread.lastMessage.summary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeThread.lastMessage.summary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -1721,6 +1885,20 @@ response NativeThreadPage.items[]<NativeThread>.classification.openIm.applicatio
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.applications[].accountTypeCached | boolean, required | True when the profile also holds the label for this account type and language. The label itself is not returned.
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.applications[].accountTypeId | string, required, nullable | ID of the account type for this language. Null when none is saved.
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.applications[].languageId | integer, required, format int32 | The language this entry applies to, as the number WeChat stores.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.channelsUsername | string, required, nullable | The peer's Channels username. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo | array of object, required | The custom lines the peer's company shows on their profile, in order. Empty when none are saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[] | object | One custom line a WeCom contact's company shows on their profile, such as a job title or a phone number.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action | object, nullable | What tapping the line does. Absent when the line has no action.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action.mailTo | string, required, nullable | Email address to write to. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action.name | string, required, nullable | Name of the Mini Program or account to open. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action.pagePath | string, required, nullable | Page to open in that Mini Program. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action.tel | string, required, nullable | Phone number to call. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action.type | integer, required, nullable, format int64 | The action number WeCom gives the line. Null when only its details are saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].action.url | string, required, nullable | Web address to open. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].iconUrl | string, required, nullable | The line's icon. Null when none is saved.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].imageUrls | array of string, required | Images shown with the line.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].text | string, required | The line's text. A company wording the profile has saved replaces its ID.
+response NativeThreadPage.items[]<NativeThread>.classification.openIm.customInfo[].title | string, required | The line's title.
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.wordingId | string, required, nullable | ID of the set of labels in `wordings`. Null when none is saved.
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.wordings | array of object, required | Localized labels for the peer, one per language.
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.wordings[] | object | A label in one language.
@@ -1773,7 +1951,7 @@ response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.organization
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeThreadPage.items[]<NativeThread>.lastMessage.summary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -1946,7 +2124,7 @@ response NativeTransferPage.items[].message.quote.embeddedSummary.organization |
 response NativeTransferPage.items[].message.quote.embeddedSummary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeTransferPage.items[].message.quote.embeddedSummary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeTransferPage.items[].message.quote.embeddedSummary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeTransferPage.items[].message.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeTransferPage.items[].message.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeTransferPage.items[].message.quote.embeddedSummary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeTransferPage.items[].message.quote.embeddedSummary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeTransferPage.items[].message.quote.embeddedSummary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -2017,7 +2195,7 @@ response NativeTransferPage.items[].message.summary.organization | string, nulla
 response NativeTransferPage.items[].message.summary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
 response NativeTransferPage.items[].message.summary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
 response NativeTransferPage.items[].message.summary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
-response NativeTransferPage.items[].message.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeTransferPage.items[].message.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contact-requests` for adding the person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message reads when the card carries a friend-request ticket.
 response NativeTransferPage.items[].message.summary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
 response NativeTransferPage.items[].message.summary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
 response NativeTransferPage.items[].message.summary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
@@ -2480,6 +2658,7 @@ route POST /v1/accounts/{a}/custom-stickers | scope send, idempotency key requir
 route POST /v1/accounts/{a}/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.
 route POST /v1/accounts/{a}/downloads | scope varies, request MessageDownloadRequest, response MessageDownload, status 202, sdk request MessageDownloadRequest, sdk response MessageDownload | Create an ephemeral download bundle for selected messages and retrieve any missing attachments. Scope: Needs read; selecting messages with media attachments also needs media.
 route POST /v1/accounts/{a}/downloads/preview | scope varies, request MessageDownloadRequest, response MessageDownloadPreview, sdk request MessageDownloadRequest, sdk response MessageDownloadPreview | Preview files, resolved variants, fallbacks and likely size for downloading selected messages without starting transfers. Scope: Needs read; selecting messages with media attachments also needs media.
+route POST /v1/accounts/{a}/favorites | scope admin, request FavoriteAddInput, response FavoriteAdd, sdk response FavoriteAdd | Add a chat message (a text, link, location, picture or video), or a piece of text, to Favorites on WeChat. Adding the same again moves its favorite to the top.
 route POST /v1/accounts/{a}/forget-credentials | scope login, idempotency key required, request NativeForgetRequest, response untyped, status 202, sdk response NativeOperation | Delete the saved login credentials of the account. The body must confirm.
 route POST /v1/accounts/{a}/forwards | scope varies, idempotency key required, request MessageForwardRequest, response NativeOperation, status 202, sdk request MessageForwardRequest, sdk response NativeOperation | Forward one or more local messages to a single destination chat, either one by one or combined into a chat-history record. Scope: Needs read and send; forwarding media attachments or stickers one by one also needs media.
 route POST /v1/accounts/{a}/group-sync | scope read, response untyped, status 202, sdk response NativeOperation | Start syncing the group catalog from WeChat. Poll the returned operation.

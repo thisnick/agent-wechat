@@ -445,7 +445,8 @@ wx contacts requests send --message | required, takes <MESSAGE> | Owner-supplied
 wx contacts requests send --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipientRef from discovery on this account
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
-wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find
+wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
+wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
 wx contacts set | - | Change a contact's privacy settings, remark or labels; keep omitted settings
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
 wx contacts set --clear-labels | switch | Remove all labels from this contact
@@ -489,7 +490,10 @@ wx events list --limit | takes <LIMIT>, default 100 | Return at most this many e
 wx events watch | - | Stream new events, optionally saving a resume cursor
 wx events watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx events watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx favorites | - | Read saved Favorites and their tags; remove favorites and change tags
+wx favorites | - | Read saved Favorites and their tags; add chat messages, remove favorites and change tags
+wx favorites add | - | Add a chat message (a text, link, location, picture or video), or a piece of text with --text, to Favorites on WeChat. Adding the same again moves its favorite to the top
+wx favorites add --text | takes <TEXT> | Save this text as a favorite of its own, from no chat
+wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text
 wx favorites get | - | Get one favorite with the fields of its type
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
 wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background

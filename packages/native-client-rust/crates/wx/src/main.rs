@@ -122,7 +122,7 @@ enum Command {
         #[command(subcommand)]
         command: stickers_cli::StickerCommand,
     },
-    /// Read saved Favorites and their tags; remove favorites and change tags.
+    /// Read saved Favorites and their tags; add chat messages, remove favorites and change tags.
     Favorites {
         #[command(subcommand)]
         command: favorites_cli::FavoriteCommand,
@@ -411,8 +411,11 @@ enum ContactCommand {
 
     /// Discover a person on WeChat by WeChat ID. Phone lookup is unverified.
     Search {
-        /// Discovery query, distinct from local contacts find.
+        /// Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`.
         query: String,
+        /// Group (`@chatroom`) the WeCom person is a member of, to find them there.
+        #[arg(long)]
+        group: Option<String>,
     },
     /// List, refresh, create, rename or delete the account's contact labels (tags).
     Labels {

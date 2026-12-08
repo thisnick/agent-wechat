@@ -13,9 +13,12 @@ mod finish;
 mod label_edits;
 #[path = "contact_mutation.rs"]
 mod mutation;
+#[path = "contact_wecom.rs"]
+mod wecom;
 pub use mutation::ContactMutation;
 pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
+pub(crate) use wecom::is_wecom;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -405,11 +408,17 @@ impl Core {
         self.request_view(account, &row)
     }
     /// Search remote discovery once; return an account/session-bound opaque recipient handle.
+    /// A WeCom (`@openim`) query is looked up in `group`, or with its saved ticket.
     pub(crate) async fn search_contacts(
         self: &Arc<Self>,
         account: &str,
         query: &str,
+        group: Option<&str>,
     ) -> Result<Value> {
+        if is_wecom(query) {
+            return self.search_wecom_contact(account, query, group).await;
+        }
+        ensure!(group.is_none(), codes::WECOM_CONTACT_REQUIRED);
         let query = query.to_owned();
         self.session_request(account,"contact_search",|fence|async move{
             let guard=self.lock_account(account).await?;let core=self.clone();let account=account.to_owned();blocking(move||{
@@ -429,8 +438,8 @@ impl Core {
             }).await
         }).await
     }
-    /// Seal a received personal contact card's server-issued target & ticket into the same
-    /// session-bound `recipientRef` handle accepted by `POST /contacts/requests`.
+    /// Seal a received personal or WeCom card's server-issued target & ticket into the same
+    /// session-bound `recipientRef` handle accepted by `POST /contact-requests`.
     pub(crate) fn seal_contact_card_recipient(
         &self,
         account: &str,
@@ -608,6 +617,10 @@ impl Core {
         let Some(friend) = wechat_protocol::decode_friend_message(message, &own)? else {
             return Ok(false);
         };
+        // Linux looks up an incoming WeCom requester it doesn't have yet
+        // (CGI 881 with the request's ticket) to save their non-friend row.
+        let wecom_lookup = (!friend.sender && friend.target.username.ends_with("@openim"))
+            .then(|| (friend.target.username.clone(), friend.target.ticket.clone()));
         self.ensure_request_database(account, receipt)?;
         let purpose = format!("friend-message-stage:{receipt}");
         let stage: StagedContactRequest = if let Some(raw) =
@@ -670,6 +683,16 @@ impl Core {
             "friend_request.updated",
             &json!({"requestId":request_id(&stage.row.username),"source":"remote_sync"}),
         )?;
+        if let Some((username, ticket)) = wecom_lookup {
+            if self
+                .profile_reader_owned(account)?
+                .contact(&username)
+                .is_err()
+            {
+                let ticket = (!ticket.is_empty()).then_some(ticket.as_str());
+                self.queue_openim_lookup(account, &username, ticket)?;
+            }
+        }
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(true)
     }

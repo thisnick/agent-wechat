@@ -18,16 +18,16 @@ mod sync_replay_tests;
 /// reporting this value never constitutes applying its native side effects.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProjectionBlocked {
+pub(super) struct ProjectionBlocked {
     command_id: i32,
     message_type: Option<i32>,
-    classification: &'static str,
+    pub(super) classification: &'static str,
     operation_ids: Vec<u32>,
     system_kind: Option<&'static str>,
     /// A label for the control's peer, never its identity; see [`peer_kind`].
     #[serde(skip_serializing_if = "Option::is_none")]
     peer_kind: Option<&'static str>,
-    reason: &'static str,
+    pub(super) reason: &'static str,
 }
 /// Blocker reasons for commands this build can't apply, where no later local
 /// work will change that: status and system controls with no supported effect
@@ -98,7 +98,7 @@ pub(crate) fn projection_blocker(error: &anyhow::Error) -> Option<Value> {
         .downcast_ref::<ProjectionBlocked>()
         .and_then(|value| serde_json::to_value(value).ok())
 }
-fn command_blocker(command: &SyncCommand) -> ProjectionBlocked {
+pub(super) fn command_blocker(command: &SyncCommand) -> ProjectionBlocked {
     // Linux 4.1.13.26 dispatch at 0x6226f90 (table 0x1f201bc) calls:
     // 1 -> 0x6227930 -> ModUserInfo constructor 0x7ca80a0;
     // 4 -> 0x6228370 -> DelContact constructor 0x7bfb450;
@@ -513,7 +513,7 @@ impl Core {
     /// never its content, under `skipped-control:{receipt}`; both are kept for
     /// good, so a later version can find and apply skipped commands. The label
     /// also feeds `wx store usage` (`skippedControls`) and an event.
-    fn skip_unsupported_command(
+    pub(super) fn skip_unsupported_command(
         &self,
         account: &str,
         command: &SyncCommand,

@@ -322,7 +322,7 @@ impl Core {
     }
 
     /// Add what a contact read carries besides the catalog row: relationship
-    /// privacy and saved labels.
+    /// privacy, saved labels and gender.
     pub(crate) fn annotate_contacts(
         &self,
         account: &str,
@@ -331,6 +331,12 @@ impl Core {
         contacts: &mut [Value],
     ) -> Result<()> {
         self.add_contact_privacy(account, own, reader, contacts)?;
+        for item in contacts.iter_mut() {
+            let gender = item["id"]
+                .as_str()
+                .and_then(|id| crate::peer_classification::saved_gender(reader, id));
+            item["gender"] = json!(gender);
+        }
         self.add_contact_labels(reader, contacts)
     }
 

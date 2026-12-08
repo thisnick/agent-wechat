@@ -1156,7 +1156,10 @@ fn remark_write_copies_a_fresh_record_and_saves_wechats_value_after_acceptance()
     assert_eq!(done.result["remark"], "新名字");
     assert_eq!(done.result["changed"], true);
     // The saved remark comes from WeChat via a queued exact lookup, not optimistically.
-    assert_eq!(core.store.contact_remark_refreshes("one").unwrap().len(), 1);
+    assert_eq!(
+        crate::runtime::contact_remarks::remark_lookups(&core.store),
+        1
+    );
     assert!(core.remark_refresh_pending("one", "peer").unwrap());
     // The pending lookup doesn't hold up other edits; privacy stays readable
     // with the same version.
@@ -1203,7 +1206,7 @@ fn remark_write_is_a_noop_when_wechat_already_has_that_remark() {
         assert_eq!(done.result["remoteOutcome"], "not_applicable");
         assert_eq!(done.result["changed"], false);
         // A saved row that is behind WeChat still gets the exact lookup.
-        let queued = core.store.contact_remark_refreshes("one").unwrap().len();
+        let queued = crate::runtime::contact_remarks::remark_lookups(&core.store);
         assert_eq!(queued, usize::from(!saved_is_current));
         assert_eq!(
             done.result["profileProjection"],

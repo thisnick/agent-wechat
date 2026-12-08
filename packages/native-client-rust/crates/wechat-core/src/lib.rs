@@ -74,8 +74,8 @@ mod peer_classification;
 #[cfg(test)]
 mod peer_classification_tests;
 pub use peer_classification::{
-    PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification, PeerNamespace, PeerOpenIm,
-    PeerWording,
+    ContactGender, PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification,
+    PeerNamespace, PeerOpenIm, PeerOpenImAction, PeerOpenImCustomInfo, PeerWording,
 };
 mod profile;
 mod profile_databases;

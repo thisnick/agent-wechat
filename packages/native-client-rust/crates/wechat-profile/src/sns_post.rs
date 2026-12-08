@@ -140,18 +140,31 @@ fn media_url(u: Src<'_, '_>) -> MomentMediaUrl {
     }
 }
 
+/// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`) with `read`,
+/// which is given its `<TimelineObject>` and `<LocalExtraInfo>`.
+pub(super) fn read_item<T>(
+    content: &str,
+    read: impl FnOnce(Src<'_, '_>, Src<'_, '_>) -> T,
+) -> crate::Result<T> {
+    if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
+        return Err(crate::ProfileError::ResourceLimit);
+    }
+    // The official writer stores control characters as `&#NN;`, which an
+    // XML 1.0 parser refuses; read them as U+FFFD instead.
+    let (content, _) = super::sns_xml::parseable(content, false);
+    let doc =
+        roxmltree::Document::parse(&content).map_err(|_| crate::ProfileError::InvalidMetadata)?;
+    let (t, l) = super::split_item(&doc)?;
+    Ok(read(t, l))
+}
+
 impl MomentPost {
     /// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
     pub fn parse(content: &str) -> crate::Result<Self> {
-        if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
-            return Err(crate::ProfileError::ResourceLimit);
-        }
-        // The official writer stores control characters as `&#NN;`, which an
-        // XML 1.0 parser refuses; read them as U+FFFD instead.
-        let (content, _) = super::sns_xml::parseable(content, false);
-        let doc = roxmltree::Document::parse(&content)
-            .map_err(|_| crate::ProfileError::InvalidMetadata)?;
-        let (t, l) = super::split_item(&doc)?;
+        read_item(content, Self::read)
+    }
+
+    fn read(t: Src<'_, '_>, l: Src<'_, '_>) -> Self {
         let c = t.child("ContentObject");
         let media = c
             .child("mediaList")
@@ -188,7 +201,7 @@ impl MomentPost {
         let source_nickname = Some(t.str("sourceNickName"))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| t.str("publicPhotoAccountNickName"));
-        Ok(Self {
+        Self {
             id: as_u64(t.str("id")),
             username: t.str("username").to_owned(),
             create_time: as_u32(t.str("createTime")),
@@ -206,6 +219,6 @@ impl MomentPost {
                 desc: finder.str("desc").to_owned(),
             }),
             extra: MomentLocalExtra::parse(l),
-        })
+        }
     }
 }

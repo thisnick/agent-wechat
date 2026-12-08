@@ -262,6 +262,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_change_uncertain",
     ),
     (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_MEDIA_UNAVAILABLE,
+        409,
+        "favorite_media_unavailable",
+    ),
+    (
+        codes::FAVORITE_MEDIA_UPLOAD_FAILED,
+        502,
+        "favorite_media_upload_failed",
+    ),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
@@ -431,6 +441,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
+    (codes::INVALID_FAVORITE_TEXT, 400, "invalid_favorite_text"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
     (codes::INVALID_FORWARD_OPERATION, 400, "invalid_request"),
     (
@@ -1150,6 +1161,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "unsupported_contact_card_target",
     ),
     (
+        codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
+        400,
+        "unsupported_favorite_message_type",
+    ),
+    (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,
         400,
         "unsupported_forward_message_type",
@@ -1290,6 +1306,13 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::VOICE_CANCELLED, 410, "voice_cancelled"),
     (codes::VOICE_DECODE_FAILED, 500, "operation_failed"),
     (codes::VOICE_DURATION_LIMIT, 500, "operation_failed"),
+    (codes::WECOM_CONTACT_REQUIRED, 400, "wecom_contact_required"),
+    (codes::WECOM_CONTEXT_REQUIRED, 400, "wecom_context_required"),
+    (
+        codes::WECOM_PRIVACY_UNSUPPORTED,
+        400,
+        "wecom_privacy_unsupported",
+    ),
     (codes::ZIP_ARCHIVE_TOO_LARGE, 500, "operation_failed"),
     (codes::ZIP_CRC_MISMATCH, 500, "operation_failed"),
 ];
