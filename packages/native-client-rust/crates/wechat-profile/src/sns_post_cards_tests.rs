@@ -45,6 +45,36 @@ fn a_link_with_empty_card_elements_has_no_card() {
 }
 
 #[test]
+fn a_link_sent_as_url_is_stored_as_content_url() {
+    let link = |inner: &str| {
+        let row = stored(&format!("<contentStyle>3</contentStyle>{inner}"), "");
+        let start = row.find("<ContentObject>").unwrap();
+        let end = row.find("<type>").unwrap();
+        (
+            row[start..end].to_owned(),
+            MomentPost::parse(&row).unwrap().content_url,
+        )
+    };
+    // The official reader takes `<url>`, then `<contentUrl>` whenever that
+    // element exists, even empty; the store always names it `<contentUrl>`.
+    let (written, url) = link("<url>https://example.invalid/u</url>");
+    assert_eq!(
+        written,
+        "<ContentObject><contentUrl>https://example.invalid/u</contentUrl>"
+    );
+    assert_eq!(url, "https://example.invalid/u");
+    let (written, _) = link(
+        "<contentUrl>https://example.invalid/c</contentUrl><url>https://example.invalid/u</url>",
+    );
+    assert_eq!(
+        written,
+        "<ContentObject><contentUrl>https://example.invalid/c</contentUrl>"
+    );
+    let (written, url) = link("<url>https://example.invalid/u</url><contentUrl/>");
+    assert_eq!((written.as_str(), url.as_str()), ("<ContentObject>", ""));
+}
+
+#[test]
 fn text_photo_and_video_rows_have_no_card() {
     for row in [
         super::tests::fixtures::TEXT_POST,

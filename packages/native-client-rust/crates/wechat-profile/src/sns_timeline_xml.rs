@@ -154,7 +154,9 @@ fn write_content(x: &mut Xml, c: Src<'_, '_>, overlay: &TimelineOverlay) {
     x.open("ContentObject");
     x.text_if("title", c.str("title"));
     x.text_if("description", c.str("description"));
-    x.text_if("contentUrl", c.str("contentUrl"));
+    // The reader takes `<url>`, then `<contentUrl>` whenever that element
+    // exists, even empty; the writer names it `<contentUrl>`.
+    x.text_if("contentUrl", c.either("contentUrl", "url").text());
     // The reader accepts the server's <contentStyle> or a stored <type>.
     let kind = as_u32(c.either("contentStyle", "type").text());
     x.number("type", kind);
