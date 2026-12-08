@@ -868,6 +868,15 @@ fn validate_channels_content(content: &SnsPostContent) -> Result<()> {
                 !live.finder_object_id.is_empty(),
                 "Missing finderLive.finderObjectID"
             );
+            ensure!(
+                !live.finder_nonce_id.is_empty(),
+                "Missing finderLive.finderNonceID"
+            );
+            ensure!(
+                !live.finder_username.is_empty(),
+                "Missing finderLive.finderUsername"
+            );
+            check_optional_http_url(&live.auth_icon_url, "finderLive.authIconUrl")?;
             Ok(())
         }
         _ => Ok(()),
