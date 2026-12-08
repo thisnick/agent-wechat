@@ -253,6 +253,10 @@ pub(crate) fn prepare_video(source: &Path) -> Result<PreparedVideo> {
         length > 0 && length <= wechat_media::MAX_VIDEO_SOURCE_BYTES as u64,
         codes::MOMENT_POST_MEDIA_TOO_LARGE
     );
+    // Check the container's own bytes before FFprobe and FFmpeg read the
+    // file, as the chat video path does.
+    wechat_media::inspect_video_reader(&mut std::fs::File::open(source)?, length)
+        .map_err(|error| error.context(codes::MOMENT_POST_MEDIA_UNSUPPORTED))?;
     let original = probe(source, false, deadline, &mut cancelled)
         .map_err(|error| error.context(codes::MOMENT_POST_MEDIA_UNSUPPORTED))?;
     ensure!(

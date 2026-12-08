@@ -207,22 +207,25 @@ fn a_video_takes_apply_blocks_and_fin_with_its_cover_inline() {
 
 #[test]
 fn the_moments_route_is_the_third_getcdndns_group() {
-    let group = |ip: &[u8]| {
-        [
-            p::uint(1, 1),
-            p::uint(2, 42),
-            p::bytes(6, &p::bytes(1, ip)),
-            p::bytes(8, &p::buffer(&[7; 32])),
-        ]
-        .concat()
-    };
-    // GetCDNDnsResponse {1 BaseResponse {1 Ret 0}, 2 DnsInfo, 3 SnsDnsInfo}.
-    let input = [
-        p::bytes(1, &p::uint(1, 0)),
-        p::bytes(2, &group(b"8.8.8.8")),
-        p::bytes(3, &group(b"9.9.9.9")),
-    ]
-    .concat();
+    // A GetCDNDnsResponse written by hand from the official Linux 4.1.13.26
+    // field table (1 BaseResponse, 2 DnsInfo, 3 SnsDnsInfo), each group in the
+    // CDNDnsInfo layout (1 Ver, 2 Uin, 6 an address record {1 IP string},
+    // 8 AuthKey as SKBuiltinBuffer_t), with synthetic values. Not produced by
+    // this crate.
+    let input = hex::decode(concat!(
+        "0a020800",               // 1 BaseResponse {1 Ret 0}
+        "1217",                   // 2 DnsInfo, 23 bytes:
+        "0801",                   //   1 Ver 1
+        "102a",                   //   2 Uin 42
+        "32090a07382e382e382e38", //   6 {1 "8.8.8.8"}
+        "4206080212020707",       //   8 AuthKey {1 iLen 2, 2 07 07}
+        "1a17",                   // 3 SnsDnsInfo, 23 bytes:
+        "0801",                   //   1 Ver 1
+        "102a",                   //   2 Uin 42
+        "32090a07392e392e392e39", //   6 {1 "9.9.9.9"}
+        "4206080212020707",       //   8 AuthKey {1 iLen 2, 2 07 07}
+    ))
+    .unwrap();
     let state = AccountState {
         schema: 1,
         device: crate::DeviceProfile {
@@ -245,6 +248,10 @@ fn the_moments_route_is_the_third_getcdndns_group() {
     };
     let sns = decode_sns_cdn_config(&input, &state).unwrap();
     assert_eq!(sns.server_ips, vec![std::net::Ipv4Addr::new(9, 9, 9, 9)]);
+    assert_eq!(
+        (sns.version, sns.uin, sns.auth_key.as_slice()),
+        (1, 42, &[7u8, 7][..])
+    );
     let chat = decode_cdn_config(&input, &state).unwrap();
     assert_eq!(chat.server_ips, vec![std::net::Ipv4Addr::new(8, 8, 8, 8)]);
 }

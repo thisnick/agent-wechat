@@ -142,3 +142,15 @@ fn videos_must_last_more_than_one_and_at_most_thirty_seconds() {
         );
     }
 }
+
+#[test]
+fn a_file_that_is_not_a_video_container_is_refused_before_ffprobe() {
+    let dir = wechat_platform::private_tempdir("wechat-moments-video-test-").unwrap();
+    let path = dir.path().join("clip.mp4");
+    std::fs::write(&path, b"plain text, not a video container").unwrap();
+    let error = prepare_video(&path).err().unwrap();
+    assert!(
+        codes::MOMENT_POST_MEDIA_UNSUPPORTED.is_in(&error),
+        "{error:#}"
+    );
+}

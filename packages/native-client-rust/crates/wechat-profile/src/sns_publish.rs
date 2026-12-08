@@ -200,6 +200,7 @@ fn check_pending_table(db: &Connection) -> Result<()> {
                 && c.primary_key_position == e.2
                 && !c.not_null
                 && c.hidden == 0
+                && c.default_sql.is_none()
         });
     if same {
         Ok(())
