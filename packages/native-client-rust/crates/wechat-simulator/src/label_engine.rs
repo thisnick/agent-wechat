@@ -33,15 +33,17 @@ fn ids(text: &str) -> Result<Vec<u32>> {
 }
 
 /// A contact's saved label IDs as WeChat sends them in field 61; `None` when
-/// labels were never set for it.
+/// the contact has no labels, because WeChat then leaves field 61 out (seen
+/// live after clearing a contact's labels).
 pub(crate) fn label_set(db: &Connection, account: &str, username: &str) -> Result<Option<String>> {
     Ok(db
         .query_row(
             "SELECT ids FROM contact_label_sets WHERE account=?1 AND username=?2",
             params![account, username],
-            |r| r.get(0),
+            |r| r.get::<_, String>(0),
         )
-        .optional()?)
+        .optional()?
+        .filter(|ids| !ids.is_empty()))
 }
 
 fn save_set(db: &Connection, account: &str, username: &str, ids: &[u32]) -> Result<()> {
