@@ -59,6 +59,10 @@ node scripts/boat/run.mjs --pull packages/native-client-rust/target/release/wx:.
 node scripts/boat/run.mjs --type xlarge --preset rust-test
 node scripts/boat/run.mjs --type default --preset rust-test
 
+# A stopped sandbox keeps its size, and so does the aw-build-base seed. Pass --type once to
+# resize it on resume.
+node scripts/boat/run.mjs --type large --preset rust-test
+
 # Stop or permanently delete this branch's sandbox
 node scripts/boat/run.mjs stop
 node scripts/boat/run.mjs delete
