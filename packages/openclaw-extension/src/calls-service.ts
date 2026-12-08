@@ -102,6 +102,8 @@ type CallSystemEvents = {
 };
 const TERMINAL_WAIT_MS = 30_000;
 const RECENT_CONTEXT_WAIT_MS = 2_000;
+/** Within RECENT_CONTEXT_WAIT_MS, so the invitees found by then still reach the voice model. */
+const INVITEE_LOOKUP_MS = 1_500;
 const MEDIA_CLOSE_GRACE_MS = 150;
 const MAX_RECOVERY_ATTEMPTS = 30;
 type CallAccess = { signal?: AbortSignal; assertCurrent: () => void; parentSession?: CallParentSession };
@@ -610,13 +612,16 @@ export class NativeCallService {
       !groupId ||
       !native ||
       !policy ||
+      !this.prepared?.callControl ||
       active.policyAtAdmission !== "owner" ||
       policy.voice.outboundPolicy !== "allowlist" ||
       !this.capabilities.conferenceInvite
     )
       return;
     const host = await (this.dependencies.host ?? ensureNativeHost)(native);
-    return resolveCallInvitees(host.client, native.accountId, groupId, policy.voice.outboundAllowTo, MAX_CALL_INVITEES, active.abort.signal);
+    // The members found before the time limit are offered; the lookups stop there.
+    const limit = AbortSignal.any([active.abort.signal, AbortSignal.timeout(INVITEE_LOOKUP_MS)]);
+    return resolveCallInvitees(host.client, native.accountId, groupId, policy.voice.outboundAllowTo, MAX_CALL_INVITEES, limit);
   }
   private async openVoice(active: Owned): Promise<void> {
     const runInBackgroundContext = this.dependencies.runInBackgroundContext;

@@ -180,6 +180,18 @@ test("invitees are the group's members among the listed contacts, without rooms 
   ]);
   assert.equal((await resolveCallInvitees(client, "a", groupId, ["contact-x", "contact-y"], 1)).length, 1);
   // The limit counts members, so members listed after many non-members are still offered.
+  // Lookups stop when the time limit aborts; the members found so far are kept.
+  const stop = new AbortController();
+  let lookups = 0;
+  const slow = {
+    groupMember: async (_account: string, _group: string, contactId: string) => {
+      if (++lookups === 8) stop.abort();
+      return { member: { username: contactId, displayName: contactId } };
+    },
+  } as unknown as Parameters<typeof resolveCallInvitees>[0];
+  const many = Array.from({ length: 40 }, (_, index) => `member-${index}`);
+  assert.equal((await resolveCallInvitees(slow, "a", groupId, many, 50, stop.signal)).length, 8);
+  assert.equal(lookups, 8, "no lookups start after the limit");
   const outsiders = Array.from({ length: 60 }, (_, index) => `outsider-${index}`);
   const late = await resolveCallInvitees(client, "a", groupId, [...outsiders, "contact-late"], 50);
   assert.deepEqual(

@@ -451,10 +451,8 @@ test("owner consultation controls its conference without a chat-requester grant 
   assert.equal(client.ends, 1, "an old invocation cannot hang up the next call even with the same session and synthetic call ID");
 });
 
-test("an owner conference's voice model can invite allowlisted members through the service and hangs up after its goodbye", async (t) => {
-  // A held clock keeps queued speech from playing until the test moves it on.
-  let now = 100;
-  t.mock.method(performance, "now", () => now);
+/** An auto-joined conference in a group trusted for owner tools, with two invitable members. */
+async function ownerConference(t: { after(fn: () => unknown): void }, callControl = true) {
   const cfg = conferenceConfiguration(true) as ReturnType<typeof conferenceConfiguration> & { commands?: { ownerAllowFrom: string[] } };
   const voiceConfig = cfg.channels["agent-wechat"].calls.voice as unknown as { conferences: { groups: Record<string, { toolPolicy?: string }> } };
   Object.assign(voiceConfig, { toolPolicy: "owner", allowConsultSessionPersistence: true, outboundAllowTo: ["allowed-peer", "contact-a"] });
@@ -462,6 +460,7 @@ test("an owner conference's voice model can invite allowlisted members through t
   cfg.commands = { ownerAllowFrom: [`agent-wechat:${conferenceGroup}`] };
   const client = new ConferenceControl();
   const voice = voiceFactory();
+  voice.prepared.callControl = callControl;
   const runtime = { config: { current: () => cfg } } as unknown as PluginRuntime;
   const account = resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
   assert.ok(account);
@@ -470,6 +469,14 @@ test("an owner conference's voice model can invite allowlisted members through t
   t.after(() => service.stop());
   client.eventsQueue.push({ type: "conference.invitations", invitations: [conferenceInvitation] });
   await until(() => client.attaches === 1);
+  return { client, voice };
+}
+
+test("an owner conference's voice model can invite allowlisted members through the service and hangs up after its goodbye", async (t) => {
+  // A held clock keeps queued speech from playing until the test moves it on.
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  const { client, voice } = await ownerConference(t);
   assert.deepEqual(voice.state.contexts[0].invitees, [
     { contactId: "allowed-peer", name: "Room allowed-peer" },
     { contactId: "contact-a", name: "Room contact-a" },
@@ -509,6 +516,11 @@ test("an owner conference's voice model can invite allowlisted members through t
   assert.ok(now - started >= 1700, "it waits for the whole goodbye, then the quiet period, before hanging up");
   await assert.rejects(control.hangup("other", new AbortController().signal), /No owned call/);
   assert.equal(client.ends, 1);
+});
+
+test("an owner conference looks up no invitees for a voice model without call-control tools", async (t) => {
+  const { voice } = await ownerConference(t, false);
+  assert.equal(voice.state.contexts[0].invitees, undefined);
 });
 
 test("a read-only conference offers its voice model nobody to invite", async (t) => {

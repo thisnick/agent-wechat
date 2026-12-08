@@ -58,8 +58,8 @@ export async function resolveCallParticipant(
   return { contactId, name: label(member?.roomDisplayName || member?.displayName, contactId) };
 }
 
-/** The first `limit` group members among `contactIds`, with their names, read from cached records a few at a time.
- * Others can't be invited into its conference. */
+/** The first `limit` group members among `contactIds`, with their names, read from cached records a few at a time
+ * until `signal` aborts. Others can't be invited into its conference. */
 export async function resolveCallInvitees(
   client: CallDirectory,
   accountId: string,
@@ -75,8 +75,7 @@ export async function resolveCallInvitees(
     return found ? { contactId, name: label(found.roomDisplayName || found.displayName, contactId) } : undefined;
   };
   const people: CallPerson[] = [];
-  for (let start = 0; start < ids.length && people.length < limit; start += INVITEE_LOOKUPS_AT_ONCE) {
-    signal?.throwIfAborted();
+  for (let start = 0; start < ids.length && people.length < limit && !signal?.aborted; start += INVITEE_LOOKUPS_AT_ONCE) {
     for (const person of await Promise.all(ids.slice(start, start + INVITEE_LOOKUPS_AT_ONCE).map(member)))
       if (person && people.length < limit) people.push(person);
   }

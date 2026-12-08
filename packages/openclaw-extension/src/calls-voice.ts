@@ -90,6 +90,8 @@ export type PreparedCallVoice = {
   sampleRate: number;
   /** The model streams audio without reply boundaries and handles interruption itself. */
   continuous: boolean;
+  /** The model calls the call-control tools itself (`VoiceCallbacks.control`). */
+  callControl: boolean;
   resampler(inputRate: number, outputRate: number): StreamingPcmResampler;
   open(callbacks: VoiceCallbacks, context: CallVoiceContext): Promise<CallVoiceSession>;
   /** After an answered call: the agent summarizes it in the call's session. Undefined when summaries are off. */
@@ -273,6 +275,8 @@ export async function prepareOpenClawCallVoice(
   // and consult through a tool. Continuous models such as GPT-Live stream
   // without reply boundaries, handle interruption and delegate to the agent.
   const continuous = capabilities?.supportsBargeIn === false && capabilities.handlesInputAudioBargeIn === true;
+  // Models that call tools hang up and invite themselves. Delegating models and agent mode reach wechat_call through the agent.
+  const callControl = !agentMode && !continuous && capabilities?.supportsToolCalls === true;
   // Only the configured provider, and only a supported one: never a fallback with another provider's key or model.
   const selectedId = (selected.provider as { id?: string })?.id;
   if (!agentMode && (!isCallRealtimeProvider(config.realtime.provider) || selectedId !== config.realtime.provider)) throw Error("Calling provider unsupported");
@@ -291,6 +295,7 @@ export async function prepareOpenClawCallVoice(
   return {
     sampleRate: PCM.sampleRateHz,
     continuous,
+    callControl,
     resampler: (inputRate, outputRate) => audioSdk.createStreamingPcmResampler(inputRate, outputRate) as StreamingPcmResampler,
     async open(callbacks, context) {
       // Google Live labels no reply items: each unlabeled reply gets its own label, and
@@ -345,9 +350,8 @@ export async function prepareOpenClawCallVoice(
         hostPolicy: () => sdk.buildRealtimeVoiceAgentConsultPolicyInstructions({ toolPolicy, consultPolicy: config.realtime.consultPolicy }),
       });
       let liveContext = context.callContext;
-      // Models that call tools hang up and invite themselves. Delegating models and agent mode reach wechat_call through the agent.
       const control = createCallControl({
-        port: !agentMode && !continuous && capabilities?.supportsToolCalls === true ? callbacks.control : undefined,
+        port: callControl ? callbacks.control : undefined,
         conference: !!context.conference,
         invitees: owner && context.conference ? context.invitees : undefined,
         canInvite: () => {
