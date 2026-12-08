@@ -194,7 +194,7 @@ pub struct CoreShared {
     /// Wakes an account loop before its next scheduled tick (up to 30 seconds away).
     pub(crate) account_wakers: Mutex<BTreeMap<String, Arc<tokio::sync::Notify>>>,
     /// Sessions a renewal produced that no request has been accepted on yet.
-    pub(crate) renewed_sessions: Mutex<BTreeMap<String, [u8; 32]>>,
+    pub(crate) renewed_sessions: Mutex<BTreeMap<String, session_auth::RenewedSession>>,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
