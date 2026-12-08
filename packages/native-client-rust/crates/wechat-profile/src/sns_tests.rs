@@ -362,6 +362,79 @@ fn ids_above_two_to_the_63_order_as_unsigned_and_split_into_halves() {
     assert_eq!(pack, ("text".into(), 2));
 }
 
+/// Break-flag rows the official Linux 4.1.13.26 client wrote on a test
+/// account: `tid` is the post ID as a signed 64-bit integer, and
+/// `tid_heigh_bit` and `tid_low_bit` are the high and low 32 bits of the
+/// unsigned ID. The first two are from a three-row feed page, the second its
+/// oldest row; the third is an album row, whose owner is replaced here.
+#[test]
+fn ids_split_into_the_halves_the_official_client_writes() {
+    let (_temp, location, keys, options) = profile();
+    let feed = MomentTimeline::Feed;
+    let (newer, oldest) = (
+        -3_375_161_673_022_139_864_i64,
+        -3_375_164_320_949_235_161_i64,
+    );
+    // The page's newest post is synthetic.
+    let rows = [
+        post(newer as u64 + 1_000, "wxid_a"),
+        post(newer as u64, "wxid_a"),
+        post(oldest as u64, "wxid_a"),
+    ];
+    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    let album = MomentTimeline::Album("wxid_sample_owner".into());
+    let album_tid = -3_724_402_934_956_453_353_i64;
+    let rows = [post(album_tid as u64, "wxid_sample_owner")];
+    apply_moments_page(&location, &keys, &album, 0, &rows, &options).unwrap();
+    let relative = crate::writer::find_database(&location, "sns.db").unwrap();
+    let db = crate::writer::open_write(&location, &relative, &keys, false).unwrap();
+    let mut select = db
+        .prepare(
+            "SELECT tid,tid_heigh_bit,tid_low_bit,break_flag FROM SnsMainTimeLineBreakFlag \
+             WHERE tid IN (?1,?2) ORDER BY tid DESC",
+        )
+        .unwrap();
+    let stored: Vec<(i64, i64, i64, i64)> = select
+        .query_map([newer, oldest], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        stored,
+        [
+            (newer, 3_509_126_231, 1_006_670_376, 0),
+            (oldest, 3_509_125_614, 3_074_396_711, 1),
+        ]
+    );
+    let stored: (i64, i64, i64, String) = db
+        .query_row(
+            "SELECT tid,tid_heigh_bit,tid_low_bit,user_name FROM SnsUserTimeLineBreakFlagV2",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        (
+            album_tid,
+            3_427_812_163,
+            1_837_077_015,
+            "wxid_sample_owner".into()
+        )
+    );
+    // The halves read back as the unsigned IDs.
+    assert_eq!(
+        flags(&listed(&location, &keys, &feed))[1..],
+        [(newer as u64, 0), (oldest as u64, 1)]
+    );
+    assert_eq!(
+        flags(&listed(&location, &keys, &album)),
+        [(album_tid as u64, 1)]
+    );
+}
+
 #[test]
 fn unchanged_posts_keep_their_rows_and_albums_are_kept_apart() {
     let (_temp, location, keys, options) = profile();
