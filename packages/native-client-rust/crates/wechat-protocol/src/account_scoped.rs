@@ -457,6 +457,9 @@ impl AsyncAccountRequest {
         /// Delete Favorites tags. Sent once.
         favorites_delete_tags(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
     scoped!(
+        /// Add one text or web-link item to Favorites. Sent once.
+        favorites_add(item: &crate::favorites::FavoriteAddItem) -> u32);
+    scoped!(
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);
     scoped!(

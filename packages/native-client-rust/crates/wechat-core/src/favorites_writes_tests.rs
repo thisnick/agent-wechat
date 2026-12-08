@@ -130,6 +130,24 @@ impl crate::upstream::Upstream for Server {
     ) -> Result<FavoriteChangeReply> {
         self.answer(Sent::DeleteTags(ids.to_vec()), ids)
     }
+    fn favorites_add(
+        &self,
+        _: &mut AccountState,
+        item: &wechat_protocol::favorites::FavoriteAddItem,
+    ) -> Result<u32> {
+        let kind = match item {
+            wechat_protocol::favorites::FavoriteAddItem::Text { .. } => "text",
+            wechat_protocol::favorites::FavoriteAddItem::Link { .. } => "link",
+        };
+        self.sent
+            .lock()
+            .unwrap()
+            .push(Sent::Delete(vec![match kind {
+                "text" => 1,
+                _ => 5,
+            }]));
+        Ok(777)
+    }
     fn favorites_sync_page(
         &self,
         _: &mut AccountState,
@@ -613,4 +631,36 @@ async fn renaming_and_deleting_tags_store_what_the_server_confirms() {
             Sent::DeleteTags(vec![8]),
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn add_favorite_validates_and_submits_once() {
+    let (_tmp, core, _server) = fixture(vec![]);
+    assert!(core
+        .add_favorite("one", FavoriteAddInput::Text { text: "   ".into() },)
+        .await
+        .is_err());
+    assert!(core
+        .add_favorite(
+            "one",
+            FavoriteAddInput::Link {
+                title: "bad".into(),
+                url: "javascript:alert(1)".into(),
+            },
+        )
+        .await
+        .is_err());
+
+    let added = core
+        .add_favorite(
+            "one",
+            FavoriteAddInput::Link {
+                title: "Docs".into(),
+                url: "https://example.com".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.id, 777);
+    assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
 }

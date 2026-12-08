@@ -336,6 +336,14 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Add one text or web-link item to Favorites (CGI 401). Sent once.
+    fn favorites_add(
+        &self,
+        _state: &mut AccountState,
+        _item: &wechat_protocol::favorites::FavoriteAddItem,
+    ) -> Result<u32> {
+        bail!(unavailable(self.kind()))
+    }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
         bail!(unavailable(self.kind()))
     }

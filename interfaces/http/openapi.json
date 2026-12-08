@@ -2016,6 +2016,83 @@
         ],
         "type": "object"
       },
+      "FavoriteAddInput": {
+        "description": "Input for adding a new item to Favorites (`addfavitem`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A plain-text favorite (`type=\"1\"`).",
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "description": "Plain text body (1 to 8192 UTF-8 bytes).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A web-link favorite (`type=\"5\"`).",
+            "properties": {
+              "kind": {
+                "const": "link",
+                "type": "string"
+              },
+              "title": {
+                "description": "Link title (1 to 256 UTF-8 bytes).",
+                "type": "string"
+              },
+              "url": {
+                "description": "External HTTP(S) URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FavoriteAddResult": {
+        "description": "Result of adding one Favorites item.",
+        "properties": {
+          "id": {
+            "description": "New favorite ID returned by WeChat.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteChangeOutcome",
+            "description": "Whether the add was applied."
+          },
+          "serviceCode": {
+            "description": "Service error code when rejected.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "serviceCode"
+        ],
+        "type": "object"
+      },
       "FavoriteChange": {
         "description": "The outcome of deleting a favorite, or renaming or deleting a tag.",
         "properties": {
@@ -12424,6 +12501,69 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteList"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "addFavorite",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteAddResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Add a text or web-link favorite on WeChat. Sent once.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/FavoriteAddInput"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteAddResult"
           }
         ]
       }

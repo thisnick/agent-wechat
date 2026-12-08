@@ -587,6 +587,32 @@ serviceCode: number | null,
  * updates it.
  */
 profileError: string | null, };
+export type FavoriteAddInput = { "Text": {
+/**
+ * Plain text body (1 to 8192 UTF-8 bytes).
+ */
+text: string, } } | { "Link": {
+/**
+ * Link title (1 to 256 UTF-8 bytes).
+ */
+title: string,
+/**
+ * External HTTP(S) URL.
+ */
+url: string, } };
+export type FavoriteAddResult = {
+/**
+ * New favorite ID returned by WeChat.
+ */
+id: number,
+/**
+ * Whether the add was applied.
+ */
+outcome: FavoriteChangeOutcome,
+/**
+ * Service error code when rejected.
+ */
+serviceCode: number | null, };
 export type FavoriteTagAction = "add" | "remove";
 export type FavoriteTagEdit = {
 /**

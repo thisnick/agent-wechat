@@ -24,6 +24,10 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[path = "favorites_add.rs"]
+mod add;
+pub use add::*;
+
 pub(crate) const INFO_CGI: u16 = 438;
 pub(crate) const INFO_PATH: &str = "/cgi-bin/micromsg-bin/getfavinfo";
 pub(crate) const SYNC_CGI: u16 = 400;

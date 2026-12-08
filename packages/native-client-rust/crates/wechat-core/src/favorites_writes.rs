@@ -22,11 +22,46 @@
 //! every request that was sent (scene `notified`, as the server's notice of
 //! the change would start it).
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
 use wechat_protocol::favorites::{
-    FavoriteChangeReply, FavoriteChangeResult, FavoriteTagBinding, FavoriteTagOperation,
-    FavoriteTagRename, TAG_NAME_LIMIT,
+    favorite_web_address, safe_xml_text, FavoriteAddItem, FavoriteChangeReply,
+    FavoriteChangeResult, FavoriteTagBinding, FavoriteTagOperation, FavoriteTagRename,
+    TAG_NAME_LIMIT,
 };
+
+static FAVORITE_ADD_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+/// Input for adding a new item to Favorites (`addfavitem`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FavoriteAddInput {
+    /// A plain-text favorite (`type="1"`).
+    Text {
+        /// Plain text body (1 to 8192 UTF-8 bytes).
+        text: String,
+    },
+    /// A web-link favorite (`type="5"`).
+    Link {
+        /// Link title (1 to 256 UTF-8 bytes).
+        title: String,
+        /// External HTTP(S) URL.
+        url: String,
+    },
+}
+
+/// Result of adding one Favorites item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteAddResult {
+    /// New favorite ID returned by WeChat.
+    pub id: u32,
+    /// Whether the add was applied.
+    pub outcome: FavoriteChangeOutcome,
+    /// Service error code when rejected.
+    pub service_code: Option<i32>,
+}
 
 /// Durable intent of the profile writes a change makes.
 const CHANGE_INTENT: &str = "favorites-change";
@@ -330,6 +365,67 @@ impl Core {
                         profile_error(core.store_returned_tags(account, &[deleted]));
                 }
                 change
+            },
+        )
+        .await
+    }
+
+    /// Add one text or web-link favorite on WeChat. Sent once; starts a Favorites
+    /// sync on completion so the new item appears in the local profile.
+    pub async fn add_favorite(
+        self: &Arc<Self>,
+        account: &str,
+        input: FavoriteAddInput,
+    ) -> Result<FavoriteAddResult> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
+            .unwrap_or(1)
+            .max(1);
+        let seq = FAVORITE_ADD_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let client_id = format!("{now}{:06}", seq % 1_000_000);
+        let item = match input {
+            FavoriteAddInput::Text { text } => {
+                ensure!(
+                    !text.trim().is_empty() && text.len() <= 8192 && safe_xml_text(&text),
+                    codes::INVALID_REQUEST
+                );
+                FavoriteAddItem::Text {
+                    client_id,
+                    text,
+                    created: now,
+                }
+            }
+            FavoriteAddInput::Link { title, url } => {
+                ensure!(
+                    !title.trim().is_empty() && title.len() <= 256 && safe_xml_text(&title),
+                    codes::INVALID_REQUEST
+                );
+                let address = favorite_web_address(&url)
+                    .map_err(|_| anyhow::Error::from(codes::INVALID_REQUEST))?;
+                FavoriteAddItem::Link {
+                    client_id,
+                    title,
+                    address,
+                    created: now,
+                }
+            }
+        };
+        self.favorite_change(
+            account,
+            move |_, _, _| Ok(Prepared::Send(())),
+            move |upstream, state, ()| {
+                let id = upstream.favorites_add(state, &item)?;
+                Ok(FavoriteChangeReply {
+                    results: vec![FavoriteChangeResult { id, ret: Some(0) }],
+                    tags: vec![],
+                    raw: vec![],
+                })
+            },
+            move |_, _, (), reply| FavoriteAddResult {
+                id: reply.results.first().map_or(0, |r| r.id),
+                outcome: FavoriteChangeOutcome::Applied,
+                service_code: None,
             },
         )
         .await

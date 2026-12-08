@@ -296,6 +296,13 @@ export class NativeWeChatClient extends NativeSocialMethods {
   deleteFavorite(accountId: string, favoriteId: number): Promise<import("./native.generated.js").FavoriteChange> {
     return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "DELETE", undefined);
   }
+  /** Add a text or web-link favorite on WeChat. Sent once. */
+  addFavorite(
+    accountId: string,
+    input: import("./native.generated.js").FavoriteAddInput,
+  ): Promise<import("./native.generated.js").FavoriteAddResult> {
+    return this.favoriteChange("favorites", accountId, "POST", input);
+  }
   /** Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags. */
   updateFavoriteTags(
     accountId: string,

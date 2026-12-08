@@ -6,14 +6,14 @@
 use super::*;
 use axum::routing::patch;
 use wechat_core::{
-    FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
-    FavoriteTagsChange, FavoriteType,
+    FavoriteAddInput, FavoriteAddResult, FavoriteChange, FavoriteFilter, FavoriteList,
+    FavoriteTagName, FavoriteTags, FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route("/v1/accounts/{a}/favorites", get(list))
+        .api_route("/v1/accounts/{a}/favorites", get(list).post(add))
         .api_route(
             "/v1/accounts/{a}/favorites/{id}",
             get(item).patch(update_tags).delete(delete),
@@ -160,4 +160,14 @@ async fn delete_tag(
     c.require(Some(&a), "admin")?;
     let id = path_id(&id, codes::FAVORITE_TAG_NOT_FOUND)?;
     Ok(Json(app.core.delete_favorite_tag(&a, id).await?))
+}
+
+async fn add(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Json(input): Json<FavoriteAddInput>,
+) -> ApiResult<Json<FavoriteAddResult>> {
+    c.require(Some(&a), "admin")?;
+    Ok(Json(app.core.add_favorite(&a, input).await?))
 }

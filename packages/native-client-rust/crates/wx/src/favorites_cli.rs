@@ -23,6 +23,18 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
+    /// Add a plain-text or web-link favorite on WeChat.
+    Add {
+        /// Plain text content to save as a text favorite.
+        #[arg(long, conflicts_with_all = ["url", "title"])]
+        text: Option<String>,
+        /// Web-link URL to save as a link favorite.
+        #[arg(long, requires = "title")]
+        url: Option<String>,
+        /// Title for the web-link favorite.
+        #[arg(long, requires = "url")]
+        title: Option<String>,
+    },
     /// Add tags to a favorite and remove tags from it on WeChat, in one request.
     Set {
         /// Favorite ID from favorites list.
@@ -90,6 +102,16 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
+        FavoriteCommand::Add { text, url, title } => {
+            let body = match (text, url, title) {
+                (Some(text), None, None) => json!({ "kind": "text", "text": text }),
+                (None, Some(url), Some(title)) => {
+                    json!({ "kind": "link", "title": title, "url": url })
+                }
+                _ => bail!("invalid input: give --text or both --url and --title"),
+            };
+            remote.post(&remote.path("favorites")?, body).await
+        }
         FavoriteCommand::Set {
             id,
             add_tags,

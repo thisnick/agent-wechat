@@ -144,4 +144,20 @@ impl NativeClient {
         )
         .await
     }
+
+    /// Add one text or web-link item to Favorites (`addfavitem`, CGI 401). Sent once.
+    pub async fn favorites_add(&self, item: &fav::FavoriteAddItem) -> Result<u32> {
+        let item = item.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::ADD_CGI,
+                    Cow::Borrowed(fav::ADD_PATH),
+                    fav::add_request(state, &item)?,
+                ))
+            },
+            |_, raw| fav::decode_add_reply(&raw),
+        )
+        .await
+    }
 }
