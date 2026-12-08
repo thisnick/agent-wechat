@@ -60,6 +60,12 @@ pub use sticker::*;
 #[path = "tp_media.rs"]
 mod tp_media;
 pub use tp_media::*;
+#[path = "cdn_dns.rs"]
+mod cdn_dns;
+#[path = "sns_upload.rs"]
+pub(crate) mod sns_upload;
+pub use cdn_dns::decode_cdn_config;
+use cdn_dns::{decode_cdn_group, public_ipv4};
 #[path = "upload_source.rs"]
 mod upload_source;
 #[cfg(not(target_arch = "wasm32"))]
@@ -131,50 +137,11 @@ impl CdnConfig {
         Ok(())
     }
 }
-pub fn decode_cdn_config(input: &[u8], account: &AccountState) -> Result<CdnConfig> {
-    let f = p::decode(input)?;
-    let code = p::base_code(&f)?;
-    ServiceRejected::check(Service::CdnBootstrap, code)?;
-    let group = p::decode(p::data(&f, 2)?)?;
-    let version = u32::try_from(p::scalar(&group, 1)?)?;
-    let uin = p::scalar(&group, 2)?;
-    ensure!(uin == account.uin as u64, "CDN account identity mismatch");
-    let auth_key = p::unbuffer(p::data(&group, 8)?)?;
-    let mut server_ips = vec![];
-    for field in group.iter().filter(|f| f.number == 6) {
-        let p::Value::Bytes(raw) = &field.value else {
-            bail!("Invalid CDN endpoint record");
-        };
-        let ip = p::decode(raw)?;
-        server_ips.push(std::str::from_utf8(p::data(&ip, 1)?)?.parse()?);
-    }
-    let conf = CdnConfig {
-        version,
-        uin,
-        client_version: account.device.client_version as u32,
-        client_os_type: account.device.device_type.clone(),
-        auth_key,
-        server_ips,
-        front_id: 0,
-        location: None,
-    };
-    conf.validate()?;
-    Ok(conf)
-}
-fn public_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(a == 0
-        || a == 10
-        || a == 127
-        || a >= 224
-        || (a == 100 && (64..=127).contains(&b))
-        || (a == 169 && b == 254)
-        || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && (b == 0 || b == 168 || (b == 2 && c == 0)))
-        || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
-        || (a == 203 && b == 0 && c == 113))
-}
 pub fn pack_cdn(fields: &CdnFields) -> Result<Vec<u8>> {
+    pack_cdn_limited(fields, MAX_CDN_BODY)
+}
+/// [`pack_cdn`] with a body of up to `limit` bytes.
+fn pack_cdn_limited(fields: &CdnFields, limit: usize) -> Result<Vec<u8>> {
     // A 512 MiB completion can contain 1025 ordered block etags. The byte
     // envelope remains independently bounded, including individual values.
     ensure!(fields.len() <= 2048, "Too many CDN fields");
@@ -188,10 +155,10 @@ pub fn pack_cdn(fields: &CdnFields) -> Result<Vec<u8>> {
             "Invalid CDN key"
         );
         for b in [k.as_bytes(), v.as_slice()] {
-            ensure!(b.len() <= MAX_CDN_BODY, "CDN field too large");
+            ensure!(b.len() <= limit, "CDN field too large");
             out.extend((b.len() as u32).to_be_bytes());
             out.extend(b);
-            ensure!(out.len() <= MAX_CDN_BODY, "CDN request exceeds limit");
+            ensure!(out.len() <= limit, "CDN request exceeds limit");
         }
     }
     Ok(out)
@@ -605,6 +572,11 @@ impl RetryPolicy {
         backoffs: &CDN_RETRY_BACKOFFS,
         sleep_slice: CDN_RETRY_SLEEP_SLICE,
     };
+    /// Each request is sent once, whatever happens to it.
+    const ONCE: Self = Self {
+        backoffs: &[],
+        sleep_slice: CDN_RETRY_SLEEP_SLICE,
+    };
 }
 
 enum PostAttemptError {
@@ -776,11 +748,19 @@ fn cdn_request_body<E>(
     ensure!(sequence != 0, "Invalid CDN sequence");
     ensure!(
         ["/download", "/downloadbig", "/downloadstorage", "/uploadv3"].contains(&path)
-            || large_file_path(path, uin, sequence),
+            || path == sns_upload::SNS_PHOTO_UPLOAD_PATH
+            || large_file_path(path, uin, sequence)
+            || sns_upload::sns_multiphase_path(path, uin, sequence),
         "Invalid CDN path"
     );
     ensure!(!endpoints.is_empty(), "Invalid CDN config");
-    Ok((sequence, pack_cdn(fields)?))
+    // A Moments photo is one request with the whole file.
+    let limit = if path == sns_upload::SNS_PHOTO_UPLOAD_PATH {
+        sns_upload::MAX_SNS_REQUEST_BODY
+    } else {
+        MAX_CDN_BODY
+    };
+    Ok((sequence, pack_cdn_limited(fields, limit)?))
 }
 
 fn is_retryable_http_status(status: u16) -> bool {
@@ -1208,6 +1188,17 @@ impl CdnClient {
             }
         }
         AsyncCdnSession::new(self, endpoints, RetryPolicy::DEFAULT, http, clock)
+    }
+    /// A session that sends each request once: no retry after a transport
+    /// failure or an unreadable reply.
+    pub(crate) fn async_session_once<'a>(
+        &'a self,
+        http: &'a dyn HttpTransport,
+        clock: &'a dyn Clock,
+    ) -> AsyncCdnSession<'a> {
+        let mut session = self.async_session(http, clock);
+        session.policy = RetryPolicy::ONCE;
+        session
     }
     /// Asynchronously download and decrypt one bounded CDN media object into
     /// memory using a pluggable [`HttpTransport`] and [`Clock`].

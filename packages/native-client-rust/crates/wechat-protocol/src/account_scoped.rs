@@ -331,6 +331,9 @@ impl AsyncAccountRequest {
         /// Run one post operation, such as deleting this account's own post, once.
         moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
     scoped!(
+        /// Read the Moments CDN route of `getcdndns`.
+        moments_cdn_config() -> crate::media::CdnConfig);
+    scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);
     scoped!(

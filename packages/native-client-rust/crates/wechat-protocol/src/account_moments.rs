@@ -76,6 +76,25 @@ impl NativeClient {
         .await
     }
 
+    /// Read the Moments CDN route: the `SnsDnsInfo` group (field 3) of a
+    /// `getcdndns` reply (CGI 379), which photo and video uploads use.
+    pub async fn moments_cdn_config(&self) -> Result<crate::media::CdnConfig> {
+        self.account_single_rpc(
+            |state| {
+                Ok((
+                    379,
+                    Cow::Borrowed("/cgi-bin/micromsg-bin/getcdndns"),
+                    crate::protobuf::bytes(
+                        1,
+                        &crate::wire::base_request(&state.device, state.uin, 0)?,
+                    ),
+                ))
+            },
+            |state, reply| moments::decode_sns_cdn_config(&reply, state),
+        )
+        .await
+    }
+
     /// Run one post operation, such as deleting this account's own post,
     /// once.
     pub async fn moments_object_op(&self, id: u64, op: moments::ObjectOp) -> Result<()> {
