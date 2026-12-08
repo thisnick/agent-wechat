@@ -3982,11 +3982,11 @@ visibility?: MomentVisibility,
  * WeChat IDs of up to 10 people to mention. Not allowed with `only_me`.
  */
 mentions?: Array<string>, };
-export type MomentContent = { "Text": {
+export type MomentContent = { "kind": "text",
 /**
  * The post text; not empty.
  */
-text: string, } } | { "Images": {
+text: string, } | { "kind": "images",
 /**
  * The post text; may be empty.
  */
@@ -3994,7 +3994,7 @@ text?: string,
 /**
  * IDs of the photos uploaded with `POST /uploads`, in post order.
  */
-sources: Array<string>, } } | { "Video": {
+sources: Array<string>, } | { "kind": "video",
 /**
  * The post text; may be empty.
  */
@@ -4002,8 +4002,8 @@ text?: string,
 /**
  * ID of the video uploaded with `POST /uploads`.
  */
-source: string, } };
-export type MomentVisibility = "Everyone" | "OnlyMe" | { "VisibleTo": {
+source: string, };
+export type MomentVisibility = { "kind": "everyone" } | { "kind": "only_me" } | { "kind": "visible_to",
 /**
  * WeChat IDs.
  */
@@ -4011,7 +4011,7 @@ users: Array<string>,
 /**
  * Contact label IDs, from `GET /contact-labels`.
  */
-labelIds: Array<number>, } } | { "HiddenFrom": {
+labelIds: Array<number>, } | { "kind": "hidden_from",
 /**
  * WeChat IDs.
  */
@@ -4019,7 +4019,7 @@ users: Array<string>,
 /**
  * Contact label IDs, from `GET /contact-labels`.
  */
-labelIds: Array<number>, } };
+labelIds: Array<number>, };
 export type MomentDeletion = {
 /**
  * The deleted post's ID.

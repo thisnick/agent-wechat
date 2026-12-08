@@ -6,6 +6,7 @@ use ts_rs::TS;
 /// A post to publish to Moments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
 pub struct MomentPostRequest {
     /// What the post holds.
     pub content: MomentContent,
@@ -23,6 +24,7 @@ pub struct MomentPostRequest {
 /// replies it reads back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(tag = "kind", rename_all = "snake_case")]
 pub enum MomentContent {
     /// Text only.
     Text {
@@ -71,6 +73,7 @@ impl MomentContent {
 /// Who may see a post: the official composer's four choices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(tag = "kind", rename_all = "snake_case")]
 pub enum MomentVisibility {
     /// Everyone who may see this account's Moments.
     Everyone,
