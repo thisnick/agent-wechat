@@ -135,6 +135,7 @@ payloads! {
     "NativeGroupUpdate" => crate::contracts::NativeGroupUpdate,
     "NativeGroupMembersRequest" => crate::contracts::NativeGroupMembersRequest,
     "NativeGroupMyNameRequest" => crate::contracts::NativeGroupMyNameRequest,
+    "NativeGroupAnnouncementRequest" => crate::contracts::NativeGroupAnnouncementRequest,
     "NativeThreadNotificationsRequest" => crate::contracts::NativeThreadNotificationsRequest,
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
@@ -689,11 +690,11 @@ fn http_interface_listing_rows_have_unique_sorted_items() {
 
 #[test]
 fn http_interface_route_table_has_unique_routes_and_complete_docs() {
-    let mut routes = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut ids = BTreeSet::new();
     for route in all_routes() {
         assert!(
-            routes.insert((route.method, route.path)),
+            seen.insert((route.method, route.path)),
             "{} {} is listed twice",
             route.method,
             route.path
@@ -717,7 +718,7 @@ fn http_interface_route_table_has_unique_routes_and_complete_docs() {
     }
     for (route, older, id) in older_routes() {
         assert!(
-            routes.insert((route.method, older)),
+            seen.insert((route.method, older)),
             "{older} is listed twice"
         );
         assert!(ids.insert(id), "operation id {id} is used twice");

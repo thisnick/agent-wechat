@@ -1,6 +1,7 @@
 # Public API of the wechat-protocol crate (default features, x86_64-unknown-linux-gnu). Generated from rustdoc JSON; do not edit.
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_protocol::MAX_CONTACT_REMARK_BYTES | usize | Longest personal remark accepted for submission, in UTF-8 bytes.
+const wechat_protocol::MAX_GROUP_ANNOUNCEMENT_CHARS | usize | Longest announcement the Linux editor saves, in characters.
 const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
 const wechat_protocol::ServiceRejected::SESSION_REJECTED | i32 | Code the session boundaries return when they no longer accept the account's credentials.
 const wechat_protocol::calls::app_session::AUTH_COMMAND | u16 | MISSING DOC
@@ -267,13 +268,15 @@ field wechat_protocol::GroupMutation::MyName::group_id | alloc::string::String |
 field wechat_protocol::GroupMutation::Pin::pinned | bool | MISSING DOC
 field wechat_protocol::GroupMutation::Pin::thread_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Remark::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
-field wechat_protocol::GroupMutation::Remark::remark | alloc::string::String | New remark, up to 256 bytes with no outer whitespace.
+field wechat_protocol::GroupMutation::Remark::remark | alloc::string::String | New remark, up to 256 bytes with no outer whitespace. Empty clears it, as clearing on the phone does.
 field wechat_protocol::GroupMutation::RemoveMembers::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::RemoveMembers::members | alloc::vec::Vec<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMutation::Rename::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Rename::name | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::SaveToContacts::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
 field wechat_protocol::GroupMutation::SaveToContacts::saved | bool | True to save the group to Contacts, false to remove it.
+field wechat_protocol::GroupMutation::SetAnnouncement::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
+field wechat_protocol::GroupMutation::SetAnnouncement::text | alloc::string::String | Announcement text, at most 2000 characters, with no outer spaces or line breaks.
 field wechat_protocol::GroupMutationReply::accepted | bool | MISSING DOC
 field wechat_protocol::GroupMutationReply::command_results | alloc::vec::Vec<i32> | MISSING DOC
 field wechat_protocol::GroupMutationReply::declared_count | core::option::Option<u32> | MISSING DOC
@@ -284,6 +287,8 @@ field wechat_protocol::GroupMutationReply::name_initials | core::option::Option<
 field wechat_protocol::GroupMutationReply::name_pinyin | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMutationReply::service_code | i32 | MISSING DOC
 field wechat_protocol::GroupMutationReply::uncertain | bool | MISSING DOC
+field wechat_protocol::GroupQrCode::image | alloc::vec::Vec<u8> | The finished image (response field 2). Empty when WeChat sent only `url`.
+field wechat_protocol::GroupQrCode::url | core::option::Option<alloc::string::String> | The text the code holds (response field 9), when WeChat sent it.
 field wechat_protocol::GroupRpc::body | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::GroupRpc::cgi | u16 | MISSING DOC
 field wechat_protocol::GroupRpc::opcode | core::option::Option<u32> | MISSING DOC
@@ -1383,6 +1388,7 @@ fn wechat_protocol::AsyncAccountRequest::favorites_sync_page | async fn(&mut sel
 fn wechat_protocol::AsyncAccountRequest::group_detail_raw | async fn(&mut self, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's detail as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::group_inventory | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | Read one group inventory page.
 fn wechat_protocol::AsyncAccountRequest::group_mutation_raw | async fn(&mut self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one group mutation and return the raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::group_qr_code_raw | async fn(&mut self, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch one joined group's invite QR code as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::heartbeat | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | Send one heartbeat.
 fn wechat_protocol::AsyncAccountRequest::init_contacts | async fn(&mut self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | Read one contact bootstrap page.
 fn wechat_protocol::AsyncAccountRequest::init_contacts_receipt | async fn(&mut self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | Read one contact bootstrap page with its raw reply bytes.
@@ -1484,6 +1490,7 @@ fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | 
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::group_inventory | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::NativeClient::group_mutation_raw | async fn(&self, request: &wechat_protocol::client::group_mutation::GroupRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::NativeClient::group_qr_code_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch a joined group's invite QR code (CGI 168) and return the raw reply for [`crate::decode_group_qr_code`].
 fn wechat_protocol::NativeClient::heartbeat | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::wire::InitContactPage> | MISSING DOC
 fn wechat_protocol::NativeClient::init_contacts_receipt | async fn(&self, contact_sequence: u32, room_sequence: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::InitContactPage>> | MISSING DOC
@@ -1855,6 +1862,7 @@ fn wechat_protocol::decode_group_detail | fn(raw: &[u8], group: &str) -> anyhow:
 fn wechat_protocol::decode_group_inventory | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::decode_group_member_pinyin | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupMemberPinyin>> | Decode server-supplied nickname pinyin (`MemberResp` fields 4 and 5) from an accepted `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120) reply. Returns an empty list for other group RPCs or non-zero service codes.
 fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | MISSING DOC
+fn wechat_protocol::decode_group_qr_code | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_detail::GroupQrCode> | Decode a CGI 168 reply. Linux reads only fields 2 (image) and 9 (URL) besides the base response; a reply with neither is an error.
 fn wechat_protocol::favorites::FavoriteChangeResult::applied | fn(&self) -> bool | True when the server made the change for this id.
 fn wechat_protocol::favorites::FavoriteObject::deleted | fn(&self) -> bool | True when the item's flags mark it removed.
 fn wechat_protocol::favorites::FavoriteSyncPage::continues | fn(&self) -> bool | True when the caller should read another page from [`Self::next_key`]: the continue flag is set and the page carried commands.
@@ -1870,10 +1878,13 @@ fn wechat_protocol::forward::decode_app_msg_send | fn(input: &[u8], client_id: &
 fn wechat_protocol::forward::forward_app_msg_xml | fn(sender: &str, raw_xml: &str) -> anyhow::Result<(u32, alloc::string::String)> | Extract the `<appmsg ...>...</appmsg>` subtree from a stored type-`49` message XML, enforce `<disableforward>` restrictions, and append a sibling `<fromusername>` naming `sender` (without an outer `<msg>` wrapper) for CGI `222` submission.
 fn wechat_protocol::forward::location_send_request | fn(destination: &str, content_xml: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) request for a type-`48` static location pin.
 fn wechat_protocol::forward::validate_location_xml | fn(raw_xml: &str) -> anyhow::Result<alloc::string::String> | Validate a static location XML document (`<msg><location x="..." y="..." .../></msg>`) and return the trimmed canonical XML string.
+fn wechat_protocol::group_announcement_request | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, edit_time: u32, source_id: &str, data_id: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux text-only announcement publish: CGI 993 with the group in field 2, the text in field 3, a one-item `<group_notice_item>` XML in field 5, no attachments (field 6 = 0, field 7 absent) and field 8 = 1, which Linux sets when every item is text. Field 4 is never sent. `source_id` and `data_id` are 32 lowercase hex characters; see [`group_announcement_source_id`].
+fn wechat_protocol::group_announcement_source_id | fn(group: &str, own: &str, micros: u64) -> alloc::string::String | The `<sourceid>` Linux writes into an announcement: the MD5, in lowercase hex, of the group ID, this account's ID and the realtime clock in microseconds as decimal text, concatenated.
 fn wechat_protocol::group_contact_request | fn(record: &wechat_protocol::wire::ContactRecord, action: &wechat_protocol::client::group_mutation::GroupMutation) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux full-contact write (oplog opcode 2, `ModContact`) for a group remark or save-to-contacts change. `record` must be WeChat's current copy of the group from an exact lookup.
 fn wechat_protocol::group_detail_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_inventory_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, minimized: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Steps are separate requests. An uncertain step must stop the entire flow. A known cleanup rejection can be retained while a later quit is attempted.
+fn wechat_protocol::group_qr_code_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 168 (`getqrcode`) request the Linux Group Info dialog sends for a group's invite code: the group as an `SKBuiltinString` in field 2, the constant 994 in field 3 and an explicit 0 in field 4.
 fn wechat_protocol::is_retryable_login_poll_error | fn(error: &anyhow::Error) -> bool | Polling an issued login challenge is repeatable. This does not authorize retrying QR creation, credential exchange, sends or rejected authentication.
 fn wechat_protocol::is_session_rejected | fn(error: &anyhow::Error) -> bool | True when the error shows that the service no longer accepts the account's session: a [`ServiceRejected`] for which [`ServiceRejected::is_session_rejected`] holds, or an [`OpenImServiceError`](crate::OpenImServiceError) with the same code.
 fn wechat_protocol::location::parse_static_location | fn(content: &str) -> core::option::Option<wechat_protocol::location::StaticLocation> | Read one static pin from a type-48 message body, after any group sender prefix has been removed. None for live-location messages, ambiguous XML, invalid coordinates or oversized input.
@@ -2151,6 +2162,7 @@ impl core::clone::Clone for wechat_protocol::GroupMemberResult | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMetadataPage | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMutation | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMutationReply | impl | -
+impl core::clone::Clone for wechat_protocol::GroupQrCode | impl | -
 impl core::clone::Clone for wechat_protocol::GroupRpc | impl | -
 impl core::clone::Clone for wechat_protocol::Heartbeat | impl | -
 impl core::clone::Clone for wechat_protocol::InitContactPage | impl | -
@@ -2361,6 +2373,7 @@ impl core::cmp::Eq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMutation | impl | -
+impl core::cmp::Eq for wechat_protocol::GroupQrCode | impl | -
 impl core::cmp::Eq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecall | impl | -
@@ -2492,6 +2505,7 @@ impl core::cmp::PartialEq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMutation | impl | -
+impl core::cmp::PartialEq for wechat_protocol::GroupQrCode | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecall | impl | -
@@ -2685,6 +2699,7 @@ impl core::fmt::Debug for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::fmt::Debug for wechat_protocol::ContactRequestReply | impl | -
 impl core::fmt::Debug for wechat_protocol::DeviceProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::GroupMemberPinyin | impl | -
+impl core::fmt::Debug for wechat_protocol::GroupQrCode | impl | -
 impl core::fmt::Debug for wechat_protocol::Heartbeat | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginAttempt | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginStatus | impl | -
@@ -2925,6 +2940,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacySettin
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMutation | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::GroupQrCode | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::LoginStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecall | impl | -
@@ -3376,6 +3392,7 @@ struct wechat_protocol::GroupMemberPinyin | #[non_exhaustive] struct { public fi
 struct wechat_protocol::GroupMemberResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::GroupMetadataPage | struct { public fields } | MISSING DOC
 struct wechat_protocol::GroupMutationReply | struct { public fields } | MISSING DOC
+struct wechat_protocol::GroupQrCode | #[non_exhaustive] struct { public fields } | A group's invite QR code as WeChat returned it. Linux shows `image` when it has bytes and otherwise draws a code from `url`; it stores neither.
 struct wechat_protocol::GroupRpc | struct { public fields } | MISSING DOC
 struct wechat_protocol::Heartbeat | struct { public fields } | MISSING DOC
 struct wechat_protocol::InitContactPage | struct { public fields } | MISSING DOC
@@ -3618,10 +3635,11 @@ variant wechat_protocol::GroupMutation::Leave | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Mute | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::MyName | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Pin | { public fields } | MISSING DOC
-variant wechat_protocol::GroupMutation::Remark | { public fields } | Set this account's private name for a joined group. Only this account sees it. Clearing a remark is not supported: Linux sending one was never observed.
+variant wechat_protocol::GroupMutation::Remark | { public fields } | Set or clear this account's private name for a joined group. Only this account sees it.
 variant wechat_protocol::GroupMutation::RemoveMembers | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Rename | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::SaveToContacts | { public fields } | Show or hide a joined group under Contacts → Groups. Membership is unchanged either way.
+variant wechat_protocol::GroupMutation::SetAnnouncement | { public fields } | Publish a text-only announcement, as the Linux editor's publisher sends it without attachments. Built with [`group_announcement_request`].
 variant wechat_protocol::LoginStatus::Approved | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Cancelled | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Completed | - | MISSING DOC
@@ -3646,6 +3664,7 @@ variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
 variant wechat_protocol::Service::Favorites | - | Favorites and notes synchronization/mutation service.
 variant wechat_protocol::Service::FileUploadReservation | - | File upload reservation.
 variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.
+variant wechat_protocol::Service::GroupQrCode | - | A group's invite QR code.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
 variant wechat_protocol::Service::LargeFileUpload | - | Large-file upload.
 variant wechat_protocol::Service::LoginPoll | - | Polling an issued login challenge.

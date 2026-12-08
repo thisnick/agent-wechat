@@ -27,6 +27,8 @@ mod doctor_discovery;
 mod downloads_cli;
 mod events;
 mod favorites_cli;
+mod groups_cli;
+use groups_cli::GroupCommand;
 mod feedback;
 mod job_commands;
 use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
@@ -665,95 +667,6 @@ struct SettingOptions {
     /// Seconds to wait for completion; the work keeps running after the wait ends.
     #[arg(long, default_value_t = 30, conflicts_with = "detach")]
     wait: u64,
-}
-#[derive(Subcommand)]
-enum GroupCommand {
-    /// List saved entries with optional pagination.
-    List {
-        /// Return at most this many items.
-        #[arg(long)]
-        limit: Option<usize>,
-        /// Continue from the next-page cursor of the previous result.
-        #[arg(long)]
-        cursor: Option<String>,
-    },
-
-    #[command(flatten)]
-    Catalog(CatalogCommand),
-    /// Fetch the member roster for a known group ID live from WeChat without saving it.
-    Lookup {
-        /// Group ID, ending in @chatroom, to fetch the member roster for.
-        room: String,
-        /// Roster version to request from WeChat; the reply shows the current version.
-        #[arg(long, default_value_t = 0)]
-        version: u32,
-    },
-    /// Create a group with two to forty initial members.
-    Create {
-        /// Contact IDs of the initial members, from wx contacts list; two to forty.
-        #[arg(required = true, num_args = 2..=40)]
-        members: Vec<String>,
-        /// Shared name for the new group.
-        #[arg(long)]
-        name: Option<String>,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Change a group's shared name.
-    Rename {
-        /// Group ID from wx groups list.
-        id: String,
-        /// New shared name for the group.
-        name: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Set your private name for a group, which only this account sees.
-    Remark {
-        /// Group ID from wx groups list.
-        id: String,
-        /// Your private name for the group; outer spaces are removed. A remark cannot be cleared.
-        remark: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
-    SaveToContacts {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// Stop listing a group under Contacts → Groups. You stay a member of the group.
-    RemoveFromContacts {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// Leave a group while retaining local history.
-    Leave {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: MutationOptions,
-    },
-    /// Change your display name in a group.
-    MyName {
-        /// Group ID from wx groups list.
-        id: String,
-        /// Your new display name in this group.
-        display_name: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// Clear a group's announcement when permitted.
-    ClearAnnouncement {
-        /// Group ID from wx groups list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
 }
 #[derive(Subcommand)]
 enum MemberCommand {

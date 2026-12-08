@@ -1,7 +1,8 @@
-//! Group and thread changes that rewrite WeChat's current copy of a contact
-//! record: pinning, muting a direct chat, and a group's remark or
-//! save-to-contacts setting. Each one fetches that record by exact lookup
-//! before submitting, and writes only the accepted change back to the profile.
+//! Group and thread changes the generic builder can't make alone. Pinning,
+//! muting a direct chat, and a group's remark or save-to-contacts setting
+//! rewrite WeChat's current copy of a contact record, fetched by exact lookup
+//! before submitting. A text announcement needs the clock and fresh IDs. Each
+//! writes only its accepted change back to the profile.
 use super::*;
 use wechat_profile::{KeyFile, ProfileLocation, WriteOptions};
 use wechat_protocol::ContactRecord;
@@ -62,6 +63,20 @@ impl Core {
                         }
                     })?;
                 vec![request]
+            }
+            GroupMutation::SetAnnouncement { group_id, .. } => {
+                let state = self.account_state(account)?;
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+                let source = wechat_protocol::group_announcement_source_id(
+                    group_id,
+                    &state.own_username,
+                    u64::try_from(now.as_micros())?,
+                );
+                let data = uuid::Uuid::new_v4().simple().to_string();
+                let edit_time = u32::try_from(now.as_secs())?;
+                vec![wechat_protocol::group_announcement_request(
+                    &state, action, edit_time, &source, &data,
+                )?]
             }
             _ => return Ok(None),
         }))
@@ -168,6 +183,38 @@ impl Core {
                 let values = [("flag", flag), ("local_type", local_type)];
                 patch_contact(location, keys, options, group_id, &values)?;
             }
+            GroupMutation::SetAnnouncement { group_id, text } => {
+                // Save what WeChat accepted in the columns a group refresh
+                // fills from the announcement read; a later refresh replaces it.
+                let fields = p::decode(&rpc.body)?;
+                let xml = std::str::from_utf8(p::data(&fields, 5)?)?.to_owned();
+                let edited = xml
+                    .split_once("<edittime>")
+                    .and_then(|(_, rest)| rest.split_once("</edittime>"))
+                    .map(|(time, _)| time.to_owned())
+                    .context(codes::GROUP_STATE_INCOMPLETE)?;
+                let detail = [
+                    ("username_", SqlValue::Text(group_id.clone())),
+                    ("announcement_", SqlValue::Text(text.clone())),
+                    ("announcement_editor_", SqlValue::Text(attempt.own.clone())),
+                    ("announcement_publish_time_", SqlValue::Integer(edited)),
+                    ("xml_announcement_", SqlValue::Text(xml)),
+                ];
+                wechat_profile::apply_group_patch(
+                    location,
+                    keys,
+                    &GroupProjection {
+                        username: group_id.clone(),
+                        fields: RawFields::new(),
+                        detail_fields: Some(
+                            detail.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+                        ),
+                        members: vec![],
+                        complete_roster: false,
+                    },
+                    options,
+                )?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -182,6 +229,7 @@ pub(super) fn projects_completely(action: &GroupMutation) -> bool {
         GroupMutation::Pin { .. }
             | GroupMutation::Remark { .. }
             | GroupMutation::SaveToContacts { .. }
+            | GroupMutation::SetAnnouncement { .. }
     )
 }
 

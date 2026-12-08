@@ -144,6 +144,8 @@ request NativeContactUpdate.privacy.hideTheirPosts | boolean, required | Hide th
 request NativeContactUpdate.remark | string, nullable | New personal remark: a string sets it, `null` clears it, and omitting it keeps the current remark. Outer whitespace is removed.
 request NativeForgetRequest | object, rejects unknown fields | Request to delete the account's saved login credentials.
 request NativeForgetRequest.confirm | boolean, required | Must be true. It confirms that the credentials should be deleted.
+request NativeGroupAnnouncementRequest | object, rejects unknown fields | Request to publish a text-only group announcement.
+request NativeGroupAnnouncementRequest.text | string, required | Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line breaks inside are kept.
 request NativeGroupCreateRequest | object, rejects unknown fields | Request to create a group chat.
 request NativeGroupCreateRequest.members | array of string, required | IDs of the contacts to add, from 2 to 40, without repeats and without this account's own ID.
 request NativeGroupCreateRequest.name | string, nullable, default null | Name for the new group, up to 512 bytes. Optional.
@@ -153,7 +155,7 @@ request NativeGroupMyNameRequest | object, rejects unknown fields | Request to c
 request NativeGroupMyNameRequest.displayName | string, required | The new display name, up to 512 bytes.
 request NativeGroupUpdate | object, rejects unknown fields | Change one setting of a group: its shared name, your private remark for it, or whether it is saved to Contacts. Send exactly one field.
 request NativeGroupUpdate.name | string, nullable | New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
-request NativeGroupUpdate.remark | string, nullable | Your private name for the group, which only this account sees, up to 256 bytes with no outer whitespace. A remark can be set or changed but not cleared.
+request NativeGroupUpdate.remark | string, nullable | Your private name for the group, which only this account sees, up to 256 bytes with no outer whitespace. An empty string clears it.
 request NativeGroupUpdate.savedToContacts | boolean, nullable | True to show the group under Contacts → Groups in WeChat, false to hide it there. Membership is unchanged either way.
 request NativeMediaBatchRequest | object, rejects unknown fields | Messages whose attachments to list without downloading anything.
 request NativeMediaBatchRequest.messageIds | array of string, required | IDs of the messages to look up, from 1 to 40 per request.
@@ -2292,6 +2294,7 @@ route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, qu
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
 route GET /v1/accounts/{a}/groups/{id} | scope read, response NativeGroup, sdk response NativeGroup | Show one saved group.
 route GET /v1/accounts/{a}/groups/{id}/members/{username} | scope read, response NativeGroupMemberLookup, sdk response NativeGroupMemberLookup | Show one member of a group.
+route GET /v1/accounts/{a}/groups/{id}/qr-code | scope admin, response image/* | Fetch a joined group's invite QR code live from WeChat, as an image (PNG unless WeChat sends another format). It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.
 route GET /v1/accounts/{a}/groups/{room}/lookup | scope read, query RoomQuery, response untyped | Fetch one group's member list live from WeChat, without saving it, optionally from a known member-list version.
 route GET /v1/accounts/{a}/groups/{room}/members | scope read, query PageQuery, response NativeGroupMemberPage, sdk response NativePage<NativeGroupMember> | List the members of a group.
 route GET /v1/accounts/{a}/jobs/{id} | deprecated alias, scope varies, response MediaJob, sdk response MediaJob | Deprecated alias of GET /v1/accounts/{a}/media-jobs/{id}. Show the state of a media job: a send with an attachment, an attachment download or sticker work. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.
@@ -2388,7 +2391,8 @@ route POST /v1/accounts/{a}/uploads | scope send, request multipart, response un
 route POST /v1/daemon/shutdown | scope owner token, request untyped, response untyped | Stop the daemon. The body repeats the process ID, server ID and ownership generation from the status route, so a stale caller cannot stop a newer daemon.
 route POST /v1/profiles/official | scope admin, request OfficialProfileRequest, response OfficialProfileSelection, sdk request OfficialProfileRequest, sdk response OfficialProfileSelection | Find and attach an official WeChat profile on the daemon host as a new account. The token must cover every account.
 route POST /v1/tokens | scope owner token, request TokenRequest, response untyped | Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.
+route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.
-route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat. Repeating it sets the same state, so no Idempotency-Key is needed.
+route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat.

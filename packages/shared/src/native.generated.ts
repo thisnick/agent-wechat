@@ -2656,8 +2656,7 @@ export type NativeGroupUpdate = {
 name?: string,
 /**
  * Your private name for the group, which only this account sees, up to
- * 256 bytes with no outer whitespace. A remark can be set or changed but
- * not cleared.
+ * 256 bytes with no outer whitespace. An empty string clears it.
  */
 remark?: string,
 /**
@@ -2675,6 +2674,12 @@ export type NativeGroupMyNameRequest = {
  * The new display name, up to 512 bytes.
  */
 displayName: string, };
+export type NativeGroupAnnouncementRequest = {
+/**
+ * Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line
+ * breaks inside are kept.
+ */
+text: string, };
 export type NativeThreadNotificationsRequest = {
 /**
  * True to mute the chat and false to turn its notifications back on.

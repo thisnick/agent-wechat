@@ -200,6 +200,13 @@ fn cases() -> Vec<Case> {
         case(
             "PATCH",
             &room(""),
+            Some(json!({"remark":"  "})),
+            k,
+            [INVALID; 3],
+        ),
+        case(
+            "PATCH",
+            &room(""),
             Some(json!({"name":"New","remark":"Hikes"})),
             k,
             [INVALID; 3],
@@ -215,6 +222,13 @@ fn cases() -> Vec<Case> {
             changed,
         ),
         case("DELETE", &room("/announcement"), None, k, changed),
+        case(
+            "PUT",
+            &room("/announcement"),
+            Some(json!({"text":"Hike on Saturday"})),
+            k,
+            changed,
+        ),
         case(
             "PUT",
             &format!("threads/{ROOM}/notifications"),
@@ -398,6 +412,12 @@ async fn every_group_change_requires_admin_and_visible_ones_a_key() {
         ),
         (
             "PUT",
+            "groups/room%40chatroom/announcement",
+            json!({"text":"Hike on Saturday"}),
+            visible,
+        ),
+        (
+            "PUT",
             "threads/room%40chatroom/notifications",
             json!({"muted":true}),
             setting,
@@ -464,6 +484,6 @@ async fn every_group_change_during_shutdown_reports_service_stopping() {
             ));
         }
     }
-    assert_eq!(expected.len(), 28);
+    assert_eq!(expected.len(), 30);
     assert_eq!(actual, expected);
 }
