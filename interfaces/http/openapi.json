@@ -4441,6 +4441,560 @@
           }
         ]
       },
+      "Moment": {
+        "description": "A Moments post.",
+        "properties": {
+          "author": {
+            "description": "Author's WeChat ID.",
+            "type": "string"
+          },
+          "authorName": {
+            "description": "Author's display name as stored with the post, when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comments": {
+            "description": "Comments, oldest first; deleted comments are left out.",
+            "items": {
+              "$ref": "#/components/schemas/MomentComment"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "description": "Creation time in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Post ID, an unsigned 64-bit number written in decimal.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MomentKind",
+            "description": "What the post holds."
+          },
+          "likedByMe": {
+            "description": "Whether this account likes the post, read from the like list.",
+            "type": "boolean"
+          },
+          "likes": {
+            "description": "Likes, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/MomentLike"
+            },
+            "type": "array"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentLocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the post was made, when it names a place or city."
+          },
+          "media": {
+            "description": "Photos or the video, in post order. Their content is at\n`/moments/{id}/media/{index}/content`.",
+            "items": {
+              "$ref": "#/components/schemas/MomentMediaItem"
+            },
+            "type": "array"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentShare"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared link, article or Channels post, for a post that shares one."
+          },
+          "text": {
+            "description": "Post text; empty when the post has none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "authorName",
+          "createdAt",
+          "text",
+          "kind",
+          "media",
+          "share",
+          "location",
+          "likes",
+          "comments",
+          "likedByMe"
+        ],
+        "type": "object"
+      },
+      "MomentComment": {
+        "description": "A comment.",
+        "properties": {
+          "at": {
+            "description": "When, in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Comment ID, written in decimal.",
+            "type": "string"
+          },
+          "imageCount": {
+            "description": "Number of photos in the comment.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Their display name, when given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replyTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentReplyTo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The comment this one replies to."
+          },
+          "stickers": {
+            "description": "Stickers in the comment.",
+            "items": {
+              "$ref": "#/components/schemas/MomentSticker"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "Comment text.",
+            "type": "string"
+          },
+          "user": {
+            "description": "Who commented.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "name",
+          "text",
+          "replyTo",
+          "at",
+          "imageCount",
+          "stickers"
+        ],
+        "type": "object"
+      },
+      "MomentKind": {
+        "description": "What a Moments post holds.",
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "Text only.",
+            "type": "string"
+          },
+          {
+            "const": "images",
+            "description": "One to nine photos.",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "One video.",
+            "type": "string"
+          },
+          {
+            "const": "link",
+            "description": "A shared web page.",
+            "type": "string"
+          },
+          {
+            "const": "article",
+            "description": "A shared Official Account article.",
+            "type": "string"
+          },
+          {
+            "const": "channels",
+            "description": "A shared Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Another kind of post; its text, media and share card are shown when present.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentLike": {
+        "description": "A like.",
+        "properties": {
+          "at": {
+            "description": "When, in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Their display name, when given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "Who liked the post.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "name",
+          "at"
+        ],
+        "type": "object"
+      },
+      "MomentLocation": {
+        "description": "Where a post was made.",
+        "properties": {
+          "address": {
+            "description": "Place address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "description": "City.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latitude": {
+            "description": "Latitude, when given.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "longitude": {
+            "description": "Longitude, when given.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Place name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "city",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "MomentMediaItem": {
+        "description": "One photo or video of a post.",
+        "properties": {
+          "durationSeconds": {
+            "description": "Video length in seconds, when advertised.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "height": {
+            "description": "Height in pixels, when advertised.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "index": {
+            "description": "Position in the post, used in the content route.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MomentMediaKind",
+            "description": "Photo or video."
+          },
+          "width": {
+            "description": "Width in pixels, when advertised.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "kind",
+          "width",
+          "height",
+          "durationSeconds"
+        ],
+        "type": "object"
+      },
+      "MomentMediaKind": {
+        "description": "Whether a post's media item is a photo or a video.",
+        "oneOf": [
+          {
+            "const": "image",
+            "description": "A photo.",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "A video.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentMediaQuery": {
+        "additionalProperties": false,
+        "description": "Which file of a post's photo or video.",
+        "properties": {
+          "variant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentMediaVariant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`thumb` for the thumbnail (a video's cover), `full` for the photo or video (default)."
+          }
+        },
+        "type": "object"
+      },
+      "MomentMediaVariant": {
+        "description": "A post media file.",
+        "oneOf": [
+          {
+            "const": "thumb",
+            "description": "The thumbnail.",
+            "type": "string"
+          },
+          {
+            "const": "full",
+            "description": "The photo or video itself.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentPage": {
+        "description": "A page of the feed or an album, newest first.",
+        "properties": {
+          "items": {
+            "description": "Posts, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Moment"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The `before` value for the next page, or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notice": {
+            "description": "The server's footer text for an album that ends on this page, such as\na limit on what the author shows; null otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "MomentQuery": {
+        "additionalProperties": false,
+        "description": "How to read one post.",
+        "properties": {
+          "refresh": {
+            "description": "Read the post from WeChat again even when it is stored.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MomentReplyTo": {
+        "description": "The comment a reply answers.",
+        "properties": {
+          "id": {
+            "description": "Its comment ID, written in decimal.",
+            "type": "string"
+          },
+          "user": {
+            "description": "Its author.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user"
+        ],
+        "type": "object"
+      },
+      "MomentShare": {
+        "description": "A shared link, article or Channels post.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/MomentShareKind",
+            "description": "What is shared."
+          },
+          "source": {
+            "description": "The account or Channels author it comes from, when given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Title, or the Channels post's text.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The page address; article addresses keep only their public parameters.\nAbsent for Channels posts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "source",
+          "url"
+        ],
+        "type": "object"
+      },
+      "MomentShareKind": {
+        "description": "What a post shares.",
+        "oneOf": [
+          {
+            "const": "link",
+            "description": "A web page.",
+            "type": "string"
+          },
+          {
+            "const": "article",
+            "description": "An Official Account article.",
+            "type": "string"
+          },
+          {
+            "const": "channels",
+            "description": "A Channels post.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentSticker": {
+        "description": "A sticker in a comment.",
+        "properties": {
+          "height": {
+            "description": "Height, when given.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "md5": {
+            "description": "Sticker MD5.",
+            "type": "string"
+          },
+          "width": {
+            "description": "Width, when given.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "md5",
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "MomentsQuery": {
+        "additionalProperties": false,
+        "description": "Which page of Moments to list.",
+        "properties": {
+          "author": {
+            "description": "List this WeChat ID's album (the account's own included) instead of the feed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "description": "Continue below this post ID: the previous page's `next`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Return at most this many posts, 1 to 100 (default 20).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MoveCustomStickerRequest": {
         "additionalProperties": false,
         "description": "Move one Saved sticker using a collection revision precondition.",
@@ -14130,6 +14684,199 @@
         ]
       }
     },
+    "/v1/accounts/{a}/moments": {
+      "get": {
+        "operationId": "listMoments",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "momentsQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MomentsQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentPage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.",
+        "tags": [
+          "moments"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}": {
+      "get": {
+        "operationId": "getMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "momentQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MomentQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read one post from the profile, or from WeChat when it is not stored or refresh is set.",
+        "tags": [
+          "moments"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/media/{index}/content": {
+      "get": {
+        "operationId": "getMomentMedia",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Position of the photo or video in the post, from 0.",
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "momentMediaQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MomentMediaQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/* or video/mp4": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Read a post's photo, video or thumbnail, downloading and caching it in the profile when it is not cached.",
+        "tags": [
+          "moments"
+        ]
+      }
+    },
     "/v1/accounts/{a}/operations/{id}": {
       "delete": {
         "deprecated": true,
@@ -16537,6 +17284,10 @@
     {
       "description": "Saved messages, sending and recall.",
       "name": "messages"
+    },
+    {
+      "description": "Moments: the feed, albums, posts and their photos and videos.",
+      "name": "moments"
     },
     {
       "description": "Daemon health, status and shutdown.",
