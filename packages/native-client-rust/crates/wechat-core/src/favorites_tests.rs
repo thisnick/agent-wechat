@@ -259,7 +259,10 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
             .len(),
         1
     );
-    let list = core.favorites("one", &FavoriteFilter::default()).await.unwrap();
+    let list = core
+        .favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
     let shown: Vec<_> = list
         .items
         .iter()
@@ -653,7 +656,10 @@ async fn a_failed_usage_read_is_reported_and_the_run_goes_on() {
     let report = core.sync_favorites("one", fence, LOGIN).await.unwrap();
     assert_eq!(report.usage_error, Some("favorites_usage_failed"));
     assert_eq!((report.items_added, report.details_applied), (3, 1));
-    let list = core.favorites("one", &FavoriteFilter::default()).await.unwrap();
+    let list = core
+        .favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
     assert_eq!((list.items.len(), list.usage), (2, None));
 }
 
@@ -799,7 +805,9 @@ async fn only_a_valid_first_page_read_starts_a_run() {
     };
     assert_eq!(core.favorites("one", &later).await.unwrap().items.len(), 1);
     assert!(!started());
-    core.favorites("one", &FavoriteFilter::default()).await.unwrap();
+    core.favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
     assert!(started());
 }
 

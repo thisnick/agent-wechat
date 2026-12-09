@@ -181,9 +181,7 @@ impl Core {
                 .entry(account.into())
                 .or_insert_with(|| (std::time::Instant::now(), Default::default()));
             *used = std::time::Instant::now();
-            let reader = reader
-                .read(location, keys, options)
-                .map_err(reader_error)?;
+            let reader = reader.read(location, keys, options).map_err(reader_error)?;
             return Ok(std::sync::Arc::new(reader));
         }
         Ok(std::sync::Arc::new(
@@ -926,7 +924,10 @@ mod tests {
     fn a_reader_that_saw_the_profile_change_is_busy() {
         use wechat_profile::ProfileError;
         let busy = super::reader_error(ProfileError::SourceChanged);
-        assert_eq!(wechat_error::ErrorCode::of(&busy), Some(codes::PROFILE_BUSY));
+        assert_eq!(
+            wechat_error::ErrorCode::of(&busy),
+            Some(codes::PROFILE_BUSY)
+        );
         assert!(matches!(
             busy.downcast_ref::<ProfileError>(),
             Some(ProfileError::SourceChanged)

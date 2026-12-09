@@ -577,7 +577,8 @@ mod tests {
     #[test]
     fn a_busy_reader_is_retryable_but_other_changes_stay_conflicts() {
         use wechat_profile::ProfileError;
-        let busy = anyhow::Error::new(ProfileError::SourceChanged).context(wechat_error::codes::PROFILE_BUSY);
+        let busy = anyhow::Error::new(ProfileError::SourceChanged)
+            .context(wechat_error::codes::PROFILE_BUSY);
         assert_eq!(
             classify(&busy),
             (StatusCode::SERVICE_UNAVAILABLE, "profile_busy")
