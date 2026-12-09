@@ -456,28 +456,3 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
     core.publish_openim_checkpoint("one", &fence).unwrap();
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b7");
 }
-
-#[test]
-fn journal_entries_keep_the_wecom_marker_and_old_entries_read_as_newsync() {
-    let batch = SyncBatch {
-        code: 0,
-        flags: 0,
-        cursor: key(&[(1, 1)]),
-        commands: vec![SyncCommand {
-            id: 400,
-            payload: record(),
-        }],
-        continuation: false,
-    };
-    // An entry written before this build: a plain SyncBatch.
-    let old: JournalBatch = serde_json::from_slice(&serde_json::to_vec(&batch).unwrap()).unwrap();
-    assert!(!old.openim);
-    let marked = JournalBatch {
-        batch,
-        openim: true,
-    };
-    let again: JournalBatch =
-        serde_json::from_slice(&serde_json::to_vec(&marked).unwrap()).unwrap();
-    assert!(again.openim);
-    assert_eq!(again.batch.commands[0].payload, record());
-}

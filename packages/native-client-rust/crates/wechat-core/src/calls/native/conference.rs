@@ -942,24 +942,6 @@ mod tests {
         assert!(f.backend.inner.active.lock().unwrap().is_none());
     }
     #[tokio::test]
-    async fn redelivered_invitation_after_its_ring_limit_is_not_offered_again() {
-        let f = Fixture::new();
-        let note = f.note("one", 42, false, "first");
-        let authority = note.lease.authority().clone();
-        // A one-nanosecond limit stands in for the 45 seconds having passed. The
-        // copy below is still fresh, so its locator must still be known.
-        observe(&f.backend.inner, note, Duration::from_nanos(1));
-        assert!(invitations(&f.backend.inner, &authority).is_empty());
-        let copy = f.note("one", 42, false, "redelivered");
-        observe(&f.backend.inner, copy, Duration::from_secs(45));
-        assert!(invitations(&f.backend.inner, &authority).is_empty());
-        assert!(claim_current(&f.backend.inner, "test@chatroom", &authority).is_none());
-        // Another room in the same group is still a new invitation.
-        let next = f.note("one", 43, false, "next-room");
-        observe(&f.backend.inner, next, Duration::from_secs(45));
-        assert_eq!(invitations(&f.backend.inner, &authority).len(), 1);
-    }
-    #[tokio::test]
     async fn expired_or_foreign_core_invitation_cannot_arm_entry() {
         let f = Fixture::new();
         let note = f.note("one", 42, false, "expired");

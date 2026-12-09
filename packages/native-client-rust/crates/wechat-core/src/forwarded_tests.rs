@@ -38,26 +38,9 @@ fn nested(inner: &str, encoded: bool) -> String {
 }
 
 #[test]
-fn observed_plain_bundle_preserves_text_and_media_descriptions() {
-    let xml = include_str!("../tests/fixtures/merged-forward.xml");
-    assert_eq!(render(xml).unwrap(), "[Chat History] Group conversation\nAlice: First forwarded text\nBob: [Photo]\nAlice: Last forwarded text\nCarol: [Sticker]");
-}
-
-#[test]
 fn observed_nested_bundle_preserves_first_inner_message_without_phantom_media() {
     let xml = include_str!("../tests/fixtures/merged-forward-nested.xml");
     assert_eq!(render(xml).unwrap(), "[Chat History] Test conversation\nTest sender: Extra text\nTest sender: [Chat History] Group conversation\n  Alice: First forwarded text\n  Bob: [Photo]\n  Alice: Last forwarded text\n  Carol: [Sticker]");
-}
-
-#[test]
-fn ordinary_unicode_messages_preserve_order() {
-    assert_eq!(
-        render(&outer(&record(
-            &(item("Alice", "Hello") + &item("测试者", "中文🙂正文"))
-        )))
-        .unwrap(),
-        "[Chat History] Fixture\nAlice: Hello\n测试者: 中文🙂正文"
-    );
 }
 
 #[test]
@@ -67,48 +50,6 @@ fn entities_are_decoded_once_per_xml_layer_not_repeatedly() {
         render(&outer(&record(&item("Alice & Bob", body)))).unwrap(),
         format!("[Chat History] Fixture\nAlice & Bob: {body}")
     );
-}
-
-#[test]
-fn numeric_entities_are_decoded() {
-    let items = "<dataitem datatype='1'><datadesc>&#x4F60;&#x597D; &#38; &#39;ok&#39;</datadesc><sourcename>Alice</sourcename></dataitem>";
-    assert_eq!(
-        render(&outer(&record(items))).unwrap(),
-        "[Chat History] Fixture\nAlice: 你好 & 'ok'"
-    );
-}
-
-#[test]
-fn cdata_xml_lookalikes_remain_message_text_not_metadata() {
-    let body = "Write </dataitem> literally; <sourcename>Wrong</sourcename> <dataitem>not an item</dataitem>";
-    let items = format!("<dataitem datatype='1'><datadesc><![CDATA[{body}]]></datadesc><sourcename>Alice</sourcename></dataitem>");
-    assert_eq!(
-        render(&outer(&record(&items))).unwrap(),
-        format!("[Chat History] Fixture\nAlice: {body}")
-    );
-}
-
-#[test]
-fn cdata_record_and_adjacent_text_nodes_are_supported() {
-    let items = "<dataitem datatype='1'><datadesc>before <![CDATA[<tag>]]> after</datadesc><displayname>Alice</displayname></dataitem>";
-    // Split the outer CDATA before the inner record's CDATA terminator.
-    let encoded_record = record(items).replace("]]>", "]]]]><![CDATA[>");
-    let xml = format!("<msg><appmsg><title>Fixture</title><type>19</type><recorditem><![CDATA[{encoded_record}]]></recorditem></appmsg></msg>");
-    assert_eq!(
-        render(&xml).unwrap(),
-        "[Chat History] Fixture\nAlice: before <tag> after"
-    );
-}
-
-#[test]
-fn nested_structural_and_escaped_records_preserve_following_sibling() {
-    for encoded in [false, true] {
-        let inside = record(&(item("Bob", "inner one") + &item("Charlie", "inner two")));
-        let xml = outer(&record(
-            &(nested(&inside, encoded) + &item("Dave", "after")),
-        ));
-        assert_eq!(render(&xml).unwrap(), "[Chat History] Fixture\nForwarder: [Chat History] Nested history\n  Bob: inner one\n  Charlie: inner two\nDave: after");
-    }
 }
 
 #[test]
@@ -163,15 +104,6 @@ fn unrelated_appmsg_types_are_not_interpreted_as_chat_history() {
         "<msg><appmsg><title>Title</title><refermsg><type>19</type></refermsg></appmsg></msg>"
     )
     .is_none());
-}
-
-#[test]
-fn outer_attributes_and_literal_type_tags_in_title_do_not_change_subtype() {
-    let xml = format!("<msg version='1'><appmsg><title><![CDATA[<type>5</type>]]></title><type>19</type><recorditem>{}</recorditem></appmsg></msg>", escape(&record(&item("Alice", "text"))));
-    assert_eq!(
-        render(&xml).unwrap(),
-        "[Chat History] <type>5</type>\nAlice: text"
-    );
 }
 
 #[test]

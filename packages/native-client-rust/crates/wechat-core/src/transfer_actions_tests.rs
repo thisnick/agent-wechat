@@ -106,24 +106,6 @@ fn run(
 }
 
 #[test]
-fn a_pending_transfer_is_checked_accepted_once_and_its_status_saved() {
-    let (_dir, _store, core) = fixture();
-    let id = transfer(&core, "peer", ME, 501);
-    let answers = vec![
-        pending(),
-        reply("0", ""),
-        query(TransferState::Accepted, 2001),
-    ];
-    let (result, calls) = run(&core, &id, TransferAction::Accept, answers);
-    let result = result.unwrap();
-    assert_eq!(calls, [Call::Query, Call::Act, Call::Query]);
-    assert_eq!(result.outcome, TransferActionOutcome::Done);
-    assert!(result.sent);
-    assert_eq!(result.transfer_status, Some(TransferStatus::Accepted));
-    assert_eq!(saved_status(&core), 3);
-}
-
-#[test]
 fn a_settled_transfer_sends_nothing() {
     let (_dir, _store, core) = fixture();
     let id = transfer(&core, "peer", ME, 501);

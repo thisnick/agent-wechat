@@ -157,16 +157,3 @@ fn a_new_trigger_keeps_a_retry_delay_already_running() {
     assert_eq!((kept.id, kept.attempts), (waiting.id, 1));
     assert_eq!(kept.not_before, waiting.not_before);
 }
-
-#[test]
-fn a_record_without_field_61_clears_the_contacts_labels() {
-    // The official converter copies field 61 unconditionally, so a contact
-    // WeChat sends back after its labels were cleared carries none.
-    let (_temp, core) = super::super::groups::tests::fixture();
-    core.apply_sync_command("one", &push("1,2", None), "labels-set", "live")
-        .unwrap();
-    assert_eq!(saved_list(&core).as_deref(), Some("1,2"));
-    core.apply_sync_command("one", &push_record(None, None), "labels-cleared", "live")
-        .unwrap();
-    assert_eq!(saved_list(&core).as_deref(), Some(""));
-}

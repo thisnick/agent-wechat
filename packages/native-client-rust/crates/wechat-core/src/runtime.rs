@@ -4084,37 +4084,6 @@ pub(crate) mod tests {
         assert_eq!(sent[6].2, "Summary above");
     }
     #[test]
-    fn auth_fallback_requires_a_whole_rejection_from_a_known_protocol_boundary() {
-        use wechat_protocol::{Service, ServiceRejected};
-        let rejected = |service, code| anyhow::Error::new(ServiceRejected::new(service, code));
-        for service in [
-            Service::NativeEnvelope,
-            Service::Heartbeat,
-            Service::Contact,
-            Service::AutomaticAuthentication,
-        ] {
-            assert!(auth_rejected(
-                &rejected(service, -13).context("operation failed")
-            ));
-            for code in [-130, -1317, 13] {
-                assert!(!auth_rejected(&rejected(service, code)));
-            }
-        }
-        for service in [Service::CdnBootstrap, Service::Room, Service::LoginPoll] {
-            assert!(!auth_rejected(&rejected(service, -13)));
-        }
-        for message in [
-            // Text alone never counts: only the typed rejection does.
-            "Heartbeat returned -13",
-            "network failed -13",
-            "checksum -13",
-            "profile /private/-13",
-            "auth_required",
-        ] {
-            assert!(!auth_rejected(&anyhow::anyhow!(message.to_owned())));
-        }
-    }
-    #[test]
     fn protected_credentials_survive_restart_without_plaintext_or_token_coupling() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("data");

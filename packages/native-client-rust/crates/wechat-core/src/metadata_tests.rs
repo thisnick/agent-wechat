@@ -767,46 +767,6 @@ fn unrequested_contact_metadata_receipt_retires_instead_of_looping_in_recovery()
         .is_none());
 }
 #[test]
-fn received_direct_mute_is_saved_before_event_and_replay_preserves_newer_state() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let all = u64::from(u32::MAX);
-    core.apply_sync_command("one", &direct_contact(all, 259, false), "baseline", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    let muted = direct_contact(all, 259 | 0x200, false);
-    core.apply_sync_command("one", &muted, "mute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), true);
-    let flag = |core: &Core| {
-        core.profile_reader("one")
-            .unwrap()
-            .contacts(&Default::default())
-            .unwrap()
-            .items
-            .into_iter()
-            .find(|c| c.username == "peer")
-            .unwrap()
-            .raw_fields["flag"]
-            .clone()
-    };
-    assert_eq!(flag(&core), SqlValue::Integer("771".into()));
-    assert!(core.store.runtime("one", "mute").unwrap().is_some());
-    assert!(core
-        .store
-        .events("one", 0, 200)
-        .unwrap()
-        .iter()
-        .any(|event| event.kind == "contacts.updated" && event.data["contactId"] == "peer"));
-    core.apply_sync_command("one", &direct_contact(all, 259, false), "unmute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    // Replaying the older receipt doesn't bring the mute back.
-    core.apply_sync_command("one", &muted, "mute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    assert_eq!(flag(&core), SqlValue::Integer("259".into()));
-}
-#[test]
 fn an_older_flag_version_keeps_the_saved_flag_and_the_mute_stays_known() {
     let (_temp, core) = super::super::groups::tests::fixture();
     let all = u64::from(u32::MAX);

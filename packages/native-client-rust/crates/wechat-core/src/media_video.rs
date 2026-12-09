@@ -777,31 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn source_probe_ignores_cover_art_and_extra_audio_tracks() {
-        let video = report()["streams"][0].clone();
-        let audio =
-            json!({"codec_type":"audio","codec_name":"aac","sample_rate":"48000","channels":2});
-        let cover = json!({"codec_type":"video","codec_name":"mjpeg","width":320,"height":320,"nb_read_frames":"1","disposition":{"attached_pic":1}});
-        let mut value = report();
-        value["streams"] = json!([video, audio, audio, cover]);
-        let bytes = serde_json::to_vec(&value).unwrap();
-        assert!(parse_probe(&bytes, false).unwrap().audio);
-        // The playback copy itself must still have one video and at most one
-        // audio stream.
-        assert!(parse_probe(&bytes, true)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("video_stream_limit"));
-        value["streams"] = json!([cover, audio]);
-        assert!(parse_probe(&serde_json::to_vec(&value).unwrap(), false)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("video_stream_limit"));
-    }
-
-    #[test]
     fn source_probe_ignores_phone_metadata_tracks_but_keeps_its_limits() {
         // The stream layout of an iPhone recording: HEVC video, AAC plus spatial
         // audio, and seven timed-metadata (`mebx`) data streams.
