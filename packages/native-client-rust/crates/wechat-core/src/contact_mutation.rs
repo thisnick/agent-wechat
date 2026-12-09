@@ -73,9 +73,10 @@ pub enum ContactMutation {
         /// Saved label ID.
         label_id: u32,
     },
-    /// Pin or mute a WeCom contact's chat (CGI 806), or star or block a
+    /// Pin, mute or fold a WeCom contact's chat (CGI 806), or star or block a
     /// contact, ordinary (CGI 681) or WeCom (CGI 806). Ordinary chats are
-    /// pinned and muted through the group route's oplog requests instead.
+    /// pinned, muted and folded through the group route's oplog requests
+    /// instead.
     SetContactFlag {
         /// Exact contact identity.
         username: String,
@@ -118,6 +119,7 @@ impl ContactMutation {
                 super::wecom_edits::ContactFlag::Mute => "mute",
                 super::wecom_edits::ContactFlag::Star => "star",
                 super::wecom_edits::ContactFlag::Block => "block",
+                super::wecom_edits::ContactFlag::Fold => "fold",
             },
         }
     }
@@ -175,6 +177,10 @@ pub(super) struct Attempt {
     /// a time instead of `rpc`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) wecom: Option<super::wecom::WecomSend>,
+    /// For folding a pinned WeCom chat: the unpin, sent as step 1 once WeChat
+    /// accepts the fold (`contact_wecom_fold.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unpin: Option<ContactRpc>,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipts {
@@ -188,6 +194,9 @@ pub(super) struct Receipts {
     /// A WeCom friend request: the raw reply of each step, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) wecom_replies: Vec<Vec<u8>>,
+    /// Folding a pinned WeCom chat: the raw reply to the unpin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unpin_reply: Option<Vec<u8>>,
 }
 
 impl Core {
@@ -260,6 +269,7 @@ impl Core {
         let state = self.account_state(account)?;
         let (rpc, target) = self.contact_mutation_rpc(account, &action, &state)?;
         let wecom = super::wecom::wecom_send(&action, target.as_ref())?;
+        let unpin = self.wecom_fold_unpin(account, &action, rpc.as_ref())?;
         let label_set_unchanged = self.label_set_unchanged(account, &action)?;
         self.write_options(account, "contact-admission")?;
         let (cipher, epoch) = self.authorized_contact_admission(account)?;
@@ -288,6 +298,7 @@ impl Core {
             epoch,
             label_set_unchanged,
             wecom,
+            unpin,
         };
         self.store.create_contact_mutation(
             &op,
@@ -541,7 +552,7 @@ impl Core {
         )?))
     }
     /// Whether a request's history is already gone from the profile.
-    fn request_history_gone(&self, account: &str, id: &str) -> Result<bool> {
+    pub(super) fn request_history_gone(&self, account: &str, id: &str) -> Result<bool> {
         match self
             .profile_reader_owned(account)?
             .contact_request(&request_username(id)?)
@@ -672,71 +683,7 @@ impl Core {
                 .context(codes::AUTH_REQUIRED)?;
         }
         let desired = self.store.runtime(account, "desired")?;
-        // Recheck the request version after queueing and before submitting.
-        if let ContactMutation::AcceptRequest {
-            id,
-            expected_version,
-            ..
-        }
-        | ContactMutation::DeleteRequest {
-            id,
-            expected_version,
-        } = &attempt.action
-        {
-            let gone = matches!(attempt.action, ContactMutation::DeleteRequest { .. })
-                && self.request_history_gone(account, id)?;
-            if !gone {
-                let row = self
-                    .profile_reader_owned(account)?
-                    .contact_request(&request_username(id)?)?;
-                ensure!(
-                    &row.version == expected_version,
-                    codes::STALE_CONTACT_REQUEST
-                );
-            }
-        }
-        if let ContactMutation::UpdatePrivacy {
-            username,
-            expected_version,
-            ..
-        }
-        | ContactMutation::UpdateRemark {
-            username,
-            expected_version,
-            ..
-        } = &attempt.action
-        {
-            // Only a change that sends something is checked again: one that
-            // was already in place sends nothing.
-            if attempt.rpc.is_some() {
-                if super::wecom::is_wecom(username) {
-                    self.current_wecom_contact(account, username, expected_version)?;
-                } else {
-                    self.current_contact_privacy(account, username, Some(expected_version))?;
-                }
-                self.ensure_no_active_contact_privacy(account, username, Some(id))?;
-            }
-        }
-        self.recheck_ordinary_mark(account, id, &attempt)?;
-        self.check_label_mutation(account, &attempt.action)?;
-        if matches!(
-            &attempt.action,
-            ContactMutation::SendRequest {
-                privacy: Some(_),
-                ..
-            } | ContactMutation::AcceptRequest {
-                privacy: Some(_),
-                ..
-            }
-        ) {
-            let username = &attempt
-                .target
-                .as_ref()
-                .context(codes::CONTACT_TARGET_MISSING)?
-                .username;
-            self.ensure_no_pending_contact_privacy(account, username)?;
-            self.ensure_no_active_contact_privacy(account, username, Some(id))?;
-        }
+        self.recheck_contact_attempt(account, id, &attempt)?;
         if attempt.wecom.is_some() {
             let session = super::wecom::ContactSession {
                 state,
@@ -781,6 +728,15 @@ impl Core {
             )?,
         )?;
         self.save_network_state(account, &state, &expected, &fence, desired.as_deref())?;
+        if attempt.unpin.is_some() {
+            let session = super::wecom::ContactSession {
+                state,
+                expected,
+                fence,
+                desired,
+            };
+            return self.execute_wecom_unpin(account, id, &attempt, receipts, session, permit);
+        }
         self.refetch_labels_after_edit(account, &attempt, &receipts, permit)?;
         self.finish_contact(account, id, &attempt, &mut receipts)
     }

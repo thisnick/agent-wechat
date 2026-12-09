@@ -303,6 +303,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::FILE_UPLOAD_PENDING, 409, "file_upload_pending"),
+    (codes::FOLD_REQUIRES_MUTE, 409, "fold_requires_mute"),
     (codes::FORBIDDEN, 403, "forbidden"),
     (codes::FORWARD_DISABLED, 403, "forward_disabled"),
     (
@@ -1130,6 +1131,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::TEXT_SEND_ADMISSION_REVOKED, 500, "operation_failed"),
+    (
+        codes::THREAD_FOLDING_UNAVAILABLE,
+        409,
+        "thread_folding_unavailable",
+    ),
     (
         codes::THREAD_PINNING_UNAVAILABLE,
         409,

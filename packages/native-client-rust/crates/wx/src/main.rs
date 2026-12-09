@@ -30,6 +30,8 @@ mod events;
 mod favorites_cli;
 mod groups_cli;
 use groups_cli::GroupCommand;
+mod chats_cli;
+use chats_cli::ChatCommand;
 mod feedback;
 mod job_commands;
 use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
@@ -581,77 +583,6 @@ enum CatalogCommand {
         wait: u64,
     },
 }
-#[derive(Subcommand)]
-enum ChatCommand {
-    /// Pin an ordinary direct chat or group to the top of the thread list.
-    Pin {
-        /// Chat ID from wx chats list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// Unpin an ordinary direct chat or group.
-    Unpin {
-        /// Chat ID from wx chats list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// Mute a direct chat or group.
-    Mute {
-        /// Chat ID from wx chats list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// Unmute a direct chat or group.
-    Unmute {
-        /// Chat ID from wx chats list.
-        id: String,
-        #[command(flatten)]
-        options: SettingOptions,
-    },
-    /// List chats with optional pagination and kind filtering.
-    List {
-        /// Return at most this many items.
-        #[arg(long)]
-        limit: Option<usize>,
-        /// Continue from the next-page cursor of the previous result.
-        #[arg(long)]
-        cursor: Option<String>,
-        /// Only list chats of this kind: direct, group or system.
-        #[arg(long)]
-        kind: Option<String>,
-    },
-    /// Show one chat and its current read-state version.
-    Get {
-        /// Chat ID from wx chats list.
-        id: String,
-    },
-    /// Find chats matching a name or ID.
-    Find {
-        /// Name or ID text to search for.
-        query: String,
-        /// Only find chats of this kind: direct, group or system.
-        #[arg(long)]
-        kind: Option<String>,
-    },
-    /// Mark the whole chat read using its current read-state version.
-    Read {
-        /// Chat ID from wx chats list.
-        id: String,
-        /// Read-state version from wx chats get; refused if the chat changed since.
-        #[arg(long)]
-        expected_version: String,
-    },
-    /// Retained for compatibility; opening a native GUI is unsupported.
-    #[command(hide = true)]
-    Open {
-        /// Chat ID from wx chats list.
-        id: String,
-    },
-}
-
 #[derive(Args)]
 struct MutationOptions {
     /// Reuse this key when retrying so the daemon applies the request only once.

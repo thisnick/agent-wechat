@@ -278,28 +278,7 @@ pub fn apply_contact_pin_patch(
     let ordinary = if username.ends_with("@chatroom") {
         crate::reader::thread_previews::joined_group(&fields, Some(flag))
     } else {
-        !username.contains('@')
-            && username != "filehelper"
-            && !username.starts_with("weixin")
-            && !username.starts_with("gh_")
-            && ![
-                "brandsessionholder",
-                "brandservicesessionholder",
-                "qmessage",
-                "medianote",
-                "qqsync",
-                "lbsapp",
-                "shakeapp",
-                "floatbottle",
-                "masssendapp",
-                "appbrandcustomerservicemsg",
-                "service_officialaccounts",
-                "notifymessage",
-                "notification_messages",
-            ]
-            .contains(&username)
-            && crate::reader::num(&fields, "local_type") == Some(1)
-            && flag & 1 != 0
+        crate::reader::thread_previews::ordinary_direct_chat(username, &fields, Some(flag))
     };
     if !ordinary || !crate::reader::contact_not_deleted(&fields) {
         return Ok(None);

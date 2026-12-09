@@ -145,6 +145,7 @@ payloads! {
     "NativeGroupAnnouncementRequest" => crate::contracts::NativeGroupAnnouncementRequest,
     "NativeThreadNotificationsRequest" => crate::contracts::NativeThreadNotificationsRequest,
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
+    "NativeThreadFoldRequest" => crate::contracts::NativeThreadFoldRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
     "TransferActionResult" => wechat_core::TransferActionResult,
     "NativeTransferQuery" => crate::contracts::NativeTransferQuery,

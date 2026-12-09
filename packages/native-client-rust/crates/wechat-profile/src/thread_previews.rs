@@ -42,28 +42,7 @@ impl ProfileReader {
                 // the person is a saved contact.
                 true
             } else {
-                !name.contains('@')
-                    && name != "filehelper"
-                    && !name.starts_with("weixin")
-                    && !name.starts_with("gh_")
-                    && ![
-                        "brandsessionholder",
-                        "brandservicesessionholder",
-                        "qmessage",
-                        "medianote",
-                        "qqsync",
-                        "lbsapp",
-                        "shakeapp",
-                        "floatbottle",
-                        "masssendapp",
-                        "appbrandcustomerservicemsg",
-                        "service_officialaccounts",
-                        "notifymessage",
-                        "notification_messages",
-                    ]
-                    .contains(&name.as_str())
-                    && num(&fields, "local_type") == Some(1)
-                    && flag.is_some_and(|flag| flag & 1 != 0)
+                ordinary_direct_chat(&name, &fields, flag)
             };
             let value = (ordinary && contact_not_deleted(&fields))
                 .then(|| flag.map(|flag| flag & 0x800 != 0))
@@ -119,6 +98,52 @@ impl ProfileReader {
             muted.insert(name, value);
         }
         Ok(muted)
+    }
+
+    /// Read the saved fold ("Minimized Groups") setting for a page of chats in
+    /// one query, as the official client tests it: a joined group's
+    /// `contact.flag` bit `0x10000000`, an ordinary contact's `extra_buffer`
+    /// field 37 bit `0x80`, and a WeCom chat's `extra_buffer` field 7 bit
+    /// `0x80`. A direct contact whose row has no field 37 and was never
+    /// rebuilt from a whole record, an unreadable `extra_buffer`, an
+    /// incomplete identity or an unsupported built-in peer stays unknown.
+    pub fn thread_folded(&self, threads: &[String]) -> Result<BTreeMap<String, Option<bool>>> {
+        if threads.len() > 200 {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if threads.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        for thread in threads {
+            validate_name(thread)?;
+        }
+        let c = self.snapshot.open(self.role("contact.db", "contacts")?)?;
+        let placeholders = vec!["?"; threads.len()].join(",");
+        let mut statement = c.prepare(&format!(
+            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer FROM contact WHERE username IN ({placeholders})"
+        ))?;
+        let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
+        let mut folded = BTreeMap::new();
+        for row in rows {
+            let fields = row?;
+            let name = text(&fields, "username").ok_or(ProfileError::InvalidMetadata)?;
+            let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
+            let value = if !contact_not_deleted(&fields) {
+                None
+            } else if name.ends_with("@chatroom") {
+                joined_group(&fields, flag)
+                    .then(|| flag.map(|flag| flag & GROUP_FOLDED != 0))
+                    .flatten()
+            } else if openim_chat(&name, &fields) {
+                ext_varint(&fields, OPENIM_EXT_FLAG_FIELD, false).map(|ext| ext & 0x80 != 0)
+            } else if ordinary_direct_chat(&name, &fields, flag) {
+                ext_varint(&fields, DIRECT_EXT_FLAG_FIELD, true).map(|ext| ext & 0x80 != 0)
+            } else {
+                None
+            };
+            folded.insert(name, value);
+        }
+        Ok(folded)
     }
 
     /// Read avatar members for a page of groups with three batched queries.
@@ -245,4 +270,68 @@ pub(crate) fn joined_group(fields: &RawFields, flag: Option<u32>) -> bool {
 /// met in a group (6).
 fn openim_chat(name: &str, fields: &RawFields) -> bool {
     name.ends_with("@openim") && matches!(num(fields, "local_type"), Some(5 | 6))
+}
+
+/// `contact.flag` bit of a folded group.
+pub(crate) const GROUP_FOLDED: u32 = 0x1000_0000;
+/// `ContactExtData` field holding an ordinary contact's secondary flags
+/// (ModContact field 83 under its mask); bit `0x80` is the fold.
+pub(crate) const DIRECT_EXT_FLAG_FIELD: u64 = 37;
+/// `OpenIMContactExtData` field holding a WeCom contact's extension flag;
+/// bit `0x80` is the fold.
+const OPENIM_EXT_FLAG_FIELD: u64 = 7;
+/// `ContactExtData` field Linux writes for every record it rebuilds a row
+/// from (the raw flag mask).
+const REBUILT_FIELD: u64 = 10;
+
+/// An ordinary direct chat: a saved contact (`local_type` 1, flag bit 0x1)
+/// that is not a built-in peer, an Official Account or a WeCom person.
+pub(crate) fn ordinary_direct_chat(name: &str, fields: &RawFields, flag: Option<u32>) -> bool {
+    !name.contains('@')
+        && name != "filehelper"
+        && !name.starts_with("weixin")
+        && !name.starts_with("gh_")
+        && ![
+            "brandsessionholder",
+            "brandservicesessionholder",
+            "qmessage",
+            "medianote",
+            "qqsync",
+            "lbsapp",
+            "shakeapp",
+            "floatbottle",
+            "masssendapp",
+            "appbrandcustomerservicemsg",
+            "service_officialaccounts",
+            "notifymessage",
+            "notification_messages",
+        ]
+        .contains(&name)
+        && num(fields, "local_type") == Some(1)
+        && flag.is_some_and(|flag| flag & 1 != 0)
+}
+
+/// The last varint `number` in a row's `extra_buffer`, 0 when absent. `None`
+/// when the buffer doesn't parse or, with `rebuilt`, holds neither the field
+/// nor the mark of a row rebuilt from a whole record.
+fn ext_varint(fields: &RawFields, number: u64, rebuilt: bool) -> Option<u32> {
+    let extra = crate::contact_record::raw_extra(fields)
+        .ok()?
+        .unwrap_or_default();
+    let mut value = None;
+    let mut seen_rebuilt = false;
+    for chunk in crate::projection::proto_chunks(&extra).ok()? {
+        if chunk.field == REBUILT_FIELD {
+            seen_rebuilt = true;
+        } else if chunk.field == number {
+            if chunk.wire != 0 {
+                return None;
+            }
+            value = Some(crate::projection::proto_var(chunk.value, &mut 0).ok()? as u32);
+        }
+    }
+    match value {
+        Some(value) => Some(value),
+        None => (seen_rebuilt || !rebuilt).then_some(0),
+    }
 }

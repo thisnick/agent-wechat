@@ -62,6 +62,7 @@ mod model;
 mod openim;
 pub use openim::*;
 mod contact_flags;
+mod contact_fold;
 mod owned_reader;
 mod pats;
 mod payments;
@@ -84,6 +85,7 @@ mod wal_conversion;
 mod writer;
 
 pub use contact_flags::*;
+pub use contact_fold::*;
 pub use dat::*;
 pub use initialize::*;
 pub use keys::*;

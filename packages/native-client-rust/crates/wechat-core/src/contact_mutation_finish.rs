@@ -13,11 +13,17 @@ impl Core {
         if attempt.wecom.is_some() {
             return self.finish_wecom_send(account, id, attempt, receipts);
         }
-        let mut op = self.store.contact_mutation(account, id)?.operation;
-        if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)? {
+        let record = self.store.contact_mutation(account, id)?;
+        // A pinned WeCom chat's fold ends at its unpin, step 1.
+        let step = record.step;
+        let mut op = record.operation;
+        if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)?
+            || !self.record_wecom_unpin_outcome(account, id, attempt, receipts, &mut op)?
+        {
             return Ok(());
         }
-        self.store.advance_contact_mutation(&op, "projecting", 0)?;
+        self.store
+            .advance_contact_mutation(&op, "projecting", step)?;
         self.project_contact_mutation(account, id, attempt, receipts, &mut op)?;
         // A WeCom remark, pin or mute lands only when sync shows it, as on Linux.
         let wecom_edit = super::wecom_edits::wecom_edit_target(&attempt.action).is_some();
@@ -47,7 +53,8 @@ impl Core {
         }
         op.state = "succeeded".into();
         op.updated_at = now();
-        self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+        self.store
+            .advance_contact_mutation(&op, "succeeded", step)?;
         if wecom_edit && attempt.rpc.is_some() {
             self.supersede_wecom_edits(account, id, &attempt.action)?;
         }

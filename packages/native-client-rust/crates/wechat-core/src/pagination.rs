@@ -24,6 +24,9 @@ pub struct CatalogQuery {
     /// Contact lists only: only blocked (`true`) or only unblocked (`false`)
     /// contacts.
     pub blocked: Option<bool>,
+    /// Chat lists only: only folded (`true`) or only unfolded (`false`)
+    /// chats. A chat whose fold setting is unknown counts as unfolded.
+    pub folded: Option<bool>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +172,7 @@ impl Core {
         }
         let relation = q.relation.as_deref().unwrap_or("friend");
         if (kind != "contacts" && (q.relation.is_some() || q.blocked.is_some()))
+            || (kind != "threads" && q.folded.is_some())
             || !matches!(relation, "friend" | "non_contact" | "unknown" | "all")
         {
             bail!(codes::INVALID_REQUEST);
@@ -280,6 +284,12 @@ impl Core {
                 .collect()
         } else {
             rows
+        };
+        let rows = match q.folded {
+            Some(folded) if kind == "threads" => {
+                crate::thread_summaries::retain_folded(&reader, rows, folded)
+            }
+            _ => rows,
         };
         let metadata = json!({"sourceGeneration":reader.generation(),"coverage":reader.coverage(),"order":rows.iter().map(|r|r["id"].clone()).collect::<Vec<_>>()});
         let keys = search_keys(kind, q.search.as_deref(), q.cursor.is_some(), &reader)?;
@@ -515,7 +525,10 @@ impl Core {
             };
             let (items, next): (Vec<Value>, Option<String>) = match kind {
                 "threads" => {
-                    let page = reader.threads(&q)?;
+                    let mut page = reader.threads(&q)?;
+                    // The official client's holder row for folded chats is not a chat.
+                    page.items
+                        .retain(|thread| thread.username != crate::thread_summaries::FOLD_HOLDER);
                     let ids: Vec<_> = page
                         .items
                         .iter()
@@ -660,7 +673,14 @@ fn catalog_query_hash(
             &q.thread_kind
         ))?)
     );
-    // A view without the blocked filter keeps the hash it had before it.
+    // A view without the blocked or folded filter keeps the hash it had
+    // before it.
+    if let (Some(folded), "threads") = (q.folded, kind) {
+        return Ok(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&query, folded))?)
+        ));
+    }
     Ok(if kind == "contacts" {
         let view = match q.blocked {
             None => serde_json::to_vec(&(&query, relation))?,

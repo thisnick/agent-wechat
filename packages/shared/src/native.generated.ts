@@ -2316,6 +2316,11 @@ muted?: boolean | null,
  */
 pinned?: boolean | null,
 /**
+ * Saved fold setting: true when the chat is folded into "Minimized Groups" and false when it
+ * is not. Null means the profile cannot establish it.
+ */
+folded?: boolean | null,
+/**
  * Version of the chat's read state. Send it as `expectedVersion` when marking the chat read;
  * the request is refused if the chat changed since.
  */
@@ -2931,6 +2936,11 @@ export type NativeThreadPinRequest = {
  * True to pin the chat and false to unpin it.
  */
 pinned: boolean, };
+export type NativeThreadFoldRequest = {
+/**
+ * True to fold the chat, which must be muted, and false to unfold it.
+ */
+folded: boolean, };
 export type NativeTombstone = {
 /**
  * ID of the removed resource.

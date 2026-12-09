@@ -289,77 +289,6 @@ async fn auth(
     })
 }
 
-async fn chats(r: &Remote, command: ChatCommand) -> Result<Value> {
-    Ok(match command {
-        ChatCommand::Pin { id, options } => {
-            client_actions::pin_thread(r, &id, true, options).await?
-        }
-        ChatCommand::Unpin { id, options } => {
-            client_actions::pin_thread(r, &id, false, options).await?
-        }
-        ChatCommand::Mute { id, options } => {
-            client_actions::setting(
-                r,
-                reqwest::Method::PUT,
-                &format!("threads/{}/notifications", encode(&id)),
-                json!({"muted":true}),
-                options,
-            )
-            .await?
-        }
-        ChatCommand::Unmute { id, options } => {
-            client_actions::setting(
-                r,
-                reqwest::Method::PUT,
-                &format!("threads/{}/notifications", encode(&id)),
-                json!({"muted":false}),
-                options,
-            )
-            .await?
-        }
-        ChatCommand::List {
-            limit,
-            cursor,
-            kind,
-        } => {
-            r.get(&query(
-                r.path("threads")?,
-                &[
-                    ("limit", limit.map(|v| v.to_string())),
-                    ("cursor", cursor),
-                    ("kind", kind),
-                ],
-            ))
-            .await?
-        }
-        ChatCommand::Get { id } => r.get(&r.path(&format!("threads/{}", encode(&id)))?).await?,
-        ChatCommand::Find {
-            query: search,
-            kind,
-        } => {
-            r.get(&query(
-                r.path("threads")?,
-                &[("query", Some(search)), ("kind", kind)],
-            ))
-            .await?
-        }
-        ChatCommand::Read {
-            id,
-            expected_version,
-        } => {
-            let body = json!({"expectedVersion":expected_version});
-            r.post(
-                &r.path(&format!("threads/{}/read-state", encode(&id)))?,
-                body,
-            )
-            .await?
-        }
-        ChatCommand::Open { id: _ } => {
-            bail!("unsupported_capability: native has no GUI; use chats get or explicit chats read")
-        }
-    })
-}
-
 async fn sends(r: &Remote, command: SendAction) -> Result<Value> {
     match command {
         SendAction::Get { id } => r.get(&r.path(&format!("sends/{}", encode(&id)))?).await,
@@ -717,7 +646,7 @@ pub(crate) async fn dispatch(
             let op = r.post(&r.path("sync")?, json!({})).await?;
             wait_operation(r, op, if detach { 0 } else { wait }).await?
         }
-        Command::Chats { command } => chats(r, command).await?,
+        Command::Chats { command } => chats_cli::chats(r, command).await?,
         Command::Transfers { command } => transfer_commands::transfers(r, command).await?,
         Command::MediaJobs { command } => job_commands::media_jobs(r, command).await?,
         Command::AccountOperations { command } => job_commands::operation(r, command).await?,

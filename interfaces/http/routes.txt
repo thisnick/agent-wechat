@@ -194,6 +194,8 @@ request NativeTextSendRequest.quote.messageId | string, required | ID of the sav
 request NativeTextSendRequest.quote.serverId | string, required | The quoted message's `serverId`, copied as a string. The request is refused if it does not match the saved message.
 request NativeTextSendRequest.text | string, required | The message text. A quote reply can hold up to 16 KiB and other text up to 64 KiB, including mention names.
 request NativeTextSendRequest.threadId | string, required | ID of the chat to send to.
+request NativeThreadFoldRequest | object, rejects unknown fields | Request to fold a chat into "Minimized Groups" or take it out.
+request NativeThreadFoldRequest.folded | boolean, required | True to fold the chat, which must be muted, and false to unfold it.
 request NativeThreadNotificationsRequest | object, rejects unknown fields | Request to mute or unmute notifications for a chat.
 request NativeThreadNotificationsRequest.muted | boolean, required | True to mute the chat and false to turn its notifications back on.
 request NativeThreadPinRequest | object, rejects unknown fields | Request to pin or unpin a chat.
@@ -206,6 +208,7 @@ request OfficialProfileRequest.path | string, nullable | Absolute path on the da
 request PageQuery | object, rejects unknown fields | Paging and filter options for list routes.
 request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.
+request PageQuery.folded | boolean, nullable | Chat lists only: `true` lists only folded chats (in "Minimized Groups"), `false` only the others. A chat whose fold setting is unknown counts as unfolded.
 request PageQuery.kind | string, nullable | Only list chats of this kind: `direct`, `group` or `system`.
 request PageQuery.limit | integer, nullable, min 0, format uint | Items per page, from 1 to 200.
 request PageQuery.relation | string, nullable | Contact lists only: friend (default), non_contact, unknown, or all cached people.
@@ -1871,6 +1874,7 @@ response NativeThread.classification.openIm.wordings[] | object | A label in one
 response NativeThread.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeThread.classification.openIm.wordings[].text | string, required | The label text.
 response NativeThread.displayName | string, required, nullable | Name shown for the chat: your remark if set, else the contact's nickname or the group's name, else the ID.
+response NativeThread.folded | boolean, required, nullable | Saved fold setting: true when the chat is folded into "Minimized Groups" and false when it is not. Null means the profile cannot establish it.
 response NativeThread.history | any, required | How complete the saved history is. It currently always reports partial coverage and no local message count.
 response NativeThread.id | string, required | Chat ID. For a direct chat it is the contact's username, and for a group it ends with `@chatroom`.
 response NativeThread.kind | string, required | `direct` for a one-to-one chat, `group` for a group, and `system` for a built-in chat such as File Transfer.
@@ -1989,6 +1993,7 @@ response NativeThreadPage.items[]<NativeThread>.classification.openIm.wordings[]
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeThreadPage.items[]<NativeThread>.classification.openIm.wordings[].text | string, required | The label text.
 response NativeThreadPage.items[]<NativeThread>.displayName | string, required, nullable | Name shown for the chat: your remark if set, else the contact's nickname or the group's name, else the ID.
+response NativeThreadPage.items[]<NativeThread>.folded | boolean, required, nullable | Saved fold setting: true when the chat is folded into "Minimized Groups" and false when it is not. Null means the profile cannot establish it.
 response NativeThreadPage.items[]<NativeThread>.history | any, required | How complete the saved history is. It currently always reports partial coverage and no local message count.
 response NativeThreadPage.items[]<NativeThread>.id | string, required | Chat ID. For a direct chat it is the contact's username, and for a group it ends with `@chatroom`.
 response NativeThreadPage.items[]<NativeThread>.kind | string, required | `direct` for a one-to-one chat, `group` for a group, and `system` for a built-in chat such as File Transfer.
@@ -2787,5 +2792,6 @@ route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency k
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it. Takes no idempotency key: repeating it leaves the same state.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
+route PUT /v1/accounts/{a}/threads/{id}/fold | scope admin, request NativeThreadFoldRequest, response NativeOperation, status 202, sdk response NativeOperation | Fold a chat into "Minimized Groups" or take it out. Only a muted chat can be folded (`fold_requires_mute`), and folding a pinned chat also unpins it. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
 route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
