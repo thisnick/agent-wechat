@@ -2,7 +2,7 @@ use super::*;
 use wechat_profile::{ContactProjection, SqlValue};
 use wechat_protocol::protobuf as p;
 
-fn set_fields(core: &Core, username: &str, fields: &[(&str, &str)]) {
+pub(super) fn set_fields(core: &Core, username: &str, fields: &[(&str, &str)]) {
     let (location, keys) = core.profile_location_keys("one").unwrap();
     wechat_profile::apply_contact_patch(
         &location,
@@ -53,7 +53,7 @@ fn receive_and_finish(core: &Core, op: &Operation) {
     receive_reply_and_finish(core, op, None)
 }
 
-fn receive_reply_and_finish(core: &Core, op: &Operation, reply: Option<Vec<u8>>) {
+pub(super) fn receive_reply_and_finish(core: &Core, op: &Operation, reply: Option<Vec<u8>>) {
     let record = core.store.contact_mutation("one", &op.id).unwrap();
     let (attempt, _) = core.load_contact_attempt(&record).unwrap();
     let cipher = core.store.runtime("one", "account-state").unwrap().unwrap();
@@ -990,7 +990,7 @@ impl crate::upstream::Upstream for PeerLookup {
         ])
     }
 }
-fn with_lookup(core: &mut Arc<Core>, current: &'static str) {
+pub(super) fn with_lookup(core: &mut Arc<Core>, current: &'static str) {
     Arc::get_mut(&mut Arc::get_mut(core).unwrap().shared)
         .unwrap()
         .upstream = Arc::new(PeerLookup(current));
@@ -1006,7 +1006,7 @@ fn remark_update(core: &Core, remark: Option<&str>) -> ContactMutation {
     }
 }
 /// An accepted operation-log reply for one command.
-fn accepted_oplog() -> Vec<u8> {
+pub(super) fn accepted_oplog() -> Vec<u8> {
     p::message(&[
         p::uint(1, 0),
         p::bytes(2, &p::message(&[p::uint(1, 1), p::uint(2, 0)]).unwrap()),

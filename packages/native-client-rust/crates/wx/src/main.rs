@@ -429,11 +429,13 @@ enum ContactCommand {
         #[command(subcommand)]
         command: ContactRequestCommand,
     },
-    /// Change a contact's privacy settings, remark or labels; keep omitted settings.
-    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark", "labels", "clear_labels"]).required(true).multiple(true)))]
+    /// Change a contact's privacy settings, remark, labels, star or block; keep omitted settings.
+    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark", "labels", "clear_labels", "starred", "blocked"]).required(true).multiple(true)))]
     Set {
         /// Exact existing contact ID.
         id: String,
+        #[command(flatten)]
+        marks: contact_requests_cli::ContactMarkOptions,
         #[command(flatten)]
         privacy: ContactPrivacyOptions,
         #[command(flatten)]

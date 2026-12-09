@@ -57,6 +57,15 @@ pub struct NativeContact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy_unavailable: Option<String>,
+    /// Whether this friend is starred. Absent for anyone who isn't a friend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub starred: Option<bool>,
+    /// Whether this friend is blocked (on the blacklist). Absent for anyone
+    /// who isn't a friend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked: Option<bool>,
     /// The contact's labels (tags), in the order the contact's saved list names
     /// them. Empty when none are saved. A label not in the account's label list
     /// (deleted, or not fetched yet) is left out, as the official client does.

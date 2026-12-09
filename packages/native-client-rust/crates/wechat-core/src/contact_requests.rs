@@ -11,6 +11,8 @@ use wechat_protocol::{AcceptContactRequest, ContactRequestTarget, ContactRpc, Se
 mod finish;
 #[path = "contact_label_edits.rs"]
 mod label_edits;
+#[path = "contact_marks.rs"]
+mod marks;
 #[path = "contact_mutation.rs"]
 mod mutation;
 #[path = "contact_wecom.rs"]
@@ -22,6 +24,7 @@ pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
 pub(crate) use wecom::is_wecom;
 pub(super) use wecom_edits::wecom_chat_setting;
+pub(crate) use wecom_edits::ContactFlag;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -73,6 +76,18 @@ fn flag(contact: &wechat_profile::Contact) -> bool {
             None | Some(wechat_profile::SqlValue::Null)
         )
         || matches!((contact.raw_fields.get("flag"),contact.raw_fields.get("delete_flag")),(Some(wechat_profile::SqlValue::Integer(v)),Some(wechat_profile::SqlValue::Integer(d))) if v.parse::<u64>().is_ok_and(|v|v&1!=0)&&d=="0")
+}
+
+/// Add a friend's `starred` and `blocked` from its saved flag bits (`0x40`
+/// and `0x08`); anyone else gets neither.
+pub(crate) fn add_contact_marks(row: &mut Value, contact: &wechat_profile::Contact) {
+    if contact_relation(contact) != "friend" {
+        return;
+    }
+    if let Ok(flag) = wecom_edits::saved_flag(contact) {
+        row["starred"] = json!(flag & wecom_edits::ContactFlag::Star.bit() != 0);
+        row["blocked"] = json!(flag & wecom_edits::ContactFlag::Block.bit() != 0);
+    }
 }
 
 /// Relationship evidence from the retained canonical row, not presence in the contact table.
@@ -256,6 +271,10 @@ impl Core {
                     privacy: Some(_),
                     ..
                 }
+        ) || matches!(
+            // An ordinary star or block copies the whole flag word too.
+            action,
+            ContactMutation::SetContactFlag { username, .. } if !is_wecom(username)
         ) {
             ensure!(
                 !self
@@ -291,6 +310,10 @@ impl Core {
                 // so it and a privacy change must not overlap on one contact.
                 ContactMutation::UpdatePrivacy { username, .. }
                 | ContactMutation::UpdateRemark { username, .. } => Some(username.as_str()),
+                // An ordinary star or block also copies the whole flag word.
+                ContactMutation::SetContactFlag { username, .. } if !is_wecom(username) => {
+                    Some(username.as_str())
+                }
                 ContactMutation::SendRequest {
                     privacy: Some(_), ..
                 }

@@ -61,6 +61,7 @@ mod mmkv;
 mod model;
 mod openim;
 pub use openim::*;
+mod contact_flags;
 mod owned_reader;
 mod pats;
 mod payments;
@@ -82,6 +83,7 @@ mod thread_read;
 mod wal_conversion;
 mod writer;
 
+pub use contact_flags::*;
 pub use dat::*;
 pub use initialize::*;
 pub use keys::*;

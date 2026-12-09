@@ -75,6 +75,7 @@ async fn contacts(
         ContactCommand::Labels { command } => contact_labels_cli::labels(r, command).await,
         ContactCommand::Set {
             id,
+            marks,
             privacy,
             remark,
             labels,
@@ -84,6 +85,7 @@ async fn contacts(
                 privacy,
                 remark,
                 labels,
+                marks,
             };
             contact_requests_cli::set_contact(r, id, change, options).await
         }

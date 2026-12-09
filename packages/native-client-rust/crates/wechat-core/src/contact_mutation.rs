@@ -73,15 +73,20 @@ pub enum ContactMutation {
         /// Saved label ID.
         label_id: u32,
     },
-    /// Pin or mute a WeCom contact's chat (CGI 806). Ordinary chats use the
-    /// group route's oplog requests instead.
+    /// Pin or mute a WeCom contact's chat (CGI 806), or star or block a
+    /// contact, ordinary (CGI 681) or WeCom (CGI 806). Ordinary chats are
+    /// pinned and muted through the group route's oplog requests instead.
     SetContactFlag {
-        /// Exact WeCom (`@openim`) contact identity.
+        /// Exact contact identity.
         username: String,
         /// Which setting to change.
         flag: super::wecom_edits::ContactFlag,
         /// The desired state.
         on: bool,
+        /// Contact version returned with the contact, for a star or block
+        /// from `PATCH /contacts/{id}`; the thread routes send none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_version: Option<String>,
     },
     /// Replace the inspected canonical contact's labels.
     SetLabels {
@@ -111,6 +116,8 @@ impl ContactMutation {
             Self::SetContactFlag { flag, .. } => match flag {
                 super::wecom_edits::ContactFlag::Pin => "pin",
                 super::wecom_edits::ContactFlag::Mute => "mute",
+                super::wecom_edits::ContactFlag::Star => "star",
+                super::wecom_edits::ContactFlag::Block => "block",
             },
         }
     }
@@ -133,6 +140,12 @@ pub struct ContactUpdate {
     /// Complete new set of label IDs when present; empty removes all labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<u32>>,
+    /// Star or unstar the contact when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<bool>,
+    /// Block or unblock the contact when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
     /// Version returned with the contact.
     pub expected_version: String,
 }
@@ -430,9 +443,12 @@ impl Core {
                 remark,
                 expected_version,
             } => self.remark_rpc(account, username, remark.as_deref(), expected_version)?,
-            ContactMutation::SetContactFlag { username, flag, on } => {
-                self.wecom_flag_rpc(account, username, *flag, *on)?
-            }
+            ContactMutation::SetContactFlag {
+                username,
+                flag,
+                on,
+                expected_version,
+            } => self.flag_rpc(account, username, *flag, *on, expected_version.as_deref())?,
             // Linux offers no labels for WeCom contacts and stores none.
             ContactMutation::SetLabels { username, .. } if super::wecom::is_wecom(username) => {
                 bail!(codes::WECOM_LABELS_UNSUPPORTED)
@@ -456,10 +472,23 @@ impl Core {
     ) -> Result<Option<ContactRpc>> {
         self.current_contact_privacy(account, username, Some(expected_version))?;
         self.ensure_no_active_contact_privacy(account, username, None)?;
-        // Don't contact WeChat for an account that is signed out or stopped.
+        let record = self.current_wechat_record(account, username)?;
+        let desired = remark.unwrap_or("");
+        Ok(if record.remark.as_deref().unwrap_or("") == desired {
+            None
+        } else {
+            Some(wechat_protocol::contact_remark_request(&record, desired)?)
+        })
+    }
+    /// WeChat's current copy of an ordinary contact, for a write that copies
+    /// the whole record, flags included, rather than the saved row. Refuses
+    /// a signed-out or stopped account before contacting WeChat.
+    pub(super) fn current_wechat_record(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<wechat_protocol::ContactRecord> {
         self.authorized_contact_admission(account)?;
-        // The write copies the whole record, flags included, so it is
-        // built from WeChat's current copy rather than the saved row.
         let reply = self
             .metadata_contact_reply(account, &[username.to_owned()])
             .map_err(|error| {
@@ -475,13 +504,12 @@ impl Core {
                 && reply.value.results.iter().all(|result| *result == 0),
             codes::CONTACT_SNAPSHOT_UNAVAILABLE
         );
-        let record = &reply.value.contacts[0];
-        let desired = remark.unwrap_or("");
-        Ok(if record.remark.as_deref().unwrap_or("") == desired {
-            None
-        } else {
-            Some(wechat_protocol::contact_remark_request(record, desired)?)
-        })
+        reply
+            .value
+            .contacts
+            .into_iter()
+            .next()
+            .context(codes::CONTACT_SNAPSHOT_UNAVAILABLE)
     }
     /// The relationship privacy request against the inspected version. A
     /// change already in place sends nothing, even against an older version,
@@ -689,6 +717,7 @@ impl Core {
                 self.ensure_no_active_contact_privacy(account, username, Some(id))?;
             }
         }
+        self.recheck_ordinary_mark(account, id, &attempt)?;
         self.check_label_mutation(account, &attempt.action)?;
         if matches!(
             &attempt.action,

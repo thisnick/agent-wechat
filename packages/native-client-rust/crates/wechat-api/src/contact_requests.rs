@@ -138,6 +138,8 @@ async fn update_contact(
         privacy: input.privacy.map(privacy_settings),
         remark: input.remark,
         label_ids: input.label_ids,
+        starred: input.starred,
+        blocked: input.blocked,
         expected_version: input.expected_version,
     };
     accepted(

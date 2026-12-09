@@ -194,6 +194,12 @@ fn checked_update_body(value: &Value) -> Result<Value> {
         json!({"remark":checked_remark(&value["remark"])?,"expectedVersion":version})
     } else if value.get("labelIds").is_some() {
         json!({"labelIds":checked_label_ids(&value["labelIds"])?,"expectedVersion":version})
+    } else if let Some(field) = ["starred", "blocked"]
+        .into_iter()
+        .find(|f| value.get(*f).is_some())
+    {
+        let on = value[field].as_bool().context("invalid contact setting")?;
+        json!({field:on,"expectedVersion":version})
     } else {
         json!({"privacy":checked_privacy(&value["privacy"])?,"expectedVersion":version})
     };
@@ -202,30 +208,46 @@ fn checked_update_body(value: &Value) -> Result<Value> {
     }
     Ok(body)
 }
-/// The change `wx contacts set` asks for: privacy settings, the remark or labels.
+/// The star and block part of `wx contacts set`.
+#[derive(Args, Clone, Copy, Default)]
+pub(crate) struct ContactMarkOptions {
+    /// Star (true) or unstar (false) this contact. Change other settings in a separate command.
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub(crate) starred: Option<bool>,
+    /// Block (true) or unblock (false) this contact; it stays in `wx contacts list`. Change other
+    /// settings in a separate command.
+    #[arg(long, action = clap::ArgAction::Set)]
+    pub(crate) blocked: Option<bool>,
+}
+
+/// The change `wx contacts set` asks for: privacy settings, the remark,
+/// labels, a star or a block.
 pub(crate) struct ContactChange {
     pub(crate) privacy: ContactPrivacyOptions,
     pub(crate) remark: ContactRemarkOptions,
     pub(crate) labels: contact_labels_cli::ContactLabelOptions,
+    pub(crate) marks: ContactMarkOptions,
 }
 
-/// The caller's input for one change. Privacy, the remark and labels are
-/// separate WeChat requests, so one command changes one of them.
+/// The caller's input for one change. Privacy, the remark, labels, star and
+/// block are separate WeChat requests, so one command changes one of them.
 fn caller_change(change: ContactChange) -> Result<Value> {
     let inputs = [
         partial_privacy(change.privacy),
         remark_input(change.remark),
         change.labels.input(),
+        change.marks.starred.map(|on| json!({"starred":on})),
+        change.marks.blocked.map(|on| json!({"blocked":on})),
     ];
     let mut supplied = inputs.into_iter().flatten();
     let Some(input) = supplied.next() else {
-        bail!("supply a privacy setting, a remark or labels");
+        bail!("supply a privacy setting, a remark, labels, a star or a block");
     };
     if supplied.next().is_some() {
         return Err(outcome::failure(
             2,
             "one_contact_change_per_request",
-            "change privacy, the remark and labels in separate commands",
+            "change privacy, the remark, labels, star and block in separate commands",
         ));
     }
     Ok(input)
@@ -234,7 +256,7 @@ fn caller_change(change: ContactChange) -> Result<Value> {
 /// The request body for the caller's input against the contact's current
 /// version; privacy merges into the contact's current settings.
 fn resolved_body(caller_input: &Value, contact: &Value, version: &str) -> Result<Value> {
-    for field in ["remark", "labelIds"] {
+    for field in ["remark", "labelIds", "starred", "blocked"] {
         if let Some(value) = caller_input.get(field) {
             let mut body = serde_json::Map::new();
             body.insert(field.into(), value.clone());
@@ -271,7 +293,7 @@ pub async fn set_contact(
             return Err(outcome::failure(
                 9,
                 "ordinary_contact_required",
-                "only a friend's privacy, remark and labels can be changed",
+                "only a friend's privacy, remark, labels, star and block can be changed",
             ));
         }
         if contact["privacyPending"].as_bool().unwrap_or(false) {
@@ -296,7 +318,8 @@ pub async fn set_contact(
                 .filter(|code| KNOWN.contains(code))
                 .unwrap_or("contact_privacy_unresolved");
             let message = if code == "ordinary_contact_required" {
-                "this contact's privacy, remark and labels can't be changed here".to_owned()
+                "this contact's privacy, remark, labels, star and block can't be changed here"
+                    .to_owned()
             } else {
                 format!("this contact can't be edited yet ({code}); run `wx contacts refresh {id}` and try again")
             };
@@ -475,6 +498,7 @@ mod tests {
             ContactCommand::Requests { command } => requests(remote, config, command).await,
             ContactCommand::Set {
                 id,
+                marks,
                 privacy,
                 remark,
                 labels,
@@ -484,6 +508,7 @@ mod tests {
                     privacy,
                     remark,
                     labels,
+                    marks,
                 };
                 set_contact(remote, id, change, options).await
             }
@@ -543,6 +568,29 @@ mod tests {
             patch.body,
             Some(json!({"remark":"Monster","expectedVersion":"v1"}))
         );
+        mock.server.abort();
+    }
+    #[tokio::test]
+    async fn star_and_block_send_their_setting_with_the_contact_version() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(temp.path());
+        let mut mock = mock_daemon(false, false).await;
+        // The mock's version moves to v2 after its first PATCH.
+        for (flag, value, field, version) in [
+            ("--starred", "true", "starred", "v1"),
+            ("--blocked", "false", "blocked", "v2"),
+        ] {
+            let args = ["set", "peer value", flag, value, "--detach"];
+            dispatch(&mock.remote, &config, &args).await.unwrap();
+            assert_eq!(mock.captured.recv().await.unwrap().method, "GET");
+            let patch = mock.captured.recv().await.unwrap();
+            let on = value == "true";
+            assert_eq!(
+                patch.body,
+                Some(json!({field:on,"expectedVersion":version}))
+            );
+        }
+        assert!(parse(&["set", "p", "--starred", "true", "--blocked", "true"]).is_ok());
         mock.server.abort();
     }
     #[tokio::test]

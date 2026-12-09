@@ -83,7 +83,11 @@ impl Core {
                         path: rpc.path.clone(),
                         body: rpc.body.clone(),
                         opcode: Some(
-                            if matches!(attempt.action, ContactMutation::UpdateRemark { .. }) {
+                            if matches!(
+                                attempt.action,
+                                ContactMutation::UpdateRemark { .. }
+                                    | ContactMutation::SetContactFlag { .. }
+                            ) {
                                 2
                             } else {
                                 4
@@ -241,11 +245,19 @@ impl Core {
             | ContactMutation::SetLabels { .. } => {
                 self.project_label_mutation(account, attempt, receipts, op)?;
             }
-            ContactMutation::SetContactFlag { username, flag, on } => {
+            ContactMutation::SetContactFlag {
+                username, flag, on, ..
+            } => {
                 op.result["peerId"] = json!(username);
                 op.result["setting"] = json!(flag);
                 op.result["on"] = json!(on);
                 op.result["changed"] = json!(attempt.rpc.is_some());
+                // WeChat holds an ordinary star or block now, whether it
+                // accepted the write or already had it: save it. A WeCom
+                // contact's waits for sync.
+                if !super::wecom::is_wecom(username) {
+                    self.project_ordinary_mark(account, username, *flag, *on, id)?;
+                }
             }
             ContactMutation::UpdateRemark {
                 username, remark, ..

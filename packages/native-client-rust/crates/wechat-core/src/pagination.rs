@@ -21,6 +21,9 @@ pub struct CatalogQuery {
     pub thread_kind: Option<String>,
     /// Contact membership filter: friend (default), non_contact, unknown, or all.
     pub relation: Option<String>,
+    /// Contact lists only: only blocked (`true`) or only unblocked (`false`)
+    /// contacts.
+    pub blocked: Option<bool>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,7 +168,7 @@ impl Core {
             bail!(codes::INVALID_REQUEST);
         }
         let relation = q.relation.as_deref().unwrap_or("friend");
-        if (kind != "contacts" && q.relation.is_some())
+        if (kind != "contacts" && (q.relation.is_some() || q.blocked.is_some()))
             || !matches!(relation, "friend" | "non_contact" | "unknown" | "all")
         {
             bail!(codes::INVALID_REQUEST);
@@ -266,9 +269,14 @@ impl Core {
                 message_limit,
             )?
         };
-        let rows = if kind == "contacts" && relation != "all" {
+        let rows = if kind == "contacts" && (relation != "all" || q.blocked.is_some()) {
             rows.into_iter()
-                .filter(|row| row["relation"] == relation)
+                .filter(|row| relation == "all" || row["relation"] == relation)
+                // Anyone who isn't a friend has no `blocked` and counts as not blocked.
+                .filter(|row| {
+                    q.blocked
+                        .is_none_or(|blocked| row["blocked"].as_bool().unwrap_or(false) == blocked)
+                })
                 .collect()
         } else {
             rows
@@ -543,7 +551,9 @@ impl Core {
                             sort_keys
                                 .insert(c.username.clone(), crate::contact_sort::contact_sort_key(&c));
                             let relation = crate::runtime::contact_requests::contact_relation(&c);
-                            json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":relation,"version":reader.generation()})
+                            let mut row = json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":relation,"version":reader.generation()});
+                            crate::runtime::contact_requests::add_contact_marks(&mut row, &c);
+                            row
                         })
                         .collect();
                     (rows, page.next_cursor)
@@ -650,11 +660,13 @@ fn catalog_query_hash(
             &q.thread_kind
         ))?)
     );
+    // A view without the blocked filter keeps the hash it had before it.
     Ok(if kind == "contacts" {
-        format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&query, relation))?)
-        )
+        let view = match q.blocked {
+            None => serde_json::to_vec(&(&query, relation))?,
+            Some(blocked) => serde_json::to_vec(&(&query, relation, blocked))?,
+        };
+        format!("{:x}", Sha256::digest(view))
     } else {
         query
     })
