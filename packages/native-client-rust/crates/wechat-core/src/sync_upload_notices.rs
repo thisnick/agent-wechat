@@ -322,12 +322,7 @@ impl Core {
         if file.download_media && step.origin != "profile_import" {
             self.queue_received_media(step.account, &id)?;
         }
-        self.announce_change(
-            step,
-            message,
-            &id,
-            message_commit::UploadChange::Completed,
-        )
+        self.announce_change(step, message, &id, message_commit::UploadChange::Completed)
     }
 
     /// A recall aimed at a notice the file replaced in the last 300 seconds
