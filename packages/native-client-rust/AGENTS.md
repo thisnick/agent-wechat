@@ -76,5 +76,9 @@ and reason. Retention reads lifetimes from that list.
   requests while idle, or store work beyond the limits pinned in the script
   (the background loops running, connections, writes and statements per loop
   pass while idle, the hub's own connections and writes per operation, empty
-  write transactions), which it reads from `wx-dev hub`. Let CI run it on pull requests and nightly
+  write transactions), which it reads from `wx-dev hub`. It also counts the
+  hub's Moments requests against its Moments activity (`soak-moments.mjs`):
+  one sync per Moments notice, one post read per notice, one request per like,
+  unlike, comment or comment deletion, and no sync key behind one already
+  returned. Let CI run it on pull requests and nightly
   (`soak.yml`) instead of running it locally unless reproducing a soak failure.

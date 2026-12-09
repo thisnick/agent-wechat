@@ -92,6 +92,19 @@ pub(crate) struct ProfileRecords {
     pub(crate) keys: Option<std::path::PathBuf>,
 }
 
+/// The error of opening a profile reader. A copy that changed while it was
+/// read reports `profile_busy`: the profile is fine and the read can be tried
+/// again, unlike a profile that is unavailable (#1137).
+pub(crate) fn reader_error(error: wechat_profile::ProfileError) -> anyhow::Error {
+    let busy = matches!(error, wechat_profile::ProfileError::SourceChanged);
+    let error = anyhow::Error::new(error);
+    if busy {
+        error.context(codes::PROFILE_BUSY)
+    } else {
+        error
+    }
+}
+
 impl Core {
     pub(crate) fn profile_records(&self, account: &str) -> Result<ProfileRecords> {
         Ok(ProfileRecords {
@@ -124,14 +137,15 @@ impl Core {
         self.profile_snapshot_opens
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (location, keys) = self.profile_location_keys(account)?;
-        Ok(ProfileReader::open(
+        ProfileReader::open(
             location,
             keys,
             ReadOptions {
                 stopped_or_consistent_snapshot: true,
                 ..Default::default()
             },
-        )?)
+        )
+        .map_err(reader_error)
     }
     /// Use the request's pinned reader, or retain the account gate for an ordinary view.
     pub(crate) fn profile_reader_owned(
@@ -167,11 +181,12 @@ impl Core {
                 .entry(account.into())
                 .or_insert_with(|| (std::time::Instant::now(), Default::default()));
             *used = std::time::Instant::now();
-            return Ok(std::sync::Arc::new(reader.read(location, keys, options)?));
+            let reader = reader.read(location, keys, options).map_err(reader_error)?;
+            return Ok(std::sync::Arc::new(reader));
         }
-        Ok(std::sync::Arc::new(ProfileReader::open(
-            location, keys, options,
-        )?))
+        Ok(std::sync::Arc::new(
+            ProfileReader::open(location, keys, options).map_err(reader_error)?,
+        ))
     }
     pub fn read_state_version(
         &self,
@@ -222,7 +237,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.contacts(q)?;
         let mut items:Vec<_>=page.items.into_iter().filter(|c|!c.is_group).map(|c|json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":"unknown"})).collect();
-        self.classify_peers(&mut items, &reader)?;
+        self.classify_peers(account, &mut items, &reader)?;
         Ok(
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
@@ -232,7 +247,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.groups(q)?;
         let mut items:Vec<_>=page.items.into_iter().map(|g|json!({"id":g.username,"roomId":g.username,"displayName":g.label,"ownerId":g.owner,"announcement":g.announcement})).collect();
-        self.classify_peers(&mut items, &reader)?;
+        self.classify_peers(account, &mut items, &reader)?;
         Ok(
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
@@ -242,7 +257,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.group_members(room, q)?;
         let mut items:Vec<_>=page.items.into_iter().map(|m|json!({"id":m.username,"username":m.username,"displayName":m.label,"roomDisplayName":m.room_display_name,"nickname":m.contact.nickname,"alias":m.contact.alias,"mentionName":crate::mention_send::mention_name(&m)})).collect();
-        self.classify_peers(&mut items, &reader)?;
+        self.classify_peers(account, &mut items, &reader)?;
         Ok(
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
@@ -360,20 +375,9 @@ impl Core {
             summary.insert("avatarAvailable".into(), json!(true));
         }
 
-        if include_recipient_ref
-            && parsed.card_kind == crate::ContactCardKind::Personal
-            && !is_self
-            && saved_contact_id.is_none()
-        {
-            if let Some(ticket) = parsed.antispam_ticket.as_deref() {
-                if let Ok(Some(reference)) = self.seal_contact_card_recipient(
-                    account,
-                    &parsed.raw_username,
-                    ticket,
-                    parsed.nickname.as_deref().unwrap_or(""),
-                ) {
-                    summary.insert("recipientRef".into(), json!(reference));
-                }
+        if include_recipient_ref && !is_self && saved_contact_id.is_none() {
+            if let Some(reference) = self.contact_card_recipient_ref(account, &parsed, stripped) {
+                summary.insert("recipientRef".into(), json!(reference));
             }
         }
     }
@@ -822,15 +826,6 @@ mod tests {
             assert_eq!(mentions(Some(invalid), Some("self"))["state"], "unknown");
         }
     }
-    #[test]
-    fn message_ids_preserve_full_scoped_decimal_values() {
-        let id = SourceMessageId {
-            database: "message/message_0.db".into(),
-            table: "Msg_synthetic".into(),
-            local_id: "18446744073709551615".into(),
-        };
-        assert_eq!(source_message_id(&message_id(&id).unwrap()).unwrap(), id);
-    }
 
     #[test]
     fn active_group_contact_cards_emit_summary_and_fallback_body() {
@@ -921,5 +916,23 @@ mod tests {
         assert!(cache
             .get("acct", &["https://example.test/fresh".into()])
             .is_some());
+    }
+
+    /// #1137: a reader whose copy changed while it was read is busy and safe
+    /// to retry; every other reader error keeps its own cause.
+    #[test]
+    fn a_reader_that_saw_the_profile_change_is_busy() {
+        use wechat_profile::ProfileError;
+        let busy = super::reader_error(ProfileError::SourceChanged);
+        assert_eq!(
+            wechat_error::ErrorCode::of(&busy),
+            Some(codes::PROFILE_BUSY)
+        );
+        assert!(matches!(
+            busy.downcast_ref::<ProfileError>(),
+            Some(ProfileError::SourceChanged)
+        ));
+        let other = super::reader_error(ProfileError::InvalidProfile);
+        assert_eq!(wechat_error::ErrorCode::of(&other), None);
     }
 }

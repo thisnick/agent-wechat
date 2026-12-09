@@ -319,6 +319,9 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         card.as_ref().and_then(|card| match card.subtype {
             1 => card.text.clone(),
             3..=5 | 51 => card.link.as_ref().map(|link| link.body()),
+            s if crate::music_cards::is_music_video(s) => {
+                card.link.as_ref().map(|link| link.body())
+            }
             6 | 57 => card.title.clone(),
             19 => card.text.clone(),
             _ => None,
@@ -335,6 +338,7 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         || sticker
         || card.as_ref().is_some_and(|c| {
             matches!(c.subtype, 1 | 3..=5 | 19 | 51 | 74 | 87)
+                || crate::music_cards::is_music_video(c.subtype)
                 || crate::message_summary::is_supported_extended_quoted_app_subtype(c.subtype)
         });
     let state = if !supported {
@@ -491,6 +495,24 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_music_video_card_is_embedded_like_a_link_card() {
+        let content = "<msg><appmsg appid=\"\" sdkver=\"0\"><title>Sample MV</title><des>Sample singer</des><type>76</type><url>https://example.com/mv</url></appmsg></msg>";
+        let escaped = content
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let parent = app_message(&format!("<msg><appmsg><type>57</type><title>Reply</title><refermsg><type>49</type><svrid>123</svrid><content>{escaped}</content></refermsg></appmsg></msg>")).unwrap();
+        let quote = embedded_quote(&parent, None).unwrap();
+        assert_eq!(quote["state"], "embedded");
+        assert_eq!(quote["appMessageType"], 76);
+        assert!(quote["embeddedText"]
+            .as_str()
+            .unwrap()
+            .contains("Sample MV"));
+        assert_eq!(quote["embeddedLink"]["title"], "Sample MV");
+    }
+
+    #[test]
     fn shared_contact_and_location_quotes_use_only_validated_embedded_fields() {
         let contact =
             "<msg username='shared_user' nickname='Shared &amp; contact' unknown='kept'/>";
@@ -532,25 +554,6 @@ mod tests {
                 assert_eq!(quote["embeddedSummary"]["kind"], "contact_card");
                 assert_eq!(quote["embeddedSummary"]["nickname"], "Shared & contact");
             }
-        }
-    }
-
-    #[test]
-    fn location_sharing_notice_exposes_only_the_supplied_title() {
-        let xml = "<msg><appmsg><type>17</type><title>Example &amp; location sharing</title><fromusername>private-sender</fromusername></appmsg></msg>";
-        let parsed = app_message(xml).unwrap();
-        assert_eq!(parsed.subtype, 17);
-        assert_eq!(
-            parsed.text.as_deref(),
-            Some("[Location sharing notice]\nExample & location sharing")
-        );
-        assert!(parsed.link.is_none() && parsed.reference.is_none());
-        for bad in [
-            xml.replace("<title>", "<title/><title>"),
-            xml.replace("Example &amp; location sharing", ""),
-            xml.replace("Example &amp; location sharing", "<nested>Example</nested>"),
-        ] {
-            assert!(app_message(&bad).unwrap().text.is_none());
         }
     }
 

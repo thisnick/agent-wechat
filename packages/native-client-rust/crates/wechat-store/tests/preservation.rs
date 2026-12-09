@@ -95,6 +95,10 @@ fn failed_account_migration_rolls_back_without_replacing_prior_state() {
     // makes that migration fail after its first statement has executed.
     db.execute_batch("DROP INDEX pagination_expiry; DROP TABLE pagination_views; CREATE INDEX pagination_expiry ON copy_receipts(manifest_json); PRAGMA user_version=3;").unwrap();
     drop(db);
+    // The store notices an outside change by length and timestamps. This edit
+    // keeps the length, and on tmpfs it can land in the same timestamp tick as
+    // the store's last write, so date it explicitly.
+    filetime::set_file_mtime(&path, filetime::FileTime::from_unix_time(2_000_000_000, 0)).unwrap();
     let before = family(&path);
     for _ in 0..2 {
         assert!(store.runtime("one", "preserved").is_err());

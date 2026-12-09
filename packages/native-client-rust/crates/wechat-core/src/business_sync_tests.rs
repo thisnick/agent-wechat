@@ -23,9 +23,7 @@ fn business_sync_replays_once_and_updates_the_two_canonical_representations() {
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.install_login_state("one", &state(), None).unwrap();
-    core.ensure_managed_profile("one", &state()).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
 
     let read = || {
         core.catalog_item("one", "contacts", "gh_synthetic")
@@ -50,10 +48,11 @@ fn business_sync_replays_once_and_updates_the_two_canonical_representations() {
     );
     drop(reader);
 
-    // An unrelated sparse contact update does not invent business defaults.
+    // A record without the verified-account bit makes it an ordinary contact
+    // again: every record replaces the whole row, as on Linux.
     core.apply_sync_command("one", &command(None, false), "business-sparse", "live")
         .unwrap();
-    assert_eq!(read()["businessType"], 1);
+    assert_eq!(read()["businessType"], serde_json::Value::Null);
 
     // An admitted complete business record uses its defaults when extras vanish.
     core.apply_sync_command("one", &command(None, true), "business-reset", "live")

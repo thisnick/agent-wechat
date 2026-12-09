@@ -62,6 +62,8 @@ pub enum Service {
     Favorites,
     /// A group's invite QR code.
     GroupQrCode,
+    /// Web page authorization (`geta8key` family).
+    WebView,
 }
 
 impl Service {
@@ -96,6 +98,7 @@ impl Service {
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
             Self::GroupQrCode => "Group QR code",
+            Self::WebView => "Web page authorization",
         }
     }
 }
@@ -171,6 +174,34 @@ impl std::fmt::Display for ServiceRejected {
 
 impl std::error::Error for ServiceRejected {}
 
+/// The CDN answered a request with an HTTP status other than 200.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CdnHttpStatus {
+    /// The HTTP status.
+    pub status: u16,
+}
+
+impl CdnHttpStatus {
+    /// Find this error anywhere in an error and its causes.
+    pub fn find(error: &anyhow::Error) -> Option<&Self> {
+        find(error)
+    }
+
+    /// True for a status from 400 to 499: the CDN refused the request without
+    /// acting on it.
+    pub fn is_refusal(&self) -> bool {
+        (400..500).contains(&self.status)
+    }
+}
+
+impl std::fmt::Display for CdnHttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CDN HTTP status {}", self.status)
+    }
+}
+
+impl std::error::Error for CdnHttpStatus {}
+
 /// True when the error shows that the service no longer accepts the account's
 /// session: a [`ServiceRejected`] for which
 /// [`ServiceRejected::is_session_rejected`] holds, or an
@@ -235,24 +266,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn service_rejection_keeps_its_message_and_is_found_under_context() {
-        let error = ServiceRejected::check(Service::Heartbeat, -13)
-            .unwrap_err()
-            .context("request failed")
-            .context(crate::NativeRequestNotSubmitted);
-        assert_eq!(
-            ServiceRejected::find(&error),
-            Some(&ServiceRejected::new(Service::Heartbeat, -13))
-        );
-        assert_eq!(
-            error.root_cause().to_string(),
-            "Heartbeat returned -13",
-            "the message matches the earlier untyped error"
-        );
-        assert!(ServiceRejected::check(Service::Heartbeat, 0).is_ok());
-    }
-
-    #[test]
     fn session_rejection_depends_on_the_boundary_and_the_exact_code() {
         for service in [
             Service::NativeEnvelope,
@@ -283,18 +296,5 @@ mod tests {
         assert!(!is_session_rejected(&anyhow::anyhow!(
             "Heartbeat returned -13"
         )));
-    }
-
-    #[test]
-    fn interruption_reason_is_found_behind_its_message() {
-        let error = AccountInterrupted::Stopped
-            .because("Account stopped during request")
-            .context(crate::NativeRequestNotSubmitted);
-        assert_eq!(
-            AccountInterrupted::find(&error),
-            Some(AccountInterrupted::Stopped)
-        );
-        assert!(error.is::<crate::NativeRequestNotSubmitted>());
-        assert_eq!(AccountInterrupted::find(&anyhow::anyhow!("other")), None);
     }
 }

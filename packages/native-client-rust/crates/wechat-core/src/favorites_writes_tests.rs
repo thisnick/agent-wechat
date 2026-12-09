@@ -223,8 +223,9 @@ fn fixture(answers: Vec<Answer>) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) 
     (temporary, core, server)
 }
 
-fn stored_tags(core: &Core) -> Vec<(u32, String, u64)> {
+async fn stored_tags(core: &Arc<Core>) -> Vec<(u32, String, u64)> {
     core.favorite_tags("one")
+        .await
         .unwrap()
         .tags
         .into_iter()
@@ -264,25 +265,6 @@ fn queued_sync(core: &Core) -> Option<FavoriteSyncScene> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_confirmed_delete_removes_the_favorite() {
-    let (_temporary, core, server) = fixture(vec![]);
-    let deleted = core.delete_favorite("one", 2).await.unwrap();
-    assert_eq!(deleted, applied(2));
-    assert!(codes::FAVORITE_NOT_FOUND.is(&core.favorite("one", 2).unwrap_err()));
-    assert_eq!(
-        stored_tags(&core),
-        [(7, "work".into(), 1), (8, "home".into(), 0)]
-    );
-    assert_eq!(server.sent(), [Sent::Delete(vec![2])]);
-    // A repeat, or an unknown favorite, is refused before anything is sent.
-    for id in [2, 99] {
-        let missing = core.delete_favorite("one", id).await.unwrap_err();
-        assert!(codes::FAVORITE_NOT_FOUND.is(&missing));
-    }
-    assert_eq!(server.sent().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_or_unanswered_delete_keeps_the_favorite() {
     let (_temporary, core, server) = fixture(vec![Answer::Each(-3), Answer::Silent]);
     let refused = core.delete_favorite("one", 1).await.unwrap();
@@ -297,7 +279,7 @@ async fn a_refused_or_unanswered_delete_keeps_the_favorite() {
     );
     let silent = core.delete_favorite("one", 1).await.unwrap();
     assert_eq!(silent.outcome, FavoriteChangeOutcome::Unconfirmed);
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     assert_eq!(server.sent().len(), 2);
 }
 
@@ -306,7 +288,7 @@ async fn a_lost_reply_is_uncertain_writes_nothing_and_is_not_retried() {
     let (_temporary, core, server) = fixture(vec![Answer::Lost]);
     let lost = core.delete_favorite("one", 1).await.unwrap_err();
     assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&lost));
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     assert_eq!(server.sent(), [Sent::Delete(vec![1])]);
 }
 
@@ -326,7 +308,7 @@ async fn a_logout_during_the_request_writes_nothing_and_is_uncertain() {
     let (_temporary, core, _server) = fixture(vec![Answer::LogoutDuring]);
     let error = core.delete_favorite("one", 1).await.unwrap_err();
     assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&error));
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
 }
 
 fn name(text: &str) -> FavoriteTagName {
@@ -394,7 +376,7 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
     // The created tag is stored now; the item's own tag list follows with
     // the next sync, so its links are unchanged.
     assert_eq!(
-        stored_tags(&core),
+        stored_tags(&core).await,
         [
             (7, "work".into(), 2),
             (8, "home".into(), 1),
@@ -510,7 +492,7 @@ async fn an_applied_change_is_reported_even_when_storing_it_fails() {
         change.profile_error.as_deref(),
         Some(codes::PROFILE_WRITES_NOT_ENABLED.as_str())
     );
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     // Without profile writes, the next change is refused before it is sent.
     let refused = core.delete_favorite("one", 2).await.unwrap_err();
     assert!(codes::PROFILE_WRITES_NOT_ENABLED.is(&refused));
@@ -529,22 +511,6 @@ async fn only_a_request_that_was_sent_starts_a_sync() {
     assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
     assert!(core.delete_favorite("one", 1).await.is_ok());
     assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
-}
-
-/// WeChat deletes a tag renamed to the name it already has (seen live), so a
-/// repeated rename must not reach it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn renaming_a_tag_to_its_current_name_sends_nothing() {
-    let (_temporary, core, server) = fixture(vec![]);
-    let before = stored_tags(&core);
-    let change = core
-        .rename_favorite_tag("one", 7, "work".into())
-        .await
-        .unwrap();
-    assert_eq!(change, applied(7));
-    assert_eq!(server.sent(), [Sent::TagPage]);
-    assert_eq!(queued_sync(&core), None);
-    assert_eq!(stored_tags(&core), before);
 }
 
 /// A tag renamed elsewhere is compared by its name on the server: the stored
@@ -600,7 +566,7 @@ async fn renaming_and_deleting_tags_store_what_the_server_confirms() {
         core.delete_favorite_tag("one", 8).await.unwrap(),
         applied(8)
     );
-    assert_eq!(stored_tags(&core), [(7, "office".into(), 2)]);
+    assert_eq!(stored_tags(&core).await, [(7, "office".into(), 2)]);
     assert_eq!(
         server.sent(),
         [

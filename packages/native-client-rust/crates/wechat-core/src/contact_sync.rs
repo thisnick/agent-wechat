@@ -4,12 +4,14 @@ use super::*;
 use wechat_error::codes;
 use wechat_protocol::contact_sync::{self, ContactSyncBatch};
 
+/// A sealed `rs_config` publication journal: the original MMKV files and the
+/// value to append. The WeCom stream (`sync_12`) uses the same shape.
 #[derive(Serialize, Deserialize)]
-struct Publication {
-    username: String,
-    data: Vec<u8>,
-    metadata: Vec<u8>,
-    cursor: Vec<u8>,
+pub(super) struct Publication {
+    pub(super) username: String,
+    pub(super) data: Vec<u8>,
+    pub(super) metadata: Vec<u8>,
+    pub(super) cursor: Vec<u8>,
 }
 
 impl Drop for Publication {
@@ -21,7 +23,7 @@ impl Drop for Publication {
     }
 }
 impl Core {
-    fn contact_store(
+    pub(super) fn contact_store(
         &self,
         account: &str,
     ) -> Result<(
@@ -120,14 +122,23 @@ impl Core {
         )?;
         Ok(())
     }
-    /// Returns the batches left held, up to the report limit, with the
-    /// commands holding each one.
+    /// Apply staged contact-drain and WeCom pages. Returns the batches left
+    /// held, up to the report limit, with the commands holding each one.
     pub(super) fn project_contact_pending(&self, account: &str) -> Result<Vec<Value>> {
         let mut held = Vec::new();
-        for (id, sealed) in self.store.pending_contact_sync(account)? {
+        // WeCom (CGI 15031) pages share this read; see `project_openim_page`.
+        for (stream, id, sealed) in self.store.pending_reliable_sync(account)? {
             let raw = self
                 .vault
                 .open_record(account, &format!("apply:{id}"), &sealed)?;
+            if stream == wechat_store::ReliableStream::OpenIm {
+                if let Some(report) = self.project_openim_page(account, &id, &raw)? {
+                    if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
+                        held.push(report);
+                    }
+                }
+                continue;
+            }
             let batch: ContactSyncBatch = serde_json::from_slice(&raw)?;
             let mut blockers = Vec::new();
             let mut blocked_count = 0usize;
@@ -166,13 +177,31 @@ impl Core {
         }
         Ok(held)
     }
-    fn publish_contact_checkpoint(&self, account: &str, fence: &SessionFence) -> Result<()> {
+    pub(super) fn publish_contact_checkpoint(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+    ) -> Result<()> {
         if self.store.pending_contact_sync_count(account)? != 0 {
             return Ok(());
         }
         let Some(received) = self.store.runtime(account, "contact-received-cursor")? else {
             return Ok(());
         };
+        // Both streams append to `rs_config`, and a journal binds the file as
+        // it was. Never start a publication while the WeCom stream's journal
+        // waits: that would make it stale. Its next pass finishes it first.
+        if self
+            .store
+            .runtime(account, "contact-cursor-publication")?
+            .is_none()
+            && self
+                .store
+                .runtime(account, "openim-cursor-publication")?
+                .is_some()
+        {
+            return Ok(());
+        }
         let (location, identity, path) = self.contact_store(account)?;
         let purpose = "contact-cursor-publication";
         let journal: Publication = match self.store.runtime(account, purpose)? {
@@ -265,9 +294,7 @@ mod tests {
         state.auto_auth_key =
             p::message(&[p::bytes(1, &p::buffer(b"a")), p::bytes(2, &p::buffer(b"b"))]).unwrap();
         state.key_info = vec![4; 180];
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state, None).unwrap();
-        core.ensure_managed_profile("one", &state).unwrap();
+        core.test_managed_profile("one", &state).unwrap();
         store.put_runtime("one", "desired", b"connected").unwrap();
         store
             .mark_validated_if_active("one", &core.ownership_generation)
@@ -313,8 +340,8 @@ mod tests {
             id: 2,
             payload: p::message(&[
                 p::bytes(1, &p::bytes(1, b"peer")),
-                p::uint(7, 512),
-                p::uint(8, if muted { 512 } else { 0 }),
+                p::uint(7, u64::from(u32::MAX)),
+                p::uint(8, 3 | if muted { 512 } else { 0 }),
             ])
             .unwrap(),
         }];

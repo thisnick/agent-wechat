@@ -325,6 +325,22 @@ impl AsyncAccountRequest {
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
     scoped!(
+        /// Run one Moments sync with the account's sync key.
+        moments_sync(key: &[u8]) -> crate::moments::SyncReply);
+    scoped!(
+        /// Like or comment on a Moments post, once.
+        moments_comment(request: &crate::moments::CommentRequest) -> Option<crate::moments::SnsObject>);
+    scoped!(
+        /// Post to Moments, once.
+        moments_post(request: &crate::moments::PostRequest) -> crate::moments::SnsObject);
+    scoped!(
+        /// Unlike a Moments post, delete one of its comments or delete this
+        /// account's own post, once.
+        moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
+    scoped!(
+        /// Read the Moments upload routes of `getcdndns`.
+        moments_cdn_routes() -> crate::moments::SnsCdnRoutes);
+    scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);
     scoped!(
@@ -648,4 +664,8 @@ impl AsyncAccountRequest {
             )
             .await
     }
+    scoped!(
+        /// Ask WeChat to authorize an http or https address for the signed-in account
+        /// (`geta8key` family).
+        resolve_web_a8key(request: &crate::webview_a8key::WebA8KeyRequest) -> crate::webview_a8key::WebA8KeyResponse);
 }

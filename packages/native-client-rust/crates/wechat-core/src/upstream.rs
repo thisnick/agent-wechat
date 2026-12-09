@@ -116,6 +116,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Ask WeChat to authorize a web address for the account (`geta8key` family). The
+    /// reply is credential material and stays inside the daemon.
+    fn resolve_web_a8key(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -155,12 +164,6 @@ pub trait Upstream: Send + Sync {
                 "account_runtime_required"
             }
         )
-    }
-    fn contact_patch(
-        &self,
-        record: &wechat_protocol::ContactRecord,
-    ) -> Result<wechat_profile::ContactProjection> {
-        native_contact_patch(record)
     }
     fn validate_state(&self, state: &AccountState) -> Result<()> {
         state.validate()
@@ -295,13 +298,43 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteBatch> {
         bail!(unavailable(self.kind()))
     }
-    /// Read Moments: a feed or album page, or one post (CGI 211, 212, 210).
+    /// Send a Moments request: a feed or album page or one post (CGI 211, 212,
+    /// 210), a sync (CGI 214), a like or comment (CGI 213), an unlike or
+    /// comment deletion (CGI 218), a new post (CGI 209), deleting this
+    /// account's own post (CGI 218) or the upload routes (CGI 379).
     fn moments(
         &self,
         _state: &mut AccountState,
         _request: &MomentsRequest,
     ) -> Result<MomentsReply> {
         bail!(unavailable(self.kind()))
+    }
+    /// Download a Moments video or a video post's thumbnail through the
+    /// Moments CDN on `routes` (command 10005, over TLS).
+    fn moments_cdn_download(
+        &self,
+        _routes: &wechat_protocol::moments::SnsCdnRoutes,
+        _source: &wechat_protocol::moments::SnsMediaSource,
+        _target: wechat_protocol::moments::SnsDownloadTarget,
+    ) -> Result<(
+        wechat_protocol::moments::SnsMediaReply,
+        wechat_protocol::moments::SnsCdnDownloadNotes,
+    )> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload one Moments photo or video to the Moments CDN on `routes`,
+    /// sending each request once.
+    fn moments_upload(
+        &self,
+        _routes: &wechat_protocol::moments::SnsCdnRoutes,
+        _upload: &wechat_protocol::moments::SnsUpload,
+    ) -> Result<wechat_protocol::moments::SnsUploaded> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Whether [`Self::moments`] answers Moments requests. The native
+    /// upstream does; a simulator that implements it says so.
+    fn answers_moments(&self) -> bool {
+        self.kind() == UpstreamKind::Native
     }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
@@ -848,6 +881,13 @@ fn unavailable(kind: UpstreamKind) -> wechat_error::ErrorCode {
     }
 }
 
+/// Refuse a Moments request the upstream does not answer, before anything is
+/// written or sent.
+pub(crate) fn require_moments(upstream: &dyn Upstream) -> Result<()> {
+    ensure!(upstream.answers_moments(), unavailable(upstream.kind()));
+    Ok(())
+}
+
 pub(crate) fn require_native(kind: UpstreamKind) -> Result<()> {
     ensure!(
         kind == UpstreamKind::Native,
@@ -862,11 +902,4 @@ pub(crate) fn validate_profile_path(root: &Path, profile: &Path) -> Result<()> {
         codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES
     );
     Ok(())
-}
-
-/// Decode known contact fields without inventing local deletion state.
-pub fn native_contact_patch(
-    record: &wechat_protocol::ContactRecord,
-) -> Result<wechat_profile::ContactProjection> {
-    crate::runtime::metadata::contact_patch(record)
 }

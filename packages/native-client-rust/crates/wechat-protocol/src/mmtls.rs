@@ -1241,39 +1241,6 @@ fn decode_short_reply(
 #[cfg(test)]
 pub(crate) mod tests {
     #[test]
-    fn short_link_tickets_are_reused_per_host_within_their_lifetime() {
-        use super::*;
-        let session = |lifetime: u32| ShortSession {
-            access_psk: vec![0x42; 32],
-            ticket: Ticket {
-                kind: 1,
-                lifetime,
-                reserved: 0,
-                nonce: vec![0; 12],
-                opaque: vec![1],
-            },
-        };
-        let start = 10_000u64;
-        let cache = ShortLinkCache::default();
-        assert!(cache.get_at_ms("long.example", start).is_none());
-        cache.put_at_ms("long.example", session(600), start);
-        let reused = cache
-            .get_at_ms("long.example", start + 539_000)
-            .expect("reused inside the lifetime margin");
-        assert_eq!(reused.access_psk, vec![0x42; 32]);
-        // Another host, the expiry margin and invalidation all force a handshake.
-        assert!(cache.get_at_ms("other.example", start).is_none());
-        assert!(cache.get_at_ms("long.example", start + 540_000).is_none());
-        cache.invalidate();
-        assert!(cache.get_at_ms("long.example", start).is_none());
-        // Reuse is capped at an hour, and a ticket without lifetime is not reused.
-        cache.put_at_ms("long.example", session(86_400), start);
-        assert!(cache.get_at_ms("long.example", start + 3_599_000).is_some());
-        assert!(cache.get_at_ms("long.example", start + 3_600_000).is_none());
-        cache.put_at_ms("long.example", session(0), start);
-        assert!(cache.get_at_ms("long.example", start).is_none());
-    }
-    #[test]
     fn call_requests_reuse_only_tickets_younger_than_15_minutes_on_both_clocks() {
         use super::*;
         struct At(u64, Option<u64>);

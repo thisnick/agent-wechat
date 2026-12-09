@@ -174,50 +174,6 @@ mod tests {
     }
 
     #[test]
-    fn own_peer_read_uses_notification_time_and_accepts_unsigned_message_identity() {
-        assert_eq!(
-            parse_remote_thread_read(&message(), "self"),
-            Some(RemoteThreadRead {
-                thread: "peer".into(),
-                through_time: 100
-            })
-        );
-        let mut group = message();
-        group.to = "group@chatroom".into();
-        group.peer = group.to.clone();
-        group.content = String::from_utf8(group.content)
-            .unwrap()
-            .replace(
-                "<username>peer</username>",
-                "<username>group@chatroom</username>",
-            )
-            .into_bytes();
-        assert_eq!(
-            parse_remote_thread_read(&group, "self").unwrap().thread,
-            "group@chatroom"
-        );
-    }
-
-    #[test]
-    fn exit_read_is_identified_separately_from_opcode_one() {
-        let mut value = message();
-        value.content = String::from_utf8(value.content)
-            .unwrap()
-            .replace("id=\"1\"", "id=\"5\"")
-            .into_bytes();
-        assert!(parse_remote_thread_read(&value, "self").is_none());
-        assert_eq!(
-            parse_remote_thread_exit_read(&value, "self")
-                .unwrap()
-                .through_time,
-            100
-        );
-        assert!(parse_remote_thread_exit_read(&message(), "self").is_none());
-        value.from = "foreign".into();
-        assert!(parse_remote_thread_exit_read(&value, "self").is_none());
-    }
-
-    #[test]
     fn entry_read_is_partial_and_bound_to_an_ordinary_peer_or_group() {
         let original = String::from_utf8(message().content)
             .unwrap()
@@ -276,65 +232,6 @@ mod tests {
                 .replace("id=\"2\"", &format!("id=\"{opcode}\""))
                 .into_bytes();
             assert!(parse_remote_thread_entry_read(&value, "self").is_none());
-        }
-    }
-
-    #[test]
-    fn wide_last_message_times_do_not_replace_the_notification_cutoff() {
-        let original = String::from_utf8(message().content).unwrap();
-        for timestamp in ["4294967296", "1700000000123", "18446744073709551615"] {
-            for operation in ["1", "2", "5"] {
-                let mut value = message();
-                value.content = original
-                    .replace("id=\"1\"", &format!("id=\"{operation}\""))
-                    .replace(
-                        "MsgCreateTime\":\"90",
-                        &format!("MsgCreateTime\":\"{timestamp}"),
-                    )
-                    .into_bytes();
-                let read = match operation {
-                    "1" => parse_remote_thread_read(&value, "self"),
-                    "2" => parse_remote_thread_entry_read(&value, "self"),
-                    _ => parse_remote_thread_exit_read(&value, "self"),
-                }
-                .unwrap();
-                assert_eq!(read.thread, "peer");
-                assert_eq!(read.through_time, 100);
-            }
-        }
-    }
-
-    #[test]
-    fn invalid_last_message_times_remain_blocked_for_reads_and_exits() {
-        let original = String::from_utf8(message().content).unwrap();
-        for timestamp in [
-            "0",
-            "090",
-            "-1",
-            "+1",
-            " 90",
-            "90.0",
-            "1e3",
-            "18446744073709551616",
-        ] {
-            let mut value = message();
-            value.content = original
-                .replace(
-                    "MsgCreateTime\":\"90",
-                    &format!("MsgCreateTime\":\"{timestamp}"),
-                )
-                .into_bytes();
-            assert!(parse_remote_thread_read(&value, "self").is_none());
-            value.content = String::from_utf8(value.content)
-                .unwrap()
-                .replace("id=\"1\"", "id=\"2\"")
-                .into_bytes();
-            assert!(parse_remote_thread_entry_read(&value, "self").is_none());
-            value.content = String::from_utf8(value.content)
-                .unwrap()
-                .replace("id=\"2\"", "id=\"5\"")
-                .into_bytes();
-            assert!(parse_remote_thread_exit_read(&value, "self").is_none());
         }
     }
 

@@ -1,7 +1,9 @@
 //! Contact mutations: what can be asked, admission against the canonical rows
 //! and idempotency keys, and the single WeChat request each one submits. Label
-//! edits take no key from the caller; each request gets its own.
-//! `contact_mutation_finish.rs` reads the reply and saves the result.
+//! edits take no key from the caller; each request gets its own. A friend
+//! request to a WeCom person sends up to three requests, one step at a time
+//! (`contact_wecom.rs`). `contact_mutation_finish.rs` reads the reply and
+//! saves the result.
 use super::*;
 
 /// Account contact/request mutation; requests refer to exact opaque handles and versions.
@@ -71,6 +73,22 @@ pub enum ContactMutation {
         /// Saved label ID.
         label_id: u32,
     },
+    /// Pin, mute or fold a WeCom contact's chat (CGI 806), or star or block a
+    /// contact, ordinary (CGI 681) or WeCom (CGI 806). Ordinary chats are
+    /// pinned, muted and folded through the group route's oplog requests
+    /// instead.
+    SetContactFlag {
+        /// Exact contact identity.
+        username: String,
+        /// Which setting to change.
+        flag: super::wecom_edits::ContactFlag,
+        /// The desired state.
+        on: bool,
+        /// Contact version returned with the contact, for a star or block
+        /// from `PATCH /contacts/{id}`; the thread routes send none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_version: Option<String>,
+    },
     /// Replace the inspected canonical contact's labels.
     SetLabels {
         /// Exact saved ordinary contact identity.
@@ -94,6 +112,15 @@ impl ContactMutation {
             Self::RenameLabel { .. } => "rename_label",
             Self::DeleteLabel { .. } => "delete_label",
             Self::SetLabels { .. } => "set_labels",
+            // The thread routes' action names, so their clients see the
+            // same operation for a WeCom chat as for any other chat.
+            Self::SetContactFlag { flag, .. } => match flag {
+                super::wecom_edits::ContactFlag::Pin => "pin",
+                super::wecom_edits::ContactFlag::Mute => "mute",
+                super::wecom_edits::ContactFlag::Star => "star",
+                super::wecom_edits::ContactFlag::Block => "block",
+                super::wecom_edits::ContactFlag::Fold => "fold",
+            },
         }
     }
 }
@@ -115,6 +142,12 @@ pub struct ContactUpdate {
     /// Complete new set of label IDs when present; empty removes all labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<u32>>,
+    /// Star or unstar the contact when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<bool>,
+    /// Block or unblock the contact when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
     /// Version returned with the contact.
     pub expected_version: String,
 }
@@ -140,6 +173,14 @@ pub(super) struct Attempt {
     /// lag a change made on another device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) label_set_unchanged: bool,
+    /// For a friend request to a WeCom person: its requests, sent one step at
+    /// a time instead of `rpc`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) wecom: Option<super::wecom::WecomSend>,
+    /// For folding a pinned WeCom chat: the unpin, sent as step 1 once WeChat
+    /// accepts the fold (`contact_wecom_fold.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unpin: Option<ContactRpc>,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipts {
@@ -150,6 +191,12 @@ pub(super) struct Receipts {
     /// from WeChat just before sending: that label. Nothing was sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reused_label: Option<wechat_protocol::contact_labels::ContactLabel>,
+    /// A WeCom friend request: the raw reply of each step, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) wecom_replies: Vec<Vec<u8>>,
+    /// Folding a pinned WeCom chat: the raw reply to the unpin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unpin_reply: Option<Vec<u8>>,
 }
 
 impl Core {
@@ -221,11 +268,13 @@ impl Core {
         self.ensure_contact_privacy_guard_capacity(account, &action, None)?;
         let state = self.account_state(account)?;
         let (rpc, target) = self.contact_mutation_rpc(account, &action, &state)?;
+        let wecom = super::wecom::wecom_send(&action, target.as_ref())?;
+        let unpin = self.wecom_fold_unpin(account, &action, rpc.as_ref())?;
         let label_set_unchanged = self.label_set_unchanged(account, &action)?;
         self.write_options(account, "contact-admission")?;
         let (cipher, epoch) = self.authorized_contact_admission(account)?;
         let stamp = now();
-        let op = Operation {
+        let mut op = Operation {
             id: uuid::Uuid::new_v4().to_string(),
             account_id: account.into(),
             kind: "contact_mutation".into(),
@@ -234,6 +283,10 @@ impl Core {
             created_at: stamp.clone(),
             updated_at: stamp,
         };
+        if let ContactMutation::SetContactFlag { username, .. } = &action {
+            // The thread routes name the chat they changed.
+            op.result["targetId"] = json!(username);
+        }
         let attempt = Attempt {
             action,
             rpc,
@@ -244,6 +297,8 @@ impl Core {
             owner: self.ownership_generation.clone(),
             epoch,
             label_set_unchanged,
+            wecom,
+            unpin,
         };
         self.store.create_contact_mutation(
             &op,
@@ -285,16 +340,28 @@ impl Core {
                         None,
                     )?;
                 }
-                let rpc = wechat_protocol::send_contact_request_rpc(
-                    state,
-                    &SendContactRequest {
-                        target: resolved.target.clone(),
-                        message: message.clone(),
-                        privacy: *privacy,
-                    },
-                )?;
+                // A WeCom person's requests are prepared by `wecom_send`.
+                let rpc = if super::wecom::is_wecom(&resolved.target.username) {
+                    None
+                } else {
+                    Some(wechat_protocol::send_contact_request_rpc(
+                        state,
+                        &SendContactRequest {
+                            target: resolved.target.clone(),
+                            message: message.clone(),
+                            privacy: *privacy,
+                        },
+                    )?)
+                };
                 target = Some(resolved.target);
-                Some(rpc)
+                rpc
+            }
+            // Deleting history that is already gone changes nothing, so a
+            // repeated delete succeeds.
+            ContactMutation::DeleteRequest { id, .. }
+                if self.request_history_gone(account, id)? =>
+            {
+                None
             }
             ContactMutation::AcceptRequest {
                 id,
@@ -332,57 +399,71 @@ impl Core {
                         ticket: row.ticket,
                         scene: row.scene,
                     };
-                    let rpc = wechat_protocol::accept_contact_request_rpc(
-                        state,
-                        &AcceptContactRequest {
-                            target: t.clone(),
-                            privacy: match action {
-                                ContactMutation::AcceptRequest { privacy, .. } => *privacy,
-                                _ => None,
+                    let privacy = match action {
+                        ContactMutation::AcceptRequest { privacy, .. } => *privacy,
+                        _ => None,
+                    };
+                    let rpc = if super::wecom::is_wecom(&t.username) {
+                        super::wecom::wecom_accept_rpc(&t, privacy.as_ref())?
+                    } else {
+                        wechat_protocol::accept_contact_request_rpc(
+                            state,
+                            &AcceptContactRequest {
+                                target: t.clone(),
+                                privacy,
                             },
-                        },
-                    )?;
+                        )?
+                    };
                     target = Some(t);
                     Some(rpc)
                 } else {
                     None
                 }
             }
+            ContactMutation::RemoveContact { username } if super::wecom::is_wecom(username) => {
+                self.wecom_remove_rpc(account, username)?
+            }
             ContactMutation::RemoveContact { username } => {
                 let contact = self.profile_reader_owned(account)?.contact(username)?;
                 ensure!(
                     !contact.is_group
                         && username != &state.own_username
-                        && !matches!(username.as_str(), "filehelper" | "weixin")
-                        && flag(&contact),
+                        && !matches!(username.as_str(), "filehelper" | "weixin"),
                     codes::ORDINARY_CONTACT_REQUIRED
                 );
-                Some(wechat_protocol::remove_contact_request(username)?)
+                // Someone already removed is left as they are, so a repeated
+                // removal succeeds without sending anything.
+                flag(&contact)
+                    .then(|| wechat_protocol::remove_contact_request(username))
+                    .transpose()?
             }
             ContactMutation::UpdatePrivacy {
                 username,
                 privacy,
                 expected_version,
-            } => {
-                let before =
-                    self.current_contact_privacy(account, username, Some(expected_version))?;
-                self.ensure_no_active_contact_privacy(account, username, None)?;
-                if before.privacy == *privacy {
-                    None
-                } else {
-                    Some(wechat_protocol::contact_privacy_request(
-                        state,
-                        username,
-                        &before.privacy,
-                        privacy,
-                    )?)
-                }
+            } => self.privacy_rpc(account, username, privacy, expected_version, state)?,
+            ContactMutation::UpdateRemark {
+                username,
+                remark,
+                expected_version,
+            } if super::wecom::is_wecom(username) => {
+                self.wecom_remark_rpc(account, username, remark.as_deref(), expected_version)?
             }
             ContactMutation::UpdateRemark {
                 username,
                 remark,
                 expected_version,
             } => self.remark_rpc(account, username, remark.as_deref(), expected_version)?,
+            ContactMutation::SetContactFlag {
+                username,
+                flag,
+                on,
+                expected_version,
+            } => self.flag_rpc(account, username, *flag, *on, expected_version.as_deref())?,
+            // Linux offers no labels for WeCom contacts and stores none.
+            ContactMutation::SetLabels { username, .. } if super::wecom::is_wecom(username) => {
+                bail!(codes::WECOM_LABELS_UNSUPPORTED)
+            }
             ContactMutation::CreateLabel { .. }
             | ContactMutation::RenameLabel { .. }
             | ContactMutation::DeleteLabel { .. }
@@ -402,10 +483,23 @@ impl Core {
     ) -> Result<Option<ContactRpc>> {
         self.current_contact_privacy(account, username, Some(expected_version))?;
         self.ensure_no_active_contact_privacy(account, username, None)?;
-        // Don't contact WeChat for an account that is signed out or stopped.
+        let record = self.current_wechat_record(account, username)?;
+        let desired = remark.unwrap_or("");
+        Ok(if record.remark.as_deref().unwrap_or("") == desired {
+            None
+        } else {
+            Some(wechat_protocol::contact_remark_request(&record, desired)?)
+        })
+    }
+    /// WeChat's current copy of an ordinary contact, for a write that copies
+    /// the whole record, flags included, rather than the saved row. Refuses
+    /// a signed-out or stopped account before contacting WeChat.
+    pub(super) fn current_wechat_record(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<wechat_protocol::ContactRecord> {
         self.authorized_contact_admission(account)?;
-        // The write copies the whole record, flags included, so it is
-        // built from WeChat's current copy rather than the saved row.
         let reply = self
             .metadata_contact_reply(account, &[username.to_owned()])
             .map_err(|error| {
@@ -421,17 +515,59 @@ impl Core {
                 && reply.value.results.iter().all(|result| *result == 0),
             codes::CONTACT_SNAPSHOT_UNAVAILABLE
         );
-        let record = &reply.value.contacts[0];
-        let desired = remark.unwrap_or("");
-        Ok(if record.remark.as_deref().unwrap_or("") == desired {
-            None
-        } else {
-            Some(wechat_protocol::contact_remark_request(record, desired)?)
-        })
+        reply
+            .value
+            .contacts
+            .into_iter()
+            .next()
+            .context(codes::CONTACT_SNAPSHOT_UNAVAILABLE)
+    }
+    /// The relationship privacy request against the inspected version. A
+    /// change already in place sends nothing, even against an older version,
+    /// so a repeated change succeeds.
+    fn privacy_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        privacy: &ContactPrivacySettings,
+        expected_version: &str,
+        state: &AccountState,
+    ) -> Result<Option<ContactRpc>> {
+        let before = self.current_contact_privacy(account, username, None)?;
+        if before.privacy != *privacy {
+            ensure!(
+                before.version == expected_version,
+                codes::STALE_CONTACT_PRIVACY
+            );
+        }
+        self.ensure_no_active_contact_privacy(account, username, None)?;
+        if before.privacy == *privacy {
+            return Ok(None);
+        }
+        Ok(Some(wechat_protocol::contact_privacy_request(
+            state,
+            username,
+            &before.privacy,
+            privacy,
+        )?))
+    }
+    /// Whether a request's history is already gone from the profile.
+    pub(super) fn request_history_gone(&self, account: &str, id: &str) -> Result<bool> {
+        match self
+            .profile_reader_owned(account)?
+            .contact_request(&request_username(id)?)
+        {
+            Ok(_) => Ok(false),
+            Err(wechat_profile::ProfileError::NotCached) => Ok(true),
+            Err(error) => Err(error.into()),
+        }
     }
     /// The account's saved login and connection must be current before a
     /// mutation is admitted; returns the authorization cipher and logout epoch.
-    fn authorized_contact_admission(&self, account: &str) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+    pub(super) fn authorized_contact_admission(
+        &self,
+        account: &str,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
         let cipher = self
             .store
             .runtime(account, "account-state")?
@@ -506,7 +642,11 @@ impl Core {
             record.phase.as_str(),
             "queued" | "submitting" | "received" | "projecting"
         ) {
-            let phase = if record.phase == "queued" {
+            // Only a mutation that never began its first step is known
+            // unsent. Queued at a later step, an earlier step's request was
+            // sent (a pinned WeCom chat's accepted fold, or a WeCom friend
+            // request's lookup), as recover_contact_mutations also treats it.
+            let phase = if record.phase == "queued" && record.step == 0 {
                 "failed"
             } else {
                 "needs_review"
@@ -547,57 +687,15 @@ impl Core {
                 .context(codes::AUTH_REQUIRED)?;
         }
         let desired = self.store.runtime(account, "desired")?;
-        // Recheck the request version after queueing and before submitting.
-        if let ContactMutation::AcceptRequest {
-            id,
-            expected_version,
-            ..
-        }
-        | ContactMutation::DeleteRequest {
-            id,
-            expected_version,
-        } = &attempt.action
-        {
-            let row = self
-                .profile_reader_owned(account)?
-                .contact_request(&request_username(id)?)?;
-            ensure!(
-                &row.version == expected_version,
-                codes::STALE_CONTACT_REQUEST
-            );
-        }
-        if let ContactMutation::UpdatePrivacy {
-            username,
-            expected_version,
-            ..
-        }
-        | ContactMutation::UpdateRemark {
-            username,
-            expected_version,
-            ..
-        } = &attempt.action
-        {
-            self.current_contact_privacy(account, username, Some(expected_version))?;
-            self.ensure_no_active_contact_privacy(account, username, Some(id))?;
-        }
-        self.check_label_mutation(account, &attempt.action)?;
-        if matches!(
-            &attempt.action,
-            ContactMutation::SendRequest {
-                privacy: Some(_),
-                ..
-            } | ContactMutation::AcceptRequest {
-                privacy: Some(_),
-                ..
-            }
-        ) {
-            let username = &attempt
-                .target
-                .as_ref()
-                .context(codes::CONTACT_TARGET_MISSING)?
-                .username;
-            self.ensure_no_pending_contact_privacy(account, username)?;
-            self.ensure_no_active_contact_privacy(account, username, Some(id))?;
+        self.recheck_contact_attempt(account, id, &attempt)?;
+        if attempt.wecom.is_some() {
+            let session = super::wecom::ContactSession {
+                state,
+                expected,
+                fence,
+                desired,
+            };
+            return self.execute_wecom_send(account, id, &attempt, receipts, session, permit);
         }
         ensure!(
             self.store.begin_contact_step(
@@ -634,6 +732,15 @@ impl Core {
             )?,
         )?;
         self.save_network_state(account, &state, &expected, &fence, desired.as_deref())?;
+        if attempt.unpin.is_some() {
+            let session = super::wecom::ContactSession {
+                state,
+                expected,
+                fence,
+                desired,
+            };
+            return self.execute_wecom_unpin(account, id, &attempt, receipts, session, permit);
+        }
         self.refetch_labels_after_edit(account, &attempt, &receipts, permit)?;
         self.finish_contact(account, id, &attempt, &mut receipts)
     }

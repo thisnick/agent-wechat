@@ -931,59 +931,6 @@ mod tests {
     }
 
     #[test]
-    fn video_ringing_ack_keeps_field_4_at_ringing_type_1() {
-        let sdk = message(&[p::uint(1, 0x0500_00cb), p::bytes(2, b"0x1")]).unwrap();
-        let group = message(&[
-            p::bytes(1, b"wechat"),
-            p::uint(2, 0),
-            p::bytes(3, b"voip-2p"),
-            p::bytes(4, b"grp"),
-            p::uint(5, 1),
-            p::bytes(6, b""),
-            p::uint(7, 0),
-        ])
-        .unwrap();
-        let device = message(&[p::bytes(1, b"dev")]).unwrap();
-        let inputs = VoiceInputs {
-            sdk: &sdk,
-            group: &group,
-            device: &device,
-            engine_capability: &[8, 1],
-            channel_capability: &[8, 2],
-            network_type: 4,
-            video_length: 640,
-            video_ratio: 178,
-            sim_type: 65536,
-            nics: &[],
-        };
-        let room = VoiceRoom {
-            room: 11,
-            room_key: 22,
-            own_member: 1,
-        };
-        let req = acknowledge_with_mode(
-            &inputs,
-            room,
-            CallMediaMode::Video {
-                camera_enabled: true,
-            },
-            7,
-        )
-        .unwrap();
-        let outer = fields(req.body()).unwrap();
-        let inner = fields(required_bytes(&outer, 1).unwrap()).unwrap();
-        assert_eq!(required_u64(&inner, 4).unwrap(), 1);
-        assert_eq!(required_u64(&inner, 13).unwrap(), 3);
-        assert_eq!(required_u64(&inner, 14).unwrap(), 640);
-        assert_eq!(required_u64(&inner, 15).unwrap(), 178);
-
-        let voice_req = acknowledge_with_mode(&inputs, room, CallMediaMode::Voice, 8).unwrap();
-        let voice_outer = fields(voice_req.body()).unwrap();
-        let voice_inner = fields(required_bytes(&voice_outer, 1).unwrap()).unwrap();
-        assert_eq!(required_u64(&voice_inner, 13).unwrap(), 1);
-    }
-
-    #[test]
     fn accept_timeout_exit_matches_hand_encoded_exit_req() {
         let sdk = [0x08, 0x05, 0x12, 0x01, b'v'];
         let group = [

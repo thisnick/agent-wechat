@@ -69,6 +69,36 @@ The response is an operation. Follow it at `GET /v1/accounts/ACCOUNT_ID/account-
 </TabItem>
 </Tabs>
 
+## Add a WeCom contact
+
+WeCom (企业微信) users have IDs ending in `@openim`. You can add one who is in one of your groups, or one whose WeCom contact card you received.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx --json contacts search MEMBER_ID@openim --group GROUP_ID@chatroom
+wx --json contacts requests send RECIPIENT_REF \
+  --message "Hello, it's Alice" --idempotency-key add-wecom-1
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+POST /v1/accounts/ACCOUNT_ID/search/contacts
+{ "query": "MEMBER_ID@openim", "groupId": "GROUP_ID@chatroom" }
+```
+
+For a WeCom card, read the card message with `GET /v1/accounts/ACCOUNT_ID/messages/MESSAGE_ID`. Its `summary.recipientRef` works the same way. Send the request with `POST /contact-requests`, as above.
+
+</TabItem>
+</Tabs>
+
+The search result has `"source": "wecom"`. Without a group, the search works only for a WeCom user the account has already looked up, and otherwise fails with `wecom_context_required`.
+
+WeChat either adds the person at once or sends your greeting as a request. The finished operation's `result.wecomOutcome` says which: `added` (they appear in your contacts when WeChat syncs them) or `request_sent`.
+
 ## Accept or remove
 
 <Tabs syncKey="client">
@@ -114,9 +144,8 @@ Open the contact and choose **Remove contact**. The app asks you to confirm.
 <TabItem label="CLI">
 
 ```bash
-wx contacts remove CONTACT_ID --idempotency-key remove-alice-1
-wx contacts requests delete REQUEST_ID --expected-version VERSION \
-  --idempotency-key delete-alice-history-1
+wx contacts remove CONTACT_ID
+wx contacts requests delete REQUEST_ID --expected-version VERSION
 ```
 
 </TabItem>
@@ -127,12 +156,12 @@ DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 DELETE /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID
 ```
 
-Both take an `Idempotency-Key` header. The request delete also takes `expectedVersion`.
+The request delete also takes `expectedVersion`. Neither takes an `Idempotency-Key`: repeating either leaves the same result, so if you're unsure it went through, send it again.
 
 </TabItem>
 </Tabs>
 
-Removing a contact keeps your chat history. The other person manages their own list.
+Removing a contact keeps your chat history. The other person manages their own list. A WeCom contact is removed the same way, and leaves your contacts when WeChat syncs the change.
 
 ## Rename a contact
 
@@ -156,7 +185,6 @@ wx contacts set CONTACT_ID --clear-remark
 
 ```http
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
-Idempotency-Key: rename-monster-1
 
 { "remark": "Monster", "expectedVersion": "PRIVACY_VERSION" }
 ```
@@ -166,7 +194,36 @@ Idempotency-Key: rename-monster-1
 </TabItem>
 </Tabs>
 
-The new name can take a few seconds to appear. Until then, the contact shows `remarkPending: true`.
+The new name can take a few seconds to appear. Until then, the contact shows `remarkPending: true`. A WeCom contact doesn't show `remarkPending`: its remark appears when WeChat syncs the contact back, and its operation finishes then.
+
+## Star or block
+
+Star a friend to mark them as a favorite (the official client lists starred friends first), or block someone to stop their messages and calls. A blocked contact stays in your contact list with `blocked: true`, and your chat history stays. Both work for WeCom contacts too; groups can't be starred or blocked.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts set CONTACT_ID --starred true
+wx contacts set CONTACT_ID --blocked true
+wx contacts set CONTACT_ID --blocked false
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+
+{ "starred": true, "expectedVersion": "PRIVACY_VERSION" }
+```
+
+Send `blocked` the same way. Each contact has `starred` and `blocked`, and `GET /v1/accounts/ACCOUNT_ID/contacts?blocked=true` lists only blocked contacts (`false` leaves them out).
+
+</TabItem>
+</Tabs>
+
+A star or block sets a value, so it takes no `Idempotency-Key`: if you're unsure it went through, send it again. A WeCom contact's star or block shows once WeChat syncs the contact back.
 
 ## Labels
 
@@ -195,16 +252,20 @@ DELETE /v1/accounts/ACCOUNT_ID/contact-labels/7
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "expectedVersion": "PRIVACY_VERSION" }
 ```
 
-Each change returns an operation. Creating, renaming and deleting a label take no `Idempotency-Key`; changing a contact's labels takes one, like its other settings. A finished create has the label's ID and name in its `result.label`. `labelIds` replaces all of the contact's labels; `[]` removes them. Each contact has a `labels` list with the ID and name of each of its labels.
+Each change returns an operation. Creating, renaming and deleting a label take no `Idempotency-Key`, and neither does changing a contact's labels or its other settings. A finished create has the label's ID and name in its `result.label`. `labelIds` replaces all of the contact's labels; `[]` removes them. Each contact has a `labels` list with the ID and name of each of its labels.
 
 </TabItem>
 </Tabs>
 
-A name can't be blank, longer than 36 characters (an emoji counts as two), or contain `、，；,;`, and a rename can't take another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact.
+A name can't be blank, longer than 36 characters (an emoji counts as two), or contain `、，；,;`, and a rename can't take another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact. WeCom contacts have no labels, as in the official client: setting them fails with `wecom_labels_unsupported`.
 
 Retrying a label change is safe. Creating a name that a label already has returns that label (`result.reused` is true) instead of making a second one, renaming a label to its current name changes nothing, and deleting a label that is already gone returns `contact_label_not_found` (404), which a retry can treat as done. Retries are checked against the saved label list, which is fetched from WeChat again after each change, including one whose reply was lost or refused.
 
 WeChat doesn't announce labels renamed or deleted on another device. The list is fetched again when the daemon starts, after your own changes, when a contact names a label it doesn't know, and with `wx contacts labels refresh` (`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`).
+
+## Profile details
+
+Each contact also has the details its WeChat profile shows: `gender`, `region` (the country code, province and city, as WeChat sends them), `signature` (the "What's Up" text), `source` (how you added them) and `addedAt`. A detail the contact hasn't set is `null`. `wx contacts get CONTACT_ID` shows them. After an upgrade, friends saved by an older version get their details a few at a time once the account has caught up.
 
 ## Privacy
 
@@ -221,8 +282,7 @@ Open the contact card from a contact's **Details** button, a sender's avatar in 
 Change only the options you name:
 
 ```bash
-wx contacts set CONTACT_ID --chats-only true \
-  --idempotency-key privacy-alice-1
+wx contacts set CONTACT_ID --chats-only true
 ```
 
 Use `--hide-my-posts true|false` and `--hide-their-posts true|false` for the other two. To set privacy with a request, add the same flags to `contacts requests send` or `contacts requests accept`.
@@ -234,7 +294,6 @@ Send the complete `privacy` object and the contact's current `privacyVersion`:
 
 ```http
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
-Idempotency-Key: privacy-alice-1
 
 {
   "privacy": { "chatsOnly": true, "hideMyPosts": false, "hideTheirPosts": false },
@@ -247,11 +306,13 @@ Idempotency-Key: privacy-alice-1
 
 <Aside title="Good to know">
 - If a friend has no `privacyVersion`, refresh the contact first. Some contact types can't be edited.
-- Reusing an idempotency key replays the original edit, even if you have changed the settings since.
+- Contact edits take no idempotency key. If you're unsure an edit went through, read the contact again and resend against its current `privacyVersion`.
 - Discovery works by WeChat ID only. Email and nickname search aren't supported, and phone lookup isn't verified.
 - "Sent" means the request was recorded. It doesn't prove the request is still pending on WeChat.
 - Deleting request history doesn't cancel the request or notify the other person.
 - Accepting a friend doesn't give OpenClaw access to their chats. See [OpenClaw access](/openclaw/access/).
+- WeCom requests offer only **Hide Their Posts**. Choosing the other two fails with `wecom_privacy_unsupported`.
+- Accepting a request from a WeCom user hasn't been tested against WeChat yet.
 </Aside>
 
 For every flag, see the [`wx contacts` reference](/reference/cli/contacts/). For every route, see the [contacts HTTP reference](/reference/http/contacts/).

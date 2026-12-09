@@ -179,6 +179,23 @@ Consultations need session persistence:
 
 `toolPolicy` can be `none`, `safe-read-only` or `owner`. See [Owner consultations](#owner-consultations).
 
+### Hanging up and inviting people
+
+Gemini Live and `gpt-realtime-2.1` hang up and invite people themselves, without asking
+your agent:
+
+- **Hang up.** Anyone on the call can ask the speech model to hang up. It also hangs up
+  once you have both said goodbye. It says goodbye first and hangs up when that finishes
+  playing, or straight away if someone talks over the goodbye. Once it decides to hang
+  up, it doesn't change its mind. In a conference it leaves, and the others stay on the
+  call.
+- **Invite.** In a conference with [owner tools](#owner-tools-in-a-conference), it can ring
+  group members listed in `outboundAllowTo` when someone asks. A read-only conference
+  can't invite anyone.
+
+The `gpt-live` models and `agent` mode do these through the agent's `wechat_call` tool,
+and only for an owner.
+
 ### Agent and text to speech (`agent`)
 
 Use this mode to answer with your agent's normal model and your OpenClaw voice.

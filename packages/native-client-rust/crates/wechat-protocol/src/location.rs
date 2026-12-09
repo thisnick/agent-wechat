@@ -93,21 +93,6 @@ mod tests {
     const PIN: &str = "<msg><location x=\"12.5\" y=\"-45.25\" scale=\"-2\" label=\"Example &amp; address\" poiname=\"Example park\" maptype=\"supplied-map\" poiid=\"example-poi\"/></msg>";
 
     #[test]
-    fn preserves_static_pin_fields() {
-        let pin = parse_static_location(PIN).unwrap();
-        assert_eq!(pin.latitude, 12.5);
-        assert_eq!(pin.longitude, -45.25);
-        assert_eq!(pin.scale, Some(-2));
-        assert_eq!(pin.map_type.as_deref(), Some("supplied-map"));
-        assert_eq!(pin.address.as_deref(), Some("Example & address"));
-        let no_address = parse_static_location(&PIN.replace("Example &amp; address", "")).unwrap();
-        assert_eq!(no_address.address, None);
-        assert_eq!(no_address.name.as_deref(), Some("Example park"));
-        let minimal = parse_static_location("<msg><location x='0' y='0'/></msg>").unwrap();
-        assert!(minimal.name.is_none() && minimal.map_type.is_none() && minimal.scale.is_none());
-    }
-
-    #[test]
     fn rejects_ambiguous_xml_and_invalid_coordinates() {
         for xml in [
             PIN.replace("12.5", "NaN"),

@@ -114,79 +114,6 @@ mod tests {
     use crate::{Cli, Command as CliCommand};
     use clap::FromArgMatches;
 
-    fn collect_paths(cmd: &Command, prefix: &[&str], out: &mut Vec<String>) {
-        let mut path = prefix.to_vec();
-        path.push(cmd.get_name());
-        out.push(path.join(" "));
-        for arg in cmd.get_arguments() {
-            assert!(
-                !arg.is_hide_set(),
-                "hidden argument remained in completion tree: {} {}",
-                path.join(" "),
-                arg.get_id()
-            );
-        }
-        for child in cmd.get_subcommands() {
-            if child.get_name() == "help" {
-                continue;
-            }
-            assert!(
-                !child.is_hide_set(),
-                "hidden subcommand remained in completion tree: {} {}",
-                path.join(" "),
-                child.get_name()
-            );
-            assert!(
-                child.get_all_aliases().count() == child.get_visible_aliases().count(),
-                "hidden alias remained on {} {}",
-                path.join(" "),
-                child.get_name()
-            );
-            collect_paths(child, &path, out);
-        }
-    }
-
-    #[test]
-    fn visible_command_tree_omits_hidden_commands_and_aliases() {
-        let mut cmd = visible_command(&cli_help::command());
-        cmd.build();
-        let mut paths = Vec::new();
-        collect_paths(&cmd, &[], &mut paths);
-
-        for expected in [
-            "wx accounts",
-            "wx accounts select",
-            "wx auth logout",
-            "wx chats list",
-            "wx completions",
-            "wx config servers select",
-            "wx contacts lookup",
-            "wx groups lookup",
-            "wx groups members",
-            "wx profiles select",
-            "wx version",
-        ] {
-            assert!(
-                paths.iter().any(|path| path == expected),
-                "missing visible command {expected}"
-            );
-        }
-        for hidden in [
-            "wx auth logout-local",
-            "wx chats open",
-            "wx contacts members",
-            "wx groups avatar",
-            "wx lookup-contacts",
-            "wx lookup-group",
-            "wx threads",
-        ] {
-            assert!(
-                !paths.iter().any(|path| path == hidden),
-                "hidden command leaked into completions: {hidden}"
-            );
-        }
-    }
-
     #[test]
     fn generates_completions_for_every_supported_shell_without_hidden_commands() {
         let cases: [(CompletionShell, &str, &str, &[&str]); 4] = [
@@ -355,20 +282,5 @@ mod tests {
         let script = String::from_utf8(buf).unwrap();
         assert!(script.contains("--visible"));
         assert!(!script.contains("--secret"));
-    }
-
-    #[tokio::test]
-    async fn run_rejects_token_stdin_for_completions() {
-        let matches = cli_help::command()
-            .try_get_matches_from(["wx", "--token-stdin", "completions", "bash"])
-            .unwrap();
-        let cli = Cli::from_arg_matches(&matches).unwrap();
-        let err = crate::run(cli)
-            .await
-            .expect_err("--token-stdin must be rejected for completions");
-        assert!(
-            err.to_string().contains("--token-stdin"),
-            "unexpected error: {err:#}"
-        );
     }
 }

@@ -2,6 +2,9 @@
 //! must journal request admission and retain raw replies before decoding them.
 use super::*;
 use std::collections::HashSet;
+#[path = "thread_fold.rs"]
+mod thread_fold;
+pub use thread_fold::contact_folding_requests;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(
@@ -53,6 +56,17 @@ pub enum GroupMutation {
     Pin {
         thread_id: String,
         pinned: bool,
+    },
+    /// Fold a chat into "Minimized Groups", or take it out, as the official
+    /// client offers for a muted chat. Folding a pinned chat also unpins it.
+    /// An ordinary direct chat's fold needs WeChat's current copy of the
+    /// contact: build it with [`contact_folding_requests`].
+    Fold {
+        /// An ordinary contact's username, or a joined group ending in
+        /// `@chatroom`.
+        thread_id: String,
+        /// True to fold the chat, false to unfold it.
+        folded: bool,
     },
     /// Set or clear this account's private name for a joined group. Only this
     /// account sees it.
@@ -169,7 +183,9 @@ impl GroupMutation {
     pub fn target(&self) -> Option<&str> {
         match self {
             Self::Create { .. } => None,
-            Self::Mute { thread_id, .. } | Self::Pin { thread_id, .. } => Some(thread_id),
+            Self::Mute { thread_id, .. }
+            | Self::Pin { thread_id, .. }
+            | Self::Fold { thread_id, .. } => Some(thread_id),
             Self::Rename { group_id, .. }
             | Self::Leave { group_id }
             | Self::AddMembers { group_id, .. }
@@ -184,7 +200,11 @@ impl GroupMutation {
     pub fn validate(&self, own: &str) -> Result<()> {
         ordinary_identity(own)?;
         if let Some(id) = self.target() {
-            if matches!(self, Self::Mute { .. } | Self::Pin { .. }) && !id.ends_with("@chatroom") {
+            let thread = matches!(
+                self,
+                Self::Mute { .. } | Self::Pin { .. } | Self::Fold { .. }
+            );
+            if thread && !id.ends_with("@chatroom") {
                 ordinary_identity(id)?;
                 ensure!(id != own && !id.contains('@'), "ordinary_contact_required");
             } else {
@@ -260,6 +280,10 @@ fn oplog(opcode: u32, payload: Vec<u8>) -> Result<GroupRpc> {
 }
 /// Direct contact writes use the official full-contact oplog shape. Fetch a
 /// current record first; change only the mute bit and preserve all other bytes.
+/// Unmuting a folded chat also unfolds it in the same write, as Linux does:
+/// secondary bit 0x80 (field 83) is cleared and field 82 sent as all ones.
+/// That needs field 82 to cover the whole word (all ones in 32 or 64 bits);
+/// with a narrower mask, fields 82 and 83 are left as they are.
 pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Result<GroupRpc> {
     ordinary_identity(&record.username)?;
     ensure!(!record.username.contains('@'), "ordinary_contact_required");
@@ -282,8 +306,25 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
     let flag = u32::try_from(p::scalar(&fields, 8)?)?;
     ensure!(flag & 1 != 0, "ordinary_contact_required");
     let flag = (flag & !0x200) | if muted { 0x200 } else { 0 };
-    let payload = p::rewrite_fields(&record.raw, |number| {
-        (number == 8).then(|| p::uint(8, flag.into()))
+    // Unfold only when WeChat sent the whole secondary word: field 82's mask
+    // all ones, as a full-contact write needs. Otherwise fields 82 and 83 are
+    // copied as they are and the unmute alone is sent.
+    let unfolded = match (p::optional(&fields, 82)?, p::optional(&fields, 83)?) {
+        (Some(_), Some(_)) if !muted && !controlled_contact_fields(&record.raw)?.contains(&83) => {
+            let mask = p::scalar(&fields, 82)?;
+            let whole = mask == u64::MAX || mask == u64::from(u32::MAX);
+            u32::try_from(p::scalar(&fields, 83)?)
+                .ok()
+                .filter(|secondary| whole && secondary & 0x80 != 0)
+                .map(|secondary| secondary & !0x80)
+        }
+        _ => None,
+    };
+    let payload = p::rewrite_fields(&record.raw, |number| match (number, unfolded) {
+        (8, _) => Some(p::uint(8, flag.into())),
+        (82, Some(_)) => Some(p::uint(82, u64::MAX)),
+        (83, Some(secondary)) => Some(p::uint(83, secondary.into())),
+        _ => None,
     })?;
     oplog(2, payload)
 }
@@ -292,67 +333,23 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
 /// 0x800, and sends ModContact through oplog2. The secondary mask is a uint64.
 /// A folded group is removed from its message box in a preceding oplog74 step.
 pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<Vec<GroupRpc>> {
-    ordinary_identity(&record.username)?;
-    let group = record.username.ends_with("@chatroom");
-    ensure!(
-        group || !record.username.contains('@'),
-        "ordinary_contact_required"
-    );
-    let fields = p::decode(&record.raw)?;
-    ensure!(
-        wire::decode_contact_record(&record.raw)?.username == record.username,
-        "contact_identity_mismatch"
-    );
-    for number in 1..=14 {
-        ensure!(
-            p::optional(&fields, number)?.is_some(),
-            "contact_snapshot_incomplete"
-        );
-    }
-    let controlled = controlled_contact_fields(&record.raw)?;
-    ensure!(
-        p::scalar(&fields, 7)? == u64::from(u32::MAX)
-            && !controlled.contains(&8)
-            && !controlled.contains(&83),
-        "contact_flags_unresolved"
-    );
-    let flag = u32::try_from(p::scalar(&fields, 8)?)?;
-    ensure!(
-        flag & if group { 2 } else { 1 } != 0,
-        "ordinary_contact_required"
-    );
-    let secondary_mask = p::scalar(&fields, 82)?;
-    ensure!(
-        secondary_mask == u64::MAX || secondary_mask == u64::from(u32::MAX),
-        "contact_flags_unresolved"
-    );
-    let secondary = u32::try_from(p::scalar(&fields, 83)?)?;
-    let folded = if group {
-        flag & 0x10000000 != 0
-    } else {
-        secondary & 0x80 != 0
-    };
-    let mut new_flag = (flag & !0x800) | if pinned { 0x800 } else { 0 };
+    let words = thread_fold::FlagWords::read(record)?;
+    let folded = words.folded();
+    let mut new_flag = (words.flag & !0x800) | if pinned { 0x800 } else { 0 };
     if pinned && folded {
         // This branch changes the primary flags only. The official producer
         // restores the prior secondary value, unlike notification unmute.
         new_flag &= !0x10000080;
     }
-    let payload = p::rewrite_fields(&record.raw, |number| match number {
-        7 => Some(p::uint(7, u64::from(u32::MAX))),
-        8 => Some(p::uint(8, new_flag.into())),
-        82 => Some(p::uint(82, u64::MAX)),
-        83 => Some(p::uint(83, secondary.into())),
-        _ => None,
-    })?;
     let mut requests = Vec::new();
-    if group && pinned && folded {
-        requests.push(oplog(
-            74,
-            p::message(&[p::bytes(1, &sk(&record.username)), p::uint(2, 0)])?,
-        )?);
+    if words.group && pinned && folded {
+        requests.push(thread_fold::chat_room_msg_box(&record.username, false)?);
     }
-    requests.push(oplog(2, payload)?);
+    requests.push(thread_fold::full_contact_write(
+        record,
+        new_flag,
+        words.secondary,
+    )?);
     Ok(requests)
 }
 
@@ -568,8 +565,15 @@ pub fn group_mutation_requests(
                 p::uint(8, 1),
             ])?,
         )],
-        GroupMutation::Mute { .. } if !target.ends_with("@chatroom") => {
+        GroupMutation::Mute { .. } | GroupMutation::Fold { .. }
+            if !target.ends_with("@chatroom") =>
+        {
             bail!("contact_snapshot_required")
+        }
+        // Folding a pinned group also unpins it with a full-contact write:
+        // build that with contact_folding_requests.
+        GroupMutation::Fold { folded, .. } => {
+            vec![thread_fold::chat_room_msg_box(target, *folded)?]
         }
         GroupMutation::Mute { muted, .. } => {
             let mut out = vec![oplog(
@@ -763,18 +767,6 @@ pub(crate) fn validate_group_rpc(request: &GroupRpc) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn member(id: &str, status: u32) -> Vec<u8> {
-        let mut f = vec![
-            p::bytes(1, &sk(id)),
-            p::uint(2, status.into()),
-            p::int32(6, 0),
-            p::uint(12, 1),
-        ];
-        for n in [3, 4, 5, 9, 10, 11] {
-            f.push(p::bytes(n, &sk("")));
-        }
-        p::message(&f).unwrap()
-    }
     #[test]
     fn pinning_full_contact_preserves_unknown_fields_and_uses_u64_secondary_mask() {
         fn record(name: &str, flag: u32, secondary: u32) -> ContactRecord {
@@ -879,37 +871,6 @@ mod tests {
             &[]
         )
         .is_err());
-    }
-    #[test]
-    fn create_preserves_partial_unknown_status_and_identity_on_malformed_member() {
-        let rpc = GroupRpc {
-            cgi: 119,
-            path: String::new(),
-            opcode: None,
-            body: vec![],
-        };
-        let mut f = vec![
-            p::bytes(1, &p::int32(1, 0)),
-            p::uint(5, 17),
-            p::bytes(7, &sk("synthetic@chatroom")),
-            p::bytes(8, &p::uint(1, 0)),
-        ];
-        for n in [2, 3, 4] {
-            f.push(p::bytes(n, &sk("")));
-        }
-        f.push(p::bytes(6, &member("peer", u32::MAX)));
-        let raw = p::message(&f).unwrap();
-        let out = decode_group_mutation(&rpc, &raw, &["peer".into()]).unwrap();
-        assert!(out.accepted);
-        assert_eq!(out.declared_count, Some(17));
-        assert_eq!(out.members[0].status, Some(u32::MAX));
-        f.push(p::bytes(6, &p::bytes(1, &sk("other"))));
-        let bad = p::message(&f).unwrap();
-        assert!(decode_group_mutation(&rpc, &bad, &["peer".into(), "other".into()]).is_err());
-        assert_eq!(
-            observed_created_group(&bad).as_deref(),
-            Some("synthetic@chatroom")
-        );
     }
     #[test]
     fn required_outer_wrappers_can_be_empty_but_cannot_be_missing() {

@@ -243,6 +243,11 @@ async function dropStickerFiles(page, names) {
   }, files);
 }
 
+/** The whole-pixel point at `x`, `y` of a box, as fractions of its width and height. */
+function pointIn(box, x, y) {
+  return { x: Math.round(box.x + box.width * x), y: Math.round(box.y + box.height * y) };
+}
+
 export const stickerScenes = [
   "picker",
   "edit",
@@ -414,21 +419,22 @@ export const stickerScenes = [
       await expect(first.locator("img")).toBeVisible();
       const moving = await first.getAttribute("data-sticker-id"),
         src = await first.locator("img").getAttribute("src");
-      const from = await first.boundingBox();
-      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 3);
+      const start = pointIn(await first.boundingBox(), 1 / 2, 1 / 3);
+      await page.mouse.move(start.x, start.y);
       await page.mouse.down();
       await expect(page.getByText("Drag to reorder")).toBeVisible();
       const to = await last.boundingBox(),
+        end = { x: Math.round(to.x + to.width - 4), y: Math.round(to.y + to.height / 3) },
         ghost = page.locator(".sticker-drag-preview");
-      await page.mouse.move(to.x + to.width - 4, to.y + to.height / 3, { steps: 8 });
+      await page.mouse.move(end.x, end.y, { steps: 8 });
       await expect(ghost).toBeVisible();
       await expect(ghost).toHaveAttribute("data-sticker-drag-id", moving);
       await expect(ghost.locator("img")).toHaveAttribute("src", src);
       await expect(first).toHaveClass(/is-drag-source/);
       await expect(last).toHaveAttribute("data-drop-side", "after");
       const previewBox = await ghost.boundingBox();
-      expect(previewBox.x).toBeLessThan(to.x + to.width - 4);
-      expect(previewBox.x + previewBox.width).toBeGreaterThan(to.x + to.width - 4);
+      expect(previewBox.x).toBeLessThan(end.x);
+      expect(previewBox.x + previewBox.width).toBeGreaterThan(end.x);
       await expect(page.locator(".sticker-draft")).toHaveCount(0);
       if (mode === "edit") {
         await page.keyboard.press("Escape");
@@ -436,9 +442,9 @@ export const stickerScenes = [
         await page.mouse.up();
         await expect(page.locator(".sticker-cell").first()).toHaveAttribute("data-sticker-id", moving);
         await expect(page.getByRole("region", { name: "Sticker picker" })).toBeVisible();
-        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 3);
+        await page.mouse.move(start.x, start.y);
         await page.mouse.down();
-        await page.mouse.move(to.x + to.width - 4, to.y + to.height / 3, { steps: 8 });
+        await page.mouse.move(end.x, end.y, { steps: 8 });
         await page.mouse.up();
         await expect(ghost).toHaveCount(0);
         await expect(page.locator(".sticker-cell").last()).toHaveAttribute("data-sticker-id", moving);

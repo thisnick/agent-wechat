@@ -68,7 +68,15 @@ payloads! {
     "MomentQuery" => crate::moments::MomentQuery,
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
+    "MessageArticle" => wechat_core::MessageArticle,
     "Moment" => wechat_core::Moment,
+    "MomentNoticesQuery" => crate::moments::MomentNoticesQuery,
+    "MomentNoticePage" => wechat_core::MomentNoticePage,
+    "MomentCommentBody" => crate::moments::MomentCommentBody,
+    "MomentCommentOperation" => crate::moments::MomentCommentOperation,
+    "MomentPostRequest" => wechat_core::MomentPostRequest,
+    "MomentPostJob" => wechat_store::MomentPostJob,
+    "MomentDeletion" => wechat_core::MomentDeletion,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -140,6 +148,7 @@ payloads! {
     "NativeGroupAnnouncementRequest" => crate::contracts::NativeGroupAnnouncementRequest,
     "NativeThreadNotificationsRequest" => crate::contracts::NativeThreadNotificationsRequest,
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
+    "NativeThreadFoldRequest" => crate::contracts::NativeThreadFoldRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
     "TransferActionResult" => wechat_core::TransferActionResult,
     "NativeTransferQuery" => crate::contracts::NativeTransferQuery,
@@ -347,6 +356,7 @@ fn param_doc(path: &str, name: &str) -> String {
         "stickerId" => "Stable content identity of an item in the selected pack.",
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
         "index" => "Position of the photo or video in the post, from 0.",
+        "comment" => "Comment ID, as the post's comments give it.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
@@ -582,7 +592,7 @@ const TAGS: &[(&str, &str)] = &[
     ("messages", "Saved messages, sending and recall."),
     (
         "moments",
-        "Moments: the feed, albums, posts and their photos and videos.",
+        "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",
     ),
     ("system", "Daemon health, status and shutdown."),
     ("threads", "Chats, read state and chat settings."),

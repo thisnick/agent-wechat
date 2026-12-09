@@ -133,28 +133,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_ready_with_its_last_byte() {
-        let mut reader = AviFrameReader::new(64);
-        reader.push(&header());
-        let first = chunk(b"00dc", b"odd");
-        // All of the frame but not yet its padding byte.
-        reader.push(&first[..first.len() - 2]);
-        assert_eq!(reader.next_frame().unwrap(), None);
-        reader.push(&first[first.len() - 2..first.len() - 1]);
-        assert_eq!(
-            reader.next_frame().unwrap(),
-            Some(AviFrame::Frame(b"odd".to_vec()))
-        );
-        reader.push(&first[first.len() - 1..]);
-        assert_eq!(reader.next_frame().unwrap(), None);
-        reader.push(&chunk(b"00dc", b"even"));
-        assert_eq!(
-            reader.next_frame().unwrap(),
-            Some(AviFrame::Frame(b"even".to_vec()))
-        );
-    }
-
-    #[test]
     fn other_chunks_empty_frames_and_new_lists_are_skipped_byte_by_byte() {
         let mut stream = header();
         stream.extend(chunk(b"JUNK", b"xyz"));

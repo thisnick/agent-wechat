@@ -232,7 +232,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/operations.rs": {
-    "lines": 1476,
+    "lines": 1466,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/outgoing_recall.rs": {
@@ -268,7 +268,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/main.rs": {
-    "lines": 2064,
+    "lines": 1994,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/profile_cli.rs": {

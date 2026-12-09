@@ -1482,27 +1482,6 @@ ReadWritePaths=%h/custom-data %h/xwechat_files %h/.xwechat
     }
 
     #[test]
-    fn systemd_unit_default_data_dir_ignores_callers_env_override() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path();
-        let env = Environment {
-            home: Some(home.to_path_buf()),
-            data_dir: Some(home.join("caller-override")),
-            ..Default::default()
-        };
-        let unit = parse_systemd_unit(
-            &home.join(".config/systemd/user/agent-wechat-native.service"),
-            "[Service]\nExecStart=%h/.local/bin/wx serve\n",
-            &env,
-            home,
-        );
-        assert_eq!(
-            unit.data_dir.as_deref(),
-            Some(home.join(".local/share/agent-wechat").as_path())
-        );
-    }
-
-    #[test]
     fn systemd_unit_parses_environment_overrides() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();

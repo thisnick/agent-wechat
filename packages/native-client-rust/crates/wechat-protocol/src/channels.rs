@@ -16,6 +16,9 @@ pub(super) const H5_AUTH_PATH: &str = "/cgi-bin/micromsg-bin/h5auth";
 const H5_AUTH_CONTEXT: u64 = 0xe100_1000;
 pub(super) const PAGE_CGI: u16 = 233;
 pub(super) const PAGE_PATH: &str = "/cgi-bin/micromsg-bin/geta8key";
+/// Scene of a page opened from a Channels card.
+const PAGE_SCENE: u32 = 7;
+const PAGE_LANGUAGE: &str = "en_US";
 pub(super) const TRANSFER_CGI: u16 = 6673;
 pub(super) const TRANSFER_PATH: &str = "/cgi-bin/micromsg-bin/transfer/h5exttransfer";
 const TRANSFER_SCOPE: &str = "finderLive";
@@ -263,23 +266,16 @@ pub(super) fn h5_auth_response(bytes: &[u8]) -> Result<ChannelsTicket> {
 }
 
 pub(super) fn page_request(state: &AccountState, post: &ChannelsPost) -> Result<Vec<u8>> {
-    state.validate()?;
-    let url = post.page_url()?;
-    p::message(&[
-        p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
-        p::uint(2, 2),
-        // The initial address is a nested string message, not raw bytes.
-        p::bytes(7, &p::message(&[p::bytes(1, url.as_bytes())])?),
-        p::uint(10, 7),
-        p::uint(14, 0),
-        p::uint(16, 0),
-        p::uint(18, 0),
-        p::uint(19, 0),
-        p::uint(20, u64::from(state.uin)),
-        p::uint(33, 0),
-        p::uint(34, 0),
-        p::bytes(39, b"en_US"),
-    ])
+    // The same request the web page authorization sends, opened from a Channels card.
+    let request = crate::webview_a8key::WebA8KeyRequest {
+        url: post.page_url()?,
+        scene: PAGE_SCENE,
+        reason: crate::webview_a8key::REASON_OPEN,
+        language: PAGE_LANGUAGE.to_owned(),
+    };
+    let (route, body) = crate::webview_a8key::encode_get_a8key_request(state, &request)?;
+    ensure!(route.cgi_id() == PAGE_CGI, "channels_unsupported_media");
+    Ok(body)
 }
 
 pub(super) fn page_response(bytes: &[u8]) -> Result<ChannelsPage> {

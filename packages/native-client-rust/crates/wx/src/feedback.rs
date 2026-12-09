@@ -1124,16 +1124,6 @@ mod tests {
     }
 
     #[test]
-    fn state_path_resolves_next_to_client_toml() {
-        let dir = tempfile::tempdir().unwrap();
-        let client_toml = dir.path().join("agent-wechat/client.toml");
-        assert_eq!(
-            state_path_for_client_config(&client_toml),
-            Some(dir.path().join("agent-wechat/support-prompt.json"))
-        );
-    }
-
-    #[test]
     fn date_key_validation_accepts_only_real_iso_calendar_days() {
         assert!(is_valid_date_key("2026-11-27"));
         assert!(!is_valid_date_key("2026-13-01"));

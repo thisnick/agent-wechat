@@ -1,0 +1,211 @@
+//! Moments notices: the likes, comments, replies and mentions on this
+//! account's posts and comments that the Moments sync stored in the
+//! profile's `SnsMessage_tmp3`, read from there as the official client lists
+//! them, newest first. Unread counts are read, not stored.
+use crate::moments::coded;
+use crate::moments_types::{MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeReplyTo};
+use crate::Core;
+use anyhow::{ensure, Result};
+use std::sync::Arc;
+use wechat_error::codes;
+use wechat_profile::{
+    MomentNoticeRecord, MOMENT_ACTION_COMMENT, MOMENT_ACTION_LIKE, MOMENT_ACTION_MENTION,
+};
+
+const DEFAULT_LIMIT: usize = 20;
+const MAX_LIMIT: usize = 100;
+
+/// One page request of Moments notices, checked.
+pub struct MomentNoticeQuery {
+    before: Option<i64>,
+    limit: usize,
+    unread: bool,
+}
+
+impl MomentNoticeQuery {
+    /// Check a page request: `before` a notice ID (the previous page's
+    /// `next`), `limit` from 1 to 100 (20 when absent), and with `unread`
+    /// only unread notices.
+    pub fn new(before: Option<&str>, limit: Option<usize>, unread: bool) -> Result<Self> {
+        let before = before
+            .map(|value| {
+                (value.len() <= 19 && value.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| value.parse::<i64>().ok())
+                    .flatten()
+                    .filter(|id| *id > 0)
+                    .ok_or_else(|| anyhow::anyhow!(codes::INVALID_MOMENTS_REQUEST))
+            })
+            .transpose()?;
+        let limit = limit.unwrap_or(DEFAULT_LIMIT);
+        ensure!(
+            (1..=MAX_LIMIT).contains(&limit),
+            codes::INVALID_MOMENTS_REQUEST
+        );
+        Ok(Self {
+            before,
+            limit,
+            unread,
+        })
+    }
+}
+
+fn non_empty(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// The API ID of a comment: its 64-bit ID when set, otherwise its 32-bit one,
+/// or `None` when neither is set.
+fn comment_id(id32: i32, id64: u64) -> Option<String> {
+    match (id64, id32) {
+        (0, 0) => None,
+        (0, id) => Some(id.to_string()),
+        (id, _) => Some(id.to_string()),
+    }
+}
+
+/// Build the API payload of a stored notice.
+pub(crate) fn notice(record: &MomentNoticeRecord) -> MomentNotice {
+    let kind = match record.kind {
+        MOMENT_ACTION_LIKE => MomentNoticeKind::Like,
+        MOMENT_ACTION_COMMENT if record.is_reply() => MomentNoticeKind::Reply,
+        MOMENT_ACTION_COMMENT => MomentNoticeKind::Comment,
+        MOMENT_ACTION_MENTION => MomentNoticeKind::Mention,
+        _ => MomentNoticeKind::Other,
+    };
+    // A reply names the comment it answers by the action's reply IDs or by
+    // the answered comment's own IDs; what it does not name stays null.
+    let reply_to = (kind == MomentNoticeKind::Reply).then(|| {
+        let (id, id2) = record.replied_comment();
+        MomentNoticeReplyTo {
+            id: comment_id(id, id2),
+            user: non_empty(&record.reference_username),
+        }
+    });
+    MomentNotice {
+        id: record.local_id.to_string(),
+        kind,
+        moment_id: record.feed_id.to_string(),
+        from: record.from_username.clone(),
+        from_name: non_empty(&record.from_nickname),
+        text: record.content.clone(),
+        comment_id: (kind != MomentNoticeKind::Like)
+            .then(|| comment_id(record.comment_id, record.comment64_id))
+            .flatten(),
+        reply_to,
+        at: i64::from(record.create_time),
+        unread: record.is_unread,
+        related_to_me: record.is_relative_me,
+    }
+}
+
+impl Core {
+    /// One page of Moments notices from the profile, newest first.
+    pub async fn moment_notices(
+        self: &Arc<Self>,
+        account: &str,
+        query: MomentNoticeQuery,
+    ) -> Result<MomentNoticePage> {
+        // An unknown account keeps the store's own error.
+        self.store.account(account)?;
+        let a = account.to_owned();
+        self.read(account, move |core| {
+            let rows = core.profile_reader_owned(&a)?.moment_notices(
+                query.before,
+                query.limit,
+                query.unread,
+            )?;
+            let next = (rows.len() == query.limit)
+                .then(|| rows.last().map(|r| r.local_id.to_string()))
+                .flatten();
+            Ok(MomentNoticePage {
+                items: rows.iter().map(notice).collect(),
+                next,
+            })
+        })
+        .await
+        .map_err(coded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(kind: u32) -> MomentNoticeRecord {
+        MomentNoticeRecord {
+            local_id: 7,
+            create_time: 100,
+            kind,
+            feed_id: u64::MAX,
+            is_unread: true,
+            from_username: "wxid_friend".into(),
+            from_nickname: "Friend".into(),
+            content: "hi".into(),
+            comment_id: 12,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn notices_take_their_kind_from_the_stored_type_and_reference() {
+        let like = notice(&record(MOMENT_ACTION_LIKE));
+        assert_eq!(like.kind, MomentNoticeKind::Like);
+        assert_eq!(like.comment_id, None);
+        assert_eq!(like.moment_id, u64::MAX.to_string());
+        let comment = notice(&record(MOMENT_ACTION_COMMENT));
+        assert_eq!(comment.kind, MomentNoticeKind::Comment);
+        assert_eq!(comment.comment_id.as_deref(), Some("12"));
+        assert!(comment.reply_to.is_none());
+        // An answered-comment action that names nothing leaves a comment.
+        let mut empty = record(MOMENT_ACTION_COMMENT);
+        empty.has_reference = true;
+        let empty = notice(&empty);
+        assert_eq!(empty.kind, MomentNoticeKind::Comment);
+        assert!(empty.reply_to.is_none());
+        let mut reply = record(MOMENT_ACTION_COMMENT);
+        reply.has_reference = true;
+        reply.reply_comment_id = 3;
+        reply.reference_username = "wxid_self".into();
+        let reply = notice(&reply);
+        assert_eq!(reply.kind, MomentNoticeKind::Reply);
+        let target = reply.reply_to.unwrap();
+        assert_eq!(
+            (target.id.as_deref(), target.user.as_deref()),
+            (Some("3"), Some("wxid_self"))
+        );
+        // Without reply IDs, the answered comment's own ID names it.
+        let mut by_reference = record(MOMENT_ACTION_COMMENT);
+        by_reference.has_reference = true;
+        by_reference.reference_comment_id = 73;
+        by_reference.reference_username = "wxid_self".into();
+        let target = notice(&by_reference).reply_to.unwrap();
+        assert_eq!(target.id.as_deref(), Some("73"));
+        // A reply naming only its author has no target ID.
+        let mut user_only = record(MOMENT_ACTION_COMMENT);
+        user_only.has_reference = true;
+        user_only.reference_username = "wxid_self".into();
+        let target = notice(&user_only).reply_to.unwrap();
+        assert_eq!(
+            (target.id, target.user.as_deref()),
+            (None, Some("wxid_self"))
+        );
+        assert_eq!(
+            notice(&record(MOMENT_ACTION_MENTION)).kind,
+            MomentNoticeKind::Mention
+        );
+        assert_eq!(notice(&record(8)).kind, MomentNoticeKind::Other);
+    }
+
+    #[test]
+    fn page_requests_are_checked() {
+        for (before, limit) in [
+            (Some("x"), None),
+            (Some("0"), None),
+            (None, Some(0)),
+            (None, Some(101)),
+        ] {
+            assert!(MomentNoticeQuery::new(before, limit, false).is_err());
+        }
+        assert!(MomentNoticeQuery::new(Some("9"), Some(100), true).is_ok());
+    }
+}

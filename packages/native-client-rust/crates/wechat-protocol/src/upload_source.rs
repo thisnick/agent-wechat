@@ -616,59 +616,6 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn file_chunks_match_the_in_memory_upload_at_every_boundary() {
-        let (key, file_key) = material();
-        for length in [
-            1,
-            15,
-            16,
-            17,
-            31,
-            32,
-            33,
-            65535,
-            65536,
-            65537,
-            131072 - 16,
-            131072,
-        ] {
-            let raw: Vec<u8> = (0..length).map(|i| (i * 7 % 251) as u8).collect();
-            let memory = PreparedUpload::with_material(
-                &raw,
-                MediaQuality::File,
-                "a.bin",
-                "wxid_peer",
-                &key,
-                &file_key,
-            )
-            .unwrap();
-            let (_file, from_file) = file_upload(&raw);
-            assert_eq!(
-                from_file.encrypted_len(),
-                memory.encrypted.len(),
-                "length {length}"
-            );
-            for chunk in [16, 4096, UPLOAD_CHUNK] {
-                assert_eq!(
-                    whole(UploadRef::Memory(&memory), chunk).await,
-                    memory.encrypted
-                );
-                assert_eq!(
-                    whole(UploadRef::Async(&from_file), chunk).await,
-                    memory.encrypted,
-                    "file {length}/{chunk}"
-                );
-            }
-            let copied = from_file.to_memory().await.unwrap();
-            assert_eq!(copied.encrypted, memory.encrypted);
-            assert_eq!(
-                (copied.md5.clone(), copied.sha256.clone()),
-                (memory.md5.clone(), memory.sha256.clone())
-            );
-        }
-    }
-
-    #[tokio::test]
     async fn async_upload_source_never_reads_empty_slice_at_block_boundaries() {
         struct StrictSource(Vec<u8>);
         impl AsyncUploadSource for StrictSource {

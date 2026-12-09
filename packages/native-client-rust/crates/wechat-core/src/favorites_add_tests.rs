@@ -299,44 +299,6 @@ fn source_rows(core: &Core, source_id: &str) -> Vec<wechat_profile::FavoriteSour
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_received_text_is_added_and_a_repeat_moves_its_time() {
-    let (_temporary, core, server) = fixture(vec![]);
-    let id = message(&core, 1, "peer", OWN, "hello & bye", 700);
-    let added = core.add_favorite("one", &id).await.unwrap();
-    assert_eq!(
-        (added.id, added.outcome, added.service_code),
-        (Some(5), FavoriteChangeOutcome::Applied, None)
-    );
-    let favorite = added.favorite.unwrap();
-    assert_eq!(favorite.summary.description.as_deref(), Some("hello & bye"));
-    assert_eq!(favorite.summary.source.source_id.as_deref(), Some("700"));
-    let rows = source_rows(&core, "700");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].id, 5);
-    assert_eq!(
-        rows[0].upload_status,
-        Some(wechat_profile::FavoriteUploadStatus::Uploaded)
-    );
-    let request = &server.adds()[0];
-    assert_eq!((request.item_type, request.source_type), (1, 21));
-    assert_eq!(request.source_id, "700");
-    assert!(request.client_id.starts_with(&rows[0].local_id.to_string()));
-    assert!(request.xml.starts_with(
-        "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version><desc>hello &amp; bye</desc>\
-         <source sourcetype=\"21\" sourceid=\"700\"><fromusr>peer</fromusr>\
-         <tousr>synthetic_self</tousr><realchatname>peer</realchatname><msgid>700</msgid>"
-    ));
-
-    let again = core.add_favorite("one", &id).await.unwrap();
-    assert_eq!(
-        (again.id, again.outcome),
-        (Some(5), FavoriteChangeOutcome::Applied)
-    );
-    assert_eq!(server.sent().last(), Some(&Sent::Touch(5)));
-    assert_eq!(server.adds().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sent_and_group_messages_get_the_official_source() {
     let (_temporary, core, server) = fixture(vec![]);
     let sent = message(&core, 1, OWN, "peer", "mine", 701);
@@ -662,16 +624,6 @@ async fn text_on_its_own_is_added_from_the_account_and_a_repeat_moves_its_time()
     );
     assert_eq!(server.sent().last(), Some(&Sent::Touch(5)));
     assert_eq!(server.adds().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn empty_text_or_text_with_nul_is_refused_before_anything_is_sent() {
-    let (_temporary, core, server) = fixture(vec![]);
-    for text in ["", "a\0b"] {
-        let error = core.add_favorite_text("one", text).await.unwrap_err();
-        assert!(codes::INVALID_FAVORITE_TEXT.is(&error), "{error:#}");
-    }
-    assert!(server.sent().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

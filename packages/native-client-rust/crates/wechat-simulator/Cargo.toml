@@ -38,6 +38,7 @@ wechat-profile = { path = "../wechat-profile" }
 wechat-core = { path = "../wechat-core" }
 wechat-api = { path = "../wechat-api" }
 wechat-store = { path = "../wechat-store" }
+wechat-error = { path = "../wechat-error" }
 wechat-protocol = { path = "../wechat-protocol", default-features = false, features = ["voice-silk", "pure-rust-crypto"] }
 wechat-platform = { path = "../wechat-platform" }
 base64.workspace = true

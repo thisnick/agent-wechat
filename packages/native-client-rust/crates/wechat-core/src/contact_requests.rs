@@ -11,11 +11,24 @@ use wechat_protocol::{AcceptContactRequest, ContactRequestTarget, ContactRpc, Se
 mod finish;
 #[path = "contact_label_edits.rs"]
 mod label_edits;
+#[path = "contact_marks.rs"]
+mod marks;
 #[path = "contact_mutation.rs"]
 mod mutation;
+#[path = "contact_rechecks.rs"]
+mod rechecks;
+#[path = "contact_wecom.rs"]
+mod wecom;
+#[path = "contact_wecom_edits.rs"]
+mod wecom_edits;
+#[path = "contact_wecom_fold.rs"]
+mod wecom_fold;
 pub use mutation::ContactMutation;
 pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
+pub(crate) use wecom::is_wecom;
+pub(super) use wecom_edits::wecom_chat_setting;
+pub(crate) use wecom_edits::ContactFlag;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -67,6 +80,18 @@ fn flag(contact: &wechat_profile::Contact) -> bool {
             None | Some(wechat_profile::SqlValue::Null)
         )
         || matches!((contact.raw_fields.get("flag"),contact.raw_fields.get("delete_flag")),(Some(wechat_profile::SqlValue::Integer(v)),Some(wechat_profile::SqlValue::Integer(d))) if v.parse::<u64>().is_ok_and(|v|v&1!=0)&&d=="0")
+}
+
+/// Add a friend's `starred` and `blocked` from its saved flag bits (`0x40`
+/// and `0x08`); anyone else gets neither.
+pub(crate) fn add_contact_marks(row: &mut Value, contact: &wechat_profile::Contact) {
+    if contact_relation(contact) != "friend" {
+        return;
+    }
+    if let Ok(flag) = wecom_edits::saved_flag(contact) {
+        row["starred"] = json!(flag & wecom_edits::ContactFlag::Star.bit() != 0);
+        row["blocked"] = json!(flag & wecom_edits::ContactFlag::Block.bit() != 0);
+    }
 }
 
 /// Relationship evidence from the retained canonical row, not presence in the contact table.
@@ -133,6 +158,13 @@ impl Core {
             let contact = reader.contact(id)?;
             if ordinary_privacy_contact(&contact, own).is_err() {
                 item["privacyUnavailable"] = json!("ordinary_contact_required");
+                // A WeCom contact has no privacy settings, but its remark can
+                // be edited against this version of its flags.
+                if wecom::is_wecom(id) {
+                    if let Ok(snapshot) = canonical_privacy(account, id, &contact) {
+                        item["privacyVersion"] = json!(snapshot.version);
+                    }
+                }
                 continue;
             }
             if !self.contact_privacy_resolved(account, id)? {
@@ -243,6 +275,10 @@ impl Core {
                     privacy: Some(_),
                     ..
                 }
+        ) || matches!(
+            // An ordinary star or block copies the whole flag word too.
+            action,
+            ContactMutation::SetContactFlag { username, .. } if !is_wecom(username)
         ) {
             ensure!(
                 !self
@@ -278,6 +314,10 @@ impl Core {
                 // so it and a privacy change must not overlap on one contact.
                 ContactMutation::UpdatePrivacy { username, .. }
                 | ContactMutation::UpdateRemark { username, .. } => Some(username.as_str()),
+                // An ordinary star or block also copies the whole flag word.
+                ContactMutation::SetContactFlag { username, .. } if !is_wecom(username) => {
+                    Some(username.as_str())
+                }
                 ContactMutation::SendRequest {
                     privacy: Some(_), ..
                 }
@@ -405,11 +445,17 @@ impl Core {
         self.request_view(account, &row)
     }
     /// Search remote discovery once; return an account/session-bound opaque recipient handle.
+    /// A WeCom (`@openim`) query is looked up in `group`, or with its saved ticket.
     pub(crate) async fn search_contacts(
         self: &Arc<Self>,
         account: &str,
         query: &str,
+        group: Option<&str>,
     ) -> Result<Value> {
+        if is_wecom(query) {
+            return self.search_wecom_contact(account, query, group).await;
+        }
+        ensure!(group.is_none(), codes::WECOM_CONTACT_REQUIRED);
         let query = query.to_owned();
         self.session_request(account,"contact_search",|fence|async move{
             let guard=self.lock_account(account).await?;let core=self.clone();let account=account.to_owned();blocking(move||{
@@ -429,8 +475,8 @@ impl Core {
             }).await
         }).await
     }
-    /// Seal a received personal contact card's server-issued target & ticket into the same
-    /// session-bound `recipientRef` handle accepted by `POST /contacts/requests`.
+    /// Seal a received personal or WeCom card's server-issued target & ticket into the same
+    /// session-bound `recipientRef` handle accepted by `POST /contact-requests`.
     pub(crate) fn seal_contact_card_recipient(
         &self,
         account: &str,
@@ -608,6 +654,10 @@ impl Core {
         let Some(friend) = wechat_protocol::decode_friend_message(message, &own)? else {
             return Ok(false);
         };
+        // Linux looks up an incoming WeCom requester it doesn't have yet
+        // (CGI 881 with the request's ticket) to save their non-friend row.
+        let wecom_lookup = (!friend.sender && friend.target.username.ends_with("@openim"))
+            .then(|| (friend.target.username.clone(), friend.target.ticket.clone()));
         self.ensure_request_database(account, receipt)?;
         let purpose = format!("friend-message-stage:{receipt}");
         let stage: StagedContactRequest = if let Some(raw) =
@@ -670,6 +720,16 @@ impl Core {
             "friend_request.updated",
             &json!({"requestId":request_id(&stage.row.username),"source":"remote_sync"}),
         )?;
+        if let Some((username, ticket)) = wecom_lookup {
+            if self
+                .profile_reader_owned(account)?
+                .contact(&username)
+                .is_err()
+            {
+                let ticket = (!ticket.is_empty()).then_some(ticket.as_str());
+                self.queue_openim_lookup(account, &username, ticket)?;
+            }
+        }
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(true)
     }

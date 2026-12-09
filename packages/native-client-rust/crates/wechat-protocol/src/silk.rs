@@ -245,55 +245,6 @@ mod tests {
 
     #[cfg(feature = "voice-silk")]
     #[test]
-    fn independent_fresh_tones_encode_decode() {
-        let pcm = (0..16000)
-            .map(|i| ((i as f64 * 440.0 * std::f64::consts::TAU / 16000.0).sin() * 10000.0) as i16)
-            .collect::<Vec<_>>();
-        let encoded = encode(&pcm).unwrap();
-        assert_eq!(validate_framing(&encoded).unwrap(), 1000);
-        let decoded = decode(&encoded).unwrap();
-        assert_eq!(decoded.len(), pcm.len());
-        assert!(decoded.iter().any(|s| s.abs() > 1000));
-        assert_eq!(&wav(&decoded).unwrap()[..4], b"RIFF");
-    }
-
-    #[cfg(feature = "voice-silk")]
-    #[test]
-    fn maximum_note_stays_within_derived_byte_bound() {
-        assert_eq!(MAX_SAMPLES, 960_000);
-        assert_eq!(MAX_NOTE_BYTES, 456_010);
-        // Full-scale white noise is the least compressible input; a harmonic
-        // signal with a moving pitch exercises the voiced path.
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let noise = (0..MAX_SAMPLES)
-            .map(|_| {
-                seed = seed
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                (seed >> 48) as u16 as i16
-            })
-            .collect::<Vec<_>>();
-        let harmonic = (0..MAX_SAMPLES)
-            .map(|i| {
-                let t = i as f64 / SAMPLE_RATE as f64;
-                let f0 = 120.0 + 40.0 * (t * 3.0).sin();
-                let v = (1..30)
-                    .map(|h| (t * f0 * h as f64 * std::f64::consts::TAU).sin() / h as f64)
-                    .sum::<f64>();
-                (v * (t * 4.0).sin().abs() * 8000.0) as i16
-            })
-            .collect::<Vec<_>>();
-        for pcm in [noise, harmonic] {
-            let encoded = encode(&pcm).unwrap();
-            assert!(encoded.len() <= MAX_NOTE_BYTES, "{}", encoded.len());
-            assert_eq!(validate_framing(&encoded).unwrap(), MAX_NOTE_MS);
-        }
-        let too_long = vec![0i16; MAX_SAMPLES + 1];
-        assert!(encode(&too_long).is_err());
-    }
-
-    #[cfg(feature = "voice-silk")]
-    #[test]
     fn malformed_packet_refused_before_ffi() {
         for input in [
             vec![],

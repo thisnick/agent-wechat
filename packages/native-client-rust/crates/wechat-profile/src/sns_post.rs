@@ -31,6 +31,11 @@ pub const MOMENT_CONTENT_TEXT: u32 = 2;
 pub const MOMENT_CONTENT_LINK: u32 = 3;
 /// `ContentObject` type of a video post.
 pub const MOMENT_CONTENT_VIDEO: u32 = 15;
+/// `ContentObject` type of a shared Channels post.
+const MOMENT_CONTENT_CHANNELS: u32 = 28;
+/// `ContentObject` type of a shared long Channels video, shown like a
+/// Channels post.
+const MOMENT_CONTENT_CHANNELS_MEGA_VIDEO: u32 = 36;
 
 /// One photo or video of a stored post (`<media>`).
 #[derive(Clone, Default, PartialEq)]
@@ -87,10 +92,12 @@ pub struct MomentLocation {
     pub longitude: f32,
 }
 
-/// A shared Channels post (`<finderFeed>`).
+/// A shared Channels post: its `<finderFeed>`, with empty fields when the
+/// post has none.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct MomentFinderFeed {
-    /// Channels author's name.
+    /// Channels author's name: `<finderFeed>`'s, or for a type-28 post
+    /// without one, its live stream's, as the official client names it.
     pub nickname: String,
     /// Channels post text.
     pub desc: String,
@@ -123,7 +130,9 @@ pub struct MomentPost {
     pub media: Vec<MomentMedia>,
     /// Location, when the post has one with a place or city.
     pub location: Option<MomentLocation>,
-    /// Shared Channels post.
+    /// Shared Channels post, for a post of a Channels type (28 or 36) only:
+    /// the official client classifies posts by type, so a `<finderFeed>` in
+    /// a post of any other type is not read.
     pub finder_feed: Option<MomentFinderFeed>,
     /// Likes, comments and the other stored details.
     pub extra: MomentLocalExtra,
@@ -140,18 +149,31 @@ fn media_url(u: Src<'_, '_>) -> MomentMediaUrl {
     }
 }
 
+/// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`) with `read`,
+/// which is given its `<TimelineObject>` and `<LocalExtraInfo>`.
+pub(super) fn read_item<T>(
+    content: &str,
+    read: impl FnOnce(Src<'_, '_>, Src<'_, '_>) -> T,
+) -> crate::Result<T> {
+    if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
+        return Err(crate::ProfileError::ResourceLimit);
+    }
+    // The official writer stores control characters as `&#NN;`, which an
+    // XML 1.0 parser refuses; read them as U+FFFD instead.
+    let (content, _) = super::sns_xml::parseable(content, false);
+    let doc =
+        roxmltree::Document::parse(&content).map_err(|_| crate::ProfileError::InvalidMetadata)?;
+    let (t, l) = super::split_item(&doc)?;
+    Ok(read(t, l))
+}
+
 impl MomentPost {
     /// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
     pub fn parse(content: &str) -> crate::Result<Self> {
-        if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
-            return Err(crate::ProfileError::ResourceLimit);
-        }
-        // The official writer stores control characters as `&#NN;`, which an
-        // XML 1.0 parser refuses; read them as U+FFFD instead.
-        let (content, _) = super::sns_xml::parseable(content, false);
-        let doc = roxmltree::Document::parse(&content)
-            .map_err(|_| crate::ProfileError::InvalidMetadata)?;
-        let (t, l) = super::split_item(&doc)?;
+        read_item(content, Self::read)
+    }
+
+    fn read(t: Src<'_, '_>, l: Src<'_, '_>) -> Self {
         let c = t.child("ContentObject");
         let media = c
             .child("mediaList")
@@ -184,16 +206,28 @@ impl MomentPost {
             longitude: as_f32(l_node.attr("longitude")),
         })
         .filter(|l| !l.city.is_empty() || !l.poi_name.is_empty());
+        let content_type = as_u32(c.either("contentStyle", "type").text());
         let finder = c.child("finderFeed");
+        let channels = matches!(
+            content_type,
+            MOMENT_CONTENT_CHANNELS | MOMENT_CONTENT_CHANNELS_MEGA_VIDEO
+        );
+        // For type 28 the official client names the author from
+        // `<finderFeed>` when the post has one, else from its live stream.
+        let author = if finder.present() || content_type != MOMENT_CONTENT_CHANNELS {
+            finder.str("nickname")
+        } else {
+            c.either("finderLiveInvite", "finderLive").str("nickname")
+        };
         let source_nickname = Some(t.str("sourceNickName"))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| t.str("publicPhotoAccountNickName"));
-        Ok(Self {
+        Self {
             id: as_u64(t.str("id")),
             username: t.str("username").to_owned(),
             create_time: as_u32(t.str("createTime")),
             content_desc: t.str("contentDesc").to_owned(),
-            content_type: as_u32(c.either("contentStyle", "type").text()),
+            content_type,
             content_sub_style: as_u32(c.str("contentSubStyle")),
             title: c.str("title").to_owned(),
             description: c.str("description").to_owned(),
@@ -201,11 +235,11 @@ impl MomentPost {
             source_nickname: source_nickname.to_owned(),
             media,
             location,
-            finder_feed: finder.present().then(|| MomentFinderFeed {
-                nickname: finder.str("nickname").to_owned(),
+            finder_feed: channels.then(|| MomentFinderFeed {
+                nickname: author.to_owned(),
                 desc: finder.str("desc").to_owned(),
             }),
             extra: MomentLocalExtra::parse(l),
-        })
+        }
     }
 }

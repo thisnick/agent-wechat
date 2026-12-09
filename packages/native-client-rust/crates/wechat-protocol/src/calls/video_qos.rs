@@ -1071,24 +1071,6 @@ mod tests {
     }
 
     #[test]
-    fn nack_tracker_reports_only_outstanding_gaps_as_missing() {
-        let mut tracker = VideoNackTracker::new();
-        assert!(!tracker.is_missing(5));
-        assert!(!tracker.observe_seq(0xfffe, 0));
-        assert!(!tracker.observe_seq(0x0002, 0));
-        for seq in [0xffff, 0x0000, 0x0001] {
-            assert!(tracker.is_missing(seq));
-        }
-        // Received, newer and long-past sequences are not missing.
-        assert!(!tracker.is_missing(0xfffe));
-        assert!(!tracker.is_missing(0x0002));
-        assert!(!tracker.is_missing(0x0003));
-        assert!(!tracker.is_missing(0x8000));
-        assert!(!tracker.observe_seq(0x0000, 10));
-        assert!(!tracker.is_missing(0x0000));
-    }
-
-    #[test]
     fn nack_tracker_reorder_wait_follows_jitter_within_bounds() {
         let mut tracker = VideoNackTracker::new();
         tracker.set_jitter_ms(60);

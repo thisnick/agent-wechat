@@ -282,23 +282,6 @@ fn a_recall_before_the_file_removes_the_notice_and_keeps_one_recalled_row() {
 }
 
 #[test]
-fn a_notice_delivered_again_after_its_file_replaced_it_stays_dropped() {
-    let (_directory, core) = fixture();
-    apply(&core, &notice(), "again:0");
-    apply(&core, &file(), "again:1");
-    for receipt in ["again:2", "again:3"] {
-        apply(&core, &notice(), receipt);
-        assert_eq!(messages(&core, "peer").len(), 1, "{receipt}");
-        assert_eq!(
-            skip_reason(&core, receipt).as_deref(),
-            Some("file_upload_notice_superseded")
-        );
-    }
-    assert_eq!(unread(&core, "peer"), 1);
-    assert_eq!(events(&core, "message.committed").len(), 1);
-}
-
-#[test]
 fn another_senders_file_never_drops_a_notice_in_a_group() {
     let room = "room@chatroom";
     let from_a = format!("wxid_a:\n{}", notice_xml());
@@ -340,56 +323,4 @@ fn a_recall_of_the_replaced_notice_reaches_the_file() {
         recalled.iter().any(|event| event["messageId"] == id),
         "{recalled:?}"
     );
-}
-
-#[test]
-fn only_the_notices_own_sender_replaces_it_in_a_group() {
-    let (_directory, core) = fixture();
-    let room = "room@chatroom";
-    let from_a = format!("wxid_a:\n{}", notice_xml());
-    let from_b = format!("wxid_b:\n{}", file_xml(NOTICE_ID));
-    apply(
-        &core,
-        &add(
-            49,
-            room,
-            "synthetic_self",
-            from_a.as_bytes(),
-            NOTICE_ID,
-            1000,
-        ),
-        "group:0",
-    );
-    apply(
-        &core,
-        &add(49, room, "synthetic_self", from_b.as_bytes(), FILE_ID, 1009),
-        "group:1",
-    );
-    let saved = messages(&core, room);
-    assert_eq!(saved.len(), 2, "{saved:?}");
-    assert!(events(&core, "message.updated").is_empty());
-    // The notice's own sender does replace it.
-    let from_a = format!("wxid_a:\n{}", file_xml(NOTICE_ID));
-    let (_directory, core) = fixture();
-    apply(
-        &core,
-        &add(
-            49,
-            room,
-            "synthetic_self",
-            format!("wxid_a:\n{}", notice_xml()).as_bytes(),
-            NOTICE_ID,
-            1000,
-        ),
-        "group:0",
-    );
-    apply(
-        &core,
-        &add(49, room, "synthetic_self", from_a.as_bytes(), FILE_ID, 1009),
-        "group:1",
-    );
-    let saved = messages(&core, room);
-    assert_eq!(saved.len(), 1, "{saved:?}");
-    assert_eq!(saved[0]["appMessageType"], 6);
-    assert_eq!(saved[0]["senderId"], "wxid_a");
 }

@@ -120,22 +120,37 @@ const test = base.extend({
  * argosScreenshot pauses GIFs before each screenshot, but it recognises one only by a `.gif` or
  * `data:image/gif` URL, or by `data-image-type="gif"`. The UI shows stickers and other
  * media from `blob:` URLs, so each GIF among those is marked here by its file header.
+ * Returns the labels of the images in view that it marked this time.
  */
 async function markBlobGifs(page) {
-  await page.evaluate(() =>
-    Promise.all(
+  return page.evaluate(async () => {
+    const marked = await Promise.all(
       [...document.images].map(async (image) => {
         const source = image.currentSrc || image.src;
-        if (!source.startsWith("blob:") || image.getAttribute("data-image-type") === "gif") return;
+        if (!source.startsWith("blob:") || image.getAttribute("data-image-type") === "gif") return null;
         try {
           const header = await (await fetch(source)).blob().then((blob) => blob.slice(0, 6).text());
-          if (header === "GIF87a" || header === "GIF89a") image.setAttribute("data-image-type", "gif");
+          if (header !== "GIF87a" && header !== "GIF89a") return null;
+          image.setAttribute("data-image-type", "gif");
+          return image;
         } catch {
           // A revoked URL can no longer be read; leave that image unmarked.
+          return null;
         }
       }),
-    ),
-  );
+    );
+    const images = marked.filter((image) => image !== null);
+    if (!images.length) return [];
+    // Its first callback reports every image still in the page.
+    const inView = await new Promise((resolve) => {
+      const observer = new IntersectionObserver((entries) => {
+        observer.disconnect();
+        resolve(entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target));
+      });
+      for (const image of images) observer.observe(image);
+    });
+    return inView.map((image) => image.alt || image.currentSrc || image.src);
+  });
 }
 
 for (const scene of scenes) {
@@ -179,6 +194,9 @@ for (const scene of scenes) {
             mask: scene.mask?.(page, world) ?? [],
             maskColor: "#000000",
           });
+          // A GIF in view that is unmarked until now loaded after the page settled, so the
+          // screenshot showed it playing or not loaded yet: settle() did not wait for it.
+          expect(await markBlobGifs(page), "GIFs in view that loaded after the page settled").toEqual([]);
           // Keep a copy outside Playwright's result folders for looking at locally.
           const png = attachments.find((attachment) => attachment.contentType === "image/png");
           if (png) {

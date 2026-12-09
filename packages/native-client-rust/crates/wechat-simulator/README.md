@@ -169,6 +169,10 @@ read-state synchronization for these controls is not implemented here.
   Outgoing kinds are image, file, video and voice. Sources, preparation, jobs,
   readback and history still use the production hub pipeline. Media objects and
   send acceptance are account-scoped in the separate simulator database.
+- Moments: the account can post text and delete its own posts, and read them back
+  in its feed, its album and by ID. The simulator stores only the account's own
+  posts and has no Moments CDN, so photo and video posts give
+  `unsupported_simulator_operation`.
 - Unsupported network operations fail closed, including native-client construction,
   HTTP link thumbnails, arbitrary CDN/URL retrieval, shares and recalls. Avatar
   and sticker retrieval accept only exact local fixture identities. The sticker

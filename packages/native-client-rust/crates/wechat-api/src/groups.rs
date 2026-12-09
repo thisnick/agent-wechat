@@ -39,6 +39,10 @@ pub(super) fn routes() -> Router<App> {
             axum::routing::put(notifications),
         )
         .api_route("/v1/accounts/{a}/threads/{id}/pin", axum::routing::put(pin))
+        .api_route(
+            "/v1/accounts/{a}/threads/{id}/fold",
+            axum::routing::put(fold),
+        )
         .api_route("/v1/accounts/{a}/group-sync", post(sync))
 }
 async fn list(
@@ -345,6 +349,25 @@ async fn pin(
         GroupMutation::Pin {
             thread_id: id,
             pinned: input.pinned,
+        },
+    )
+    .await
+}
+async fn fold(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<contracts::NativeThreadFoldRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    submit(
+        app,
+        c,
+        a,
+        headers,
+        GroupMutation::Fold {
+            thread_id: id,
+            folded: input.folded,
         },
     )
     .await

@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "c7f8177d4203"
+sourceHash: "d6ea578df0cf"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -70,6 +70,36 @@ Idempotency-Key: add-alice-1
 </TabItem>
 </Tabs>
 
+## 添加企业微信联系人 \{#add-a-wecom-contact}
+
+企业微信（WeCom）用户的 ID 以 `@openim` 结尾。你可以添加你所在某个群聊中的用户，或收到其企业微信联系人名片的用户。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx --json contacts search MEMBER_ID@openim --group GROUP_ID@chatroom
+wx --json contacts requests send RECIPIENT_REF \
+  --message "你好，我是 Alice" --idempotency-key add-wecom-1
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+POST /v1/accounts/ACCOUNT_ID/search/contacts
+{ "query": "MEMBER_ID@openim", "groupId": "GROUP_ID@chatroom" }
+```
+
+对于企业微信名片，请通过 `GET /v1/accounts/ACCOUNT_ID/messages/MESSAGE_ID` 读取名片消息。其 `summary.recipientRef` 的用法相同。发送申请请使用 `POST /contact-requests`，方法同上。
+
+</TabItem>
+</Tabs>
+
+搜索结果中会有 `"source": "wecom"`。如果不指定群聊，只有账号已经查找过的企业微信用户才能搜到，否则会失败并返回 `wecom_context_required`。
+
+微信会直接添加此人，或将你的打招呼内容作为申请发送。已完成操作的 `result.wecomOutcome` 会说明是哪一种：`added`（微信同步后，此人会出现在你的联系人中）或 `request_sent`（已发送申请）。
+
 ## 通过或删除 \{#accept-or-remove}
 
 <Tabs syncKey="client">
@@ -115,9 +145,8 @@ Idempotency-Key: accept-alice-1
 <TabItem label="CLI">
 
 ```bash
-wx contacts remove CONTACT_ID --idempotency-key remove-alice-1
-wx contacts requests delete REQUEST_ID --expected-version VERSION \
-  --idempotency-key delete-alice-history-1
+wx contacts remove CONTACT_ID
+wx contacts requests delete REQUEST_ID --expected-version VERSION
 ```
 
 </TabItem>
@@ -128,12 +157,12 @@ DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 DELETE /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID
 ```
 
-两者都需要 `Idempotency-Key` 请求头。删除申请记录时还需要 `expectedVersion`。
+删除申请记录也需要 `expectedVersion`。两者都不需要 `Idempotency-Key`：重复发送任一请求都会得到相同的结果，因此如果不确定是否已生效，再发送一次即可。
 
 </TabItem>
 </Tabs>
 
-删除联系人会保留你的聊天记录。对方自行管理其联系人列表。
+删除联系人会保留你的聊天记录。对方自行管理其联系人列表。企业微信联系人的删除方式相同，微信同步此变更后，该联系人会从你的联系人中消失。
 
 ## 重命名联系人 \{#rename-a-contact}
 
@@ -157,7 +186,6 @@ wx contacts set CONTACT_ID --clear-remark
 
 ```http
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
-Idempotency-Key: rename-monster-1
 
 { "remark": "Monster", "expectedVersion": "PRIVACY_VERSION" }
 ```
@@ -167,7 +195,36 @@ Idempotency-Key: rename-monster-1
 </TabItem>
 </Tabs>
 
-新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。
+新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。企业微信联系人不显示 `remarkPending`：其备注会在微信将该联系人信息同步回来时出现，操作也会在那时完成。
+
+## 星标或加入黑名单 \{#star-or-block}
+
+将好友设为星标朋友，可将其标记为常用好友（官方客户端会将星标朋友排在最前面）；或将某人加入黑名单，以停止接收其消息和通话。被加入黑名单的联系人仍会留在你的联系人列表中，并显示 `blocked: true`，聊天记录也会保留。两项功能同样适用于企业微信联系人；群聊无法设为星标或加入黑名单。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts set CONTACT_ID --starred true
+wx contacts set CONTACT_ID --blocked true
+wx contacts set CONTACT_ID --blocked false
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+
+{ "starred": true, "expectedVersion": "PRIVACY_VERSION" }
+```
+
+`blocked` 的发送方式相同。每位联系人都有 `starred` 和 `blocked` 字段。`GET /v1/accounts/ACCOUNT_ID/contacts?blocked=true` 只列出被加入黑名单的联系人（传入 `false` 时则不包括它们）。
+
+</TabItem>
+</Tabs>
+
+星标或加入黑名单是设置一个值，因此不需要 `Idempotency-Key`：如果不确定是否已生效，请再次发送。企业微信联系人的星标或黑名单状态会在微信将该联系人信息同步回来后显示。
 
 ## 标签 \{#labels}
 
@@ -196,16 +253,20 @@ DELETE /v1/accounts/ACCOUNT_ID/contact-labels/7
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "expectedVersion": "PRIVACY_VERSION" }
 ```
 
-每项修改都会返回一个操作。创建、重命名和删除标签不需要 `Idempotency-Key`；修改联系人的标签则需要，与其他设置相同。创建完成后，标签的 ID 和名称位于 `result.label` 中。`labelIds` 会替换联系人的全部标签；传入 `[]` 即可全部移除。每位联系人都有一个 `labels` 列表，其中包含每个标签的 ID 和名称。
+每项修改都会返回一个操作。创建、重命名和删除标签都不需要 `Idempotency-Key`，修改联系人的标签或其他设置也不需要。创建完成后，标签的 ID 和名称位于 `result.label` 中。`labelIds` 会替换联系人的全部标签；传入 `[]` 即可全部移除。每位联系人都有一个 `labels` 列表，其中包含每个标签的 ID 和名称。
 
 </TabItem>
 </Tabs>
 
-标签名不能为空，不能超过 36 个字符（一个表情符号算作两个字符），也不能包含 `、，；,;`，重命名时也不能使用其他标签已有的名称。联系人的 `labels` 会在稍后更新，即微信将该联系人的信息发回之后。删除标签会将其从所有联系人中移除。
+标签名不能为空，不能超过 36 个字符（一个表情符号算作两个字符），也不能包含 `、，；,;`，重命名时也不能使用其他标签已有的名称。联系人的 `labels` 会在稍后更新，即微信将该联系人的信息发回之后。删除标签会将其从所有联系人中移除。与官方客户端相同，企业微信联系人没有标签：设置标签会失败，并返回 `wecom_labels_unsupported`。
 
 重试标签修改是安全的。创建已有标签名称时会返回该标签（`result.reused` 为 true），而不会再新建一个；将标签重命名为当前名称不会产生任何变化；删除已经不存在的标签会返回 `contact_label_not_found`（404），重试时可将其视为已完成。重试会对照已保存的标签列表进行检查，该列表会在每次修改后从微信重新获取，包括回复丢失或被拒绝的修改。
 
 微信不会通知其他设备上对标签的重命名或删除。以下情况下会重新获取标签列表：守护进程启动时、你自己做出修改后、联系人使用了守护进程不认识的标签时，以及运行 `wx contacts labels refresh`（`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`）时。
+
+## 个人信息 \{#profile-details}
+
+每位联系人还带有其微信个人信息中显示的详情：`gender`（性别）、`region`（地区：微信发送的国家代码、省和市）、`signature`（个性签名）、`source`（你添加对方的途径）和 `addedAt`（添加时间）。对方未设置的详情为 `null`。`wx contacts get CONTACT_ID` 会显示这些内容。升级后，待账号同步追上进度，旧版本保存的好友会分批获取其详情。
 
 ## 隐私 \{#privacy}
 
@@ -222,8 +283,7 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "exp
 只修改你指定的选项：
 
 ```bash
-wx contacts set CONTACT_ID --chats-only true \
-  --idempotency-key privacy-alice-1
+wx contacts set CONTACT_ID --chats-only true
 ```
 
 其他两项请使用 `--hide-my-posts true|false` 和 `--hide-their-posts true|false`。若要在申请时设置隐私，请在 `contacts requests send` 或 `contacts requests accept` 中加入相同的参数。
@@ -235,7 +295,6 @@ wx contacts set CONTACT_ID --chats-only true \
 
 ```http
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
-Idempotency-Key: privacy-alice-1
 
 {
   "privacy": { "chatsOnly": true, "hideMyPosts": false, "hideTheirPosts": false },
@@ -248,11 +307,13 @@ Idempotency-Key: privacy-alice-1
 
 <Aside title="使用提示">
 - 如果好友没有 `privacyVersion`，请先刷新该联系人。某些类型的联系人无法编辑。
-- 复用幂等键会重放最初的修改，即使之后你已更改过设置。
+- 联系人修改不需要幂等键。如果不确定某次修改是否已生效，请重新读取该联系人，然后以其当前的 `privacyVersion` 重新提交。
 - 搜索仅支持微信号。不支持邮箱和昵称搜索，手机号查找尚未验证。
 - “已发送”表示申请已被记录，并不能证明该申请在微信中仍处于待处理状态。
 - 删除申请记录不会撤销申请，也不会通知对方。
 - 通过好友申请不会授予 OpenClaw 访问其聊天的权限。请参见[OpenClaw 访问权限](/openclaw/access/)。
+- 企业微信申请只提供**不看对方的朋友圈**选项。选择另外两项会失败并返回 `wecom_privacy_unsupported`。
+- 通过企业微信用户的申请尚未在微信中测试。
 </Aside>
 
 所有参数请参阅 [`wx contacts` 参考](/reference/cli/contacts/)，所有路由请参阅[联系人 HTTP 参考](/reference/http/contacts/)。

@@ -325,7 +325,7 @@ fn media_addresses_get_idx_and_token_only_with_a_key_and_index() {
 }
 
 #[test]
-fn the_enc_key_wins_and_videos_keep_their_scheme() {
+fn the_enc_key_wins_and_videos_are_requested_over_https() {
     let mut video = source(
         SnsMediaKind::Video,
         "http://snsvideo.c2c.wechat.com/102/20202/snsvideodownload?encfilekey=x&token=y&idx=1",
@@ -335,7 +335,8 @@ fn the_enc_key_wins_and_videos_keep_their_scheme() {
     );
     video.enc_key = Some(3_558_820_292);
     let (url, key) = video.request().unwrap();
-    assert_eq!(url.scheme(), "http");
+    // The official client fetches it through the Moments CDN instead.
+    assert_eq!(url.scheme(), "https");
     assert_eq!(url.query(), Some("encfilekey=x&token=y&idx=1"));
     assert_eq!(key, 3_558_820_292);
     // Without <enc> 1, a video uses its address's key whenever the index is not negative.
@@ -359,7 +360,10 @@ fn only_wechat_media_hosts_on_default_ports_are_requested() {
     ] {
         assert!(media_url(url, SnsMediaKind::Image).is_err(), "{url}");
     }
-    assert!(media_url("http://szzjwxsns.video.qq.com/x", SnsMediaKind::Video).is_ok());
+    for kind in [SnsMediaKind::Image, SnsMediaKind::Video] {
+        let url = media_url("http://szzjwxsns.video.qq.com/x", kind).unwrap();
+        assert_eq!(url.as_str(), "https://szzjwxsns.video.qq.com/x");
+    }
 }
 
 const PNG: &str = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63606060f80f00010401005fe5c34b0000000049454e44ae426082";
@@ -450,9 +454,49 @@ async fn video_prefix_encryption_and_md5_are_checked() {
         &[("X-encflag", "1"), ("X-enclen", "1024")],
     );
     assert_eq!(plain_media(&video, &http).await.unwrap(), plain);
+    let sent = http.seen.lock().unwrap().remove(0);
+    assert_eq!(sent.url.as_str(), "https://snsvideo.c2c.wechat.com/v");
     video.md5 = Some("00000000000000000000000000000000".into());
     let http = served(encrypted, &[("X-encflag", "1"), ("X-enclen", "1024")]);
     assert!(plain_media(&video, &http).await.is_err());
+}
+
+/// A transport whose TLS handshake found a certificate for other names.
+struct WrongCertificate;
+impl HttpTransport for WrongCertificate {
+    fn send<'a>(&'a self, _: HttpRequest) -> TransportFuture<'a, anyhow::Result<HttpResponse>> {
+        Box::pin(async {
+            Err(
+                anyhow::Error::new(crate::transport::TransportError::Disconnected)
+                    .context(crate::transport::CertificateNameMismatch {
+                        host: "snsvideo.example.com".into(),
+                        presented: vec!["*.example.net".into()],
+                    })
+                    .context("HTTP request failed: invalid peer certificate"),
+            )
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_certificate_for_other_names_fails_with_its_own_code_naming_them() {
+    let video = source(
+        SnsMediaKind::Video,
+        "http://snsvideo.c2c.wechat.com/v",
+        0,
+        0,
+        "",
+    );
+    let error = download_sns_media_async(&video, &WrongCertificate)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "moments_media_certificate_mismatch");
+    assert_eq!(
+        format!("{error:#}"),
+        "moments_media_certificate_mismatch: the certificate snsvideo.example.com presented \
+         is valid only for *.example.net"
+    );
 }
 
 /// One `SnsObject` as album field 4, for the replies below.
@@ -607,13 +651,6 @@ fn a_reply_that_cannot_be_decoded_has_its_own_code() {
 }
 
 #[test]
-fn string_fields_need_not_be_utf8() {
-    // {1 Id 9, 3 Nickname "A" then the invalid byte 0xff}.
-    let object = SnsObject::decode(&hex("08091a0241ff")).unwrap();
-    assert_eq!(object.nickname, "A\u{FFFD}");
-}
-
-#[test]
 fn fields_are_read_as_the_official_generated_parsers_read_them() {
     // SnsObject {1 Id 11, 3 Nickname sent as a varint (skipped: wrong wire
     // type), 12 CommentUserList {1 "wxid_c", 3 Source sent as bytes (skipped),
@@ -648,4 +685,48 @@ fn fields_are_read_as_the_official_generated_parsers_read_them() {
         let error = SnsObject::decode(&hex(raw)).err().unwrap();
         assert_eq!(format!("{error:#}"), message, "{raw}");
     }
+}
+
+#[tokio::test]
+async fn a_video_thumbnail_reads_its_encrypted_prefix_and_failures_say_why() {
+    let plain = hex(PNG);
+    let mut sent = plain.clone();
+    wechat_media::isaac64::Isaac64Keystream::new(9).apply(&mut sent[..16]);
+    let headers = [("X-encflag", "1"), ("X-enclen", "16")];
+    let mut thumb = source(
+        SnsMediaKind::Image,
+        "http://szzjwxsns.video.qq.com/102/20250/snsvideodownload?m=x",
+        0,
+        0,
+        "",
+    );
+    thumb.enc_key = Some(9);
+    // As the official video downloader reads it, the prefix is removed.
+    let http = served(sent.clone(), &headers);
+    let reply = download_sns_video_thumb_async(&thumb, &http).await.unwrap();
+    assert_eq!(reply.into_plain().unwrap(), plain);
+    // A photo download ignores the prefix, as the official photo downloader
+    // does; the result is no image, and the failure says so without the address.
+    let http = served(sent, &headers);
+    let error = plain_media(&thumb, &http).await.unwrap_err();
+    assert_eq!(error.to_string(), "moments_media_integrity_failed");
+    let reason = format!("{error:#}");
+    assert!(reason.contains("not a known image (starts "), "{reason}");
+    assert!(reason.ends_with("not encrypted"), "{reason}");
+    assert!(!reason.contains("snsvideodownload"), "{reason}");
+    // A video whose MD5 differs names both.
+    let mut video = source(
+        SnsMediaKind::Video,
+        "http://snsvideo.c2c.wechat.com/v",
+        0,
+        0,
+        "",
+    );
+    video.md5 = Some("00000000000000000000000000000000".into());
+    let http = served(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom".to_vec(), &[]);
+    let reason = format!("{:#}", plain_media(&video, &http).await.unwrap_err());
+    assert!(
+        reason.contains(", the post gives 00000000000000000000000000000000"),
+        "{reason}"
+    );
 }

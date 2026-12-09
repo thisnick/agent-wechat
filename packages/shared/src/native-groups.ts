@@ -28,9 +28,9 @@ export class NativeGroupMethods extends NativeDaemonMethods {
     signal?: AbortSignal,
   ): Promise<NativeOperation> {
     // Settings changes (own display name, the group's remark, saving it to
-    // Contacts, mute, pin, clearing the announcement) set a value, so the
-    // daemon needs no key for them; every other group change does.
-    const repeatable = ["my_name", "remark", "save_to_contacts", "mute", "pin", "clear_announcement"].includes(action);
+    // Contacts, mute, pin, fold, clearing the announcement) set a value, so
+    // the daemon needs no key for them; every other group change does.
+    const repeatable = ["my_name", "remark", "save_to_contacts", "mute", "pin", "fold", "clear_announcement"].includes(action);
     if (key === undefined ? !repeatable : typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))
       throw new Error("A stable group idempotency key is required");
     const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/${path}`, {
@@ -40,10 +40,12 @@ export class NativeGroupMethods extends NativeDaemonMethods {
       signal,
     });
     const result = operation?.result as Record<string, unknown> | undefined;
+    // A WeCom chat's pin, mute or fold is a contact change, answered with a contact operation.
+    const kinds = ["pin", "mute", "fold"].includes(action) ? ["group_mutation", "contact_mutation"] : ["group_mutation"];
     if (
       !operation ||
       operation.accountId !== accountId ||
-      operation.kind !== "group_mutation" ||
+      !kinds.includes(operation.kind) ||
       typeof operation.id !== "string" ||
       !operation.id ||
       !result ||
@@ -110,6 +112,11 @@ export class NativeGroupMethods extends NativeDaemonMethods {
   setThreadPinned(accountId: string, threadId: string, pinned: boolean, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     if (typeof pinned !== "boolean") throw new Error("Thread pinned state must be a boolean");
     return this.groupMutation(accountId, `threads/${id(threadId)}/pin`, "PUT", { pinned }, key, "pin", threadId, signal);
+  }
+  /** Fold a muted chat into "Minimized Groups" (a pinned one is also unpinned), or take it out. It sets a value, so after an uncertain result, send it again. */
+  setThreadFolded(accountId: string, threadId: string, folded: boolean, signal?: AbortSignal): Promise<NativeOperation> {
+    if (typeof folded !== "boolean") throw new Error("Thread folded state must be a boolean");
+    return this.groupMutation(accountId, `threads/${id(threadId)}/fold`, "PUT", { folded }, undefined, "fold", threadId, signal);
   }
   refreshGroup(accountId: string, roomId: string): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/groups/${id(roomId)}/refresh`, { method: "POST", body: "{}" });

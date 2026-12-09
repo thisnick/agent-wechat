@@ -12,10 +12,14 @@ pub(crate) fn check_known_table(c: &Connection, table: &str) -> Result<()> {
         | "chat_room_info_detail"
         | "chatroom_member"
         | "name2id"
-        | "contact_label" => "contact/contact.db",
-        "SessionTable" | "SessionUnreadListTable_1" | "SessionUnreadStatTable_1" => {
-            "session/session.db"
-        }
+        | "contact_label"
+        | "openim_wording"
+        | "openim_appid"
+        | "openim_acct_type" => "contact/contact.db",
+        "SessionTable"
+        | "SessionUnreadListTable_1"
+        | "SessionUnreadStatTable_1"
+        | "SessionDeleteTable" => "session/session.db",
         "MessageResourceInfo" | "MessageResourceDetail" | "ChatName2Id" | "SenderName2Id" => {
             "message/message_resource.db"
         }

@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
+description: List and search chats and messages, read shared articles, pin and fold chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -25,7 +25,7 @@ Read your chats from the CLI or the HTTP API. Add `--json` to a `wx` command whe
 
    If another page is available, the output shows a cursor. Pass it with `--cursor CURSOR`.
 
-2. Read one chat, including its muted and pinned settings:
+2. Read one chat, including its muted, pinned and folded settings:
 
    ```bash
    wx chats get CHAT_ID
@@ -42,7 +42,7 @@ Read your chats from the CLI or the HTTP API. Add `--json` to a `wx` command whe
 </TabItem>
 <TabItem label="HTTP API">
 
-1. List chats. Each item includes `muted`, `pinned` and a `lastMessage` preview:
+1. List chats. Each item includes `muted`, `pinned`, `folded` and a `lastMessage` preview:
 
    ```bash
    curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?limit=20"
@@ -88,6 +88,49 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 
 Search ignores letter case, and every word must match, so `invoice march` finds messages containing both words.
 
+## Read a shared article
+
+When a message carries a link to an Official Account article (`mp.weixin.qq.com`), you can read the article itself as Markdown. Use the message ID from `wx messages list --json`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages article MESSAGE_ID
+```
+
+```text
+# Weekend opening hours
+
+Book Club News · 2026-01-01T00:00:00+00:00
+
+We are open on **Saturday** from 10:00.
+
+![](https://mmbiz.qpic.cn/…)
+```
+
+Add `--json` for the title, author, account name, publish time and Markdown as separate fields.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+```
+
+The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName` and `publishedAt` when the page gives them. The token needs `read` scope.
+
+</TabItem>
+</Tabs>
+
+The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept; pictures appear as image links; videos, audio and Mini Program cards are left out. Nothing is saved, so each request fetches the page again.
+
+<Aside title="Good to know">
+- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
+- **A page with no article answers `article_unavailable` (HTTP 502):** a deleted article, a page that asks for verification, or a site that can't be reached. `article_upstream_rejected` means WeChat refused to open the page for this account.
+- **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
+</Aside>
+
 ## Pin chats
 
 <Tabs syncKey="client">
@@ -114,7 +157,43 @@ The token needs `admin` scope. The response is an operation. Pinned chats appear
 </TabItem>
 </Tabs>
 
-Pinning works on ordinary direct chats and groups already in your chat list. To mute a direct chat, use `wx chats mute` or `wx chats unmute` with the same key option; for groups, see [Manage groups](/use/groups/).
+Pinning works on direct chats, including WeCom (`@openim`) chats, and groups already in your chat list. A WeCom chat's pin or mute finishes when WeChat syncs the contact back. To mute a direct chat, use `wx chats mute` or `wx chats unmute` with the same key option; for groups, see [Manage groups](/use/groups/).
+
+## Fold chats
+
+Folding moves a muted chat into "Minimized Groups", as the official client's Minimize option does. It works on direct chats, groups and WeCom (`@openim`) chats.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats mute CHAT_ID
+wx chats fold CHAT_ID
+wx chats unfold CHAT_ID
+wx chats list --folded true
+```
+
+A fold sets a value, so it takes no idempotency key. If the response is lost, run the command again.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"folded": true}' "$WX/accounts/$ACCOUNT/threads/CHAT_ID/fold"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?folded=true"
+```
+
+The token needs `admin` scope to fold. The response is an operation. `folded=false` lists the other chats; a chat whose `folded` is `null` counts as not folded.
+
+</TabItem>
+</Tabs>
+
+- **Only a muted chat can be folded.** Folding an unmuted chat fails with `fold_requires_mute` (HTTP 409). Unfolding always works. Unmuting a folded direct chat or group also unfolds it; a WeCom chat stays folded. A WeCom chat can be folded as soon as its mute is accepted, before sync brings it back.
+- **Folding a pinned chat also unpins it,** as the official client does. For a WeCom chat the unpin is a second request, sent only after WeChat accepts the fold.
+- **The new setting is saved once WeChat accepts it.** The official client saves it before WeChat replies. A WeCom chat's fold finishes when WeChat syncs the contact back.
+- **WeCom groups (`@im.chatroom`) can't be folded,** as in the official client.
+- **The profile's "Minimized Groups" row stays current.** Each message saved into a folded chat updates it, as the official client does, but chat lists leave it out.
 
 ## Follow new messages
 
@@ -296,4 +375,29 @@ Add `author=WXID` for an album and `before=NEXT` for older posts.
 </TabItem>
 </Tabs>
 
-The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. Liking, commenting and posting are not available yet.
+The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
+
+Photos and videos are downloaded only over encrypted connections, with the server's certificate checked. As in the official client, a video on one of WeChat's video servers comes through the Moments CDN; anything else comes from its own server over HTTPS. Where the official client would fall back to an unencrypted connection, agent-wechat uses HTTPS or refuses. If a server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers.
+
+### Moments notices
+
+When someone likes or comments on your posts, replies to your comments or mentions you, WeChat tells the daemon, which stores the notice in the profile as the official client does. List them newest first:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments notices --unread
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unread=true"
+```
+
+</TabItem>
+</Tabs>
+
+Each notice says whether it is a `like`, `comment`, `reply` or `mention`, who sent it, the post's ID and whether it is unread. Pass `next` as `--before` (`before=` in the HTTP API) for older notices. Notices of a post you muted arrive already read, and a deleted comment's notice disappears.

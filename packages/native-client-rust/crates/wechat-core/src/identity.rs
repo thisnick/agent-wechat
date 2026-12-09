@@ -375,40 +375,12 @@ impl Core {
                 records
             };
             let (location, keys) = Self::profile_location_with(records)?;
-            let mut stamp = Sha256::new();
-            stamp.update(&state.database_password);
             let key_path = records.keys.as_ref().context(codes::PROFILE_KEYS_MISSING)?;
-            let mut key_file = std::fs::File::open(key_path)?;
-            let mut encoded = Vec::new();
-            key_file
-                .by_ref()
-                .take(4 * 1024 * 1024 + 1)
-                .read_to_end(&mut encoded)?;
-            if encoded.len() > 4 * 1024 * 1024 {
-                bail!("invalid keys file");
-            }
-            stamp.update(&encoded);
-            use zeroize::Zeroize;
-            encoded.zeroize();
-            let mut actual = Vec::new();
-            database_files(
+            let stamp = password_proof_stamp(
+                &state.database_password,
+                key_path,
                 &location.root().join("db_storage"),
-                &location.root().join("db_storage"),
-                &mut actual,
-                0,
             )?;
-            actual.sort();
-            for relative in &actual {
-                let path = location.root().join("db_storage").join(relative);
-                if std::fs::canonicalize(&path)? != path {
-                    bail!("invalid database path");
-                }
-                let mut header = [0; 16];
-                std::fs::File::open(path)?.read_exact(&mut header)?;
-                stamp.update(relative.as_bytes());
-                stamp.update(header);
-            }
-            let stamp = format!("{:x}", stamp.finalize());
             if self
                 .password_proofs
                 .lock()
@@ -416,8 +388,14 @@ impl Core {
                 .get(account)
                 != Some(&stamp)
             {
-                wechat_profile::verify_profile_password(&location, &keys, &state.database_password)
+                if !self.verified_template(account, &stamp) {
+                    wechat_profile::verify_profile_password(
+                        &location,
+                        &keys,
+                        &state.database_password,
+                    )
                     .map_err(password_admission_error)?;
+                }
                 self.password_proofs
                     .lock()
                     .map_err(|_| anyhow::anyhow!("identity proof unavailable"))?
@@ -426,6 +404,62 @@ impl Core {
         }
         Ok(())
     }
+    /// True when `stamp` is the password proof of the template profile a test
+    /// fixture copied into `account` on this Core: the template was verified
+    /// when it was created (see `test_profile_template`). Another Core opened
+    /// on the same files has no such proof. Always false outside tests.
+    pub(super) fn verified_template(&self, account: &str, stamp: &str) -> bool {
+        #[cfg(test)]
+        {
+            self.template_proofs
+                .lock()
+                .is_ok_and(|proofs| proofs.get(account).is_some_and(|proof| proof == stamp))
+        }
+        #[cfg(not(test))]
+        {
+            let _ = (account, stamp);
+            false
+        }
+    }
+}
+
+/// What one password check covers: the database password, the bytes of the
+/// key file at `key_path`, and the path and 16-byte header (the salt) of each
+/// database under `storage`. A later identity check that computes the same
+/// stamp does not verify the password again.
+pub(super) fn password_proof_stamp(
+    password: &[u8],
+    key_path: &Path,
+    storage: &Path,
+) -> Result<String> {
+    let mut stamp = Sha256::new();
+    stamp.update(password);
+    let mut key_file = std::fs::File::open(key_path)?;
+    let mut encoded = Vec::new();
+    key_file
+        .by_ref()
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut encoded)?;
+    if encoded.len() > 4 * 1024 * 1024 {
+        bail!("invalid keys file");
+    }
+    stamp.update(&encoded);
+    use zeroize::Zeroize;
+    encoded.zeroize();
+    let mut actual = Vec::new();
+    database_files(storage, storage, &mut actual, 0)?;
+    actual.sort();
+    for relative in &actual {
+        let path = storage.join(relative);
+        if std::fs::canonicalize(&path)? != path {
+            bail!("invalid database path");
+        }
+        let mut header = [0; 16];
+        std::fs::File::open(path)?.read_exact(&mut header)?;
+        stamp.update(relative.as_bytes());
+        stamp.update(header);
+    }
+    Ok(format!("{:x}", stamp.finalize()))
 }
 
 pub(super) fn database_files(

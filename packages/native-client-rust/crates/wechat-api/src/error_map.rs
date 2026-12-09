@@ -20,6 +20,11 @@ mod recorded;
 
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
+    // Reading a message's article: the message has no Official Account article link; the
+    // page could not be fetched or has no article; WeChat refused to authorize the page.
+    ("article_link_required", StatusCode::CONFLICT),
+    ("article_unavailable", StatusCode::BAD_GATEWAY),
+    ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
@@ -72,6 +77,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_moment_post", StatusCode::BAD_REQUEST),
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),
     ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
@@ -81,8 +87,26 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
+    ("moment_comment_not_deletable", StatusCode::CONFLICT),
+    ("moment_comment_not_found", StatusCode::NOT_FOUND),
+    ("moment_comment_not_own", StatusCode::CONFLICT),
+    // A post deletion was sent but its outcome is unknown; repeating it is
+    // harmless.
+    ("moment_delete_uncertain", StatusCode::BAD_GATEWAY),
     ("moment_media_unavailable", StatusCode::NOT_FOUND),
     ("moment_not_found", StatusCode::NOT_FOUND),
+    ("moment_not_own", StatusCode::FORBIDDEN),
+    ("moment_post_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
+    ("moment_post_media_unsupported", StatusCode::BAD_REQUEST),
+    ("moment_post_video_duration", StatusCode::BAD_REQUEST),
+    ("moment_reply_not_allowed", StatusCode::CONFLICT),
+    // This host can't prepare or send a Moments upload (no TLS, no HEVC
+    // encoder); nothing was sent.
+    ("moment_upload_unsupported", StatusCode::NOT_IMPLEMENTED),
+    (
+        "moments_media_certificate_mismatch",
+        StatusCode::BAD_GATEWAY,
+    ),
     ("moments_media_download_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_integrity_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_key_missing", StatusCode::BAD_GATEWAY),
@@ -124,6 +148,14 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
     ),
     ("upload_in_use", StatusCode::CONFLICT),
+    // WeCom (`@openim`) contacts: a group is given for someone who isn't a
+    // WeCom person, no group or saved ticket says where to find them, a
+    // privacy option WeCom requests don't offer was chosen, or labels were
+    // set on a WeCom contact (the official client offers none).
+    ("wecom_contact_required", StatusCode::BAD_REQUEST),
+    ("wecom_context_required", StatusCode::BAD_REQUEST),
+    ("wecom_labels_unsupported", StatusCode::BAD_REQUEST),
+    ("wecom_privacy_unsupported", StatusCode::BAD_REQUEST),
     ("mention_all_forbidden", StatusCode::FORBIDDEN),
     (
         "unsupported_simulator_operation",
@@ -153,7 +185,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("quote_sender_unavailable", StatusCode::CONFLICT),
     ("quote_target_ambiguous", StatusCode::CONFLICT),
     ("quote_target_mismatch", StatusCode::CONFLICT),
+    ("thread_folding_unavailable", StatusCode::CONFLICT),
     ("thread_pinning_unavailable", StatusCode::CONFLICT),
+    // The official client offers folding only for a muted chat.
+    ("fold_requires_mute", StatusCode::CONFLICT),
     ("thread_session_unavailable", StatusCode::CONFLICT),
     ("quote_target_unavailable", StatusCode::NOT_FOUND),
     // The job is not a send that may reuse its finished upload, or the account
@@ -215,6 +250,7 @@ const BY_MESSAGE_BEFORE_PROFILE: &[(&str, StatusCode)] = &[
         StatusCode::SERVICE_UNAVAILABLE,
     ),
     ("profile_io_failed", StatusCode::SERVICE_UNAVAILABLE),
+    ("profile_busy", StatusCode::SERVICE_UNAVAILABLE),
 ];
 
 /// Checked after the typed profile mapping.
@@ -532,6 +568,24 @@ mod tests {
         assert_eq!(
             classify(&anyhow!("Invalid thing")),
             (StatusCode::BAD_REQUEST, "invalid_request")
+        );
+    }
+
+    /// A reader that found the profile changing is busy, which is safe to
+    /// retry (#1137); a bare `SourceChanged` from elsewhere, such as a cache
+    /// file with other bytes, stays a conflict.
+    #[test]
+    fn a_busy_reader_is_retryable_but_other_changes_stay_conflicts() {
+        use wechat_profile::ProfileError;
+        let busy = anyhow::Error::new(ProfileError::SourceChanged)
+            .context(wechat_error::codes::PROFILE_BUSY);
+        assert_eq!(
+            classify(&busy),
+            (StatusCode::SERVICE_UNAVAILABLE, "profile_busy")
+        );
+        assert_eq!(
+            classify(&anyhow::Error::new(ProfileError::SourceChanged)),
+            (StatusCode::CONFLICT, "profile_unavailable")
         );
     }
 

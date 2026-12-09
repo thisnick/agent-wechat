@@ -83,7 +83,9 @@ pub mod channels_card;
 pub mod chat_history;
 mod client;
 mod errors;
-pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};
+pub use errors::{
+    is_session_rejected, AccountInterrupted, CdnHttpStatus, Service, ServiceRejected,
+};
 mod lan_login;
 pub use lan_login::login_lan_error_reason;
 pub mod contact_card;
@@ -98,6 +100,7 @@ pub mod media;
 pub mod media_send;
 pub mod mmtls;
 pub mod moments;
+pub mod music_card;
 mod notice;
 pub mod openim;
 pub mod pat;
@@ -109,6 +112,7 @@ pub mod quote_send;
 pub mod read_control;
 pub mod silk;
 pub mod transport;
+pub mod webview_a8key;
 pub mod wire;
 pub(crate) mod xml;
 pub(crate) mod xml_read;

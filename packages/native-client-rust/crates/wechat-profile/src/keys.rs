@@ -301,10 +301,44 @@ impl KeyFile {
     }
 }
 
+/// Page keys this process has already derived, by password and salt.
+///
+/// Creating a database, confirming the account password and admitting a
+/// profile each derive the same per-file keys again from one password, and one
+/// derivation is 256,000 PBKDF2 rounds (about 0.1 s). The derivation is
+/// deterministic, so a remembered key is the key a new derivation would give.
+/// Entries are found by a SHA-256 digest of the password and salt rather than
+/// the password itself. Each key is boxed, so rebalancing the map moves only a
+/// pointer and the key bytes are cleared when the entry is dropped; the map is
+/// emptied when it reaches its limit. The keys are the same ones a profile's
+/// key file holds.
+type DerivedKeys = BTreeMap<[u8; 32], Box<Zeroizing<[u8; 32]>>>;
+static DERIVED_KEYS: std::sync::Mutex<DerivedKeys> = std::sync::Mutex::new(BTreeMap::new());
+const DERIVED_KEYS_LIMIT: usize = 1024;
+
 pub(crate) fn derive_key(password: &[u8], salt: &[u8; 16]) -> SecretBytes {
-    let mut key = Zeroizing::new(vec![0u8; 32]);
-    pbkdf2::pbkdf2_hmac::<sha2::Sha512>(password, salt, 256000, &mut key);
-    SecretBytes::new(key.to_vec())
+    use sha2::Digest;
+    let mut digest = sha2::Sha256::new();
+    digest.update(b"wechat-profile page key\0");
+    digest.update((password.len() as u64).to_le_bytes());
+    digest.update(password);
+    digest.update(salt);
+    let id: [u8; 32] = digest.finalize().into();
+    if let Ok(known) = DERIVED_KEYS.lock() {
+        if let Some(key) = known.get(&id) {
+            return SecretBytes::new(key.to_vec());
+        }
+    }
+    let mut key = Box::new(Zeroizing::new([0u8; 32]));
+    pbkdf2::pbkdf2_hmac::<sha2::Sha512>(password, salt, 256000, &mut **key);
+    let derived = SecretBytes::new(key.to_vec());
+    if let Ok(mut known) = DERIVED_KEYS.lock() {
+        if known.len() >= DERIVED_KEYS_LIMIT {
+            known.clear();
+        }
+        known.insert(id, key);
+    }
+    derived
 }
 
 pub(crate) fn verify_first_page(page: &[u8], key: &[u8], salt: &[u8; 16]) -> bool {
@@ -390,4 +424,21 @@ pub fn verify_profile_password(
         verified += 1;
     }
     Ok(verified)
+}
+
+#[cfg(test)]
+mod derived_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_remembered_key_is_the_key_pbkdf2_derives() {
+        let (password, salt) = ([0x33_u8; 32], [0x44_u8; 16]);
+        let mut expected = [0u8; 32];
+        pbkdf2::pbkdf2_hmac::<sha2::Sha512>(&password, &salt, 256000, &mut expected);
+        // The first call derives and remembers the key; the second returns it.
+        assert_eq!(derive_key(&password, &salt).expose(), expected);
+        assert_eq!(derive_key(&password, &salt).expose(), expected);
+        assert_ne!(derive_key(&[0x34; 32], &salt).expose(), expected);
+        assert_ne!(derive_key(&password, &[0x45; 16]).expose(), expected);
+    }
 }

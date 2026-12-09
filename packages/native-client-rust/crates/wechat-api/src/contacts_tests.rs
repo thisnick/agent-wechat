@@ -220,7 +220,7 @@ async fn input_checked_before_the_account_is_reported_first() {
 }
 
 #[tokio::test]
-async fn contact_mutations_need_a_valid_idempotency_key() {
+async fn contact_mutations_need_a_valid_idempotency_key_where_one_is_taken() {
     let (_temp, _core, app) = setup();
     let mut cases = Vec::new();
     for account in ["one", "nobody"] {
@@ -245,18 +245,38 @@ async fn contact_mutations_need_a_valid_idempotency_key() {
                     )
                     .body(json!({"expectedVersion":"v"})),
                 ),
+            ]);
+        }
+        // Editing or removing a contact and deleting a request's history take
+        // no key: with or without one, even a malformed one, the request goes
+        // on to the account.
+        let (signed_out, change) = if account == "one" {
+            ((409, "auth_required"), (400, "no_contact_change"))
+        } else {
+            ((404, "account_not_found"), (400, "no_contact_change"))
+        };
+        for key in [None, Some("")] {
+            let with_key = |case: Case| match key {
+                Some(key) => case.key(key),
+                None => case,
+            };
+            cases.extend([
+                with_key(case(
+                    "DELETE",
+                    format!("{account}/contacts/peer"),
+                    signed_out,
+                )),
+                with_key(
+                    case("PATCH", format!("{account}/contacts/peer"), change)
+                        .body(json!({"expectedVersion":"v"})),
+                ),
                 with_key(
                     case(
                         "DELETE",
                         format!("{account}/contact-requests/{MISSING_REQUEST}"),
-                        expected,
+                        signed_out,
                     )
                     .body(json!({"expectedVersion":"v"})),
-                ),
-                with_key(case("DELETE", format!("{account}/contacts/peer"), expected)),
-                with_key(
-                    case("PATCH", format!("{account}/contacts/peer"), expected)
-                        .body(json!({"expectedVersion":"v"})),
                 ),
             ]);
         }

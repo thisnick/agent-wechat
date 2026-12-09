@@ -55,7 +55,7 @@
     "correctness/noUnusedImports": 1,
     "correctness/noUnusedVariables": 3,
     "correctness/noVoidTypeReturn": 2,
-    "style/noNonNullAssertion": 397,
+    "style/noNonNullAssertion": 395,
     "style/useTemplate": 37,
     "suspicious/noAssignInExpressions": 4,
     "suspicious/noConfusingVoidType": 1,

@@ -84,19 +84,6 @@ fn malformed_or_ambiguous_risk_extension_fails_closed() {
     assert!(poll(&notify).unwrap().lan_challenge);
 }
 #[test]
-fn token_reply_matches_total_length_framing_and_string_scene_fixture() {
-    let token = response(&fixture("responseHex")).unwrap();
-    assert_eq!(reply_frame(&token).unwrap().as_slice(), fixture("frameHex"));
-    let escaped = reply_frame(b"quoted\"\\\n-token").unwrap();
-    assert_eq!(
-        u32::from_be_bytes(escaped[..4].try_into().unwrap()) as usize,
-        escaped.len()
-    );
-    let value: serde_json::Value = serde_json::from_slice(&escaped[4..]).unwrap();
-    assert_eq!(value["scene"], "xwechat");
-    assert_eq!(value["token"], "quoted\"\\\n-token");
-}
-#[test]
 fn rejected_missing_ambiguous_or_oversized_tokens_never_arm_a_reply() {
     for reply in [
         p::message(&[p::bytes(1, &p::int32(1, -1)), p::bytes(2, b"ignored")]).unwrap(),

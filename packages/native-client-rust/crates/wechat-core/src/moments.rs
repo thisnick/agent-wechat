@@ -41,6 +41,8 @@ const NETWORK_TYPE: u32 = 1;
 #[derive(Default)]
 pub(crate) struct MomentsMemory {
     accounts: BTreeMap<String, AccountMoments>,
+    /// Per account: the Moments sync run and what it was asked for.
+    pub(crate) sync_runs: BTreeMap<String, crate::moments_sync::SyncRun>,
 }
 
 #[derive(Default, Clone)]
@@ -53,7 +55,23 @@ struct AccountMoments {
     /// the walk there. The feed has none: the official client asks the server
     /// again at the end of the feed.
     ends: BTreeMap<String, ListEnd>,
+    /// The Moments CDN routes video downloads use, for the session they
+    /// were read in.
+    download_routes: Option<DownloadRoutes>,
 }
+
+/// `getcdndns` routes kept for downloads: reused for [`ROUTES_FOR`] within
+/// one session, read again after a sign-out or a credential change (another
+/// fence) or a stale route.
+#[derive(Clone)]
+struct DownloadRoutes {
+    fence: crate::runtime::SessionFence,
+    read_at: std::time::Instant,
+    routes: wechat_protocol::moments::SnsCdnRoutes,
+}
+
+/// How long video downloads reuse the routes of one `getcdndns` read.
+const ROUTES_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// The post an album ends at (inclusive) and its footer text.
 #[derive(Clone)]
@@ -65,13 +83,26 @@ struct ListEnd {
 /// One page reply: its posts, or `None` when the server says the first page
 /// is unchanged, the first-page hash and feed session buffer to remember once
 /// the page is stored, and for an album how its code ends it.
-struct FetchedPage {
-    objects: Option<Vec<SnsObject>>,
-    first_page_md5: Option<String>,
-    session: Option<Vec<u8>>,
+pub(crate) struct FetchedPage {
+    pub(crate) objects: Option<Vec<SnsObject>>,
+    pub(crate) first_page_md5: Option<String>,
+    pub(crate) session: Option<Vec<u8>>,
     album: Option<AlbumReply>,
     /// Posts the reply carried that could not be decoded.
-    skipped: Vec<SkippedObject>,
+    pub(crate) skipped: Vec<SkippedObject>,
+}
+
+impl FetchedPage {
+    /// One post read on its own.
+    pub(crate) fn post(object: Option<SnsObject>) -> Self {
+        Self {
+            objects: Some(object.into_iter().collect()),
+            first_page_md5: None,
+            session: None,
+            album: None,
+            skipped: Vec::new(),
+        }
+    }
 }
 
 /// How an album reply ends the album.
@@ -83,9 +114,12 @@ struct AlbumReply {
 
 /// What reading from the server found: whether the reply held posts, and
 /// the album's footer text when the reply ended the album.
-struct Refreshed {
-    found: bool,
+pub(crate) struct Refreshed {
+    pub(crate) found: bool,
     notice: Option<String>,
+    /// For one post read by ID: WeChat returned it with its own
+    /// `DeleteFlag` set. See `moments_read.rs`.
+    deleted: bool,
 }
 
 /// A row that keeps whatever is stored for this post.
@@ -151,7 +185,7 @@ pub(crate) fn parse_id(value: &str) -> Result<u64> {
 /// Moments service is `moments_rejected` (its service code is logged with the
 /// request's name, without account data), an error that already has a code
 /// keeps it, and any other is `moments_request_failed`.
-fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
+pub(crate) fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
     move |error| match error.downcast_ref::<wechat_protocol::ServiceRejected>() {
         Some(rejection) if matches!(rejection.service, wechat_protocol::Service::Moments) => {
             eprintln!(
@@ -196,6 +230,37 @@ impl Core {
             .ok()
             .and_then(|m| m.accounts.get(account).cloned())
             .unwrap_or_default()
+    }
+
+    /// The Moments CDN routes for a video download: those kept for this
+    /// session, or with `fresh` (or none kept, or kept too long) read from
+    /// WeChat again and kept.
+    pub(crate) async fn download_routes(
+        self: &Arc<Self>,
+        account: &str,
+        fresh: bool,
+    ) -> Result<wechat_protocol::moments::SnsCdnRoutes> {
+        let a = account.to_owned();
+        let fence = self
+            .read(account, move |core| core.session_fence(&a))
+            .await?;
+        if !fresh {
+            let kept = self
+                .moments_memory(account)
+                .download_routes
+                .filter(|kept| kept.fence == fence && kept.read_at.elapsed() < ROUTES_FOR);
+            if let Some(kept) = kept {
+                return Ok(kept.routes);
+            }
+        }
+        let routes = self.moments_cdn_routes(account).await?;
+        let kept = DownloadRoutes {
+            fence,
+            read_at: std::time::Instant::now(),
+            routes: routes.clone(),
+        };
+        self.remember_moments(account, move |memory| memory.download_routes = Some(kept));
+        Ok(routes)
     }
 
     fn remember_moments(&self, account: &str, update: impl FnOnce(&mut AccountMoments)) {
@@ -269,7 +334,11 @@ impl Core {
 
     /// Make sure the profile has `sns/sns.db`, creating it with the official
     /// layout and publishing its key when absent.
-    fn ensure_moments_database(&self, account: &str, state: &AccountState) -> Result<()> {
+    pub(crate) fn ensure_moments_database(
+        &self,
+        account: &str,
+        state: &AccountState,
+    ) -> Result<()> {
         let (location, mut keys) = self.profile_location_keys(account)?;
         let relative = "sns/sns.db";
         let exists = location.root().join("db_storage").join(relative).exists();
@@ -446,7 +515,7 @@ impl Core {
 
     /// Store what a request returned: one post's row, or a page with the
     /// window rules (and, for an album, its extra delete and where it ends).
-    fn store_moments(
+    pub(crate) fn store_moments(
         &self,
         account: &str,
         own: &str,
@@ -468,6 +537,7 @@ impl Core {
             return Ok(Refreshed {
                 found: true,
                 notice: None,
+                deleted: false,
             });
         };
         let request = match (detail, timeline) {
@@ -498,12 +568,16 @@ impl Core {
                 return Ok(Refreshed {
                     found: false,
                     notice: None,
+                    deleted: false,
                 });
             };
             wechat_profile::apply_moment(&location, &keys, row, &options)?;
             return Ok(Refreshed {
                 found,
                 notice: None,
+                deleted: objects
+                    .iter()
+                    .any(|o| o.id == row.tid && o.delete_flag != 0),
             });
         }
         // A post that could not be read and has no ID cannot be told apart
@@ -553,11 +627,15 @@ impl Core {
             }
             _ => None,
         };
-        Ok(Refreshed { found, notice })
+        Ok(Refreshed {
+            found,
+            notice,
+            deleted: false,
+        })
     }
 
     /// Read one page (or one post, with `detail`) from the server and store it.
-    async fn refresh_moments(
+    pub(crate) async fn refresh_moments(
         self: &Arc<Self>,
         account: &str,
         timeline: MomentTimeline,
@@ -578,7 +656,7 @@ impl Core {
                     guard: Some(guard),
                     runtime,
                 };
-                crate::upstream::require_native(core.upstream.kind())?;
+                crate::upstream::require_moments(&*core.upstream)?;
                 // Refuse a profile this daemon may not write before asking WeChat.
                 core.write_options(&account, INTENT)?;
                 let mut state = core.session_state(&account, &fence)?;
@@ -594,13 +672,7 @@ impl Core {
                         .moments_read(&account, &mut state, MomentsRequest::ObjectDetail(id))
                         .and_then(MomentsReply::object_detail)
                         .map_err(failed("post"))
-                        .map(|object| FetchedPage {
-                            objects: Some(object.into_iter().collect()),
-                            first_page_md5: None,
-                            session: None,
-                            album: None,
-                            skipped: Vec::new(),
-                        }),
+                        .map(FetchedPage::post),
                     None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
                 })?;
                 // Keep what the request changed in the account state (such as
@@ -682,16 +754,24 @@ impl Core {
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
-            let rows = core
-                .profile_reader_owned(&a)?
-                .moments(&timeline, before, limit)?;
+            let reader = core.profile_reader_owned(&a)?;
+            let rows = reader.moments(&timeline, before, limit)?;
+            let posts = rows.iter().filter_map(|r| Some((r.tid, r.post.as_ref()?)));
+            let cards = moments_view::cards(&reader, posts)?;
             let full = rows.len() == limit;
             let mut items = Vec::new();
             let mut last = None;
             let mut ended = false;
             for row in rows {
+                // This account's post deleted within the last 30 days can
+                // stay in its album until the album's next read drops it;
+                // lists never show it.
                 if let Some(post) = &row.post {
-                    items.push(moments_view::moment(post, own.as_deref()));
+                    let mine = own.as_deref() == Some(post.username.as_str());
+                    if !(mine && core.has_deletion_receipt(&a, row.tid)?) {
+                        let card = cards.get(&row.tid);
+                        items.push(moments_view::moment(post, card, own.as_deref()));
+                    }
                 }
                 let gap = row.break_flag != 0;
                 last = Some((row.tid, gap));
@@ -715,72 +795,13 @@ impl Core {
         })
         .await
     }
-
-    async fn stored_moment(self: &Arc<Self>, account: &str, id: u64) -> Result<Option<MomentPost>> {
-        let a = account.to_owned();
-        self.read(account, move |core| {
-            Ok(core.profile_reader_owned(&a)?.moment(id)?)
-        })
-        .await
-    }
-
-    /// The stored post, read from the server first when it is not stored or
-    /// `refresh` asks for it.
-    pub(crate) async fn moment_post(
-        self: &Arc<Self>,
-        account: &str,
-        id: u64,
-        refresh: bool,
-    ) -> Result<MomentPost> {
-        if !refresh {
-            if let Some(post) = self.stored_moment(account, id).await? {
-                return Ok(post);
-            }
-        }
-        if !self
-            .refresh_moments(account, MomentTimeline::Feed, 0, Some(id))
-            .await?
-            .found
-        {
-            bail!(codes::MOMENT_NOT_FOUND);
-        }
-        self.stored_moment(account, id)
-            .await?
-            .context(codes::MOMENT_NOT_FOUND)
-    }
-
-    /// One post by its decimal ID.
-    pub async fn moment(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-        refresh: bool,
-    ) -> Result<Moment> {
-        parse_id(id)?;
-        // An unknown account keeps the store's own error.
-        self.store.account(account)?;
-        self.moment_uncoded(account, id, refresh)
-            .await
-            .map_err(coded)
-    }
-
-    async fn moment_uncoded(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-        refresh: bool,
-    ) -> Result<Moment> {
-        let id = parse_id(id)?;
-        let post = self.moment_post(account, id, refresh).await?;
-        let a = account.to_owned();
-        self.read(account, move |core| {
-            let own = core.profile_username(&a)?;
-            Ok(moments_view::moment(&post, own.as_deref()))
-        })
-        .await
-    }
 }
 
+#[path = "moments_post.rs"]
+mod post;
+// Crate-visible: `moment_post` returns its `ReadMoment` to other modules.
+#[path = "moments_read.rs"]
+pub(crate) mod read;
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;

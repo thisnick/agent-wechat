@@ -144,6 +144,12 @@ fn audit(root: &Path) -> Result<()> {
                 report["fileBytes"] = json!(std::fs::metadata(&database)?.len());
                 report["walBytes"] = json!(wal);
                 report["journalBytes"] = json!(journal);
+                // Staged sync replies, of messages and of Moments, not yet applied.
+                report["pendingSync"] = json!(db.query_row(
+                    "SELECT count(*) FROM apply_intents WHERE state!='projected'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?);
                 accounts.insert(entry.file_name().to_string_lossy().into_owned(), report);
             }
         }

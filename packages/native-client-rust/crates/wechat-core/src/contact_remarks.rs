@@ -67,6 +67,7 @@ impl Core {
         &self,
         account: &str,
         allow_fetch: bool,
+        permit: Option<&mut crate::account_network::AccountNetworkPermit>,
     ) -> Result<usize> {
         if !allow_fetch {
             return Ok(0);
@@ -74,7 +75,15 @@ impl Core {
         let now = chrono::Utc::now().timestamp();
         let mut settled = 0;
         let mut sent = 0;
-        for (key, sealed) in self.store.contact_remark_refreshes(account)? {
+        let (remarks, wecom): (Vec<_>, Vec<_>) = self
+            .store
+            .queued_lookups(account)?
+            .into_iter()
+            .partition(|(key, _)| key.starts_with("contact-remark-refresh:"));
+        // WeCom lookups and label fetches share this read and keep their own
+        // retry delays; a failure there never stops the tick.
+        let _ = self.run_openim_jobs(account, wecom, permit);
+        for (key, sealed) in remarks {
             if sent >= LOOKUPS_PER_PASS {
                 break;
             }
@@ -90,12 +99,12 @@ impl Core {
             }
             let source = job.source.clone();
             sent += 1;
-            match self.refresh_contact_snapshot(account, &job.contact) {
-                Ok(true) => {
+            match self.refresh_contact_snapshot(account, std::slice::from_ref(&job.contact)) {
+                Ok(answered) if !answered.is_empty() => {
                     self.clear_remark_refresh(account, &key, &source)?;
                     settled += 1;
                 }
-                Ok(false) | Err(_) => {
+                Ok(_) | Err(_) => {
                     job.attempts = job.attempts.saturating_add(1);
                     if job.attempts >= MAX_ATTEMPTS {
                         self.clear_remark_refresh(account, &key, &source)?;
@@ -147,6 +156,17 @@ impl Core {
     }
 }
 
+/// Queued remark lookups, for tests.
+#[cfg(test)]
+pub(super) fn remark_lookups(store: &Store) -> usize {
+    store
+        .queued_lookups("one")
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with("contact-remark-refresh:"))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,12 +197,6 @@ mod tests {
         ));
         p::message(&fields).unwrap()
     }
-    fn push(remark: &str, version: u64, controls: &[u64]) -> SyncCommand {
-        SyncCommand {
-            id: 2,
-            payload: record(remark, version, controls),
-        }
-    }
     struct CurrentRemark(&'static str);
     impl crate::upstream::Upstream for CurrentRemark {
         fn kind(&self) -> crate::upstream::UpstreamKind {
@@ -206,23 +220,30 @@ mod tests {
             .remark
     }
     fn queued(core: &Core) -> usize {
-        core.store.contact_remark_refreshes("one").unwrap().len()
+        remark_lookups(&core.store)
+    }
+
+    /// A pushed record whose field controls this build can't read (the list
+    /// count is text), so it is acknowledged and looked up instead.
+    fn unreadable(remark: &str) -> SyncCommand {
+        SyncCommand {
+            id: 2,
+            payload: p::message(&[
+                p::bytes(1, &p::bytes(1, b"peer")),
+                p::bytes(10, &p::bytes(1, remark.as_bytes())),
+                p::bytes(89, &p::bytes(1, b"x")),
+            ])
+            .unwrap(),
+        }
     }
 
     #[test]
-    fn controlled_remark_updates_queue_one_lookup_that_saves_the_current_remark() {
+    fn unreadable_controls_queue_one_lookup_that_saves_the_current_record() {
         let (_temp, mut core) = super::super::groups::tests::fixture();
         let waker = core.account_waker("one");
-        // Two phone edits (A -> B -> A) arrive before the lookup runs. Neither
-        // pushed copy is written, the batch is not held, and one lookup is queued.
-        for (receipt, remark, version) in [("edit-1", "Name B", 12), ("edit-2", "Name A", 13)] {
-            core.apply_sync_command(
-                "one",
-                &push(remark, version, &[10, 11, 12]),
-                receipt,
-                "live",
-            )
-            .unwrap();
+        for receipt in ["edit-1", "edit-2"] {
+            core.apply_sync_command("one", &unreadable("Name B"), receipt, "live")
+                .unwrap();
             assert!(core.store.runtime("one", receipt).unwrap().is_some());
         }
         assert_eq!(saved_remark(&core), None);
@@ -240,9 +261,9 @@ mod tests {
         Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
             .unwrap()
             .upstream = Arc::new(CurrentRemark("Name A"));
-        assert_eq!(core.refresh_contact_remarks("one", false).unwrap(), 0);
+        assert_eq!(core.refresh_contact_remarks("one", false, None).unwrap(), 0);
         assert_eq!(queued(&core), 1);
-        assert_eq!(core.refresh_contact_remarks("one", true).unwrap(), 1);
+        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 1);
         assert_eq!(saved_remark(&core).as_deref(), Some("Name A"));
         assert_eq!(queued(&core), 0);
     }
@@ -250,7 +271,7 @@ mod tests {
     #[test]
     fn a_lookup_queued_before_logout_is_dropped_without_fetching() {
         let (_temp, mut core) = super::super::groups::tests::fixture();
-        core.apply_sync_command("one", &push("Name B", 12, &[10, 11, 12]), "edit", "live")
+        core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
             .unwrap();
         assert_eq!(queued(&core), 1);
         core.store
@@ -265,19 +286,8 @@ mod tests {
         Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
             .unwrap()
             .upstream = Arc::new(NoLookup);
-        assert_eq!(core.refresh_contact_remarks("one", true).unwrap(), 0);
+        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
         assert_eq!(queued(&core), 0);
         assert_eq!(saved_remark(&core), None);
-    }
-
-    #[test]
-    fn updates_controlling_other_fields_are_acknowledged_and_looked_up() {
-        let (_temp, core) = super::super::groups::tests::fixture();
-        // Controlled fields beyond the remark don't hold the batch either: the
-        // update is acknowledged and one exact lookup is queued.
-        core.apply_sync_command("one", &push("Name B", 12, &[8, 10]), "edit", "live")
-            .unwrap();
-        assert!(core.store.runtime("one", "edit").unwrap().is_some());
-        assert_eq!(queued(&core), 1);
     }
 }

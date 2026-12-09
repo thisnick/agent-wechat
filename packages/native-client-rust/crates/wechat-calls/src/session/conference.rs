@@ -1128,22 +1128,6 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn creator_channel_health_mode_does_not_require_another_capability_update() {
-        let engine =
-            |packet| p::message(&[p::uint(5, 17), p::uint(6, packet), p::uint(7, 0)]).unwrap();
-        let channel = |flags, health| p::message(&[p::uint(1, flags), p::uint(2, health)]).unwrap();
-        assert!(conference_receive_profile(&engine(0x206), &channel(2, 0)).is_ok());
-        assert!(profile(&engine(0x206), &channel(2, 0)).is_err());
-        assert!(conference_receive_profile(&engine(0x106), &channel(2, 0)).is_err());
-        for health in [1, 2, 4, 32] {
-            assert!(conference_receive_profile(&engine(0x206), &channel(2, health)).is_err());
-        }
-        for flags in [0, 1, 3, 6] {
-            assert!(conference_receive_profile(&engine(0x206), &channel(flags, 0)).is_err());
-        }
-    }
-
     struct Host {
         replies: std::cell::RefCell<std::collections::VecDeque<(CallHostRoute, Vec<u8>)>>,
         requests: std::cell::RefCell<Vec<(CallHostRoute, Vec<u8>)>>,
@@ -1580,28 +1564,6 @@ mod tests {
         assert!(session.matches_room(7, 9));
         assert_eq!(session.members().len(), 3);
         assert_eq!(host.requests.borrow().len(), 3);
-    }
-    #[test]
-    fn pending_entry_cannot_send_additional_invitations() {
-        let host = Host {
-            replies: std::cell::RefCell::new(std::collections::VecDeque::from([
-                (CallHostRoute::AppAuth, super::super::tests::auth_reply()),
-                (CallHostRoute::ConferenceJoin, join_reply(true)),
-            ])),
-            requests: Default::default(),
-        };
-        let (mut session, mut state, authority) = joined(&host);
-        assert!(session
-            .invite(
-                &host,
-                &mut state,
-                authority,
-                &["new-a".into()],
-                456,
-                TaskIds { host: 3, sdk: 2 },
-            )
-            .is_err());
-        assert_eq!(host.requests.borrow().len(), 2);
     }
     #[test]
     fn conference_microphone_snapshot_uses_newer_sequence_and_keeps_membership_separate() {

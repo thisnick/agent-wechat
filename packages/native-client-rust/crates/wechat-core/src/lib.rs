@@ -2,6 +2,7 @@
 mod account_lock;
 mod account_network;
 pub mod app_subtypes;
+mod article_markdown;
 mod async_bridge;
 mod business_contacts;
 pub mod call_types;
@@ -9,7 +10,9 @@ pub mod call_types;
 pub mod calls;
 mod catalog_search;
 mod contact_cards;
+mod contact_profile;
 pub use contact_cards::ContactCardSendRequest;
+pub use contact_profile::{ContactRegion, ContactSource, ContactSourceKind};
 mod contact_sort;
 pub mod downloads;
 pub use downloads::{
@@ -35,6 +38,8 @@ pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
+mod music_cards;
+pub use music_cards::{LinkMusic, MusicSendRequest, SUBTYPE_MUSIC_VIDEO};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
@@ -50,9 +55,17 @@ pub use message_summary::{
 mod mention_send;
 mod moments;
 mod moments_album;
+mod moments_comments;
+pub use moments_comments::MomentCommentInput;
 mod moments_media;
+mod moments_notices;
+pub use moments_notices::MomentNoticeQuery;
+mod moments_reactions;
+mod moments_sync;
 pub use moments::MomentQuery;
+mod moments_post_types;
 mod moments_types;
+pub use moments_post_types::*;
 pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
@@ -72,8 +85,8 @@ mod peer_classification;
 #[cfg(test)]
 mod peer_classification_tests;
 pub use peer_classification::{
-    PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification, PeerNamespace, PeerOpenIm,
-    PeerWording,
+    ContactGender, PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification,
+    PeerNamespace, PeerOpenIm, PeerOpenImAction, PeerOpenImCustomInfo, PeerWording,
 };
 mod profile;
 mod profile_databases;
@@ -93,6 +106,7 @@ mod sticker_types;
 mod stickers;
 pub use quote_send::QuoteSendReference;
 pub use sticker_types::*;
+mod message_sessions;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;

@@ -1,5 +1,8 @@
-//! Account-owned Moments reads (CGI 211, 212 and 210). Each is a read; a lost
-//! reply can be requested again.
+//! Account-owned Moments requests. The reads (CGI 211, 212, 210) and the sync
+//! (CGI 214) can be requested again after a lost reply; a like or comment
+//! (CGI 213), a post (CGI 209), an unlike or comment deletion and deleting
+//! this account's own post (both CGI 218) are sent once, and a lost reply
+//! leaves their outcome unknown.
 use super::*;
 use crate::moments;
 
@@ -53,6 +56,102 @@ impl NativeClient {
                 ))
             },
             move |_, raw| moments::decode_object_detail(&raw, id),
+        )
+        .await
+    }
+
+    /// Run one Moments sync with the account's sync key `key` (the key NewSync
+    /// uses). The reply's key is returned for the caller to merge into its
+    /// stored key; nothing is stored here.
+    pub async fn moments_sync(&self, key: &[u8]) -> Result<moments::SyncReply> {
+        let key = key.to_vec();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::SYNC_CGI,
+                    Cow::Borrowed(moments::SYNC_PATH),
+                    moments::sync_request(state, &key)?,
+                ))
+            },
+            |_, raw| moments::decode_sync(&raw),
+        )
+        .await
+    }
+
+    /// Post to Moments, once. Returns the post as the server stored it, with
+    /// its ID. A lost or unreadable reply leaves the outcome unknown: the
+    /// post may have been created, so it is not sent again.
+    pub async fn moments_post(&self, request: &moments::PostRequest) -> Result<moments::SnsObject> {
+        let request = request.clone();
+        self.account_single_rpc(
+            move |state| {
+                // A request that can't be built was never sent.
+                let body = moments::post_request(state, &request)
+                    .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
+                Ok((moments::POST_CGI, Cow::Borrowed(moments::POST_PATH), body))
+            },
+            |_, raw| moments::decode_post(&raw),
+        )
+        .await
+    }
+
+    /// Read the Moments upload routes of a `getcdndns` reply (CGI 379), see
+    /// [`moments::decode_sns_cdn_routes`].
+    pub async fn moments_cdn_routes(&self) -> Result<moments::SnsCdnRoutes> {
+        self.account_single_rpc(
+            |state| {
+                Ok((
+                    379,
+                    Cow::Borrowed("/cgi-bin/micromsg-bin/getcdndns"),
+                    crate::protobuf::bytes(
+                        1,
+                        &crate::wire::base_request(&state.device, state.uin, 0)?,
+                    ),
+                ))
+            },
+            |state, reply| moments::decode_sns_cdn_routes(&reply, state),
+        )
+        .await
+    }
+
+    /// Like or comment on a Moments post, once. Returns the post as the server
+    /// now has it, or `None` when the reply carries none.
+    pub async fn moments_comment(
+        &self,
+        request: &moments::CommentRequest,
+    ) -> Result<Option<moments::SnsObject>> {
+        let request = request.clone();
+        let id = request.id;
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    moments::COMMENT_CGI,
+                    Cow::Borrowed(moments::COMMENT_PATH),
+                    moments::comment_request(state, &request)?,
+                ))
+            },
+            move |_, raw| moments::decode_comment(&raw, id),
+        )
+        .await
+    }
+
+    /// Unlike a Moments post, delete one of its comments or delete this
+    /// account's own post (CGI 218), once. The reply carries no post: the
+    /// caller removes the like, comment or post from its copy. A lost reply
+    /// leaves the outcome unknown.
+    pub async fn moments_object_op(&self, id: u64, op: moments::ObjectOp) -> Result<()> {
+        self.account_single_rpc(
+            move |state| {
+                // A request that can't be built was never sent.
+                let body = moments::object_op_request(state, id, op)
+                    .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
+                Ok((
+                    moments::OBJECT_OP_CGI,
+                    Cow::Borrowed(moments::OBJECT_OP_PATH),
+                    body,
+                ))
+            },
+            |_, raw| moments::decode_object_op(&raw),
         )
         .await
     }
