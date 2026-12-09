@@ -343,22 +343,7 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
         tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
         retired += take(budget, 1);
     }
-    let comments = {
-        let mut query = tx.prepare(
-            "SELECT c.operation_id,c.key_hash FROM moment_comments c JOIN operations o ON o.id=c.operation_id WHERE length(c.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
-        )?;
-        let rows = query.query_map(params![old_forwards, (*budget).max(0)], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    for (id, key) in comments {
-        retire(tx, MOMENT_COMMENT_KEY, &key, now)?;
-        retire(tx, OPERATION_ID, &id, now)?;
-        tx.execute("DELETE FROM moment_comments WHERE operation_id=?1", [&id])?;
-        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
-        retired += take(budget, 1);
-    }
+    retired += remove_moment_comments(tx, now, budget)?;
     let old = cutoff(now, MUTATION_RECEIPT_DAYS);
     for (table, family) in [
         ("group_mutations", GROUP_KEY),
@@ -503,5 +488,63 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
             params![now, (*budget).max(0)],
         )?,
     );
+    Ok(removed)
+}
+
+/// Remove Moments comment jobs 7 days after they were created, whatever
+/// their state: the owner's choice (2026-12-08), unlike the other job
+/// families. A queued or submitting job that has not changed for as long
+/// can't be running; it is ended first, as a restart ends it, so its last
+/// event says how it stopped. Only the operation ID is retired, so reading it
+/// reports `operation_expired`; the key is not, so a reused key starts a new
+/// comment.
+fn remove_moment_comments(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let old = cutoff(now, MOMENT_COMMENT_DAYS);
+    let stamp = at(now, 0).to_rfc3339();
+    let rows = {
+        let mut query = tx.prepare(
+            "SELECT c.operation_id,c.phase,o.kind FROM moment_comments c JOIN operations o ON o.id=c.operation_id \
+             WHERE o.created_at<=?1 AND (c.phase NOT IN ('queued','submitting') OR o.updated_at<=?1) LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![old, (*budget).max(0)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut removed = 0;
+    for (id, phase, kind) in rows {
+        use crate::MomentCommentPhase as Phase;
+        use wechat_error::codes;
+        let ended = match Phase::from_name(&phase)? {
+            Phase::Queued => Some((Phase::Failed, "not_attempted", codes::OPERATION_INTERRUPTED)),
+            Phase::Submitting => Some((
+                Phase::NeedsReview,
+                "unknown",
+                codes::SUBMISSION_OUTCOME_UNKNOWN,
+            )),
+            _ => None,
+        };
+        if let Some((phase, outcome, code)) = ended {
+            let state = phase.operation_state();
+            tx.execute(
+                "UPDATE moment_comments SET phase=?2 WHERE operation_id=?1",
+                params![id, phase.name()],
+            )?;
+            tx.execute(
+                "UPDATE operations SET state=?2,updated_at=?5,\
+                 result_json=json_set(result_json,'$.remoteOutcome',?3,'$.code',?4) WHERE id=?1",
+                params![id, state, outcome, code.as_str(), stamp],
+            )?;
+            operation_event(tx, &id, &kind, state, &stamp)?;
+        }
+        retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute("DELETE FROM moment_comments WHERE operation_id=?1", [&id])?;
+        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
+        removed += take(budget, 1);
+    }
     Ok(removed)
 }

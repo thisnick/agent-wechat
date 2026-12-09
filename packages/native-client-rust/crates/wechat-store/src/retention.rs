@@ -13,7 +13,7 @@
 //! | Text sends (`outbox`) | unfinished; accepted but not yet written to the profile; for a day | state, server ID and key | 90 days; key retired |
 //! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released | public job record | 90 days; key retired |
 //! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
-//! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |
+//! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 7 days after creation whatever their state, unlike the other jobs (owner decision 2026-12-08); a stuck queued or submitting job is ended first; ID retired, key not, so a reused key starts a new comment |
 //! | Downloads | always; they hold no payload | - | kept: the key comes from the attachment, so retiring it would block downloading it again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
@@ -105,7 +105,8 @@ pub(crate) const MEDIA_ID: &str = "media-job";
 pub(crate) const GROUP_KEY: &str = "group-key";
 pub(crate) const CONTACT_KEY: &str = "contact-key";
 pub(crate) const FORWARD_KEY: &str = "forward-key";
-pub(crate) const MOMENT_COMMENT_KEY: &str = "moment-comment-key";
+/// Moments comment jobs are removed this long after they were created.
+const MOMENT_COMMENT_DAYS: i64 = 7;
 pub(crate) const RECALL_KEY: &str = "recall-key";
 pub(crate) const OPERATION_ID: &str = "operation";
 /// Removed never-downloaded attachment rows.
@@ -815,17 +816,21 @@ impl Store {
 }
 
 #[cfg(test)]
+#[path = "retention_comment_tests.rs"]
+mod comment_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fixture() -> (tempfile::TempDir, Store) {
+    pub(super) fn fixture() -> (tempfile::TempDir, Store) {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(&temp.path().join("data")).unwrap();
         store.create_account("a").unwrap();
         (temp, store)
     }
     /// Run steps until none has work left, as maintenance does.
-    fn settle(store: &Store, now: i64) -> RetentionStep {
+    pub(super) fn settle(store: &Store, now: i64) -> RetentionStep {
         let mut total = RetentionStep::default();
         let mut after = 0;
         for _ in 0..1000 {
@@ -838,10 +843,16 @@ mod tests {
         }
         panic!("retention did not settle");
     }
-    fn sql<T>(store: &Store, f: impl FnOnce(&mut Connection) -> Result<T>) -> T {
+    pub(super) fn sql<T>(store: &Store, f: impl FnOnce(&mut Connection) -> Result<T>) -> T {
         store.control("a", f).unwrap()
     }
-    fn payload_length(store: &Store, table: &str, column: &str, key: &str, id: &str) -> i64 {
+    pub(super) fn payload_length(
+        store: &Store,
+        table: &str,
+        column: &str,
+        key: &str,
+        id: &str,
+    ) -> i64 {
         sql(store, |db| {
             Ok(db.query_row(
                 &format!("SELECT length({column}) FROM {table} WHERE {key}=?1"),
@@ -850,13 +861,13 @@ mod tests {
             )?)
         })
     }
-    fn error<T>(result: Result<T>) -> String {
+    pub(super) fn error<T>(result: Result<T>) -> String {
         match result {
             Ok(_) => panic!("expected an error"),
             Err(error) => error.to_string(),
         }
     }
-    fn operation(id: &str, kind: &str) -> Operation {
+    pub(super) fn operation(id: &str, kind: &str) -> Operation {
         let now = chrono::Utc::now().to_rfc3339();
         Operation {
             id: id.into(),
@@ -1424,76 +1435,6 @@ mod tests {
                 "fwd-pending"
             ) > 0
         );
-    }
-
-    #[test]
-    fn moment_comments_follow_the_forward_windows_and_keep_unfinished_jobs() {
-        let (_temp, store) = fixture();
-        let hash = "c".repeat(64);
-        for (id, phase, state) in [
-            ("done", "succeeded", "succeeded"),
-            ("refused", "failed", "failed"),
-            ("queued", "queued", "queued"),
-            ("sending", "submitting", "running"),
-            ("review", "needs_review", "needs_review"),
-        ] {
-            let op = operation(id, crate::MOMENT_COMMENT_KIND);
-            let key = format!("key-{id}");
-            store
-                .create_moment_comment(&op, &key, &hash, "sns_comment:1_1_0", b"sealed")
-                .unwrap();
-            sql(&store, |db| {
-                db.execute(
-                    "UPDATE moment_comments SET phase=?2 WHERE operation_id=?1",
-                    params![id, phase],
-                )?;
-                db.execute(
-                    "UPDATE operations SET state=?2 WHERE id=?1",
-                    params![id, state],
-                )?;
-                Ok(())
-            });
-        }
-        let whole = |id: &str| {
-            payload_length(
-                &store,
-                "moment_comments",
-                "encrypted_request",
-                "operation_id",
-                id,
-            ) > 0
-        };
-        let now = unix_seconds();
-        // After 2 days the finished comments keep only their record, client ID
-        // and key, and still answer their key; the others stay whole.
-        assert_eq!(settle(&store, now + 2 * DAY).compacted, 2);
-        assert!(!whole("done") && !whole("refused"));
-        assert!(whole("queued") && whole("sending") && whole("review"));
-        let replayed = store
-            .moment_comment_by_key("a", "key-done", Some(&hash))
-            .unwrap();
-        assert_eq!(replayed.unwrap().operation.id, "done");
-        // After 8 days the uncertain one expires to its unknown outcome.
-        assert_eq!(settle(&store, now + 8 * DAY).expired_reviews, 1);
-        let expired = store.operation("a", "review").unwrap();
-        assert_eq!(
-            (expired.state.as_str(), &expired.result["code"]),
-            ("expired", &json!("review_expired"))
-        );
-        // After 91 days the finished ones go, their keys and IDs retired.
-        assert_eq!(settle(&store, now + 91 * DAY).retired, 2);
-        assert_eq!(
-            error(store.moment_comment_by_key("a", "key-done", Some(&hash))),
-            "idempotency_key_expired"
-        );
-        let replay = operation("replay", crate::MOMENT_COMMENT_KIND);
-        let again = store.create_moment_comment(&replay, "key-refused", &hash, "c", b"r");
-        assert_eq!(error(again), "idempotency_key_expired");
-        assert_eq!(error(store.operation("a", "done")), "operation_expired");
-        // The expired review goes 90 days after it expired; unfinished jobs stay.
-        assert_eq!(settle(&store, now + 99 * DAY).retired, 1);
-        assert_eq!(error(store.operation("a", "review")), "operation_expired");
-        assert!(whole("queued") && whole("sending"));
     }
 
     #[test]

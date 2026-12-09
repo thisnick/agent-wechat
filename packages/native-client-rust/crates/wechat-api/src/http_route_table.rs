@@ -41,7 +41,8 @@ pub(crate) const ROUTES: &[Route] = &[
         request:Body::Type("MomentCommentBody"),query:Body::None,response:Body::Type("MomentCommentOperation"),status:202,
         sdk:&[("request","MomentCommentBody"),("response","MomentCommentOperation")],
         summary:"Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. \
-            An Idempotency-Key is optional: the same key returns the same operation, and without one a repeated request may post the comment twice."},
+            An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. \
+            Without a key, or with one reused after that, a repeated request may post the comment twice."},
     Route {method:"DELETE",path:"/v1/accounts/{a}/moments/{id}/comments/{comment}",id:"deleteMomentComment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state."},
 
     Route {method:"PUT",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"addStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::Type("StickerPackMembershipRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Establish eligible-free pack membership, independently of content acquisition."},

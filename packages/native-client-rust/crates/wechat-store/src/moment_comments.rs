@@ -180,7 +180,6 @@ impl Store {
                 )
                 .optional()?;
             let Some((id, saved)) = row else {
-                crate::retention::ensure_key_live(db, crate::retention::MOMENT_COMMENT_KEY, &key)?;
                 return Ok(None);
             };
             if hash.is_some_and(|hash| hash != saved) {
@@ -193,7 +192,8 @@ impl Store {
     /// Persist a new queued Moments comment with its key, request hash, client
     /// ID and sealed request, or return the comment already stored under the
     /// key (`false`). The same key with another request hash is
-    /// `idempotency_conflict`; a retired key is `idempotency_key_expired`.
+    /// `idempotency_conflict`. Comments are removed 7 days after they were
+    /// created, keys included, so a key reused after that starts a new one.
     pub fn create_moment_comment(
         &self,
         op: &Operation,
@@ -226,7 +226,6 @@ impl Store {
                 }
                 return Ok((read(&tx, &op.account_id, &id)?, false));
             }
-            crate::retention::ensure_key_live(&tx, crate::retention::MOMENT_COMMENT_KEY, &key)?;
             tx.execute(
                 "INSERT INTO operations(id,kind,state,result_json,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![

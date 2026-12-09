@@ -87,8 +87,8 @@ export class NativeSocialMethods extends NativeImageMethods {
   /**
    * Comment on a post, or reply to one of its comments with `replyTo`. The comment is sent once; poll the returned
    * operation. When WeChat may have the comment but the outcome is unknown it stops at `needs_review` and is never sent
-   * again. `idempotencyKey` is optional: retrying with the same key returns the same operation; without one, a retry may
-   * post the comment twice.
+   * again. `idempotencyKey` is optional: retrying with the same key returns the same operation for 7 days, when the
+   * operation and its key are removed; without a key, or with one reused after that, a retry may post the comment twice.
    */
   commentMoment(accountId: string, postId: string, body: MomentCommentBody, idempotencyKey?: string): Promise<MomentCommentOperation> {
     if (idempotencyKey != null && (!idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey)))
