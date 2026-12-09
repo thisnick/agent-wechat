@@ -210,6 +210,29 @@ async fn a_fold_needs_mute_is_one_request_and_finishes_when_sync_shows_it() {
 }
 
 #[tokio::test]
+async fn a_mute_accepted_but_not_yet_synced_lets_the_chat_fold() {
+    let (_temp, core, server) = fixture();
+    save(&core, 0x1);
+    server.answer(&[Some(0), Some(0)]);
+    let mute = ContactMutation::SetContactFlag {
+        username: ANN.into(),
+        flag: ContactFlag::Mute,
+        on: true,
+        expected_version: None,
+    };
+    let (op, _) = core.admit_contact("one", mute, "mute").unwrap();
+    execute(&core, &op).await;
+    assert_eq!(
+        reload(&core, &op).result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    // The saved row still says unmuted, but the accepted mute counts.
+    let fold = run(&core, true, "fold-after-mute").await;
+    assert_eq!(fold.state, "succeeded");
+    assert_eq!(server.bodies().last(), Some(&fold_on()));
+}
+
+#[tokio::test]
 async fn a_pinned_chat_is_unpinned_only_after_wechat_accepts_the_fold() {
     let (_temp, core, server) = fixture();
     save(&core, 0xa01);

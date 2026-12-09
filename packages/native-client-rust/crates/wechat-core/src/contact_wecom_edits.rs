@@ -220,14 +220,15 @@ impl Core {
             codes::CONTACT_NOT_FOUND
         );
         let flag = saved_flag(&contact)?;
+        // A mute WeChat accepted counts before sync brings it back.
         ensure!(
-            !on || flag & ContactFlag::Mute.bit() != 0,
+            !on || self.wecom_setting(account, username, flag, ContactFlag::Mute)?,
             codes::FOLD_REQUIRES_MUTE
         );
         self.authorized_contact_admission(account)?;
         let folded = reader.thread_folded(&[username.to_owned()])?;
         let folded = folded.get(username).copied().flatten();
-        let unpin = on && self.wecom_pinned(account, username, flag)?;
+        let unpin = on && self.wecom_setting(account, username, flag, ContactFlag::Pin)?;
         if folded == Some(on)
             && !unpin
             && !self.wecom_edit_awaiting(account, username, Setting::Flag(ContactFlag::Fold))?
@@ -261,7 +262,7 @@ impl Core {
             return Ok(None);
         }
         let contact = self.profile_reader_owned(account)?.contact(username)?;
-        if !self.wecom_pinned(account, username, saved_flag(&contact)?)? {
+        if !self.wecom_setting(account, username, saved_flag(&contact)?, ContactFlag::Pin)? {
             return Ok(None);
         }
         Ok(Some(openim::oplog_request(
@@ -271,22 +272,28 @@ impl Core {
 
     /// Whether WeChat has the WeCom chat pinned: what the newest pin edit
     /// still waiting for sync set, or else the saved flag (`flag`).
-    fn wecom_pinned(&self, account: &str, username: &str, flag: u32) -> Result<bool> {
+    /// A WeCom chat's pin or mute as it will be once sync catches up: the
+    /// newest edit of it still waiting for sync, otherwise the saved bit.
+    fn wecom_setting(
+        &self,
+        account: &str,
+        username: &str,
+        flag: u32,
+        setting: ContactFlag,
+    ) -> Result<bool> {
         let awaiting = self
             .awaiting_wecom_edits(account, username)?
             .into_iter()
             .filter_map(|(stored, attempt)| match attempt.action {
-                ContactMutation::SetContactFlag {
-                    flag: ContactFlag::Pin,
-                    on,
-                    ..
-                } => Some((stored.operation.created_at, on)),
+                ContactMutation::SetContactFlag { flag, on, .. } if flag == setting => {
+                    Some((stored.operation.created_at, on))
+                }
                 _ => None,
             })
             .max_by(|left, right| left.0.cmp(&right.0));
         Ok(match awaiting {
             Some((_, on)) => on,
-            None => flag & ContactFlag::Pin.bit() != 0,
+            None => flag & setting.bit() != 0,
         })
     }
 
