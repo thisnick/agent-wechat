@@ -33,6 +33,10 @@ pub struct Moment {
     pub comments: Vec<MomentComment>,
     /// Whether this account likes the post, read from the like list.
     pub liked_by_me: bool,
+    /// Whether the post is known to be deleted: this account deleted it, or
+    /// WeChat says it was deleted. Only a read by ID returns such a post;
+    /// lists leave it out and its media are not served.
+    pub deleted: bool,
 }
 
 /// What a Moments post holds.

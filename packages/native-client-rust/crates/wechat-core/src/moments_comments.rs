@@ -195,7 +195,7 @@ impl Core {
         {
             return self.comment_operation(account, stored.operation).await;
         }
-        let post = self.moment_post(account, id, false).await?;
+        let post = self.live_moment_post(account, id).await?;
         let (own, own_nickname) = self.moments_self(account).await?;
         let reply = match &input.reply_to {
             Some(target) => {

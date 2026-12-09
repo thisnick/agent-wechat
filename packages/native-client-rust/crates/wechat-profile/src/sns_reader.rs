@@ -192,6 +192,24 @@ impl ProfileReader {
         }))
     }
 
+    /// Whether the post is listed in the feed or in any album
+    /// (`SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`), the
+    /// tables the official client reads its lists through. A post read only
+    /// by ID (CGI 210) is stored without such a row, so not being listed alone
+    /// does not mean a post was deleted.
+    pub fn moment_listed(&self, tid: u64) -> Result<bool> {
+        let Some(db) = self.sns()? else {
+            return Ok(false);
+        };
+        let (_, high, low) = tid_parts(tid);
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM SnsMainTimeLineBreakFlag WHERE tid_heigh_bit=?1 AND tid_low_bit=?2) \
+             OR EXISTS(SELECT 1 FROM SnsUserTimeLineBreakFlagV2 WHERE tid_heigh_bit=?1 AND tid_low_bit=?2)",
+            [high, low],
+            |r| r.get(0),
+        )?)
+    }
+
     /// One stored post's `SnsTimeLine.content` as stored, or `None` when it
     /// is not stored. [`stage_moment_edit`](crate::stage_moment_edit) reads it.
     pub fn moment_content(&self, tid: u64) -> Result<Option<String>> {

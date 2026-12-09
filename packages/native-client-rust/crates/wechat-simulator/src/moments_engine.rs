@@ -2,8 +2,11 @@
 //! the Moments sync stream. A post reaches the account as a sync object
 //! (command 45) and a contact's like, comment or comment deletion as an action
 //! group (command 46), both under the stream's own ID in the account's shared
-//! sync key. Replies are the raw responses the native client decodes. Their
-//! layout follows the protocol crate's decoders, and all values are synthetic.
+//! sync key. The account can also publish and delete its own posts and read
+//! feed and album pages; a post it published is stored as the post XML the
+//! hub sent, with the ID the service assigns in its `<id>`. Replies are the
+//! raw responses the native client decodes. Their layout follows the protocol
+//! crate's decoders, and all values are synthetic.
 use super::*;
 use wechat_protocol::moments::{SnsActionKind, SyncItem, SYNC_CMD_ACTION_GROUP, SYNC_CMD_OBJECT};
 
@@ -19,6 +22,11 @@ const PAGE: u32 = 32;
 const RELATED: u64 = 0x20000;
 const LIKE: u32 = 1;
 const COMMENT: u32 = 2;
+/// Posts per feed or album page.
+const PAGE_POSTS: u32 = 10;
+/// The XML a post starts with before the service gives it an ID.
+const UNASSIGNED: &str = "<TimelineObject><id>0</id>";
+const MAX_XML: usize = 64 * 1024;
 
 pub(super) fn create(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -31,6 +39,9 @@ pub(super) fn create(db: &Connection) -> Result<()> {
             PRIMARY KEY(account,post,kind,comment,username));
         CREATE TABLE IF NOT EXISTS moment_changes(account TEXT NOT NULL, sequence INTEGER NOT NULL,
             command TEXT NOT NULL, PRIMARY KEY(account,sequence));
+        CREATE TABLE IF NOT EXISTS moment_published(account TEXT NOT NULL, id INTEGER NOT NULL,
+            client_id TEXT NOT NULL, xml TEXT NOT NULL, PRIMARY KEY(account,id),
+            UNIQUE(account,client_id));
         CREATE TABLE IF NOT EXISTS moment_streams(account TEXT PRIMARY KEY,
             waiting INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 0,
             returned INTEGER NOT NULL DEFAULT 0, repeats INTEGER NOT NULL DEFAULT 0);",
@@ -73,8 +84,143 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: MomentsRpc) -
             };
             p::message(&[ok()?])?
         }
+        MomentsRpc::Publish {
+            client_id,
+            create_time,
+            xml,
+        } => {
+            let id = publish_own(db, account, &client_id, create_time, &xml)?;
+            let post = object(db, account, id)?.context("unknown_synthetic_moment")?;
+            p::message(&[ok()?, p::bytes(2, &post)])?
+        }
+        MomentsRpc::DeletePost { id } => {
+            delete_own(db, account, id)?;
+            p::message(&[ok()?])?
+        }
+        MomentsRpc::Feed { max_id } => {
+            let (posts, _) = page(db, account, None, max_id)?;
+            p::message(&[vec![ok()?], posts].concat())?
+        }
+        MomentsRpc::Album { username, max_id } => {
+            let (posts, total) = page(db, account, Some(&username), max_id)?;
+            p::message(&[vec![ok()?], posts, vec![p::uint(5, total)]].concat())?
+        }
     };
     Ok(serde_json::to_value(raw)?)
+}
+
+/// Store a post the account published and return its ID. A client ID already
+/// used returns the post it published.
+fn publish_own(
+    db: &mut Connection,
+    account: &str,
+    client_id: &str,
+    create_time: u32,
+    xml: &str,
+) -> Result<u64> {
+    let author = format!("{UNASSIGNED}<username>{}</username>", own(account));
+    ensure!(
+        !client_id.is_empty()
+            && client_id.len() <= 64
+            && xml.len() <= MAX_XML
+            && xml.starts_with(&author),
+        "invalid_moment_post"
+    );
+    let tx = db.transaction()?;
+    let known: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM moment_published WHERE account=?1 AND client_id=?2",
+            params![account, client_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = known {
+        return Ok(id as u64);
+    }
+    let id = next_post_id(&tx, account)?;
+    tx.execute(
+        "INSERT INTO moment_posts(account,id,author,created,text) VALUES(?1,?2,?3,?4,'')",
+        params![account, id as i64, own(account), create_time],
+    )?;
+    let xml = format!("<TimelineObject><id>{id}</id>{}", &xml[UNASSIGNED.len()..]);
+    tx.execute(
+        "INSERT INTO moment_published(account,id,client_id,xml) VALUES(?1,?2,?3,?4)",
+        params![account, id as i64, client_id, xml],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// The next post ID: above every post stored or published, deleted ones
+/// included, as WeChat never gives an ID twice.
+fn next_post_id(db: &Connection, account: &str) -> Result<u64> {
+    let last: Option<i64> = db.query_row(
+        "SELECT MAX(id) FROM (SELECT id FROM moment_posts WHERE account=?1 \
+         UNION ALL SELECT id FROM moment_published WHERE account=?1)",
+        [account],
+        |r| r.get(0),
+    )?;
+    Ok(last.map_or(FIRST_POST, |last| last as u64 + 1))
+}
+
+/// Delete one of the account's own posts with its likes and comments. A post
+/// that is gone is not an error; another author's post is refused.
+fn delete_own(db: &mut Connection, account: &str, id: u64) -> Result<()> {
+    let tx = db.transaction()?;
+    let author: Option<String> = tx
+        .query_row(
+            "SELECT author FROM moment_posts WHERE account=?1 AND id=?2",
+            params![account, id as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(author) = author {
+        ensure!(author == own(account), "invalid_moment_delete");
+        // Its published XML stays, so its ID is never given again.
+        tx.execute(
+            "DELETE FROM moment_posts WHERE account=?1 AND id=?2",
+            params![account, id as i64],
+        )?;
+        tx.execute(
+            "DELETE FROM moment_reactions WHERE account=?1 AND post=?2",
+            params![account, id as i64],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// One feed page, or with `author` one album page: posts older than `max_id`
+/// (the newest when it is 0), newest first, each as an `ObjectList` entry
+/// (field 4), with the album's total post count.
+fn page(
+    db: &Connection,
+    account: &str,
+    author: Option<&str>,
+    max_id: u64,
+) -> Result<(Vec<Vec<u8>>, u64)> {
+    let below = if max_id == 0 { i64::MAX } else { max_id as i64 };
+    let ids = db
+        .prepare(
+            "SELECT id FROM moment_posts WHERE account=?1 AND id<?2 AND (?3 IS NULL OR author=?3) \
+             ORDER BY id DESC LIMIT ?4",
+        )?
+        .query_map(params![account, below, author, PAGE_POSTS], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let total: u64 = db.query_row(
+        "SELECT count(*) FROM moment_posts WHERE account=?1 AND (?2 IS NULL OR author=?2)",
+        params![account, author],
+        |r| r.get(0),
+    )?;
+    let mut posts = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(post) = object(db, account, id as u64)? {
+            posts.push(p::bytes(4, &post));
+        }
+    }
+    Ok((posts, total))
 }
 
 /// A `BaseResponse` with code 0.
@@ -231,12 +377,21 @@ fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
     else {
         return Ok(None);
     };
-    let xml = format!(
-        "<TimelineObject><id>{id}</id><username>{author}</username><createTime>{created}</createTime>\
-         <contentDesc>{}</contentDesc><ContentObject><contentStyle>2</contentStyle></ContentObject>\
-         </TimelineObject>",
-        escape(&text)
-    );
+    let published: Option<String> = db
+        .query_row(
+            "SELECT xml FROM moment_published WHERE account=?1 AND id=?2",
+            params![account, id as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let xml = published.unwrap_or_else(|| {
+        format!(
+            "<TimelineObject><id>{id}</id><username>{author}</username><createTime>{created}</createTime>\
+             <contentDesc>{}</contentDesc><ContentObject><contentStyle>2</contentStyle></ContentObject>\
+             </TimelineObject>",
+            escape(&text)
+        )
+    });
     let mut likes = Vec::new();
     let mut comments = Vec::new();
     let mut query = db.prepare(
@@ -369,13 +524,7 @@ pub(super) fn publish(
         "invalid_moment_text"
     );
     let tx = db.transaction()?;
-    let id = tx
-        .query_row(
-            "SELECT MAX(id) FROM moment_posts WHERE account=?1",
-            [account],
-            |r| r.get::<_, Option<i64>>(0),
-        )?
-        .map_or(FIRST_POST, |last| last as u64 + 1);
+    let id = next_post_id(&tx, account)?;
     tx.execute(
         "INSERT INTO moment_posts(account,id,author,created,text) VALUES(?1,?2,?3,?4,?5)",
         params![account, id as i64, author, clock(&tx)?, text],

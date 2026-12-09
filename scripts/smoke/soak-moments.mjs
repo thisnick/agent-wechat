@@ -14,12 +14,27 @@
 // - one request per like, unlike, comment and comment deletion;
 // - no Moments sync with a key behind one the simulator already returned,
 //   which a key the hub lost or failed to merge would send.
-// Posting and deleting posts are not covered here.
+// - one post and one feed read per post the account publishes (the hub reads
+//   the feed's first page after a post), and one deletion and one album read
+//   per post it deletes (the album's first page after a deletion);
+// - no request at all to read a post the account deleted: the hub answers
+//   from its deletion record.
 import assert from "node:assert/strict";
 
 /** What the hub may ask the simulator for: request op → expected count. */
 export function emptyExpected() {
-  return { moments_sync: 0, moments_post: 0, moments_like: 0, moments_unlike: 0, moments_comment: 0, moments_delete_comment: 0 };
+  return {
+    moments_sync: 0,
+    moments_post: 0,
+    moments_like: 0,
+    moments_unlike: 0,
+    moments_comment: 0,
+    moments_delete_comment: 0,
+    moments_publish: 0,
+    moments_feed: 0,
+    moments_delete: 0,
+    moments_album: 0,
+  };
 }
 
 /**
@@ -45,11 +60,14 @@ export function findings(requests, moments, expected, crashes = 0) {
 export class MomentsActivity {
   /**
    * `client()` returns the current hub client, `control(input)` sends a
-   * simulator control, and `finishOperation(label, operation)` waits for an
-   * operation to succeed.
+   * simulator control, `requests()` returns the simulator's request counts by
+   * op, and `finishOperation(label, operation)` waits for an operation to
+   * succeed.
    */
-  constructor({ client, control, waitFor, finishOperation, account, peers, seed }) {
-    Object.assign(this, { client, control, waitFor, finishOperation, account, peers, seed });
+  constructor({ client, control, requests, waitFor, finishOperation, account, peers, seed }) {
+    Object.assign(this, { client, control, requests, waitFor, finishOperation, account, peers, seed });
+    // Steps that were two operations, not yet counted by the soak.
+    this.extraOperations = 0;
     this.expected = emptyExpected();
     // Posts the hub has stored, so reacting to them reads nothing.
     this.stored = new Set();
@@ -73,7 +91,15 @@ export class MomentsActivity {
     const steps = [() => this.contactActions(index, fixed, random)];
     if (fixed || random() < 0.5) steps.push(() => this.likeAndUnlike());
     if (fixed || random() < 0.5) steps.push(() => this.commentAndDelete(index));
+    if (fixed || random() < 0.5) steps.push(() => this.postAndDelete(index));
     return steps;
+  }
+
+  /** Operations beyond one per step since the last call. */
+  takeExtraOperations() {
+    const extra = this.extraOperations;
+    this.extraOperations = 0;
+    return extra;
   }
 
   // Contacts act on the account's post and one notice starts the sync; waits
@@ -142,5 +168,26 @@ export class MomentsActivity {
     const after = await this.client().deleteMomentComment(this.account, this.theirs, id);
     this.expected.moments_delete_comment += 1;
     assert.ok(!after.comments.some((comment) => comment.id === id), "comment still on the post after deleting it");
+  }
+
+  // Posts a text Moment only this account sees, then deletes it, and reads it
+  // back as deleted without the hub asking the simulator.
+  async postAndDelete(index) {
+    const content = { kind: "text", text: `Soak moment ${this.seed}.${index}` };
+    const key = `soak-moment-${this.seed}-${index}`;
+    const posted = await this.finishOperation("Moments post", await this.client().postMoment(this.account, { content, visibility: { kind: "only_me" } }, key));
+    this.expected.moments_publish += 1;
+    this.expected.moments_feed += 1;
+    const momentId = posted.result.momentId;
+    assert.ok(momentId, `Moments post without an ID: ${JSON.stringify(posted.result)}`);
+    const deleted = await this.client().deleteMoment(this.account, momentId);
+    this.expected.moments_delete += 1;
+    this.expected.moments_album += 1;
+    assert.equal(deleted.profileError, null, `Moments delete: ${JSON.stringify(deleted)}`);
+    const asked = async () => Object.entries(await this.requests()).filter(([op]) => op.startsWith("moments_"));
+    const before = await asked();
+    assert.equal((await this.client().moment(this.account, momentId)).deleted, true, "a deleted Moment reads as deleted");
+    assert.deepEqual(await asked(), before, "reading a deleted Moment asked the simulator");
+    this.extraOperations += 1;
   }
 }

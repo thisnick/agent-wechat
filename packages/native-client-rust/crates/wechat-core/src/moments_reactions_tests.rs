@@ -103,6 +103,9 @@ async fn an_unlike_and_a_deletion_remove_the_entry_only_after_wechat_accepts() {
         shared,
         wide,
     ];
+    // WeChat still has this own post: a read of it by ID (which asks WeChat
+    // whether an own post no list holds was deleted) finds it.
+    lab.posts.lock().unwrap().insert(BIG + 1, object.clone());
     store(&core, object).await;
     let id = (BIG + 1).to_string();
     // A refused unlike changes nothing.

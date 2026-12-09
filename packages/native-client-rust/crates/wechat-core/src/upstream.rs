@@ -299,13 +299,36 @@ pub trait Upstream: Send + Sync {
         bail!(unavailable(self.kind()))
     }
     /// Send a Moments request: a feed or album page or one post (CGI 211, 212,
-    /// 210), a sync (CGI 214), a like or comment (CGI 213), or an unlike or
-    /// comment deletion (CGI 218).
+    /// 210), a sync (CGI 214), a like or comment (CGI 213), an unlike or
+    /// comment deletion (CGI 218), a new post (CGI 209), deleting this
+    /// account's own post (CGI 218) or the upload routes (CGI 379).
     fn moments(
         &self,
         _state: &mut AccountState,
         _request: &MomentsRequest,
     ) -> Result<MomentsReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Download a Moments video or a video post's thumbnail through the
+    /// Moments CDN on `routes` (command 10005, over TLS).
+    fn moments_cdn_download(
+        &self,
+        _routes: &wechat_protocol::moments::SnsCdnRoutes,
+        _source: &wechat_protocol::moments::SnsMediaSource,
+        _target: wechat_protocol::moments::SnsDownloadTarget,
+    ) -> Result<(
+        wechat_protocol::moments::SnsMediaReply,
+        wechat_protocol::moments::SnsCdnDownloadNotes,
+    )> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload one Moments photo or video to the Moments CDN on `routes`,
+    /// sending each request once.
+    fn moments_upload(
+        &self,
+        _routes: &wechat_protocol::moments::SnsCdnRoutes,
+        _upload: &wechat_protocol::moments::SnsUpload,
+    ) -> Result<wechat_protocol::moments::SnsUploaded> {
         bail!(unavailable(self.kind()))
     }
     /// Whether [`Self::moments`] answers Moments requests. The native

@@ -499,6 +499,12 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_request",
     ),
+    (codes::INVALID_MOMENT_POST, 400, "invalid_moment_post"),
+    (
+        codes::INVALID_MOMENT_POST_TRANSITION,
+        400,
+        "invalid_request",
+    ),
     (
         codes::INVALID_MOMENTS_REQUEST,
         400,
@@ -703,15 +709,52 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::MOMENT_COMMENT_NOT_OWN, 409, "moment_comment_not_own"),
     (
+        codes::MOMENT_DELETE_UNCERTAIN,
+        502,
+        "moment_delete_uncertain",
+    ),
+    (
         codes::MOMENT_MEDIA_UNAVAILABLE,
         404,
         "moment_media_unavailable",
     ),
     (codes::MOMENT_NOT_FOUND, 404, "moment_not_found"),
+    (codes::MOMENT_NOT_OWN, 403, "moment_not_own"),
+    // Raised inside a post job and reported in its result, never as a
+    // request's error.
+    (codes::MOMENT_POST_INTERRUPTED, 500, "operation_failed"),
+    (
+        codes::MOMENT_POST_MEDIA_TOO_LARGE,
+        413,
+        "moment_post_media_too_large",
+    ),
+    (
+        codes::MOMENT_POST_MEDIA_UNSUPPORTED,
+        400,
+        "moment_post_media_unsupported",
+    ),
+    (codes::MOMENT_POST_UNCERTAIN, 500, "operation_failed"),
+    (
+        codes::MOMENT_POST_VIDEO_DURATION,
+        400,
+        "moment_post_video_duration",
+    ),
     (
         codes::MOMENT_REPLY_NOT_ALLOWED,
         409,
         "moment_reply_not_allowed",
+    ),
+    (codes::MOMENT_UPLOAD_REJECTED, 500, "operation_failed"),
+    (codes::MOMENT_UPLOAD_UNCERTAIN, 500, "operation_failed"),
+    (
+        codes::MOMENT_UPLOAD_UNSUPPORTED,
+        501,
+        "moment_upload_unsupported",
+    ),
+    (
+        codes::MOMENTS_MEDIA_CERTIFICATE_MISMATCH,
+        502,
+        "moments_media_certificate_mismatch",
     ),
     (
         codes::MOMENTS_MEDIA_DOWNLOAD_FAILED,

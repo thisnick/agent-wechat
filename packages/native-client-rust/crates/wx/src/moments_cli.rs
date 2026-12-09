@@ -1,7 +1,9 @@
 //! `wx moments`: list the feed or one person's album, read one post, save a
-//! post's photo or video, list notices, and like, unlike, comment on and
-//! delete a comment of a post.
+//! post's photo or video, list notices, like, unlike, comment on and delete a
+//! comment of a post, and publish a post and delete your own post.
 use super::*;
+use sha2::{Digest, Sha256};
+use wechat_store::MomentPostJob;
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
@@ -85,13 +87,117 @@ pub enum MomentsCommand {
         /// Comment ID, from the post's comments.
         comment: String,
     },
+    /// Publish a post. It is sent once: when its outcome is unknown it is
+    /// not sent again; check your album before posting again.
+    Post(Box<PostArgs>),
+    /// Delete one of your own posts. Deleting it again leaves it deleted.
+    Delete {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+}
+
+/// What to post and who may see it.
+#[derive(clap::Args)]
+pub struct PostArgs {
+    /// The post text; optional with photos or a video.
+    #[arg(long, value_name = "TEXT")]
+    text: Option<String>,
+    /// Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order.
+    #[arg(long, value_name = "FILE")]
+    image: Vec<PathBuf>,
+    /// Post this video (MP4, MOV or 3GP, more than 1 and at most 30 seconds).
+    #[arg(long, value_name = "FILE", conflicts_with = "image")]
+    video: Option<PathBuf>,
+    /// Show the post only to you.
+    #[arg(long, conflicts_with_all = ["visible_to", "visible_to_label", "hidden_from", "hidden_from_label", "mention"])]
+    only_me: bool,
+    /// Show the post only to this WeChat ID; repeat for more people.
+    #[arg(long, value_name = "WXID", conflicts_with_all = ["hidden_from", "hidden_from_label"])]
+    visible_to: Vec<String>,
+    /// Show the post only to contacts with this label ID (from wx labels); repeat for more labels.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["hidden_from", "hidden_from_label"])]
+    visible_to_label: Vec<u32>,
+    /// Hide the post from this WeChat ID; repeat for more people.
+    #[arg(long, value_name = "WXID")]
+    hidden_from: Vec<String>,
+    /// Hide the post from contacts with this label ID (from wx labels); repeat for more labels.
+    #[arg(long, value_name = "ID")]
+    hidden_from_label: Vec<u32>,
+    /// Mention this WeChat ID; repeat for up to 10 people.
+    #[arg(long, value_name = "WXID")]
+    mention: Vec<String>,
+    /// Reuse this key when retrying so the daemon publishes the post only once.
+    #[arg(long, value_name = "KEY")]
+    idempotency_key: Option<String>,
+    /// Return as soon as the post job is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for the post job; it keeps running after the wait ends.
+    #[arg(
+        long,
+        default_value_t = 60,
+        conflicts_with = "detach",
+        value_name = "SECONDS"
+    )]
+    wait: u64,
+}
+
+impl PostArgs {
+    /// The files to upload, in post order.
+    fn files(&self) -> Vec<PathBuf> {
+        self.video
+            .clone()
+            .map_or_else(|| self.image.clone(), |video| vec![video])
+    }
+
+    /// The request body: content (with `sources`, the uploads' IDs or, for
+    /// the receipt, the files' digests), visibility and mentions.
+    fn body(&self, sources: &[String]) -> Value {
+        let text = self.text.clone().unwrap_or_default();
+        let content = if self.video.is_some() {
+            json!({"kind": "video", "text": text, "source": sources.first()})
+        } else if !self.image.is_empty() {
+            json!({"kind": "images", "text": text, "sources": sources})
+        } else {
+            json!({"kind": "text", "text": text})
+        };
+        let visibility = if self.only_me {
+            json!({"kind": "only_me"})
+        } else if !self.visible_to.is_empty() || !self.visible_to_label.is_empty() {
+            json!({"kind": "visible_to", "users": self.visible_to, "labelIds": self.visible_to_label})
+        } else if !self.hidden_from.is_empty() || !self.hidden_from_label.is_empty() {
+            json!({"kind": "hidden_from", "users": self.hidden_from, "labelIds": self.hidden_from_label})
+        } else {
+            json!({"kind": "everyone"})
+        };
+        json!({
+            "content": content,
+            "visibility": visibility,
+            "mentions": self.mention,
+        })
+    }
 }
 
 /// Largest Moments file saved: the daemon's video limit.
 const MAX_MEDIA_BYTES: usize = 512 * 1024 * 1024;
 
-pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
+pub(super) async fn run(
+    r: &Remote,
+    settings: &settings::File,
+    command: MomentsCommand,
+) -> Result<Value> {
     match command {
+        MomentsCommand::Post(args) => post(r, settings, *args).await,
+        MomentsCommand::Delete { id } => {
+            r.request(
+                reqwest::Method::DELETE,
+                &r.path(&format!("moments/{}", encode(&id)))?,
+                None,
+                None,
+            )
+            .await
+        }
         MomentsCommand::List {
             author,
             before,
@@ -221,4 +327,253 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
 /// failure (no answer, or a server error) leaves the outcome unknown.
 fn refused_before_job(error: &anyhow::Error) -> bool {
     matches!(crate::outcome::describe(error).exit, 4 | 5 | 9)
+}
+
+/// Publish a post with a receipt beside the client config, as other sends
+/// do: a retry with the same key and body returns the same job.
+async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<Value> {
+    if args.wait > 900 {
+        bail!("wait must be at most 900 seconds");
+    }
+    let files = args.files();
+    if files.is_empty() && args.text.as_deref().is_none_or(str::is_empty) {
+        bail!("give --text, --image or --video");
+    }
+    if files.len() > 9 {
+        bail!("a post holds at most 9 photos");
+    }
+    let mut contents = Vec::new();
+    for file in &files {
+        let length = std::fs::metadata(file)?.len();
+        if length == 0 || length > MAX_MEDIA_BYTES as u64 {
+            bail!("{} is empty or too large", file.display());
+        }
+        contents.push(std::fs::read(file)?);
+    }
+    // The receipt names the files by digest: a retry uploads nothing again
+    // and sends the same request.
+    let digests: Vec<String> = contents
+        .iter()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        .collect();
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&args.body(&digests))?)
+    );
+    let key = args
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(|| format!("moment-{}", uuid::Uuid::new_v4()));
+    let (path, saved) = client_actions::receipt(
+        settings,
+        r,
+        "moments",
+        wechat_store::MOMENT_POST_KIND,
+        &hash,
+        &key,
+        None,
+    )?;
+    let mut saved: PostReceipt =
+        serde_json::from_value(saved).context("invalid Moments post receipt")?;
+    eprintln!("Moments post receipt: {}", path.display());
+    let job = if let Some(id) = saved.operation_id.clone() {
+        r.get(&r.path(&format!("account-operations/{}", encode(&id)))?)
+            .await?
+    } else {
+        let sources = match saved.source_ids.clone() {
+            Some(ids) => ids,
+            None => {
+                let mut ids = Vec::new();
+                for (file, bytes) in files.iter().zip(contents) {
+                    let name = file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .context("invalid file name")?;
+                    let source: wechat_store::OwnedMediaSource =
+                        serde_json::from_value(r.upload(bytes, name).await?)
+                            .context("upload identity missing")?;
+                    ids.push(source.id);
+                }
+                saved.source_ids = Some(ids.clone());
+                saved.write(&path)?;
+                ids
+            }
+        };
+        let body = args.body(&sources);
+        saved.set_state(ReceiptState::Submitting);
+        saved.write(&path)?;
+        let job = r
+            .request(
+                reqwest::Method::POST,
+                &r.path("moments")?,
+                Some(body),
+                Some(&key),
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "post response unavailable; retry with the same post and --idempotency-key {key} (receipt {})",
+                    path.display()
+                )
+            })?;
+        saved.operation_id = Some(check_job(r, &job, None)?.id);
+        saved.set_state(ReceiptState::AcceptedByDaemon);
+        saved.write(&path)?;
+        job
+    };
+    let id = saved
+        .operation_id
+        .clone()
+        .context("invalid Moments post receipt")?;
+    let wait = if args.detach { 0 } else { args.wait };
+    let mut result = wait_operation_checked(r, job, wait, |value| {
+        check_job(r, value, Some(&id)).map(|_| ())
+    })
+    .await?;
+    result["receiptPath"] = json!(path);
+    Ok(result)
+}
+
+/// The daemon returned this account's post job, the one expected.
+fn check_job(r: &Remote, job: &Value, expected: Option<&str>) -> Result<MomentPostJob> {
+    let job: MomentPostJob = serde_json::from_value(job.clone())
+        .context("daemon returned an unexpected Moments post job")?;
+    if job.account_id != r.account()?
+        || job.kind != wechat_store::MOMENT_POST_KIND
+        || job.id.is_empty()
+        || expected.is_some_and(|id| job.id != id)
+    {
+        bail!("daemon returned an unexpected Moments post job");
+    }
+    Ok(job)
+}
+
+/// The Moments post receipt beside the client config, as `client_actions`
+/// keeps receipts: the uploads' IDs once uploaded, the job's ID once the
+/// daemon accepted it, and the other fields kept as they are.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PostReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_ids: Option<Vec<String>>,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
+}
+
+impl PostReceipt {
+    fn set_state(&mut self, state: ReceiptState) {
+        self.rest
+            .insert("state".into(), Value::String(state.name().into()));
+    }
+
+    fn write(&self, path: &std::path::Path) -> Result<()> {
+        client_actions::write_replace(path, &serde_json::to_value(self)?)
+    }
+}
+
+/// Where a receipt's request stands, as the other send receipts name it.
+#[derive(Clone, Copy)]
+enum ReceiptState {
+    Submitting,
+    AcceptedByDaemon,
+}
+
+impl ReceiptState {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Submitting => "submitting",
+            Self::AcceptedByDaemon => "accepted_by_daemon",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post_args(args: &[&str]) -> PostArgs {
+        let mut argv = vec!["wx", "moments", "post"];
+        argv.extend(args);
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::Moments {
+                command: MomentsCommand::Post(args),
+            } => *args,
+            _ => panic!("moments post expected"),
+        }
+    }
+
+    #[test]
+    fn post_flags_build_the_request_body() {
+        let body = post_args(&["--text", "hi", "--only-me"]).body(&[]);
+        assert_eq!(body["visibility"], json!({"kind": "only_me"}));
+        assert_eq!(body["content"], json!({"kind": "text", "text": "hi"}));
+        let body = post_args(&[
+            "--text",
+            "hi",
+            "--visible-to",
+            "wxid_a",
+            "--visible-to-label",
+            "3",
+            "--mention",
+            "wxid_m",
+        ])
+        .body(&[]);
+        assert_eq!(
+            body["visibility"],
+            json!({"kind": "visible_to", "users": ["wxid_a"], "labelIds": [3]})
+        );
+        assert_eq!(body["mentions"], json!(["wxid_m"]));
+        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"]).body(&[]);
+        assert_eq!(
+            body["visibility"],
+            json!({"kind": "hidden_from", "users": [], "labelIds": [7]})
+        );
+        assert_eq!(
+            post_args(&["--text", "hi"]).body(&[])["visibility"]["kind"],
+            "everyone"
+        );
+        let photos = post_args(&["--image", "a.jpg", "--image", "b.png"]);
+        assert_eq!(photos.files().len(), 2);
+        assert_eq!(
+            photos.body(&["s1".into(), "s2".into()])["content"],
+            json!({"kind": "images", "text": "", "sources": ["s1", "s2"]})
+        );
+        let video = post_args(&["--video", "clip.mp4", "--text", "clip"]);
+        assert_eq!(
+            video.body(&["s".into()])["content"],
+            json!({"kind": "video", "text": "clip", "source": "s"})
+        );
+        // Only me takes no list or mention, the two lists exclude each other,
+        // and photos exclude a video.
+        for argv in [
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--text",
+                "x",
+                "--only-me",
+                "--mention",
+                "wxid_m",
+            ],
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--text",
+                "x",
+                "--visible-to",
+                "a",
+                "--hidden-from",
+                "b",
+            ],
+            vec![
+                "wx", "moments", "post", "--image", "a.jpg", "--video", "b.mp4",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(argv).is_err());
+        }
+    }
 }

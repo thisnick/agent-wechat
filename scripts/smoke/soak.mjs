@@ -1,6 +1,7 @@
 // Repeats ordinary activity against the local upstream simulator and checks that
 // the hub's own storage stops growing. All accounts, data and the upstream are
-// synthetic; nothing reaches WeChat.
+// synthetic; nothing reaches WeChat. Besides messages, group changes and pins,
+// rounds post a text Moment only the account sees and delete it again.
 //
 // At each checkpoint the hub is stopped and `wx-dev audit` reads its data folder:
 // - every runtime note has a registered kind and a bounded key;
@@ -339,7 +340,8 @@ async function round(index) {
       [steps[i], steps[j]] = [steps[j], steps[i]];
     }
   for (const step of steps) await step();
-  totals.operations += steps.length;
+  // A Moments post and its deletion are one step but two operations.
+  totals.operations += steps.length + moments.takeExtraOperations();
   let last;
   if (index % 2 === 1) last = await racedGroupChange(index);
   else {
@@ -603,7 +605,7 @@ try {
   await login();
   const created = await finishOperation("create soak group", await a.createGroup(account, { members: peers, name: "Soak group" }, `soak-group-${seed}`));
   room = created.result.groupId;
-  moments = new MomentsActivity({ client: () => a, control, waitFor, finishOperation, account, peers, seed });
+  moments = new MomentsActivity({ client: () => a, control, requests, waitFor, finishOperation, account, peers, seed });
   await moments.setup();
   await beginActivity();
   console.error(`soak: ${rounds} rounds, checkpoint every ${checkpointEvery}, idle ${idleSeconds}s, seed ${seed}`);

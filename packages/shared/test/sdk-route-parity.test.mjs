@@ -185,6 +185,8 @@ const CALLS = {
   unlikeMoment: (c) => c.unlikeMoment(A, "123"),
   commentMoment: (c) => c.commentMoment(A, "123", { text: "Nice", replyTo: "9" }, KEY),
   deleteMomentComment: (c) => c.deleteMomentComment(A, "123", "9"),
+  postMoment: (c) => c.postMoment(A, { content: { kind: "text", text: "hi" } }, KEY),
+  deleteMoment: (c) => c.deleteMoment(A, "123"),
 };
 
 /** The calls media socket is opened by `NativeCallMediaClient`, not a client method. */

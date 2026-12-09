@@ -190,11 +190,14 @@ fn bitrate_budget(duration: f64, audio: bool) -> Result<u64> {
     Ok(video.min(2_000_000))
 }
 
-struct VideoProbe {
-    duration: f64,
+pub(crate) struct VideoProbe {
+    pub(crate) duration: f64,
     container_duration: f64,
-    frame_rate: f64,
-    audio: bool,
+    pub(crate) frame_rate: f64,
+    pub(crate) audio: bool,
+    pub(crate) width: u64,
+    pub(crate) height: u64,
+    pub(crate) codec: String,
 }
 
 fn parse_probe(bytes: &[u8], normal: bool) -> Result<VideoProbe> {
@@ -319,10 +322,13 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
         container_duration,
         frame_rate,
         audio: !audios.is_empty(),
+        width,
+        height,
+        codec: video["codec_name"].as_str().unwrap_or_default().to_owned(),
     })
 }
 
-fn probe(
+pub(crate) fn probe(
     path: &Path,
     normal: bool,
     deadline: Instant,
@@ -389,7 +395,7 @@ fn read_pipe(mut pipe: impl Read, limit: usize, overflow: Arc<AtomicBool>) -> Re
     }
 }
 
-fn execute(
+pub(crate) fn execute(
     mut command: Command,
     output: Option<&Path>,
     deadline: Instant,

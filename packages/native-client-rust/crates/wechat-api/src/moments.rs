@@ -1,14 +1,14 @@
 //! Moments: the feed or one person's album, one post, a post's photo or
-//! video content, the notices the Moments sync stored, and liking,
-//! commenting, unliking and deleting a comment. `lib.rs` registers these
-//! routes.
+//! video content, the notices the Moments sync stored, liking, commenting,
+//! unliking and deleting a comment, and publishing a post and deleting this
+//! account's own post. `lib.rs` registers these routes.
 use super::*;
 use axum::routing::{delete, put};
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route("/v1/accounts/{a}/moments", get(list))
-        .api_route("/v1/accounts/{a}/moments/{id}", get(moment))
+        .api_route("/v1/accounts/{a}/moments", get(list).post(create))
+        .api_route("/v1/accounts/{a}/moments/{id}", get(moment).delete(remove))
         .api_route(
             "/v1/accounts/{a}/moments/{id}/media/{index}/content",
             get(content),
@@ -27,9 +27,18 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 21] {
+pub(crate) fn declarations() -> [String; 30] {
     use ts_rs::TS;
     [
+        wechat_core::MomentPostRequest::decl(),
+        wechat_core::MomentContent::decl(),
+        wechat_core::MomentVisibility::decl(),
+        wechat_core::MomentDeletion::decl(),
+        wechat_store::MomentPostJob::decl(),
+        wechat_store::MomentPostState::decl(),
+        wechat_store::MomentPostResult::decl(),
+        wechat_store::MomentPostPhase::decl(),
+        wechat_store::MomentPostOutcome::decl(),
         wechat_core::Moment::decl(),
         wechat_core::MomentKind::decl(),
         wechat_core::MomentMediaItem::decl(),
@@ -145,6 +154,49 @@ async fn moment(
             .await
             .map_err(logged("post"))?,
     ))
+}
+
+async fn create(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<wechat_core::MomentPostRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    c.require(Some(&a), "send")?;
+    // A key is optional: without one each request is its own post job.
+    let key = if headers.contains_key("idempotency-key") {
+        Some(idempotency_key(&headers)?)
+    } else {
+        None
+    };
+    let job = app
+        .core
+        .post_moment(&a, key, input)
+        .await
+        .map_err(logged("post"))?;
+    Ok((
+        StatusCode::ACCEPTED,
+        checked::<wechat_store::MomentPostJob>(
+            serde_json::to_value(job).map_err(anyhow::Error::from)?,
+        )?,
+    ))
+}
+
+async fn remove(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    c.require(Some(&a), "send")?;
+    let deleted = app
+        .core
+        .delete_moment(&a, &id)
+        .await
+        .map_err(logged("delete"))?;
+    checked::<wechat_core::MomentDeletion>(
+        serde_json::to_value(deleted).map_err(anyhow::Error::from)?,
+    )
 }
 
 async fn content(

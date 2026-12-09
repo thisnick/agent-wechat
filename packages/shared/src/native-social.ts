@@ -3,10 +3,13 @@ import type {
   Moment,
   MomentCommentBody,
   MomentCommentOperation,
+  MomentDeletion,
   MomentMediaQuery,
   MomentNoticePage,
   MomentNoticesQuery,
   MomentPage,
+  MomentPostJob,
+  MomentPostRequest,
   MomentQuery,
   MomentsQuery,
   NativeContactLabelList,
@@ -70,6 +73,24 @@ export class NativeSocialMethods extends NativeImageMethods {
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+  }
+  /**
+   * Publish a post. It runs as a job: poll it with `operation()`. The daemon sends a post once, and a post whose
+   * outcome is unknown ends as `needs_review`. `idempotencyKey` is optional: retrying with the same key and request
+   * returns the same job; without a key, each call starts a separate post job.
+   */
+  postMoment(accountId: string, request: MomentPostRequest, idempotencyKey?: string): Promise<MomentPostJob> {
+    // As the daemon checks it: 1 to 200 printable ASCII characters or spaces.
+    if (idempotencyKey != null && !/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("Invalid Moments post idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/moments`, {
+      method: "POST",
+      headers: idempotencyKey != null ? { "Idempotency-Key": idempotencyKey } : undefined,
+      body: JSON.stringify(request),
+    });
+  }
+  /** Delete one of the account's own posts. Deleting it again leaves it deleted. */
+  deleteMoment(accountId: string, postId: string): Promise<MomentDeletion> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
   }
   /**
    * List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync

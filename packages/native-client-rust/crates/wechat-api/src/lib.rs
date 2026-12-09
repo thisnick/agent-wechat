@@ -453,7 +453,9 @@ fn require_operation_scope(claims: &Claims, account: &str, kind: &str) -> ApiRes
         match kind {
             "login" | "logout" | "forget_credentials" => "login",
             "media-writeback" => "media",
-            "message_recall" | wechat_store::MOMENT_COMMENT_KIND => "send",
+            "message_recall"
+            | wechat_store::MOMENT_COMMENT_KIND
+            | wechat_store::MOMENT_POST_KIND => "send",
             "sync" | "metadata" => "read",
             _ => "admin",
         },

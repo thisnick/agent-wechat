@@ -66,13 +66,30 @@ const wechat_protocol::moments::MAX_COMMENT_BYTES | usize | Longest comment text
 const wechat_protocol::moments::MAX_INTERACTIONS | usize | Most entries accepted in one like, comment or tagged-friend list.
 const wechat_protocol::moments::MAX_OBJECT_DESC_BYTES | usize | Largest post XML (`ObjectDesc`) accepted from one object.
 const wechat_protocol::moments::MAX_PAGE_OBJECTS | usize | Most posts accepted in one page reply.
+const wechat_protocol::moments::MAX_POST_AUDIENCE | usize | Most users or contact tags in one visibility list accepted here. The official client sets no limit of its own.
+const wechat_protocol::moments::MAX_POST_MENTIONS | usize | Most people one post mentions, as the official client allows.
+const wechat_protocol::moments::MAX_POST_PHOTOS | usize | Most photos in one post, as the official client allows.
+const wechat_protocol::moments::MAX_POST_TEXT_BYTES | usize | Largest post text accepted here. The official client sets no limit of its own; the server enforces one.
+const wechat_protocol::moments::MAX_SNS_COVER_BYTES | usize | Largest video cover uploaded.
 const wechat_protocol::moments::MAX_SNS_IMAGE_BYTES | usize | Largest photo or thumbnail accepted.
+const wechat_protocol::moments::MAX_SNS_PHOTO_UPLOAD_BYTES | usize | Largest photo uploaded: the official client's limit for a long image.
 const wechat_protocol::moments::MAX_SNS_VIDEO_BYTES | usize | Largest video accepted.
+const wechat_protocol::moments::MAX_SNS_VIDEO_UPLOAD_BYTES | usize | Largest video uploaded.
 const wechat_protocol::moments::MAX_SYNC_COMMANDS | usize | Most commands accepted in one sync reply.
 const wechat_protocol::moments::OBJECT_DETAIL_CGI | u16 | CGI number of the single-post request (`mmsnsobjectdetail`).
 const wechat_protocol::moments::OBJECT_DETAIL_PATH | &str | Path of the single-post request.
 const wechat_protocol::moments::OBJECT_OP_CGI | u16 | CGI number of the post operation request (`mmsnsobjectop`).
 const wechat_protocol::moments::OBJECT_OP_PATH | &str | Path of the post operation request.
+const wechat_protocol::moments::POST_CGI | u16 | CGI number of the post request (`mmsnspost`).
+const wechat_protocol::moments::POST_MEDIA_PHOTO | u32 | `<media><type>` of a photo in a post.
+const wechat_protocol::moments::POST_MEDIA_VIDEO | u32 | `<media><type>` of a video in a post.
+const wechat_protocol::moments::POST_PATH | &str | Path of the post request.
+const wechat_protocol::moments::SNS_APPROVED_VIDEO_HOSTS | [&str; 36] | The official client's approved video hosts (`clicfg_approved_videohosts`, the list it sets at startup), in its order. A host is compared exactly, case included, as the official client compares it.
+const wechat_protocol::moments::SNS_PHOTO_APP_TYPE | u32 | App type of a Moments photo upload.
+const wechat_protocol::moments::SNS_PHOTO_FILE_TYPE | u32 | File type of a Moments photo upload.
+const wechat_protocol::moments::SNS_VIDEO_APP_TYPE | u32 | App type of a Moments video upload.
+const wechat_protocol::moments::SNS_VIDEO_BLOCK_BYTES | usize | Block size of a video upload, as the official multiphase uploader uses.
+const wechat_protocol::moments::SNS_VIDEO_FILE_TYPE | u32 | File type of a Moments video upload.
 const wechat_protocol::moments::SYNC_CGI | u16 | CGI number of the Moments sync request (`mmsnssync`).
 const wechat_protocol::moments::SYNC_CMD_ACTION_GROUP | i32 | Sync command carrying a like, comment, mention or deletion (`micromsg.SnsActionGroup`).
 const wechat_protocol::moments::SYNC_CMD_OBJECT | i32 | Sync command carrying a post (`micromsg.SnsObject`).
@@ -164,10 +181,16 @@ enum wechat_protocol::media::LargeFileUploadCause | enum | Why a large-file CDN 
 enum wechat_protocol::media::MediaQuality | enum | MISSING DOC
 enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::CommentKind | enum | What a [`CommentRequest`] does.
-enum wechat_protocol::moments::ObjectOp | enum | One post operation the official client sends with CGI 218.
+enum wechat_protocol::moments::ObjectOp | #[non_exhaustive] enum | One post operation the official client sends with CGI 218. More may be added: a match on it needs a wildcard arm.
+enum wechat_protocol::moments::PostContent | #[non_exhaustive] enum | What a post holds, and its photos or video as uploaded.
+enum wechat_protocol::moments::PostVisibility | #[non_exhaustive] enum | Who may see a post: the official composer's four choices.
 enum wechat_protocol::moments::SnsActionKind | enum | What an action does (`SnsAction.Type`), as the official client names the values it handles.
+enum wechat_protocol::moments::SnsCarrierUnsupported | #[non_exhaustive] enum | Why a Moments upload was refused before anything was sent. Uploads go only over TLS, deliberately unlike the official client, which keeps plain TCP as a last resort.
+enum wechat_protocol::moments::SnsDownloadCarrier | #[non_exhaustive] enum | How a Moments file is fetched, from where the official client would fetch it: see [`sns_download_carrier`].
+enum wechat_protocol::moments::SnsDownloadTarget | #[non_exhaustive] enum | Which file of a post a Moments CDN download is for.
 enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are encrypted, from its headers.
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
+enum wechat_protocol::moments::SnsUploadKind | #[non_exhaustive] enum | Whether an upload is a photo or a video.
 enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
 enum wechat_protocol::openim::ContactSyncScene | enum | Why a CGI 15031 request is sent; each maps to the scene Linux sends.
 enum wechat_protocol::openim::OpenImAddOutcome | enum | What an accepted CGI 667 reply means.
@@ -244,6 +267,7 @@ field wechat_protocol::AuthSnapshot::response | alloc::vec::Vec<u8> | MISSING DO
 field wechat_protocol::AuthSnapshot::update_mask | u32 | MISSING DOC
 field wechat_protocol::AvatarBytes::bytes | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::AvatarBytes::username | alloc::string::String | MISSING DOC
+field wechat_protocol::CdnHttpStatus::status | u16 | The HTTP status.
 field wechat_protocol::ChannelsMedia::cdn_file_size | core::option::Option<u64> | Byte length the reply advertises for the CDN copy, when present.
 field wechat_protocol::ChannelsMedia::duration_seconds | core::option::Option<u32> | Play length in seconds, when present.
 field wechat_protocol::ChannelsMedia::file_size | core::option::Option<u64> | Byte length the reply advertises for the video, when present.
@@ -1202,6 +1226,26 @@ field wechat_protocol::moments::CommentRequest::kind | wechat_protocol::moments:
 field wechat_protocol::moments::CommentRequest::own_nickname | alloc::string::String | This account's display name, sent as `FromNickname`.
 field wechat_protocol::moments::CommentRequest::reply | core::option::Option<wechat_protocol::moments::actions::ReplyTarget> | The comment this one replies to.
 field wechat_protocol::moments::ObjectOp::DeleteComment::comment_id | i32 | The comment's 32-bit ID.
+field wechat_protocol::moments::PostContent::Photos::0 | alloc::vec::Vec<wechat_protocol::moments::post::PostMedia> | -
+field wechat_protocol::moments::PostContent::Video::0 | wechat_protocol::moments::post::PostMedia | -
+field wechat_protocol::moments::PostMedia::height | u32 | Height in pixels.
+field wechat_protocol::moments::PostMedia::md5 | alloc::string::String | Lowercase hex MD5 of the uploaded file, written as `<url md5>` for a video only.
+field wechat_protocol::moments::PostMedia::thumb_url | alloc::string::String | The upload's thumbnail address (`thumburl`), the `<thumb>` text. The official client leaves out a `<media>` without one; here the post is refused instead.
+field wechat_protocol::moments::PostMedia::total_size | u64 | Size in bytes of the uploaded file (`<size totalSize>`).
+field wechat_protocol::moments::PostMedia::url | alloc::string::String | The upload's file address (`fileurl`), the `<url>` text.
+field wechat_protocol::moments::PostMedia::width | u32 | Width in pixels of the uploaded photo or video.
+field wechat_protocol::moments::PostObject::content | wechat_protocol::moments::post::PostContent | What the post holds.
+field wechat_protocol::moments::PostObject::create_time | u32 | Creation time in Unix seconds (`<createTime>`).
+field wechat_protocol::moments::PostObject::text | alloc::string::String | Post text (`<contentDesc>`); may be empty for photos or a video.
+field wechat_protocol::moments::PostObject::username | alloc::string::String | This account's WeChat ID (`<username>`).
+field wechat_protocol::moments::PostRequest::client_id | alloc::string::String | The client ID (field 7), see [`post_client_id`]. Keep it with the post before sending.
+field wechat_protocol::moments::PostRequest::mentions | alloc::vec::Vec<alloc::string::String> | WeChat IDs of the people the post mentions (fields 3 and 4), at most [`MAX_POST_MENTIONS`]; none for [`PostVisibility::OnlyMe`].
+field wechat_protocol::moments::PostRequest::object | wechat_protocol::moments::post::PostObject | The post.
+field wechat_protocol::moments::PostRequest::visibility | wechat_protocol::moments::post::PostVisibility | Who may see the post.
+field wechat_protocol::moments::PostVisibility::HiddenFrom::tags | alloc::vec::Vec<u32> | Contact tag IDs; 0 is never sent.
+field wechat_protocol::moments::PostVisibility::HiddenFrom::users | alloc::vec::Vec<alloc::string::String> | WeChat IDs.
+field wechat_protocol::moments::PostVisibility::VisibleTo::tags | alloc::vec::Vec<u32> | Contact tag IDs; 0 is never sent.
+field wechat_protocol::moments::PostVisibility::VisibleTo::users | alloc::vec::Vec<alloc::string::String> | WeChat IDs.
 field wechat_protocol::moments::ReplyTarget::comment_id | i32 | Its 32-bit comment ID.
 field wechat_protocol::moments::ReplyTarget::comment_id2 | u64 | Its 64-bit comment ID.
 field wechat_protocol::moments::ReplyTarget::create_time | u32 | Its creation time in Unix seconds.
@@ -1242,6 +1286,11 @@ field wechat_protocol::moments::SnsActionGroup::object_create_time | u32 | The p
 field wechat_protocol::moments::SnsActionGroup::parent_id | u64 | Field 2.
 field wechat_protocol::moments::SnsActionGroup::refer | core::option::Option<wechat_protocol::moments::sync::SnsAction> | The comment a reply answers (field 4), when present.
 field wechat_protocol::moments::SnsActionGroup::refer_raw | alloc::vec::Vec<u8> | Field 4's bytes as received, or empty when absent.
+field wechat_protocol::moments::SnsCdnDownloadNotes::failed_redirects | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | `https://` redirect addresses that failed, by host, with why (a certificate not valid for the host names it): the download went on with command 10005, as the official client goes back to it.
+field wechat_protocol::moments::SnsCdnDownloadNotes::https_redirect | core::option::Option<alloc::string::String> | The host of the `https://` redirect address the file came from.
+field wechat_protocol::moments::SnsCdnDownloadNotes::private_redirects | u32 | Moves to other CDN addresses (`redirect_proto` PRIVATE) followed.
+field wechat_protocol::moments::SnsCdnDownloadNotes::refused_redirects | alloc::vec::Vec<alloc::string::String> | Hosts of `http://` redirect addresses refused.
+field wechat_protocol::moments::SnsCdnDownloadNotes::retries | u32 | Ranges sent again after a retryable refusal or a lost connection.
 field wechat_protocol::moments::SnsCommentImageInfo::enc_idx | alloc::string::String | Photo encryption index (field 4).
 field wechat_protocol::moments::SnsCommentImageInfo::file_size | u32 | File size (field 12).
 field wechat_protocol::moments::SnsCommentImageInfo::height | u32 | Height (field 10).
@@ -1320,6 +1369,16 @@ field wechat_protocol::moments::SnsObject::with_users | alloc::vec::Vec<wechat_p
 field wechat_protocol::moments::SnsPreDownloadInfo::net_type | u32 | Network type allowed to pre-download (field 2).
 field wechat_protocol::moments::SnsPreDownloadInfo::no_pre_download_range | alloc::string::String | Ranges not to pre-download (field 3).
 field wechat_protocol::moments::SnsPreDownloadInfo::percent | u32 | Percentage to pre-download (field 1).
+field wechat_protocol::moments::SnsUpload::cover | core::option::Option<alloc::vec::Vec<u8>> | A video's cover JPEG; none for a photo, whose thumbnail the server makes.
+field wechat_protocol::moments::SnsUpload::data | alloc::vec::Vec<u8> | The prepared JPEG or MP4.
+field wechat_protocol::moments::SnsUpload::file_key | alloc::string::String | The upload's file key: for a photo `publish_<unix ms>_<index>` (see [`sns_photo_file_key`]), for a video the upload's own ID.
+field wechat_protocol::moments::SnsUpload::height | u32 | Height in pixels.
+field wechat_protocol::moments::SnsUpload::kind | wechat_protocol::media::sns_upload::SnsUploadKind | Photo or video.
+field wechat_protocol::moments::SnsUpload::width | u32 | Width in pixels.
+field wechat_protocol::moments::SnsUploaded::md5 | alloc::string::String | Lowercase hex MD5 of the uploaded file.
+field wechat_protocol::moments::SnsUploaded::thumb_url | alloc::string::String | The thumbnail's address (`thumburl`).
+field wechat_protocol::moments::SnsUploaded::total_size | u64 | Size in bytes of the uploaded file.
+field wechat_protocol::moments::SnsUploaded::url | alloc::string::String | The file's address (`fileurl`).
 field wechat_protocol::moments::SyncItem::id | i32 | Command ID (field 1): [`SYNC_CMD_OBJECT`], [`SYNC_CMD_ACTION_GROUP`] or one this build does not apply.
 field wechat_protocol::moments::SyncItem::payload | alloc::vec::Vec<u8> | The command's bytes (field 2, an `SKBuiltinBuffer_t`).
 field wechat_protocol::moments::SyncReply::commands | alloc::vec::Vec<wechat_protocol::moments::sync::SyncItem> | The commands of field 2 (`CmdList`), as received.
@@ -1541,6 +1600,8 @@ field wechat_protocol::sticker_send::StickerSendChunk::source | &'a [u8] | Compl
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::next_offset | u32 | First byte not yet acknowledged by the service.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::raw | alloc::vec::Vec<u8> | Original response, including unassigned optional fields. Protect at rest.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::total_bytes | u32 | Source size echoed by the service.
+field wechat_protocol::transport::CertificateNameMismatch::host | alloc::string::String | The host name or address requested.
+field wechat_protocol::transport::CertificateNameMismatch::presented | alloc::vec::Vec<alloc::string::String> | The DNS names and IP addresses the certificate is valid for, as it lists them, wildcards included.
 field wechat_protocol::transport::HttpRequest::body | alloc::vec::Vec<u8> | Request body bytes (empty for `GET`).
 field wechat_protocol::transport::HttpRequest::headers | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Additional request headers `(name, value)`.
 field wechat_protocol::transport::HttpRequest::max_response_bytes | usize | Maximum response body bytes permitted before failing closed.
@@ -1703,9 +1764,11 @@ fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::lookup_room | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | Read one group's member roster.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's member roster as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::moments_cdn_routes | async fn(&mut self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of `getcdndns`.
 fn wechat_protocol::AsyncAccountRequest::moments_comment | async fn(&mut self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once.
 fn wechat_protocol::AsyncAccountRequest::moments_object_detail | async fn(&mut self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post; `None` when the server returns no post.
-fn wechat_protocol::AsyncAccountRequest::moments_object_op | async fn(&mut self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post or delete one of its comments, once.
+fn wechat_protocol::AsyncAccountRequest::moments_object_op | async fn(&mut self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post, delete one of its comments or delete this account's own post, once.
+fn wechat_protocol::AsyncAccountRequest::moments_post | async fn(&mut self, request: &wechat_protocol::moments::post::PostRequest) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Post to Moments, once.
 fn wechat_protocol::AsyncAccountRequest::moments_sync | async fn(&mut self, key: &[u8]) -> anyhow::Result<wechat_protocol::moments::sync::SyncReply> | Run one Moments sync with the account's sync key.
 fn wechat_protocol::AsyncAccountRequest::moments_timeline | async fn(&mut self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::AsyncAccountRequest::moments_user_page | async fn(&mut self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album.
@@ -1746,6 +1809,8 @@ fn wechat_protocol::AsyncPushConnection::heartbeat | async fn(&mut self, cursor:
 fn wechat_protocol::AsyncPushConnection::poll | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::push::Notification>> | Wait up to `timeout` (at most 300s) for the next push notification while observing account shutdown and credential renewals promptly.
 fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled sticker probe or byte continuation on this long link, returning raw bytes for durable retention before validating.
 fn wechat_protocol::AsyncPushConnection::sync | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one NewSync page over this long-link connection (CGI 138 / command 121).
+fn wechat_protocol::CdnHttpStatus::find | fn(error: &anyhow::Error) -> core::option::Option<&Self> | Find this error anywhere in an error and its causes.
+fn wechat_protocol::CdnHttpStatus::is_refusal | fn(&self) -> bool | True for a status from 400 to 499: the CDN refused the request without acting on it.
 fn wechat_protocol::ChannelsMedia::decode_key | fn(&self) -> u64 | Seed of the prefix keystream.
 fn wechat_protocol::ChannelsMedia::transport | fn(&self) -> (&str, &str) | Address and token as returned, for building the download request.
 fn wechat_protocol::ChannelsPost::nonce_number | fn(&self) -> anyhow::Result<u64> | Numeric prefix of the nonce, before the first `_`.
@@ -1816,9 +1881,11 @@ fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, us
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
+fn wechat_protocol::NativeClient::moments_cdn_routes | async fn(&self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of a `getcdndns` reply (CGI 379), see [`moments::decode_sns_cdn_routes`].
 fn wechat_protocol::NativeClient::moments_comment | async fn(&self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once. Returns the post as the server now has it, or `None` when the reply carries none.
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
-fn wechat_protocol::NativeClient::moments_object_op | async fn(&self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post or delete one of its comments, once. The reply carries no post: the caller removes the like or comment from its copy.
+fn wechat_protocol::NativeClient::moments_object_op | async fn(&self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post, delete one of its comments or delete this account's own post (CGI 218), once. The reply carries no post: the caller removes the like, comment or post from its copy. A lost reply leaves the outcome unknown.
+fn wechat_protocol::NativeClient::moments_post | async fn(&self, request: &wechat_protocol::moments::post::PostRequest) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Post to Moments, once. Returns the post as the server stored it, with its ID. A lost or unreadable reply leaves the outcome unknown: the post may have been created, so it is not sent again.
 fn wechat_protocol::NativeClient::moments_sync | async fn(&self, key: &[u8]) -> anyhow::Result<wechat_protocol::moments::sync::SyncReply> | Run one Moments sync with the account's sync key `key` (the key NewSync uses). The reply's key is returned for the caller to merge into its stored key; nothing is stored here.
 fn wechat_protocol::NativeClient::moments_timeline | async fn(&self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::NativeClient::moments_user_page | async fn(&self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album, the account's own included.
@@ -2332,6 +2399,11 @@ fn wechat_protocol::mmtls::section | fn(b: &[u8]) -> alloc::vec::Vec<u8> | MISSI
 fn wechat_protocol::mmtls::short_exchange_async | async fn(session: &wechat_protocol::mmtls::ShortSession, host: &str, path: &str, payload: &[u8], timeout: core::time::Duration, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<alloc::vec::Vec<u8>> | Asynchronous MMTLS short-link exchange using a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::mmtls::unpack_longlink | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::mmtls::Longlink> | MISSING DOC
 fn wechat_protocol::mmtls::validate_host | fn(name: &str) -> anyhow::Result<()> | MISSING DOC
+fn wechat_protocol::moments::PostContent::content_style | fn(&self) -> u32 | The post XML's `<contentStyle>`.
+fn wechat_protocol::moments::PostContent::ui_type | fn(&self) -> u32 | The official composer's type: 1 for the text composer, 0 for the photo and video composer. It is part of the client ID.
+fn wechat_protocol::moments::PostMedia::new | fn(url: alloc::string::String, thumb_url: alloc::string::String, md5: alloc::string::String, (width, height): (u32, u32), total_size: u64) -> Self | An uploaded photo or video: its file and thumbnail addresses, the file's MD5, its width and height in pixels and its size in bytes.
+fn wechat_protocol::moments::PostObject::new | fn(username: alloc::string::String, create_time: u32, text: alloc::string::String, content: wechat_protocol::moments::post::PostContent) -> Self | A post by `username`, created at `create_time`, with its text and content.
+fn wechat_protocol::moments::PostRequest::new | fn(object: wechat_protocol::moments::post::PostObject, client_id: alloc::string::String, visibility: wechat_protocol::moments::post::PostVisibility, mentions: alloc::vec::Vec<alloc::string::String>) -> Self | A request for `object` under `client_id`, with who may see it and who it mentions.
 fn wechat_protocol::moments::SnsAction::action_kind | fn(&self) -> core::option::Option<wechat_protocol::moments::sync::SnsActionKind> | The action's kind, or `None` for a value the official client does not handle.
 fn wechat_protocol::moments::SnsAction::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | Decode one `SnsAction`.
 fn wechat_protocol::moments::SnsActionGroup::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | Decode one `SnsActionGroup`. A zero post ID is refused.
@@ -2356,15 +2428,25 @@ fn wechat_protocol::moments::comment_request | fn(state: &wechat_protocol::clien
 fn wechat_protocol::moments::decode_comment | fn(raw: &[u8], id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Decode a like or comment reply (`SnsCommentResponse`): the post as the server now has it (field 2), or `None` when the reply carries none. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error, and a reply without a readable `BaseResponse` is raised with the code `moments_reply_invalid`. Once the code is 0 WeChat has accepted the request, so a post that cannot be decoded, or has another ID, gives `None` as well: the caller reads the post again.
 fn wechat_protocol::moments::decode_object_detail | fn(raw: &[u8], id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Decode a single-post reply. `None` when the reply carries no post, or a post without an ID. A reply that cannot be decoded, or whose post cannot be or has another ID, is raised with the code `moments_reply_invalid`.
 fn wechat_protocol::moments::decode_object_op | fn(raw: &[u8]) -> anyhow::Result<()> | Check a post operation reply (`SnsObjectOpResponse`). As the official client, only its `BaseResponse` code is read: nonzero is a [`ServiceRejected`](crate::ServiceRejected) error. A reply without a readable `BaseResponse` is raised with the code `moments_reply_invalid`.
+fn wechat_protocol::moments::decode_post | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Decode a post reply (`SnsPostResponse`): field 2, the post as the server stored it, with its ID. As the official client, only the `BaseResponse` code is checked; `SpamTips` (field 3) is not read. A nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error. A reply that cannot be decoded, or code 0 without a post that has an ID, is raised with the code `moments_reply_invalid`: the post may still have been created.
+fn wechat_protocol::moments::decode_sns_cdn_routes | fn(input: &[u8], account: &wechat_protocol::client::AccountState) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of an authenticated `getcdndns` reply: see the module comment for the order. The chat group (field 2) binds the reply to `account`, and a rule table must carry its version and UIN.
 fn wechat_protocol::moments::decode_sync | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::sync::SyncReply> | Decode a Moments sync reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded, or whose key is not a sync key, is raised with the code `moments_reply_invalid`. Commands are kept as received, unknown ones too; their payloads are decoded by the caller.
 fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`TimelinePage::skipped`]).
 fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`UserPage::skipped`]). Pinned posts are not read.
 fn wechat_protocol::moments::download_sns_media_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<wechat_protocol::moments::media::SnsMediaReply> | Download one photo, thumbnail or video, as the server sent it.
-fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. Photo addresses are upgraded to HTTPS, as the official client does by default.
+fn wechat_protocol::moments::download_sns_video_cdn | async fn(routes: &wechat_protocol::media::sns_upload::route::SnsCdnRoutes, source: &wechat_protocol::moments::media::SnsMediaSource, target: wechat_protocol::media::sns_upload::download::SnsDownloadTarget, streams: &dyn wechat_protocol::transport::StreamTransport, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<(wechat_protocol::moments::media::SnsMediaReply, wechat_protocol::media::sns_upload::download::SnsCdnDownloadNotes)> | Download `source` through the Moments CDN with command 10005, over TLS: see the module comment. `source` must use [`SnsDownloadCarrier::Cdn`] with `routes`. The reply is the file as sent, with its encrypted prefix (`X-encflag`/`X-enclen`) still to be removed by [`SnsMediaReply::into_plain`]. A refusal is a [`ServiceRejected`](crate::ServiceRejected) error under `moments_media_download_failed`; a route no longer valid is [`SnsRouteStale`]. `http` fetches an `https://` redirect address and must verify certificates and not follow redirects itself.
+fn wechat_protocol::moments::download_sns_video_thumb_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<wechat_protocol::moments::media::SnsMediaReply> | [`download_sns_media_async`] for a video post's thumbnail (an image), which the official client fetches with its video downloader: the reply's encrypted prefix (`X-encflag`/`X-enclen`) is read as for a video.
+fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. The address returned always uses HTTPS: photo addresses are upgraded as the official client does by default, and video addresses too, so `kind` no longer changes the result.
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
-fn wechat_protocol::moments::object_op_request | fn(state: &wechat_protocol::client::AccountState, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post operation request (`SnsObjectOpRequest`): `OpCount` 1 and one `SnsObjectOp` with the post's ID, the operation type and, to delete a comment, its `Ext`. `ExtSpamInfo` is not set.
+fn wechat_protocol::moments::object_op_request | fn(state: &wechat_protocol::client::AccountState, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post operation request (`SnsObjectOpRequest`, CGI 218 `mmsnsobjectop`): `OpCount` 1 and one `SnsObjectOp` with the post's ID, the operation type and, to delete a comment, its `Ext`. `ExtSpamInfo` is not set. Its reply is read with [`decode_object_op`].
+fn wechat_protocol::moments::post_client_id | fn(time: u32, content: &wechat_protocol::moments::post::PostContent) -> alloc::string::String | A post's client ID: the lowercase hex MD5 of `publish_<time>_<ui type>`, where the official client takes the time (in Unix seconds) when its composer opens and the type from [`PostContent::ui_type`].
+fn wechat_protocol::moments::post_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::post::PostRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post request with the fields the official Linux client sets, in field order: 1 `BaseRequest`, 2 `ObjectDesc` (the post XML), 3 and 4 the mentions, 5 `Privacy`, 6 `SyncFlag` 0, 7 `ClientId`, 9 0, then the hidden-from lists (13, 14, 36, 37) or the visible-to lists (16, 17, 38, 39). Field 28, the device report, is never set.
+fn wechat_protocol::moments::post_timeline_object | fn(object: &wechat_protocol::moments::post::PostObject, visibility: &wechat_protocol::moments::post::PostVisibility) -> anyhow::Result<alloc::string::String> | The post XML the official Linux client sends as `ObjectDesc` for this post: elements in its serializer's order, `<private>` 1 only for [`PostVisibility::OnlyMe`]. Width and height are written as pugixml writes a float, which for whole pixel counts is the integer.
+fn wechat_protocol::moments::sns_download_carrier | fn(routes: &wechat_protocol::media::sns_upload::route::SnsCdnRoutes, source: &wechat_protocol::moments::media::SnsMediaSource, target: wechat_protocol::media::sns_upload::download::SnsDownloadTarget) -> wechat_protocol::media::sns_upload::download::SnsDownloadCarrier | Whether the official client would fetch `source` through the Moments CDN: its address names an approved video host (compared exactly, case included) and `routes` has a download route for `target`.
+fn wechat_protocol::moments::sns_photo_file_key | fn(unix_ms: u64, index: usize) -> alloc::string::String | A photo's file key as the official client builds it: `publish_`, the Unix time in milliseconds, `_` and the photo's position in the post.
 fn wechat_protocol::moments::sync_request | fn(state: &wechat_protocol::client::AccountState, key: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a Moments sync request (`SnsSyncRequest`): field 1 the base request, field 2 [`SYNC_SELECTOR`] and field 3 the account's sync key. An empty key is sent as one zero byte, as the official client sends it.
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
+fn wechat_protocol::moments::upload_sns | async fn(routes: &wechat_protocol::media::sns_upload::route::SnsCdnRoutes, upload: &wechat_protocol::media::sns_upload::SnsUpload, streams: &dyn wechat_protocol::transport::StreamTransport, timeout: core::time::Duration) -> anyhow::Result<wechat_protocol::media::sns_upload::SnsUploaded> | Upload one Moments photo or video on `routes`, over `streams`, waiting at most `timeout` for each read or write. Each request is sent once. A refusal is a [`ServiceRejected`] error of the CDN upload service, or a [`crate::CdnHttpStatus`] for a video step; a failure before any byte was written carries [`crate::NativeRequestNotSubmitted`]; any other failure leaves the outcome unknown.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
 fn wechat_protocol::music_card::MusicCard::cover | fn(&self) -> core::option::Option<&str> | The cover the official client shows: `cover_url`, else `thumbnail_url`.
 fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the wire XML of a song or music-video card: `<appmsg>…</appmsg>` followed by `<fromusername>`, with no outer `<msg>`. Send it with AppMsg type `draft.subtype`, and store the account's own copy wrapped in `<msg>`.
@@ -2477,6 +2559,7 @@ fn wechat_protocol::transport::ProtocolTransport::spawner | fn(&self) -> core::o
 fn wechat_protocol::transport::ProtocolTransport::with_lan_login | #[cfg(not(target_arch = \"wasm32\"))] fn(self) -> Self | Let async QR login answer a LAN risk challenge by opening a temporary local TCP listener (ports 8050–8100 on this host's IPv4 addresses). [`Self::native`] enables this; enable it on another bundle only when the host may accept connections from the phone on the local network.
 fn wechat_protocol::transport::ProtocolTransport::with_spawner | fn(self, spawner: alloc::sync::Arc<dyn wechat_protocol::transport::TaskSpawner>) -> Self | Attach a [`TaskSpawner`] so submitted account exchanges detach from the caller's future, preserving handoff barriers and reply adoption across caller cancellation on non-Tokio and `wasm32` executors.
 fn wechat_protocol::transport::StreamTransport::connect | required fn<'a>(&'a self, host: &'a str, port: u16, timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<alloc::boxed::Box<dyn wechat_protocol::transport::AsyncByteStream>>> | Open a raw byte stream to `host:port` within `timeout`.
+fn wechat_protocol::transport::StreamTransport::connect_tls | provided fn<'a>(&'a self, host: &'a str, port: u16, server_name: &'a str, timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<alloc::boxed::Box<dyn wechat_protocol::transport::AsyncByteStream>>> | Open a TLS connection to `host:port`, presenting `server_name` as its SNI and verifying the server's certificate for that name, within `timeout`, and return the decrypted byte stream. A Moments photo upload needs it: the official client sends it over TLS.
 fn wechat_protocol::transport::SystemClock::new | fn() -> Self | Construct a clock anchored at the current monotonic instant.
 fn wechat_protocol::transport::TaskSpawner::spawn | required fn(&self, task: wechat_protocol::transport::TransportFuture<'static, ()>) | Spawn `task` to run to completion independently of the caller's future.
 fn wechat_protocol::transport::TokioSpawner::current | fn() -> anyhow::Result<Self> | Spawn onto the Tokio runtime the caller is running in. Fails outside a runtime.
@@ -2543,6 +2626,7 @@ impl core::clone::Clone for wechat_protocol::AppAttachChunk | impl | -
 impl core::clone::Clone for wechat_protocol::AppAttachRequest | impl | -
 impl core::clone::Clone for wechat_protocol::AuthSnapshot | impl | -
 impl core::clone::Clone for wechat_protocol::AvatarBytes | impl | -
+impl core::clone::Clone for wechat_protocol::CdnHttpStatus | impl | -
 impl core::clone::Clone for wechat_protocol::ChannelsPost | impl | -
 impl core::clone::Clone for wechat_protocol::ChannelsTicket | impl | -
 impl core::clone::Clone for wechat_protocol::ContactLookup | impl | -
@@ -2722,19 +2806,33 @@ impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
 impl core::clone::Clone for wechat_protocol::moments::CommentKind | impl | -
 impl core::clone::Clone for wechat_protocol::moments::CommentRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::ObjectOp | impl | -
+impl core::clone::Clone for wechat_protocol::moments::PostContent | impl | -
+impl core::clone::Clone for wechat_protocol::moments::PostMedia | impl | -
+impl core::clone::Clone for wechat_protocol::moments::PostObject | impl | -
+impl core::clone::Clone for wechat_protocol::moments::PostRequest | impl | -
+impl core::clone::Clone for wechat_protocol::moments::PostVisibility | impl | -
 impl core::clone::Clone for wechat_protocol::moments::ReplyTarget | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SkippedObject | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsAction | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsActionGroup | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsActionKind | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsCdnDownloadNotes | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsCdnRoutes | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentInfo | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsDownloadCarrier | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsDownloadTarget | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsMediaSource | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsObject | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsUpload | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsUploadKind | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsUploaded | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SyncItem | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SyncReply | impl | -
 impl core::clone::Clone for wechat_protocol::moments::TimelinePage | impl | -
@@ -2780,6 +2878,7 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackItem | im
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::clone::Clone for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::clone::Clone for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpMethod | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpRequest | impl | -
@@ -2816,6 +2915,7 @@ impl core::cmp::Eq for wechat_protocol::AccountLifecycle | impl | -
 impl core::cmp::Eq for wechat_protocol::AccountStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::AppAttachChunk | impl | -
 impl core::cmp::Eq for wechat_protocol::AppAttachRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::ChannelsPost | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactMark | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactPrivacyReply | impl | -
@@ -2930,17 +3030,29 @@ impl core::cmp::Eq for wechat_protocol::media_send::SendStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::ObjectOp | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::PostContent | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::PostMedia | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::PostObject | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::PostRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::PostVisibility | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::ReplyTarget | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsAction | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsActionGroup | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsActionKind | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsCdnDownloadNotes | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCommentInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsDownloadCarrier | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsDownloadTarget | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsUploadKind | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsUploaded | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SyncItem | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SyncReply | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
@@ -2972,6 +3084,7 @@ impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2991,6 +3104,7 @@ impl core::cmp::PartialEq for wechat_protocol::AccountLifecycle | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AccountStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AppAttachChunk | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AppAttachRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ChannelsPost | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactMark | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactPrivacyReply | impl | -
@@ -3110,17 +3224,29 @@ impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::ObjectOp | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::PostContent | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::PostMedia | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::PostObject | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::PostRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::PostVisibility | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::ReplyTarget | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsAction | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsActionGroup | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsActionKind | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsCdnDownloadNotes | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCommentInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsDownloadCarrier | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsDownloadTarget | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsUploadKind | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsUploaded | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SyncItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SyncReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
@@ -3152,6 +3278,7 @@ impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -3197,9 +3324,12 @@ impl core::default::Default for wechat_protocol::favorites::FavoriteLocationCont
 impl core::default::Default for wechat_protocol::favorites::FavoriteMediaContent | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::default::Default for wechat_protocol::moments::PostMedia | impl | -
+impl core::default::Default for wechat_protocol::moments::PostVisibility | impl | -
 impl core::default::Default for wechat_protocol::moments::ReplyTarget | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsAction | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsActionGroup | impl | -
+impl core::default::Default for wechat_protocol::moments::SnsCdnDownloadNotes | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::default::Default for wechat_protocol::moments::SnsEmojiInfo | impl | -
@@ -3218,6 +3348,7 @@ impl core::default::Default for wechat_protocol::transport::SystemClock | impl |
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
 impl core::error::Error for wechat_protocol::AccountPersistenceFailed | impl | -
+impl core::error::Error for wechat_protocol::CdnHttpStatus | impl | -
 impl core::error::Error for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::error::Error for wechat_protocol::OpenImServiceError | impl | -
 impl core::error::Error for wechat_protocol::ServiceRejected | impl | -
@@ -3228,7 +3359,10 @@ impl core::error::Error for wechat_protocol::media::ChannelsDownloadFailure | im
 impl core::error::Error for wechat_protocol::media::LargeFileDownloadError | impl | -
 impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
+impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::error::Error for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::error::Error for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
 impl core::error::Error for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountIdentity | impl | -
@@ -3240,6 +3374,7 @@ impl core::fmt::Debug for wechat_protocol::AccountStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::AppAttachChunk | impl | -
 impl core::fmt::Debug for wechat_protocol::AppAttachRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::AuthSnapshot | impl | -
+impl core::fmt::Debug for wechat_protocol::CdnHttpStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsMedia | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsPage | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsPost | impl | -
@@ -3381,10 +3516,24 @@ impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | 
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::CommentKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::ObjectOp | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::PostContent | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::PostMedia | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::PostObject | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::PostRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::PostVisibility | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SkippedObject | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsActionKind | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsCdnDownloadNotes | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsCdnRoutes | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsDownloadCarrier | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsDownloadTarget | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsUpload | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsUploadKind | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsUploaded | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCard | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
@@ -3414,6 +3563,7 @@ impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::fmt::Debug for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpMethod | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpRequest | impl | -
@@ -3435,6 +3585,7 @@ impl core::fmt::Debug for wechat_protocol::wire::Heartbeat | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::TextSendResult | impl | -
 impl core::fmt::Display for wechat_protocol::AccountInterrupted | impl | -
 impl core::fmt::Display for wechat_protocol::AccountPersistenceFailed | impl | -
+impl core::fmt::Display for wechat_protocol::CdnHttpStatus | impl | -
 impl core::fmt::Display for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::fmt::Display for wechat_protocol::OpenImServiceError | impl | -
 impl core::fmt::Display for wechat_protocol::ServiceRejected | impl | -
@@ -3447,7 +3598,10 @@ impl core::fmt::Display for wechat_protocol::media::ChannelsDownloadFailure | im
 impl core::fmt::Display for wechat_protocol::media::LargeFileDownloadError | impl | -
 impl core::fmt::Display for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
+impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::fmt::Display for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::fmt::Display for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
 impl core::fmt::Display for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::hash::Hash for wechat_protocol::AccountInterrupted | impl | -
@@ -3462,6 +3616,7 @@ impl core::hash::Hash for wechat_protocol::favorites::FavoriteSyncSelector | imp
 impl core::hash::Hash for wechat_protocol::favorites::FavoriteTagOperation | impl | -
 impl core::marker::Copy for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
+impl core::marker::Copy for wechat_protocol::CdnHttpStatus | impl | -
 impl core::marker::Copy for wechat_protocol::ContactMark | impl | -
 impl core::marker::Copy for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::marker::Copy for wechat_protocol::LoginStatus | impl | -
@@ -3516,8 +3671,13 @@ impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch 
 impl core::marker::Copy for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::ObjectOp | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsActionKind | impl | -
+impl core::marker::Copy for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::marker::Copy for wechat_protocol::moments::SnsDownloadCarrier | impl | -
+impl core::marker::Copy for wechat_protocol::moments::SnsDownloadTarget | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::marker::Copy for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::marker::Copy for wechat_protocol::moments::SnsUploadKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::marker::Copy for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -3538,6 +3698,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::AccountLifecycle | i
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachChunk | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ChannelsPost | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactMark | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacyReply | impl | -
@@ -3657,17 +3818,29 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStat
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::CommentRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::ObjectOp | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostContent | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostMedia | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostObject | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostVisibility | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::ReplyTarget | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsAction | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsActionGroup | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsActionKind | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCdnDownloadNotes | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCommentInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsDownloadCarrier | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsDownloadTarget | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsEmojiInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsUploadKind | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsUploaded | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SyncItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SyncReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
@@ -3699,6 +3872,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | im
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -4064,7 +4238,7 @@ mod wechat_protocol::location | - | Static location pins (message type 48), read
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
-mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking and deleting a comment (CGI 218 `mmsnsobjectop`).
+mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
 mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and removal (CGI 806).
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
@@ -4093,6 +4267,7 @@ struct wechat_protocol::AsyncAccountRequest | struct { private fields } | A sing
 struct wechat_protocol::AsyncPushConnection | struct { private fields } | Persistent asynchronous account notification connection backed by a pluggable [`crate::transport::ProtocolTransport`].
 struct wechat_protocol::AuthSnapshot | struct { public fields } | Raw accepted auth sections, retained only inside the encrypted account state. The update mask describes native application gates; presence alone does not mean an optional section changed active account credentials.
 struct wechat_protocol::AvatarBytes | struct { public fields } | MISSING DOC
+struct wechat_protocol::CdnHttpStatus | struct { public fields } | The CDN answered a request with an HTTP status other than 200.
 struct wechat_protocol::ChannelsMedia | struct { private fields } | Fresh playback material for a post's single video, kept together as returned.
 struct wechat_protocol::ChannelsPage | struct (_) | The authenticated page address for one post. Credential material, not a share link.
 struct wechat_protocol::ChannelsPost | struct { public fields } | A post this client may resolve: its object ID and the card's full nonce.
@@ -4287,10 +4462,15 @@ struct wechat_protocol::mmtls::Record | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::ShortSession | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::Ticket | struct { public fields } | MISSING DOC
 struct wechat_protocol::moments::CommentRequest | struct { public fields } | One like or comment (`SnsCommentRequest`, CGI 213).
+struct wechat_protocol::moments::PostMedia | #[non_exhaustive] struct { public fields } | One uploaded photo or video as the post XML names it.
+struct wechat_protocol::moments::PostObject | #[non_exhaustive] struct { public fields } | The post as its XML describes it.
+struct wechat_protocol::moments::PostRequest | #[non_exhaustive] struct { public fields } | One post request (`SnsPostRequest`, CGI 209).
 struct wechat_protocol::moments::ReplyTarget | struct { public fields } | The comment a reply answers, as the post stores it.
 struct wechat_protocol::moments::SkippedObject | struct { public fields } | A post in a page reply that could not be decoded. The rest of the page is still read.
 struct wechat_protocol::moments::SnsAction | struct { public fields } | One action (`micromsg.SnsAction`).
 struct wechat_protocol::moments::SnsActionGroup | struct { public fields } | One like, comment, mention or deletion notice (`micromsg.SnsActionGroup`).
+struct wechat_protocol::moments::SnsCdnDownloadNotes | #[non_exhaustive] struct { public fields } | What a Moments CDN download did besides fetching the file, for the caller's log. Holds hosts only, never an address's path or query.
+struct wechat_protocol::moments::SnsCdnRoutes | struct { private fields } | The Moments upload routes of one `getcdndns` reply: one for photos, one for videos. Read with [`decode_sns_cdn_routes`].
 struct wechat_protocol::moments::SnsCommentImageInfo | struct { public fields } | A photo in a comment (`micromsg.SnsCommentImageInfo`). Every key and index is a string on the wire.
 struct wechat_protocol::moments::SnsCommentInfo | struct { public fields } | One like, comment or tagged friend (`micromsg.SnsCommentInfo`).
 struct wechat_protocol::moments::SnsEmojiInfo | struct { public fields } | A sticker in a comment (`micromsg.SnsEmojiInfo`).
@@ -4298,6 +4478,9 @@ struct wechat_protocol::moments::SnsMediaReply | struct { private fields } | A d
 struct wechat_protocol::moments::SnsMediaSource | struct { public fields } | Where one photo, thumbnail or video is, as the post XML gives it: the text and attributes of a `<url>` or `<thumb>` element and the media's `<enc>`.
 struct wechat_protocol::moments::SnsObject | struct { public fields } | One Moments post as the server returns it (`micromsg.SnsObject`).
 struct wechat_protocol::moments::SnsPreDownloadInfo | struct { public fields } | Video pre-download hints (`micromsg.PreDownloadInfo`).
+struct wechat_protocol::moments::SnsRouteStale | #[non_exhaustive] struct unit | The route stopped being valid (`retcode` -5103011, or `isgetcdn`): read `getcdndns` again and download once more.
+struct wechat_protocol::moments::SnsUpload | struct { public fields } | One prepared Moments photo or video to upload, as plain bytes.
+struct wechat_protocol::moments::SnsUploaded | struct { public fields } | What an accepted upload returned: the addresses the post XML names.
 struct wechat_protocol::moments::SyncItem | struct { public fields } | One command of a sync reply (`CmdItem`).
 struct wechat_protocol::moments::SyncReply | struct { public fields } | One Moments sync reply (`SnsSyncResponse`). Every command is kept, in order, whatever its ID.
 struct wechat_protocol::moments::TimelinePage | struct { public fields } | One feed reply (`SnsTimeLineResponse`).
@@ -4336,6 +4519,7 @@ struct wechat_protocol::sticker_packs::StickerPackSummary | struct { public fiel
 struct wechat_protocol::sticker_send::StickerSendAcknowledgement | struct { public fields } | Validated progress. A server ID alone does not establish final acceptance.
 struct wechat_protocol::sticker_send::StickerSendChunk | struct<'a> { public fields } | Journaled request identity and bytes, shared by the probe and all continuations.
 struct wechat_protocol::sticker_upload::StickerUploadAcknowledgement | struct { public fields } | A validated acknowledgement for one direct upload chunk.
+struct wechat_protocol::transport::CertificateNameMismatch | #[non_exhaustive] struct { public fields } | The server's certificate chain is trusted, but the certificate is not valid for the host requested, so the connection closed before anything was sent.
 struct wechat_protocol::transport::HttpOverStream | struct<S> { private fields } | Strict plaintext HTTP/1.1 client layered on top of a [`StreamTransport`].
 struct wechat_protocol::transport::HttpRequest | struct { public fields } | Bounded HTTP request prepared by `wechat-protocol` after host, route, and payload validation.
 struct wechat_protocol::transport::HttpResponse | struct { public fields } | Bounded HTTP response returned by an [`HttpTransport`].
@@ -4589,8 +4773,16 @@ variant wechat_protocol::media_send::SendStatus::Rejected | - | MISSING DOC
 variant wechat_protocol::media_send::SendStatus::ServerAccepted | - | MISSING DOC
 variant wechat_protocol::moments::CommentKind::Comment | - | Comment on the post or reply to a comment (`SnsAction.Type` 2).
 variant wechat_protocol::moments::CommentKind::Like | - | Like the post (`SnsAction.Type` 1).
+variant wechat_protocol::moments::ObjectOp::Delete | - | Delete this account's own post (`OpType` 1, no `Ext`). The official client sends it once, with no automatic retry; deleting a post that is already gone is harmless.
 variant wechat_protocol::moments::ObjectOp::DeleteComment | { public fields } | Delete a comment (`OpType` 4); `Ext` holds a serialized `SnsObjectOpDeleteComment` with only its 32-bit comment ID.
 variant wechat_protocol::moments::ObjectOp::Unlike | - | Take this account's like back (`OpType` 5, no `Ext`).
+variant wechat_protocol::moments::PostContent::Photos | (alloc::vec::Vec<wechat_protocol::moments::post::PostMedia>) | One to nine photos (`contentStyle` 1, each `<media>` type 2).
+variant wechat_protocol::moments::PostContent::Text | - | Text only (`contentStyle` 2).
+variant wechat_protocol::moments::PostContent::Video | (wechat_protocol::moments::post::PostMedia) | One video (`contentStyle` 15, `<media>` type 6).
+variant wechat_protocol::moments::PostVisibility::Everyone | - | Everyone who may see this account's Moments (mode 1, the default).
+variant wechat_protocol::moments::PostVisibility::HiddenFrom | { public fields } | Everyone but these users and the contacts with these tags (mode 4).
+variant wechat_protocol::moments::PostVisibility::OnlyMe | - | Only this account (mode 2): `<private>1</private>` and `Privacy` 1. The official composer allows no mentions with it.
+variant wechat_protocol::moments::PostVisibility::VisibleTo | { public fields } | Only these users and the contacts with these tags (mode 3).
 variant wechat_protocol::moments::SnsActionKind::AdAction | - | 10: an action on an advertisement.
 variant wechat_protocol::moments::SnsActionKind::AdComment | - | 8: a comment on an advertisement.
 variant wechat_protocol::moments::SnsActionKind::AdLike | - | 7: a like on an advertisement.
@@ -4599,11 +4791,20 @@ variant wechat_protocol::moments::SnsActionKind::DeleteComment | - | 9: a commen
 variant wechat_protocol::moments::SnsActionKind::DeletePost | - | 11: the post was deleted.
 variant wechat_protocol::moments::SnsActionKind::Like | - | 1: a like.
 variant wechat_protocol::moments::SnsActionKind::Mention | - | 4: this account was mentioned or tagged.
+variant wechat_protocol::moments::SnsCarrierUnsupported::RouteWithoutTls | - | The route offers no TLS, and an upload is never sent in the clear.
+variant wechat_protocol::moments::SnsCarrierUnsupported::Tls | - | The stream transport opens no TLS connections ([`crate::transport::StreamTransport::connect_tls`]).
+variant wechat_protocol::moments::SnsDownloadCarrier::Cdn | - | Through the Moments CDN with command 10005 over TLS, as the official client does: [`download_sns_video_cdn`].
+variant wechat_protocol::moments::SnsDownloadCarrier::CdnWithoutTls | - | The official client would use the Moments CDN, but the route offers no TLS and it would send plain TCP. This crate downloads from the address's own host over HTTPS instead.
+variant wechat_protocol::moments::SnsDownloadCarrier::Host | - | From the address's own host, over HTTPS: the address is not on an approved video host, or `getcdndns` has no download route.
+variant wechat_protocol::moments::SnsDownloadTarget::Video | - | A post's video (app type 102, file type 20202).
+variant wechat_protocol::moments::SnsDownloadTarget::VideoThumb | - | A video post's thumbnail (app type 150, file type 20205).
 variant wechat_protocol::moments::SnsEncryption::None | - | The reply is the plain file.
 variant wechat_protocol::moments::SnsEncryption::Prefix | (usize) | Only the first bytes are (`X-encflag` nonzero and `X-enclen`); videos only.
 variant wechat_protocol::moments::SnsEncryption::Whole | - | Every byte is encrypted (`x-Enc` nonzero).
 variant wechat_protocol::moments::SnsMediaKind::Image | - | A photo, a thumbnail or a video's cover.
 variant wechat_protocol::moments::SnsMediaKind::Video | - | A video.
+variant wechat_protocol::moments::SnsUploadKind::Photo | - | A photo: one stream request.
+variant wechat_protocol::moments::SnsUploadKind::Video | - | A video with its cover: a multiphase upload.
 variant wechat_protocol::moments::UserPageStatus::End | - | The album ends: code 0 without posts, 202 or 207.
 variant wechat_protocol::moments::UserPageStatus::EndAfter203 | - | The album ends: code 203.
 variant wechat_protocol::moments::UserPageStatus::Limited | - | The album ends: codes 2001, 2003, 2004 and 2005, which the server sends for an album the author limits (inferred from its footer text).
@@ -4652,6 +4853,7 @@ variant wechat_protocol::transport::TransportError::Disconnected | - | Connectio
 variant wechat_protocol::transport::TransportError::Interrupted | - | The connection was established but failed or closed before the response completed. CDN transfers retry the same address once for this, as for a dropped keep-alive connection, rather than failing over.
 variant wechat_protocol::transport::TransportError::ResponseTooLarge | - | The HTTP response body exceeded `HttpRequest::max_response_bytes`.
 variant wechat_protocol::transport::TransportError::Timeout | - | Connection, read, or write deadline elapsed.
+variant wechat_protocol::transport::TransportError::TlsUnsupported | - | The transport opens no TLS connections: [`StreamTransport::connect_tls`] has no implementation here. No connection was made.
 variant wechat_protocol::webview_a8key::A8KeyRoute::Minor | - | Minor-mode pages (`minor-geta8key`, CGI 812).
 variant wechat_protocol::webview_a8key::A8KeyRoute::Mp | - | Official Account and Open Platform pages (`mp-geta8key`, CGI 238).
 variant wechat_protocol::webview_a8key::A8KeyRoute::Pay | - | WeChat Pay pages (`pay-geta8key`, CGI 835).

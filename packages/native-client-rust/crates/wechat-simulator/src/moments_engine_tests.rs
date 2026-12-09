@@ -252,3 +252,131 @@ fn the_accounts_likes_and_comments_change_the_post_the_replies_carry() {
     );
     assert_eq!(deleted.current.comment_id, 2);
 }
+
+fn xml(author: &str, text: &str) -> String {
+    format!(
+        "{UNASSIGNED}<username>{author}</username><createTime>1796700000</createTime>\
+         <contentDesc>{text}</contentDesc></TimelineObject>"
+    )
+}
+
+fn published(engine: &Engine, session: &Session, client_id: &str, text: &str) -> SnsObject {
+    let request = MomentsRpc::Publish {
+        client_id: client_id.into(),
+        create_time: 1_796_700_000,
+        xml: xml("sim_personal", text),
+    };
+    m::decode_post(&rpc(engine, session, request)).unwrap()
+}
+
+fn feed(engine: &Engine, session: &Session, max_id: u64) -> Vec<u64> {
+    let page = m::decode_timeline(&rpc(engine, session, MomentsRpc::Feed { max_id })).unwrap();
+    page.objects.iter().map(|o| o.id).collect()
+}
+
+fn album(engine: &Engine, session: &Session, username: &str) -> m::UserPage {
+    let request = MomentsRpc::Album {
+        username: username.into(),
+        max_id: 0,
+    };
+    m::decode_user_page(&rpc(engine, session, request)).unwrap()
+}
+
+#[test]
+fn own_posts_are_published_paged_and_deleted() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let first = published(&engine, &session, "client-1", "first");
+    assert_eq!(first.id, FIRST_POST);
+    assert_eq!(first.username, "sim_personal");
+    let desc = String::from_utf8(first.object_desc.clone()).unwrap();
+    assert!(desc.starts_with(&format!("<TimelineObject><id>{}</id><username>", first.id)));
+    // A repeated client ID returns the post it published.
+    let again = published(&engine, &session, "client-1", "changed");
+    assert_eq!(
+        (again.id, &again.object_desc),
+        (first.id, &first.object_desc)
+    );
+    let posted: Vec<u64> = (2..=12)
+        .map(|n| published(&engine, &session, &format!("client-{n}"), "more").id)
+        .collect();
+    // Newest first, a page at a time, older than `max_id`.
+    let page = feed(&engine, &session, 0);
+    assert_eq!(page.len(), 10);
+    assert_eq!(page[0], *posted.last().unwrap());
+    assert_eq!(
+        feed(&engine, &session, page[9]),
+        vec![first.id + 1, first.id]
+    );
+    let own = album(&engine, &session, "sim_personal");
+    assert_eq!(own.objects.iter().map(|o| o.id).collect::<Vec<_>>(), page);
+    assert_eq!(own.object_total_count, Some(12));
+    assert!(album(&engine, &session, "sim_mei").objects.is_empty());
+    let detail = m::decode_object_detail(
+        &rpc(&engine, &session, MomentsRpc::Post { id: first.id }),
+        first.id,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(detail.object_desc, first.object_desc);
+    // Deleting it, or deleting it again, leaves it gone.
+    for _ in 0..2 {
+        m::decode_object_op(&rpc(
+            &engine,
+            &session,
+            MomentsRpc::DeletePost { id: first.id },
+        ))
+        .unwrap();
+    }
+    let gone = rpc(&engine, &session, MomentsRpc::Post { id: first.id });
+    assert!(m::decode_object_detail(&gone, first.id).unwrap().is_none());
+    assert_eq!(feed(&engine, &session, page[9]), vec![first.id + 1]);
+    // A deleted post's ID is never given again, not even the newest's.
+    let newest = *posted.last().unwrap();
+    m::decode_object_op(&rpc(
+        &engine,
+        &session,
+        MomentsRpc::DeletePost { id: newest },
+    ))
+    .unwrap();
+    let after = published(&engine, &session, "client-13", "after");
+    assert_eq!(after.id, newest + 1);
+    let requests = engine.requests.lock().unwrap();
+    assert_eq!(requests.get("moments_publish"), Some(&14));
+    assert_eq!(requests.get("moments_delete"), Some(&3));
+}
+
+#[test]
+fn a_post_must_name_this_account_and_a_contacts_post_cannot_be_deleted() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let call = |request| {
+        engine.request(Request::Moments {
+            session: session.clone(),
+            request,
+        })
+    };
+    let error = call(MomentsRpc::Publish {
+        client_id: "client".into(),
+        create_time: 1,
+        xml: xml("sim_mei", "not mine"),
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "invalid_moment_post");
+    let theirs = publish(&engine, Some("sim_mei"), false);
+    let error = call(MomentsRpc::DeletePost { id: theirs }).unwrap_err();
+    assert_eq!(error.to_string(), "invalid_moment_delete");
+    let stale = Session {
+        account: "personal".into(),
+        generation: session.generation + 1,
+    };
+    let error = engine
+        .request(Request::Moments {
+            session: stale,
+            request: MomentsRpc::Feed { max_id: 0 },
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "auth_required");
+}

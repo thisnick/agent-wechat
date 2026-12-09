@@ -1,7 +1,7 @@
 ---
 title: 发送消息
-description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，并撤回你发出的消息。
-sourceHash: "c8d39ffbf402"
+description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
+sourceHash: "0473b045fdc6"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -306,6 +306,54 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </TabItem>
 </Tabs>
 
+<Aside title="使用提示">
+- **响应丢失并不代表发送失败。** 发送前，`wx` 会保存一条带有幂等键的回执。如果网络中断，请使用 `wx messages sends lookup --idempotency-key KEY` 查询发送情况，而不是再次发送。通过 HTTP 时，使用 `GET /sends/by-idempotency-key?key=`。参见[发送与恢复](/how-it-works/sends/)。
+- **引用回复目前为实验性功能。** 服务器是否接受，以及手机上的显示方式，尚未完全验证。文本限制为 16 KiB，其中包括提及的名称。引用媒体消息并不保证之后可以下载。
+</Aside>
+
+## 发表朋友圈 \{#post-to-moments}
+
+发布文字、最多 9 张照片（JPEG、PNG 或 BMP），或一段时长大于 1 秒、不超过 30 秒的视频（MP4、MOV 或 3GP）到你的朋友圈，并选择谁可以看到。照片和视频在上传前会像官方客户端一样调整尺寸并重新编码。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments post --text "Hello" --only-me
+wx moments post --image a.jpg --image b.png --text "Weekend" --visible-to-label 3
+wx moments post --video clip.mp4 --hidden-from WXID --mention FRIEND_WXID
+wx moments delete POST_ID
+```
+
+命令最多等待 60 秒，并输出该任务；其 `result.momentId` 即为新动态的 ID。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+先使用 `POST /uploads` 上传每张照片或视频，然后：
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: moment-001" \
+  -d '{"content": {"kind": "images", "text": "Weekend", "sources": ["UPLOAD_ID"]},
+       "visibility": {"kind": "visible_to", "labelIds": [3]}}' \
+  "$WX/accounts/$ACCOUNT/moments"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
+```
+
+令牌需要 `send` 权限范围。发表时返回 `202` 以及一个 `moment_post` 任务，可使用 `GET /account-operations/{id}` 轮询。`Idempotency-Key` 是可选的：使用相同的键重复发送相同的请求会返回同一个任务，而没有键的每次请求都会发起一条新动态。`wx` 始终会发送一个键。
+
+</TabItem>
+</Tabs>
+
+可见范围可选 `everyone`（默认）、`only_me`、`visible_to` 或 `hidden_from`，后两者需分别提供微信 ID 和联系人标签 ID。一条动态最多可以 @ 10 位好友，但仅自己可见时不能 @。你只能删除自己发布的动态。
+
+<Aside title="使用提示">
+- **动态不会被发送两次。** 如果结果丢失，或上传的回复一直没有到达，任务会以 `needs_review` 结束；请先查看你的相册，再决定是否重新发表。要在响应丢失后找回发表任务，可使用 `GET /account-operations/{id}` 读取它，或使用相同的 `Idempotency-Key` 重新发送请求；`wx moments post` 会保存回执，使用相同的 `--idempotency-key` 再次运行时会返回同一个任务。再次删除动态是无害的。
+- **照片和视频只通过加密连接上传。** 如果微信没有为你的账号提供任何加密连接，或本机无法建立加密连接，发表会在发送任何内容之前失败（`moment_upload_unsupported`）。官方客户端会回退到未加密连接；agent-wechat 则不会。
+- **已删除的动态会从信息流和相册中消失。** 在 30 天内按 ID 读取时，它会返回并标记为 `deleted: true`；一旦 Profile 不再保存该动态，则只返回其 ID、作者和时间。其照片和视频不再提供。
+</Aside>
+
 ## 朋友圈点赞与评论 \{#react-to-moments}
 
 为朋友圈动态点赞、取消点赞、发表评论、回复评论，或删除你自己的评论。使用 `wx moments list` 或 `wx moments get` 获取动态和评论的 ID。
@@ -338,6 +386,4 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 <Aside title="使用提示">
 - **评论只发送一次。** 如果守护进程无法确定微信是否已收到，该操作会停在 `needs_review`，而不会再次发送。通过 HTTP 时，`Idempotency-Key` 是可选的：使用相同的键重试会返回同一个操作，而不带键重试则可能导致评论被发布两次。无论状态如何，评论的操作及其键都会在评论发布 7 天后删除；之后该操作显示为已过期，再次使用该键会发布一条新评论。`wx` 始终会发送一个键并将其打印出来；如需重试，请使用 `--idempotency-key` 并传入该键。`wx moments comment` 会显示新评论的 ID；`wx moments get POST_ID` 会显示该评论。
 - **只能回复好友的评论**，与官方客户端一致。
-- **响应丢失并不代表发送失败。** 发送前，`wx` 会保存一条带有幂等键的回执。如果网络中断，请使用 `wx messages sends lookup --idempotency-key KEY` 查询发送情况，而不是再次发送。通过 HTTP 时，使用 `GET /sends/by-idempotency-key?key=`。参见[发送与恢复](/how-it-works/sends/)。
-- **引用回复目前为实验性功能。** 服务器是否接受，以及手机上的显示方式，尚未完全验证。文本限制为 16 KiB，其中包括提及的名称。引用媒体消息并不保证之后可以下载。
 </Aside>

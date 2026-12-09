@@ -265,7 +265,7 @@ enum Command {
         cursor: Option<String>,
     },
     /// Read the Moments feed, albums, posts and notices, save their photos and
-    /// videos, and like or comment on posts.
+    /// videos, like or comment on posts, and post and delete your own posts.
     Moments {
         #[command(subcommand)]
         command: moments_cli::MomentsCommand,

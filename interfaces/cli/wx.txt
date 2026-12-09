@@ -765,7 +765,7 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, and like or comment on posts
+wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, like or comment on posts, and post and delete your own posts
 wx moments comment | - | Comment on a post, or reply to one of its comments. It is sent once: retry with the printed idempotency key, never without it
 wx moments comment --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx moments comment --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
@@ -773,6 +773,8 @@ wx moments comment --reply-to | takes <REPLY_TO> | Reply to this comment ID, fro
 wx moments comment --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx moments comment <ID> | position 1, required | Post ID from wx moments list
 wx moments comment <TEXT> | position 2, required | Comment text
+wx moments delete | - | Delete one of your own posts. Deleting it again leaves it deleted
+wx moments delete <ID> | position 1, required | Post ID from wx moments list
 wx moments get | - | Show one Moments post with its likes and comments
 wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
 wx moments get <ID> | position 1, required | Post ID from wx moments list
@@ -792,6 +794,19 @@ wx moments notices | - | List the likes, comments, replies and mentions on your 
 wx moments notices --before | takes <BEFORE> | Continue below this notice ID: the previous page's `next`
 wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
 wx moments notices --unread | switch | Only unread notices
+wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
+wx moments post --detach | switch | Return as soon as the post job is queued instead of waiting for it
+wx moments post --hidden-from | takes <WXID>, repeatable | Hide the post from this WeChat ID; repeat for more people
+wx moments post --hidden-from-label | takes <ID>, repeatable | Hide the post from contacts with this label ID (from wx labels); repeat for more labels
+wx moments post --idempotency-key | takes <KEY> | Reuse this key when retrying so the daemon publishes the post only once
+wx moments post --image | takes <FILE>, repeatable | Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order
+wx moments post --mention | takes <WXID>, repeatable | Mention this WeChat ID; repeat for up to 10 people
+wx moments post --only-me | switch | Show the post only to you
+wx moments post --text | takes <TEXT> | The post text; optional with photos or a video
+wx moments post --video | takes <FILE> | Post this video (MP4, MOV or 3GP, more than 1 and at most 30 seconds)
+wx moments post --visible-to | takes <WXID>, repeatable | Show the post only to this WeChat ID; repeat for more people
+wx moments post --visible-to-label | takes <ID>, repeatable | Show the post only to contacts with this label ID (from wx labels); repeat for more labels
+wx moments post --wait | takes <SECONDS>, default 60 | Seconds to wait for the post job; it keeps running after the wait ends
 wx moments uncomment | - | Delete one of your comments on a post
 wx moments uncomment <COMMENT> | position 2, required | Comment ID, from the post's comments
 wx moments uncomment <ID> | position 1, required | Post ID from wx moments list

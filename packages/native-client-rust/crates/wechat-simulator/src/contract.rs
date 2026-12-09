@@ -226,6 +226,22 @@ pub enum MomentsRpc {
         #[serde(default)]
         comment: Option<i32>,
     },
+    /// Publish the post XML (`ObjectDesc`) the hub built, created at
+    /// `create_time` (CGI 209). A repeated client ID returns the post it
+    /// published.
+    Publish {
+        client_id: String,
+        create_time: u32,
+        xml: String,
+    },
+    /// Delete this account's own post (CGI 218); deleting a post that is
+    /// gone is harmless, as on WeChat.
+    DeletePost { id: u64 },
+    /// A feed page (CGI 211): posts older than `max_id`, or the newest when it
+    /// is 0.
+    Feed { max_id: u64 },
+    /// One person's album page (CGI 212), in the same way.
+    Album { username: String, max_id: u64 },
 }
 impl MomentsRpc {
     /// The request's name, for counting what the hub asked for.
@@ -237,6 +253,10 @@ impl MomentsRpc {
             Self::Comment { .. } => "moments_comment",
             Self::ObjectOp { comment: None, .. } => "moments_unlike",
             Self::ObjectOp { .. } => "moments_delete_comment",
+            Self::Publish { .. } => "moments_publish",
+            Self::DeletePost { .. } => "moments_delete",
+            Self::Feed { .. } => "moments_feed",
+            Self::Album { .. } => "moments_album",
         }
     }
 }

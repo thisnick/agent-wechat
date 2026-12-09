@@ -1,12 +1,11 @@
-use super::{decode_cdn_config, public_ipv4, CdnConfig, CdnLocation};
+use super::cdn_rules::{number, route_table, RouteQuery, MAX_BOOTSTRAP_BYTES};
+#[cfg(test)]
+use super::cdn_rules::{wire_u32, MAX_CONFIGS, MAX_RULES};
+use super::{decode_cdn_config, CdnConfig};
 use crate::{protobuf as p, AccountState};
-use anyhow::{bail, ensure, Result};
-use std::{collections::BTreeSet, net::Ipv4Addr};
-
-const MAX_BOOTSTRAP_BYTES: usize = 512 * 1024;
-const MAX_RULE_BYTES: usize = 256 * 1024;
-const MAX_CONFIGS: usize = 64;
-const MAX_RULES: usize = 512;
+use anyhow::{ensure, Result};
+#[cfg(test)]
+use std::net::Ipv4Addr;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LargeCdnRoute {
@@ -42,153 +41,29 @@ pub fn decode_large_cdn_config(
         !safe_auth.is_empty() && safe_auth.len() <= 65536,
         "Invalid safe CDN auth key"
     );
-
-    let raw = p::unbuffer(p::data(&response, 6)?)?;
-    ensure!(raw.len() <= MAX_RULE_BYTES, "CDN routing table too large");
-    let table = p::decode(&raw)?;
-    ensure!(
-        number(&table, 1)? == version && number(&table, 2)? == uin,
-        "Safe CDN routing identity mismatch"
-    );
-    let location = CdnLocation {
-        province: optional_number(&table, 3)?,
-        city: optional_number(&table, 4)?,
-        isp: optional_number(&table, 5)?,
+    // Uploadbig promotes routing type to 7, independently of the actual
+    // request type. Video download retains actual type 4 and operation 2.
+    let query = RouteQuery {
+        biz: 1,
+        app: 1,
+        file_type: if route == LargeCdnRoute::VideoDownload {
+            4
+        } else {
+            7
+        },
+        op: match route {
+            LargeCdnRoute::Upload => 1,
+            LargeCdnRoute::Download | LargeCdnRoute::VideoDownload => 2,
+        },
     };
-
-    // The official client sorts rules by signed sequence before taking the
-    // first match. A zero in a predicate is a wildcard, not a priority score.
-    let mut selected: Option<(i32, u32, bool)> = None;
-    for raw_rule in repeated(&table, 8, MAX_RULES)? {
-        let rule = p::decode(raw_rule)?;
-        ensure!(
-            rule.iter().all(|f| (1..=6).contains(&f.number)),
-            "Unsupported CDN routing predicate"
-        );
-        let sequence = number(&rule, 1)? as i32;
-        // Uploadbig promotes routing type to 7, independently of the actual
-        // request type. Video download retains actual type 4 and operation 2.
-        let predicates = [
-            (number(&rule, 2)?, 1),
-            (number(&rule, 3)?, 1),
-            (
-                number(&rule, 4)?,
-                if route == LargeCdnRoute::VideoDownload {
-                    4
-                } else {
-                    7
-                },
-            ),
-            (
-                number(&rule, 5)?,
-                match route {
-                    LargeCdnRoute::Upload => 1,
-                    LargeCdnRoute::Download | LargeCdnRoute::VideoDownload => 2,
-                },
-            ),
-        ];
-        let proid = number(&rule, 6)?;
-        ensure!(proid != 0, "Invalid CDN routing target");
-        if !predicates
-            .iter()
-            .all(|(predicate, actual)| *predicate == 0 || predicate == actual)
-        {
-            continue;
-        }
-        match selected {
-            Some((priority, previous, _)) if priority == sequence => {
-                selected = Some((priority, previous, true));
-            }
-            Some((priority, _, _)) if priority < sequence => {}
-            _ => selected = Some((sequence, proid, false)),
-        }
-    }
-    let (_, proid, ambiguous) =
-        selected.ok_or_else(|| anyhow::anyhow!("No large-file CDN route"))?;
-    ensure!(!ambiguous, "Ambiguous CDN routing priority");
-
-    let mut config_ids = BTreeSet::new();
-    let mut selected_config = None;
-    for raw_config in repeated(&table, 7, MAX_CONFIGS)? {
-        let config = p::decode(raw_config)?;
-        let id = number(&config, 1)?;
-        ensure!(id != 0 && config_ids.insert(id), "Ambiguous CDN config ID");
-        if id != proid {
-            continue;
-        }
-        let auth_key = p::data(&config, 8)?.to_vec();
-        let front_id = number(&config, 2)?;
-        ensure!(front_id != 0, "Missing CDN front ID");
-        let mut server_ips = Vec::new();
-        for field in config.iter().filter(|f| f.number == 3) {
-            ensure!(server_ips.len() < 32, "Too many CDN endpoints");
-            let p::Value::Varint(value) = field.value else {
-                bail!("Invalid CDN endpoint")
-            };
-            let ip = Ipv4Addr::from(wire_u32(value)?.to_le_bytes());
-            ensure!(public_ipv4(ip), "CDN endpoint is not public IPv4");
-            ensure!(!server_ips.contains(&ip), "Duplicate CDN endpoint");
-            server_ips.push(ip);
-        }
-        // This transport implements the observed cleartext HTTP carrier on 443.
-        let mut has_port_443 = false;
-        for (index, port) in config.iter().filter(|f| f.number == 7).enumerate() {
-            ensure!(index < 16, "Too many CDN ports");
-            let p::Value::Varint(value) = port.value else {
-                bail!("Invalid CDN port")
-            };
-            ensure!((1..=65535).contains(&value), "Invalid CDN port");
-            has_port_443 |= value == 443;
-        }
-        ensure!(has_port_443, "CDN route does not advertise port 443");
-        let result = CdnConfig {
-            version,
-            uin: u64::from(uin),
-            client_version: account.device.client_version as u32,
-            client_os_type: account.device.device_type.clone(),
-            auth_key,
-            server_ips,
-            front_id,
-            location: Some(location),
-        };
-        result.validate()?;
-        selected_config = Some(result);
-    }
-    selected_config.ok_or_else(|| anyhow::anyhow!("CDN routing target is missing"))
-}
-
-fn number(fields: &[p::Field], field: u32) -> Result<u32> {
-    wire_u32(p::scalar(fields, field)?)
-}
-
-fn optional_number(fields: &[p::Field], field: u32) -> Result<u32> {
-    match p::optional(fields, field)? {
-        Some(p::Value::Varint(value)) => wire_u32(*value),
-        None => Ok(0),
-        _ => bail!("Invalid CDN location number"),
-    }
-}
-
-fn wire_u32(value: u64) -> Result<u32> {
-    let low = value as u32;
+    let entry = route_table(&response, 6, (version, uin), account, query)?
+        .ok_or_else(|| anyhow::anyhow!("No large-file CDN route"))?;
+    // This transport implements the observed cleartext HTTP carrier on 443.
     ensure!(
-        value == u64::from(low) || value == (low as i32 as i64 as u64),
-        "Invalid 32-bit CDN number"
+        entry.ports.contains(&443),
+        "CDN route does not advertise port 443"
     );
-    Ok(low)
-}
-
-fn repeated(fields: &[p::Field], number: u32, max: usize) -> Result<Vec<&[u8]>> {
-    let mut values = Vec::new();
-    for field in fields.iter().filter(|f| f.number == number) {
-        ensure!(values.len() < max, "Too many CDN routing records");
-        let p::Value::Bytes(value) = &field.value else {
-            bail!("Invalid CDN routing record")
-        };
-        values.push(value.as_slice());
-    }
-    ensure!(!values.is_empty(), "Missing CDN routing records");
-    Ok(values)
+    Ok(entry.config)
 }
 
 #[cfg(test)]
@@ -299,6 +174,21 @@ mod tests {
             .is_none());
         let fallback = decode_large_cdn_config(&input, &state(), LargeCdnRoute::Download).unwrap();
         assert_eq!(fallback.front_id, 1004);
+    }
+
+    #[test]
+    fn malformed_tls_or_quic_values_never_fail_a_chat_route() {
+        // An entry whose TLS flag (field 21) is a byte string, whose second
+        // TLS flag (22) repeats, and whose QUIC versions (13) are a broken
+        // packed list.
+        let mut odd = config(1, [8, 8, 8, 8], &[1; 73]);
+        odd.extend(p::bytes(21, b"x"));
+        odd.extend(p::uint(22, 1));
+        odd.extend(p::uint(22, 1));
+        odd.extend(p::bytes(13, &[0x80]));
+        let input = bootstrap(&[rule(1, 1, 0, 7, 0, 1)], &[odd]);
+        let selected = decode_large_cdn_config(&input, &state(), LargeCdnRoute::Upload).unwrap();
+        assert_eq!(selected.server_ips, vec![Ipv4Addr::new(8, 8, 8, 8)]);
     }
 
     #[test]

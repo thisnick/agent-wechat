@@ -4302,6 +4302,138 @@ sha256: string,
  * When the upload was stored, as an RFC 3339 time.
  */
 createdAt: string, };
+export type MomentPostRequest = {
+/**
+ * What the post holds.
+ */
+content: MomentContent,
+/**
+ * Who may see it; everyone when absent, as the official composer starts.
+ */
+visibility?: MomentVisibility,
+/**
+ * WeChat IDs of up to 10 people to mention. Not allowed with `only_me`.
+ */
+mentions?: Array<string>, };
+export type MomentContent = { "kind": "text",
+/**
+ * The post text; not empty.
+ */
+text: string, } | { "kind": "images",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * IDs of the photos uploaded with `POST /uploads`, in post order.
+ */
+sources: Array<string>, } | { "kind": "video",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * ID of the video uploaded with `POST /uploads`.
+ */
+source: string, };
+export type MomentVisibility = { "kind": "everyone" } | { "kind": "only_me" } | { "kind": "visible_to",
+/**
+ * WeChat IDs.
+ */
+users: Array<string>,
+/**
+ * Contact label IDs, from `GET /contact-labels`.
+ */
+labelIds: Array<number>, } | { "kind": "hidden_from",
+/**
+ * WeChat IDs.
+ */
+users: Array<string>,
+/**
+ * Contact label IDs, from `GET /contact-labels`.
+ */
+labelIds: Array<number>, };
+export type MomentDeletion = {
+/**
+ * The deleted post's ID.
+ */
+id: string,
+/**
+ * Why the profile could not be updated after WeChat deleted the post;
+ * null when it was. The next album read updates it.
+ */
+profileError: string | null, };
+export type MomentPostJob = {
+/**
+ * Operation ID; `GET /account-operations/{id}` reads the job again.
+ */
+id: string,
+/**
+ * The account posting.
+ */
+accountId: string,
+/**
+ * Always `moment_post`.
+ */
+kind: string,
+/**
+ * Where the job stands.
+ */
+state: MomentPostState,
+/**
+ * What it reports.
+ */
+result: MomentPostResult,
+/**
+ * When it was created, as an RFC 3339 time.
+ */
+createdAt: string,
+/**
+ * When it last changed, as an RFC 3339 time.
+ */
+updatedAt: string, };
+export type MomentPostState = "queued" | "running" | "succeeded" | "failed" | "needs_review" | "expired";
+export type MomentPostResult = {
+/**
+ * Where the job stands.
+ */
+phase: MomentPostPhase,
+/**
+ * The new post's ID, an unsigned 64-bit number in decimal, once WeChat
+ * accepted it.
+ */
+momentId?: string,
+/**
+ * Photos or video uploaded so far.
+ */
+uploaded: number,
+/**
+ * Photos or video the post holds.
+ */
+media: number,
+/**
+ * Whether WeChat may have the post.
+ */
+remoteOutcome: MomentPostOutcome,
+/**
+ * Why the job failed or needs review.
+ */
+code?: string,
+/**
+ * WeChat's result code when it refused the post.
+ */
+serviceCode?: number,
+/**
+ * Why the profile could not be updated after WeChat accepted the post;
+ * the next feed read updates it.
+ */
+profileError?: string,
+/**
+ * True once an unknown outcome expired from review.
+ */
+reviewExpired?: boolean, };
+export type MomentPostPhase = "pending" | "uploading" | "posting" | "done" | "failed" | "needs_review";
+export type MomentPostOutcome = "not_attempted" | "rejected" | "unknown" | "accepted";
 export type Moment = {
 /**
  * Post ID, an unsigned 64-bit number written in decimal.
@@ -4353,7 +4485,13 @@ comments: Array<MomentComment>,
 /**
  * Whether this account likes the post, read from the like list.
  */
-likedByMe: boolean, };
+likedByMe: boolean,
+/**
+ * Whether the post is known to be deleted: this account deleted it, or
+ * WeChat says it was deleted. Only a read by ID returns such a post;
+ * lists leave it out and its media are not served.
+ */
+deleted: boolean, };
 export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note" | "other";
 export type MomentMediaItem = {
 /**

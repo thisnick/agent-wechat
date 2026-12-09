@@ -321,3 +321,21 @@ async fn notices_are_served_from_the_profile_newest_first() {
     assert_eq!(page["items"][0]["commentId"], Value::Null);
     assert_eq!(page["next"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_post_key_is_optional_but_one_given_must_be_valid() {
+    let (_temp, _core, app) = setup();
+    let post = || Some(json!({"content": {"kind": "text", "text": "hi"}}));
+    // No key passes the key check and reaches the account.
+    let (status, body) = send(&app, "POST", "nobody/moments", None, post()).await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+    let long = "k".repeat(201);
+    for key in ["", long.as_str()] {
+        let (status, body) = send(&app, "POST", "nobody/moments", Some(key), post()).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "invalid_idempotency_key"),
+            "{key:?}"
+        );
+    }
+}

@@ -229,9 +229,10 @@ impl Upstream for SimulatorUpstream {
     fn answers_moments(&self) -> bool {
         true
     }
-    /// The sync, one post, likes, comments, unlikes and comment deletions;
-    /// the feed and album pages are not simulated. Each reply is decoded as
-    /// the native client decodes it.
+    /// The sync, one post, likes, comments, unlikes and comment deletions,
+    /// publishing and deleting the account's own posts, and feed and album
+    /// pages; the Moments CDN (upload routes and uploads) is not simulated.
+    /// Each reply is decoded as the native client decodes it.
     fn moments(&self, state: &mut AccountState, request: &MomentsRequest) -> Result<MomentsReply> {
         let session = self.session(state)?;
         let rpc = match request {
@@ -243,14 +244,33 @@ impl Upstream for SimulatorUpstream {
                 text: (comment.kind == moments::CommentKind::Comment)
                     .then(|| comment.content.clone()),
             },
+            MomentsRequest::ObjectOp(id, moments::ObjectOp::Delete) => {
+                MomentsRpc::DeletePost { id: *id }
+            }
             MomentsRequest::ObjectOp(id, op) => MomentsRpc::ObjectOp {
                 id: *id,
                 comment: match op {
                     moments::ObjectOp::Unlike => None,
                     moments::ObjectOp::DeleteComment { comment_id } => Some(*comment_id),
+                    _ => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
                 },
             },
-            _ => bail!("unsupported_simulator_operation"),
+            MomentsRequest::Post(post) => MomentsRpc::Publish {
+                client_id: post.client_id.clone(),
+                create_time: post.object.create_time,
+                // The `ObjectDesc` the native client sends for this post.
+                xml: moments::post_timeline_object(&post.object, &post.visibility)?,
+            },
+            MomentsRequest::Timeline(read) => MomentsRpc::Feed {
+                max_id: read.max_id,
+            },
+            MomentsRequest::UserPage(read) => MomentsRpc::Album {
+                username: read.username.clone(),
+                max_id: read.max_id,
+            },
+            MomentsRequest::CdnRoutes => {
+                bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION)
+            }
         };
         let raw: Vec<u8> = self.rpc(&Request::Moments {
             session,
@@ -264,7 +284,10 @@ impl Upstream for SimulatorUpstream {
             MomentsRequest::Comment(comment) => {
                 MomentsReply::Comment(moments::decode_comment(&raw, comment.id)?.map(Box::new))
             }
-            _ => {
+            MomentsRequest::Post(_) => MomentsReply::Posted(Box::new(moments::decode_post(&raw)?)),
+            MomentsRequest::Timeline(_) => MomentsReply::Timeline(moments::decode_timeline(&raw)?),
+            MomentsRequest::UserPage(_) => MomentsReply::UserPage(moments::decode_user_page(&raw)?),
+            MomentsRequest::ObjectOp(..) | MomentsRequest::CdnRoutes => {
                 moments::decode_object_op(&raw)?;
                 MomentsReply::ObjectOp
             }

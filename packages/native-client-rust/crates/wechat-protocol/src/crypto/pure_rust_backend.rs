@@ -451,6 +451,19 @@ pub(crate) fn generate_rsa_1024_public_pem() -> Result<Vec<u8>> {
     Ok(pem.into_bytes())
 }
 
+pub(crate) fn rsa_pkcs1v15_encrypt(modulus: &[u8], exponent: u32, plain: &[u8]) -> Result<Vec<u8>> {
+    let key = rsa::RsaPublicKey::new(
+        rsa::BigUint::from_bytes_be(modulus),
+        rsa::BigUint::from(exponent),
+    )
+    .map_err(|_| CryptoBackendError)?;
+    let mut rng = OsGetRandom;
+    let encrypted = key
+        .encrypt(&mut rng, rsa::Pkcs1v15Encrypt, plain)
+        .map_err(|_| CryptoBackendError)?;
+    Ok(encrypted)
+}
+
 pub(crate) enum Ecdh {
     P224(p224::SecretKey),
     P256(p256::SecretKey),

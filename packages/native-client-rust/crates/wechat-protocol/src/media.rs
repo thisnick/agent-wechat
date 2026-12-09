@@ -60,6 +60,14 @@ pub use sticker::*;
 #[path = "tp_media.rs"]
 mod tp_media;
 pub use tp_media::*;
+#[path = "cdn_dns.rs"]
+mod cdn_dns;
+#[path = "cdn_rules.rs"]
+mod cdn_rules;
+#[path = "sns_upload.rs"]
+pub(crate) mod sns_upload;
+pub use cdn_dns::decode_cdn_config;
+use cdn_dns::{decode_cdn_group, public_ipv4};
 #[path = "upload_source.rs"]
 mod upload_source;
 #[cfg(not(target_arch = "wasm32"))]
@@ -130,49 +138,6 @@ impl CdnConfig {
         }
         Ok(())
     }
-}
-pub fn decode_cdn_config(input: &[u8], account: &AccountState) -> Result<CdnConfig> {
-    let f = p::decode(input)?;
-    let code = p::base_code(&f)?;
-    ServiceRejected::check(Service::CdnBootstrap, code)?;
-    let group = p::decode(p::data(&f, 2)?)?;
-    let version = u32::try_from(p::scalar(&group, 1)?)?;
-    let uin = p::scalar(&group, 2)?;
-    ensure!(uin == account.uin as u64, "CDN account identity mismatch");
-    let auth_key = p::unbuffer(p::data(&group, 8)?)?;
-    let mut server_ips = vec![];
-    for field in group.iter().filter(|f| f.number == 6) {
-        let p::Value::Bytes(raw) = &field.value else {
-            bail!("Invalid CDN endpoint record");
-        };
-        let ip = p::decode(raw)?;
-        server_ips.push(std::str::from_utf8(p::data(&ip, 1)?)?.parse()?);
-    }
-    let conf = CdnConfig {
-        version,
-        uin,
-        client_version: account.device.client_version as u32,
-        client_os_type: account.device.device_type.clone(),
-        auth_key,
-        server_ips,
-        front_id: 0,
-        location: None,
-    };
-    conf.validate()?;
-    Ok(conf)
-}
-fn public_ipv4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(a == 0
-        || a == 10
-        || a == 127
-        || a >= 224
-        || (a == 100 && (64..=127).contains(&b))
-        || (a == 169 && b == 254)
-        || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && (b == 0 || b == 168 || (b == 2 && c == 0)))
-        || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
-        || (a == 203 && b == 0 && c == 113))
 }
 pub fn pack_cdn(fields: &CdnFields) -> Result<Vec<u8>> {
     // A 512 MiB completion can contain 1025 ordered block etags. The byte
@@ -888,12 +853,16 @@ async fn post_cdn_once(
                         prefer_failover: false,
                     }
                 }
-                Some(TransportError::ResponseTooLarge | TransportError::DestinationNotAllowed)
+                Some(
+                    TransportError::ResponseTooLarge
+                    | TransportError::DestinationNotAllowed
+                    | TransportError::TlsUnsupported,
+                )
                 | None => PostAttemptError::Fatal(error),
             })?;
     let status = response.status;
     if status != 200 {
-        let error = anyhow::anyhow!("CDN HTTP status {status}");
+        let error = anyhow::Error::new(crate::CdnHttpStatus { status });
         return if is_retryable_http_status(status) {
             Err(PostAttemptError::Retryable {
                 error,

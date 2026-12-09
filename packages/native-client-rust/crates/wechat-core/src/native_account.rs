@@ -358,6 +358,37 @@ impl crate::upstream::Upstream for BoundUpstream {
             request.send(scoped).await
         })
     }
+    fn moments_cdn_download(
+        &self,
+        routes: &wechat_protocol::moments::SnsCdnRoutes,
+        source: &wechat_protocol::moments::SnsMediaSource,
+        target: wechat_protocol::moments::SnsDownloadTarget,
+    ) -> Result<(
+        wechat_protocol::moments::SnsMediaReply,
+        wechat_protocol::moments::SnsCdnDownloadNotes,
+    )> {
+        block_on(wechat_protocol::moments::download_sns_video_cdn(
+            routes,
+            source,
+            target,
+            &*self.transport.streams,
+            &*self.public_http,
+            &*self.transport.clock,
+        ))
+    }
+    fn moments_upload(
+        &self,
+        routes: &wechat_protocol::moments::SnsCdnRoutes,
+        upload: &wechat_protocol::moments::SnsUpload,
+    ) -> Result<wechat_protocol::moments::SnsUploaded> {
+        // Each read or write may wait up to 120 seconds, as for chat uploads.
+        block_on(wechat_protocol::moments::upload_sns(
+            routes,
+            upload,
+            &*self.transport.streams,
+            std::time::Duration::from_secs(120),
+        ))
+    }
     forward!(favorites_delete(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete);
     forward!(favorites_bind_tags(bindings: &[wechat_protocol::favorites::FavoriteTagBinding]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_bind_tags);
     forward!(favorites_rename_tags(renames: &[wechat_protocol::favorites::FavoriteTagRename]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_rename_tags);

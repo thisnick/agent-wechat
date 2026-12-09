@@ -71,7 +71,7 @@ mod sticker_sync;
 #[path = "media_storage.rs"]
 mod storage;
 #[path = "media_video.rs"]
-mod video;
+pub(crate) mod video;
 #[path = "media_voice.rs"]
 pub(crate) mod voice;
 

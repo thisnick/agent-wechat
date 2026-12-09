@@ -242,7 +242,7 @@ impl Core {
 
     /// The stored post as the API returns it, with its share card.
     async fn stored_moment_payload(self: &Arc<Self>, account: &str, id: u64) -> Result<Moment> {
-        let post = self.moment_post(account, id, false).await?;
+        let post = self.live_moment_post(account, id).await?;
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
@@ -261,7 +261,7 @@ impl Core {
         let id = parse_id(id)?;
         self.store.account(account)?;
         async {
-            let post = self.moment_post(account, id, false).await?;
+            let post = self.live_moment_post(account, id).await?;
             let (_, nickname) = self.moments_self(account).await?;
             let create_time = now();
             let request = CommentRequest {
@@ -309,7 +309,7 @@ impl Core {
         let id = parse_id(id)?;
         self.store.account(account)?;
         async {
-            self.moment_post(account, id, false).await?;
+            self.live_moment_post(account, id).await?;
             let (own, _) = self.moments_self(account).await?;
             self.moments_send(account, MomentsRequest::ObjectOp(id, ObjectOp::Unlike))
                 .await
@@ -334,7 +334,7 @@ impl Core {
         check_comment_id(comment)?;
         self.store.account(account)?;
         async {
-            let post = self.moment_post(account, id, false).await?;
+            let post = self.live_moment_post(account, id).await?;
             let (own, _) = self.moments_self(account).await?;
             let target = find_comment(&post, comment)?;
             if target.username != own {

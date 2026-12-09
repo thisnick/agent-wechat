@@ -120,7 +120,11 @@ pub(crate) fn check_schema(db: &Connection, relative: &str) -> Result<()> {
     Ok(())
 }
 
-fn open(location: &ProfileLocation, keys: &KeyFile, options: &WriteOptions) -> Result<Connection> {
+pub(super) fn open(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    options: &WriteOptions,
+) -> Result<Connection> {
     crate::projection::ownership(location, keys, options)?;
     let relative = crate::writer::find_database(location, "sns.db")?;
     let db = crate::writer::open_write(location, &relative, keys, options.allow_plaintext)?;

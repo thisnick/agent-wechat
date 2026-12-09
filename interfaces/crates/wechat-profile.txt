@@ -28,6 +28,7 @@ const wechat_profile::MOMENT_ERROR_LIKE_REFUSED | u32 | `SnsErrorMessage.error_t
 const wechat_profile::MOMENT_MEDIA_ENC_WITH_KEY | i32 | `<enc>` value saying the media is decrypted with `<enc key>`.
 const wechat_profile::MOMENT_MEDIA_VIDEO | i32 | `<media><type>` of a video.
 const wechat_profile::MOMENT_PACK_INFO | &str | `pack_info_buf` of a post outside a business-account group: a serialized `SnsTimeLinePackedInfo` holding one empty field 1, stored as two bytes of TEXT.
+const wechat_profile::MOMENT_PUBLISHED_STATUS | i64 | `status` of a published post's row in `SnsPendingDraftDeletionTable`.
 const wechat_profile::PAT_LOCAL_TYPE | u64 | The stored `local_type` of a pat line: `(62 << 32) | 49`.
 const wechat_profile::TRANSFER_EXPIRED | i64 | Stored transfer status that means the transfer expired.
 enum wechat_profile::AppMessageExpansion | enum | Replacement payload or terminal failure status for an unexpanded subtype-40 app message.
@@ -48,6 +49,7 @@ enum wechat_profile::MediaPayload | enum<'a> | Plaintext for a profile cache wri
 enum wechat_profile::MomentCardKind | #[non_exhaustive] enum | What a stored post's card shares.
 enum wechat_profile::MomentEdit | enum | A change to a stored post's likes or comments after an unlike or a comment deletion the server accepted. Its reply carries no post, so the official client removes the entry from the post it holds and writes the row again; `like_flag` is left as it is (it stays set after an unlike).
 enum wechat_profile::MomentMediaVariant | enum | Which file of a post's media item.
+enum wechat_profile::MomentPrivacy | enum | Who may see a post, as `<publish_data>` records it.
 enum wechat_profile::MomentSyncWrite | enum | One write a Moments sync reply makes, applied in the order given.
 enum wechat_profile::MomentTimeline | enum | Which list a page belongs to.
 enum wechat_profile::NativeFieldPatch | enum<T> | Update rule for an optional member field in `chat_room.ext_buffer`.
@@ -588,6 +590,26 @@ field wechat_profile::MomentPost::media | alloc::vec::Vec<wechat_profile::sns::p
 field wechat_profile::MomentPost::source_nickname | alloc::string::String | Source account's name for a shared article.
 field wechat_profile::MomentPost::title | alloc::string::String | Shared title.
 field wechat_profile::MomentPost::username | alloc::string::String | Author.
+field wechat_profile::MomentPrivacy::HiddenFrom::tags | alloc::vec::Vec<u32> | Contact tag IDs.
+field wechat_profile::MomentPrivacy::HiddenFrom::users | alloc::vec::Vec<alloc::string::String> | WeChat IDs.
+field wechat_profile::MomentPrivacy::VisibleTo::tags | alloc::vec::Vec<u32> | Contact tag IDs.
+field wechat_profile::MomentPrivacy::VisibleTo::users | alloc::vec::Vec<alloc::string::String> | WeChat IDs.
+field wechat_profile::MomentPublished::client_id | alloc::string::String | The post's client ID.
+field wechat_profile::MomentPublished::content_style | u32 | `<type>`: the post XML's content style (2 text, 1 photos, 15 video).
+field wechat_profile::MomentPublished::create_time | u32 | `<create_time>` in Unix seconds, as the post request gave it.
+field wechat_profile::MomentPublished::media | alloc::vec::Vec<wechat_profile::sns::publish::MomentPublishedMedia> | The uploaded photos or video.
+field wechat_profile::MomentPublished::mentions | alloc::vec::Vec<alloc::string::String> | WeChat IDs the post mentions.
+field wechat_profile::MomentPublished::privacy | wechat_profile::sns::publish::MomentPrivacy | Who may see the post.
+field wechat_profile::MomentPublished::text | alloc::string::String | The post text.
+field wechat_profile::MomentPublished::tid | u64 | The new post's ID.
+field wechat_profile::MomentPublished::ui_type | u32 | `<ui_type>`: 1 for the text composer, 0 for photos and video.
+field wechat_profile::MomentPublishedMedia::buffer_url | alloc::string::String | The upload's file address (`<buffer_url>`).
+field wechat_profile::MomentPublishedMedia::client_id | alloc::string::String | `<client_id>`, the upload's own ID.
+field wechat_profile::MomentPublishedMedia::height | u32 | Height in pixels.
+field wechat_profile::MomentPublishedMedia::kind | u32 | `<type>`: 2 for a photo, 6 for a video.
+field wechat_profile::MomentPublishedMedia::md5 | alloc::string::String | Lowercase hex MD5 of the uploaded file.
+field wechat_profile::MomentPublishedMedia::thumb_url | alloc::string::String | The upload's thumbnail address (`<thumb_url_list><thumb_url>`).
+field wechat_profile::MomentPublishedMedia::width | u32 | Width in pixels of the uploaded file.
 field wechat_profile::MomentRow::break_flag | i64 | The row's break flag: nonzero when older posts below it have not been read from the server. A missing value reads as 0, as the official client's database layer reads it. It also reads as 1 when the next older listed post has no `SnsTimeLine` row (another list's write removed it), so that post is read from the server again.
 field wechat_profile::MomentRow::post | core::option::Option<wechat_profile::sns::post::MomentPost> | The stored post, or `None` when its row is unreadable.
 field wechat_profile::MomentRow::tid | u64 | Post ID.
@@ -972,6 +994,7 @@ fn wechat_profile::ProfileReader::moment | fn(&self, tid: u64) -> wechat_profile
 fn wechat_profile::ProfileReader::moment_break_flag | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, tid: u64) -> wechat_profile::Result<core::option::Option<i64>> | The break flag of one post's row in the feed or an album, as [`MomentRow::break_flag`] reads it, or `None` when the post is not listed there.
 fn wechat_profile::ProfileReader::moment_cards | fn(&self, tids: &[u64]) -> wechat_profile::Result<alloc::vec::Vec<(u64, wechat_profile::sns::post_cards::MomentCard)>> | The share cards of these stored posts (at most [`MAX_MOMENT_ROWS`]), as [`MomentCard::parse`] reads them, paired with their post IDs. Posts that are not stored, are unreadable or have no card are left out.
 fn wechat_profile::ProfileReader::moment_content | fn(&self, tid: u64) -> wechat_profile::Result<core::option::Option<alloc::string::String>> | One stored post's `SnsTimeLine.content` as stored, or `None` when it is not stored. [`stage_moment_edit`](crate::stage_moment_edit) reads it.
+fn wechat_profile::ProfileReader::moment_listed | fn(&self, tid: u64) -> wechat_profile::Result<bool> | Whether the post is listed in the feed or in any album (`SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`), the tables the official client reads its lists through. A post read only by ID (CGI 210) is stored without such a row, so not being listed alone does not mean a post was deleted.
 fn wechat_profile::ProfileReader::moment_media | fn(&self, post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one cached media file of a stored post: a photo's `.dat` is decrypted with the account's image key. [`ProfileError::NotCached`] when it is not cached.
 fn wechat_profile::ProfileReader::moment_notices | fn(&self, before: core::option::Option<i64>, limit: usize, unread_only: bool) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::notices::MomentNoticeRecord>> | Up to `limit` (at most [`MAX_MOMENT_NOTICES`]) interaction notices, newest first as the official index orders them (creation time, then row ID), starting below the notice `before` when given; only unread ones with `unread_only`. Notices of deleted comments are left out. An absent `sns.db` has none, and so has a `before` that names no notice.
 fn wechat_profile::ProfileReader::moments | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::MomentRow>> | List up to `limit` (at most [`MAX_MOMENT_ROWS`]) rows of the feed or an album, newest first by unsigned post ID, starting below `before` when given. The caller stops at a row whose flag is set. A listed post with no `SnsTimeLine` row ends the list: the row above it reads as a gap and the post itself is not returned; one at the top of the read is skipped. An absent `sns.db` lists nothing.
@@ -1043,8 +1066,10 @@ fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profi
 fn wechat_profile::apply_message_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The caller records the local calendar month before submission; no Saved or pack membership/metadata is created. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_message_sticker_cache_with_external_md5 | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], external_md5: core::option::Option<&str>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing sticker in the native local-month message asset cache keyed by canonical sticker `id`. When `external_md5` is supplied, the bytes must be a WXGF alternate whose MD5 matches `external_md5`. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_moment | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::sns::StagedMoment, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one post read on its own (the single-post request): only its `SnsTimeLine` row is written; no feed or album row changes. A row with no content (the server marked the post unchanged) keeps the stored row.
+fn wechat_profile::apply_moment_deleted | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, tid: u64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Record that this account's own post was deleted on the server, as the official client does: its `SnsMainTimeLineBreakFlag` row is removed, and when that row marked a gap (break flag 1) the next newer listed row takes the mark, so the gap below it is not lost.
 fn wechat_profile::apply_moment_error | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::sns::sync::StagedMomentError, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Add one `SnsErrorMessage` row. The packed info is stored as TEXT with its bytes unchanged, as the official writer binds it.
 fn wechat_profile::apply_moment_media | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant, plain: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Cache one downloaded media file in the profile. A photo or thumbnail is written as a V2 `.dat` with the account's image key (refused without the key); a video is written as it is. An existing file must already hold the same bytes. Requires exclusive ownership and a durable intent.
+fn wechat_profile::apply_moment_published | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, post: &wechat_profile::sns::publish::MomentPublished, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Keep a published post's `<publish_data>` in `SnsPendingDraftDeletionTable` (status 3, the post ID as decimal text), as the official client does once the post is accepted. A row with the same client ID and post ID is kept as it is, so a repeat writes nothing. The official client removes these rows itself after its re-edit window; this daemon leaves them.
 fn wechat_profile::apply_moments_page | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, timeline: &wechat_profile::sns::db::MomentTimeline, anchor: u64, rows: &[wechat_profile::sns::StagedMoment], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one page of the feed or an album as the official client does.
 fn wechat_profile::apply_moments_page_keeping_window | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, timeline: &wechat_profile::sns::db::MomentTimeline, anchor: u64, rows: &[wechat_profile::sns::StagedMoment], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one page as [`apply_moments_page`] does, but remove nothing: no listed row inside the page's window, and for an empty page none below the anchor. For a reply that held a post which could not be read and whose ID is unknown, so that its stored row cannot be told apart from a post deleted on the server. The page's rows, posts and break flags are written and the anchor's flag cleared as usual.
 fn wechat_profile::apply_moments_sync | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, writes: &[wechat_profile::sns::sync::MomentSyncWrite], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Apply what one Moments sync reply writes, in order, in one transaction.
@@ -1140,6 +1165,7 @@ fn wechat_profile::stage_moment | fn(object: &wechat_profile::sns::model::Moment
 fn wechat_profile::stage_moment_edit | fn(content: &str, edit: &wechat_profile::sns::MomentEdit) -> wechat_profile::Result<core::option::Option<wechat_profile::sns::StagedMoment>> | Prepare a stored row again with `edit` applied, as the official client writes a row it already holds: the stored `<TimelineObject>` and `<LocalExtraInfo>` are read and written again with the official rules. `None` when the edit removes nothing, so the row is left as it is; a bare `<TimelineObject>` row, which the reader reads without likes or comments, is always left as it is. Content that is neither is refused.
 fn wechat_profile::stage_moment_error | fn(error_type: u32, create_time: u32, tid: u64, snapshot: &str, reply: core::option::Option<(i32, u64)>, text: &str) -> wechat_profile::Result<wechat_profile::sns::sync::StagedMomentError> | Prepare the row the official client writes for a failed like or comment. Its packed info holds, in field order: 1 the post's stored `<SnsDataItem>` (`snapshot`), 3 and 4 the 32-bit and 64-bit IDs of the comment a reply answers (0 otherwise), and 5 a `micromsg.SnsCommentContent` whose field 1 is the comment text, empty for a like. A text comment sets no sticker or photo list.
 fn wechat_profile::stage_moment_notice | fn(group: &wechat_profile::sns::sync::MomentActionGroupInput, own: &str) -> wechat_profile::sns::sync::StagedMomentNotice | Prepare the notice row the official client writes for a like, comment or mention notice. `own` is this account's WeChat ID.
+fn wechat_profile::stage_publish_data | fn(post: &wechat_profile::sns::publish::MomentPublished) -> wechat_profile::Result<alloc::string::String> | The `<publish_data>` the official client stores for a published post: its elements in that client's order, empty ones as it writes them.
 fn wechat_profile::stage_saved_login_projection | fn(data: &[u8], metadata: &[u8], format_key: &[u8], username: &str, input: &wechat_profile::login_storage::SavedLoginProjection<'_>) -> wechat_profile::Result<wechat_profile::mmkv::StagedMmkv> | Stage accepted saved credentials against an already bound identity store. No filesystem mutation occurs, so a coordinator can journal the complete sealed generation before publishing the MMKV pair and legacy key-info file.
 fn wechat_profile::verify_profile_password | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, password: &[u8]) -> wechat_profile::Result<usize> | Confirm a server-issued account database password against every actual DB header and the already authorized page-key map. Only 4096-byte headers are read; SQLite never opens these files, and no key/password bytes are returned. The caller must hold exclusive profile ownership or supply a stopped copy. Missing coverage, a different salt generation or one mismatched key fails closed. This does not rekey, repair, replace or switch the attached profile.
 impl core::clone::Clone for wechat_profile::AppMessageExpansion | impl | -
@@ -1241,6 +1267,9 @@ impl core::clone::Clone for wechat_profile::MomentObject | impl | -
 impl core::clone::Clone for wechat_profile::MomentObjectComment | impl | -
 impl core::clone::Clone for wechat_profile::MomentObjectEmoji | impl | -
 impl core::clone::Clone for wechat_profile::MomentPost | impl | -
+impl core::clone::Clone for wechat_profile::MomentPrivacy | impl | -
+impl core::clone::Clone for wechat_profile::MomentPublished | impl | -
+impl core::clone::Clone for wechat_profile::MomentPublishedMedia | impl | -
 impl core::clone::Clone for wechat_profile::MomentRow | impl | -
 impl core::clone::Clone for wechat_profile::MomentSyncWrite | impl | -
 impl core::clone::Clone for wechat_profile::MomentTimeline | impl | -
@@ -1349,6 +1378,9 @@ impl core::cmp::Eq for wechat_profile::MomentLocalExtra | impl | -
 impl core::cmp::Eq for wechat_profile::MomentMediaUrl | impl | -
 impl core::cmp::Eq for wechat_profile::MomentMediaVariant | impl | -
 impl core::cmp::Eq for wechat_profile::MomentNoticeRecord | impl | -
+impl core::cmp::Eq for wechat_profile::MomentPrivacy | impl | -
+impl core::cmp::Eq for wechat_profile::MomentPublished | impl | -
+impl core::cmp::Eq for wechat_profile::MomentPublishedMedia | impl | -
 impl core::cmp::Eq for wechat_profile::MomentTimeline | impl | -
 impl core::cmp::Eq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::Eq> | -
 impl core::cmp::Eq for wechat_profile::OpenImChatroomRow | impl | -
@@ -1429,6 +1461,9 @@ impl core::cmp::PartialEq for wechat_profile::MomentMediaUrl | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentMediaVariant | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentNoticeRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentPost | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentPrivacy | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentPublished | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentPublishedMedia | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentTimeline | impl | -
 impl core::cmp::PartialEq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::PartialEq> | -
 impl core::cmp::PartialEq for wechat_profile::OpenImChatroomRow | impl | -
@@ -1488,6 +1523,9 @@ impl core::default::Default for wechat_profile::MomentObject | impl | -
 impl core::default::Default for wechat_profile::MomentObjectComment | impl | -
 impl core::default::Default for wechat_profile::MomentObjectEmoji | impl | -
 impl core::default::Default for wechat_profile::MomentPost | impl | -
+impl core::default::Default for wechat_profile::MomentPrivacy | impl | -
+impl core::default::Default for wechat_profile::MomentPublished | impl | -
+impl core::default::Default for wechat_profile::MomentPublishedMedia | impl | -
 impl core::default::Default for wechat_profile::NativeFieldPatch | impl<T> | -
 impl core::default::Default for wechat_profile::OpenImContactDetails | impl | -
 impl core::default::Default for wechat_profile::OpenImCustomInfoData | impl | -
@@ -1579,6 +1617,9 @@ impl core::fmt::Debug for wechat_profile::MmkvPublication | impl | -
 impl core::fmt::Debug for wechat_profile::MomentCard | impl | -
 impl core::fmt::Debug for wechat_profile::MomentCardKind | impl | -
 impl core::fmt::Debug for wechat_profile::MomentMediaVariant | impl | -
+impl core::fmt::Debug for wechat_profile::MomentPrivacy | impl | -
+impl core::fmt::Debug for wechat_profile::MomentPublished | impl | -
+impl core::fmt::Debug for wechat_profile::MomentPublishedMedia | impl | -
 impl core::fmt::Debug for wechat_profile::NativeFieldPatch | impl<T: core::fmt::Debug> | -
 impl core::fmt::Debug for wechat_profile::NativeMemberPatch | impl | -
 impl core::fmt::Debug for wechat_profile::NativeRosterPatch | impl | -
@@ -1705,6 +1746,9 @@ impl core::marker::StructuralPartialEq for wechat_profile::MomentMediaUrl | impl
 impl core::marker::StructuralPartialEq for wechat_profile::MomentMediaVariant | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentNoticeRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentPost | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentPrivacy | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentPublished | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentPublishedMedia | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentTimeline | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::NativeFieldPatch | impl<T> | -
 impl core::marker::StructuralPartialEq for wechat_profile::OpenImChatroomRow | impl | -
@@ -1935,6 +1979,8 @@ struct wechat_profile::MomentObject | struct { public fields } | A Moments post 
 struct wechat_profile::MomentObjectComment | struct { public fields } | One like, comment or tagged friend as the server returns it (`micromsg.SnsCommentInfo`).
 struct wechat_profile::MomentObjectEmoji | struct { public fields } | A sticker in a comment as the server returns it (`micromsg.SnsEmojiInfo`).
 struct wechat_profile::MomentPost | struct { public fields } | A stored post, read from its `SnsTimeLine.content`.
+struct wechat_profile::MomentPublished | struct { public fields } | A post this account published, as its `<publish_data>` records it.
+struct wechat_profile::MomentPublishedMedia | struct { public fields } | One uploaded photo or video as `<publish_data>` lists it (`<upload_media>`).
 struct wechat_profile::MomentRow | struct { public fields } | One listed feed or album row with its stored post.
 struct wechat_profile::NativeMemberPatch | struct { public fields } | Member-level patch for `chat_room.ext_buffer` and `chatroom_member`.
 struct wechat_profile::NativeRosterPatch | struct { public fields } | Complete or delta roster patch for `chat_room.ext_buffer` and `chatroom_member`.
@@ -2055,6 +2101,10 @@ variant wechat_profile::MomentEdit::RemoveLike | (alloc::string::String) | Remov
 variant wechat_profile::MomentMediaVariant::Full | - | The full photo (cache kind 2).
 variant wechat_profile::MomentMediaVariant::Thumb | - | The first thumbnail (cache kind 1).
 variant wechat_profile::MomentMediaVariant::Video | - | The video (cache kind 3).
+variant wechat_profile::MomentPrivacy::Everyone | - | `privacyType` 1, the composer's default.
+variant wechat_profile::MomentPrivacy::HiddenFrom | { public fields } | `privacyType` 4 with the users and contact tags.
+variant wechat_profile::MomentPrivacy::OnlyMe | - | `privacyType` 2.
+variant wechat_profile::MomentPrivacy::VisibleTo | { public fields } | `privacyType` 3 with the users and contact tags.
 variant wechat_profile::MomentSyncWrite::DeletePost | { public fields } | A deleted post (type 11): it leaves the feed list, and a gap below it moves to a newer row. Its `SnsTimeLine` row and album rows stay, as the official client leaves them.
 variant wechat_profile::MomentSyncWrite::Mute | { public fields } | Whether a post's notices are muted (types 1, 2 and 4, from [`MOMENT_COMMENT_FLAG_MUTED`]): muted posts are listed in `SnsIgnoredDataItem`.
 variant wechat_profile::MomentSyncWrite::Notice | (wechat_profile::sns::sync::StagedMomentNotice) | A like, comment or mention (types 1, 2 and 4).

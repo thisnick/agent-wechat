@@ -103,6 +103,7 @@ impl CallHostRpcError {
                 crate::transport::TransportError::DestinationNotAllowed => {
                     "destination_not_allowed"
                 }
+                crate::transport::TransportError::TlsUnsupported => "tls_unsupported",
             };
         } else if let Some((code, value)) = classify_reqwest_error(cause) {
             result.code = code;

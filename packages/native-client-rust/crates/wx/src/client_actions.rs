@@ -410,7 +410,7 @@ pub async fn mutation(
     Ok(out)
 }
 pub use crate::wait::wait_resource;
-pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
+pub(crate) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     let parent = path.parent().context("invalid receipt path")?;
     let mut output = wechat_platform::private_tempfile_in(parent, ".wx-receipt-")?;
     output.write_all(&serde_json::to_vec(value)?)?;
@@ -419,7 +419,7 @@ pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
-pub(super) fn receipt(
+pub(crate) fn receipt(
     config: &settings::File,
     r: &Remote,
     target: &str,

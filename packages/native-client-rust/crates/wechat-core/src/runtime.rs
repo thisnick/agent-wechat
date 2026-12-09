@@ -516,6 +516,7 @@ impl Core {
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
+            core.store.recover_moment_posts(&account.id)?;
             core.store.recover_moment_comments(&account.id)?;
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
@@ -862,10 +863,12 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        // A Moments comment is handed to WeChat as soon as it is admitted.
+        // A Moments comment is handed to WeChat as soon as it is admitted. A
+        // post job is never cancelled: its upload or post may already be out,
+        // and a cancelled state it would later leave could lead to a second post.
         if matches!(
             op.kind.as_str(),
-            "message_recall" | wechat_store::MOMENT_COMMENT_KIND
+            "message_recall" | wechat_store::MOMENT_COMMENT_KIND | wechat_store::MOMENT_POST_KIND
         ) {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }

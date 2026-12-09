@@ -290,6 +290,12 @@ pub(crate) fn generate_rsa_1024_public_pem() -> Result<Vec<u8>> {
     active::generate_rsa_1024_public_pem()
 }
 
+/// RSA PKCS#1 v1.5 encryption of `plain` with the public key whose modulus is
+/// `modulus` (big-endian) and whose exponent is `exponent`.
+pub(crate) fn rsa_pkcs1v15_encrypt(modulus: &[u8], exponent: u32, plain: &[u8]) -> Result<Vec<u8>> {
+    active::rsa_pkcs1v15_encrypt(modulus, exponent, plain)
+}
+
 /// Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 pub struct Ecdh {
     inner: active::Ecdh,
