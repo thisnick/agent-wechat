@@ -84,7 +84,7 @@ It also warns when a changed listing has no changeset for its package, or a brea
 
 ## Approval
 
-The owner approves by adding the `interfaces-approved` label to the PR. The check records the listings' tree hash at that moment. A later push that changes the listings removes the label and asks again; other pushes keep the approval.
+The owner approves by adding the `interfaces-approved` label to the PR. The check records a normalized digest of this PR's own `interfaces/` diff against its merge base. A later push that changes this PR's interface diff removes the label and asks again; pushes outside `interfaces/` and clean merges of unrelated base-branch interface changes keep the approval.
 
 Coding agents never add this label themselves and never merge a PR while **Interface approval** is pending or failing.
 
