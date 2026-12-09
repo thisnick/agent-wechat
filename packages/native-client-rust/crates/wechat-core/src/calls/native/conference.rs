@@ -718,8 +718,6 @@ mod tests {
                         }],
                         continuation: false,
                     },
-                    "synthetic",
-                    "synthetic",
                 )
                 .unwrap();
         }

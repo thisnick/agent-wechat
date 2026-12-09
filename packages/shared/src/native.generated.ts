@@ -4736,6 +4736,20 @@ items: Array<MomentNotice>,
  * The `before` value for the next page, or null at the end.
  */
 next: string | null, };
+export type MomentNoticeRemoved = {
+/**
+ * The notice's ID, as `moment_notice.committed` and the notice list gave
+ * it.
+ */
+id: string,
+/**
+ * The post's ID, an unsigned 64-bit number written in decimal.
+ */
+momentId: string,
+/**
+ * The deleted comment's ID, written in decimal, when the notice names it.
+ */
+commentId: string | null, };
 export type MomentCommentResult = {
 /**
  * The post's ID, written in decimal.

@@ -1,6 +1,6 @@
 //! Official account cursor publication follows the ordinary-file durability barrier.
 //! The encrypted journal binds both original MMKV files and received generation;
-//! its retirement and public commit event share one sidecar transaction.
+//! its retirement and the checkpoint receipt share one sidecar transaction.
 use super::*;
 use wechat_error::codes;
 #[derive(Serialize, Deserialize)]
@@ -190,7 +190,7 @@ impl Core {
             )?;
             wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
             let hash = format!("{:x}", Sha256::digest(&journal.cursor));
-            self.store.finish_cursor_projection(
+            if self.store.finish_cursor_projection(
                 account,
                 &hash,
                 &self
@@ -198,7 +198,9 @@ impl Core {
                     .seal(account, "projected-cursor", &journal.cursor)?,
                 &sealed_journal,
                 &journal.received,
-            )?;
+            )? {
+                self.count_sync(crate::SyncWork::ProfileCheckpoint);
+            }
         }
         Ok(())
     }
@@ -275,7 +277,9 @@ mod tests {
             .unwrap());
         (journal, sealed, path)
     }
-    fn verify(core: &Core, value: u32, expected_events: usize) {
+    /// Checks the published cursor, and that this core published `published`
+    /// checkpoints since it started.
+    fn verify(core: &Core, value: u32, published: u64) {
         let binding = core.identity_binding("one").unwrap().unwrap();
         let identity = core.read_bound_identity("one", &binding).unwrap();
         let (location, _) = core.profile_location_keys("one").unwrap();
@@ -302,15 +306,13 @@ mod tests {
                 .as_slice(),
             cursor(value)
         );
-        assert_eq!(
-            core.store
-                .events("one", 0, 100)
-                .unwrap()
-                .iter()
-                .filter(|e| e.kind == "sync.committed")
-                .count(),
-            expected_events
-        );
+        assert_eq!(checkpoints(core), published);
+    }
+    fn checkpoints(core: &Core) -> u64 {
+        core.sync_counts()
+            .get(&crate::SyncWork::ProfileCheckpoint)
+            .copied()
+            .unwrap_or_default()
     }
     #[test]
     fn encrypted_profile_checkpoint_restarts_cas_and_newer_generation_are_safe() {
@@ -322,7 +324,7 @@ mod tests {
         let state = state();
         core.test_managed_profile("one", &state).unwrap();
         // A blocked earlier batch must prevent even a valid later cursor from
-        // touching the official account store or creating a commit event.
+        // touching the official account store or publishing a checkpoint.
         let received = core
             .vault
             .seal("one", "received-cursor", &cursor(1))
@@ -336,11 +338,7 @@ mod tests {
             .runtime("one", "cursor-publication")
             .unwrap()
             .is_none());
-        assert!(store
-            .events("one", 0, 100)
-            .unwrap()
-            .iter()
-            .all(|e| e.kind != "sync.committed"));
+        assert_eq!(checkpoints(&core), 0);
         store.finish_sync("one", "unapplied").unwrap();
         for phase in 0..3 {
             let value = phase + 1;
@@ -356,7 +354,7 @@ mod tests {
                 // Data-first crash: old metadata still validates its old prefix.
                 std::fs::write(&path, staged.data()).unwrap();
             } else if phase == 2 {
-                // Both official files committed, sidecar receipt/event not yet.
+                // Both official files committed, sidecar receipt not yet.
                 wechat_profile::publish_mmkv_append(
                     &path,
                     &staged,
@@ -368,10 +366,12 @@ mod tests {
             drop(store);
             store = Arc::new(Store::open_existing(&root).unwrap());
             core = Core::new(store.clone(), None).unwrap();
+            // Each restarted core publishes the journal once; a second call
+            // finds it published.
             core.publish_profile_checkpoint("one").unwrap();
-            verify(&core, value, value as usize);
+            verify(&core, value, 1);
             core.publish_profile_checkpoint("one").unwrap();
-            verify(&core, value, value as usize);
+            verify(&core, value, 1);
         }
         let (journal, _sealed, path) = staged_journal(&core, 4);
         let mut unexpected = journal.metadata.clone();
@@ -379,36 +379,26 @@ mod tests {
         std::fs::write(path.with_extension("crc"), unexpected).unwrap();
         assert!(core.publish_profile_checkpoint("one").is_err());
         assert!(store.pending_cursor_projection("one").unwrap());
-        assert_eq!(
-            store
-                .events("one", 0, 100)
-                .unwrap()
-                .iter()
-                .filter(|e| e.kind == "sync.committed")
-                .count(),
-            3
-        );
+        assert_eq!(checkpoints(&core), 1);
         // Restore only this synthetic fixture's exact old metadata; then replay
         // the already journaled original generation, without creating a new one.
         std::fs::write(path.with_extension("crc"), &journal.metadata).unwrap();
         core.publish_profile_checkpoint("one").unwrap();
-        verify(&core, 4, 4);
+        verify(&core, 4, 2);
         let (_journal, _sealed, _path) = staged_journal(&core, 5);
         let later = core
             .vault
             .seal("one", "received-cursor", &cursor(6))
             .unwrap();
         store.restore_received_cursor("one", &later).unwrap();
+        // The journaled cursor 5 is published first, which leaves the newer
+        // received cursor needing projection, then cursor 6.
         core.publish_profile_checkpoint("one").unwrap();
-        verify(&core, 6, 6);
-        let events = store
-            .events("one", 0, 100)
+        verify(&core, 6, 4);
+        assert!(store
+            .runtime("one", "cursor-projection-needed")
             .unwrap()
-            .into_iter()
-            .filter(|e| e.kind == "sync.committed")
-            .collect::<Vec<_>>();
-        assert_eq!(events[4].data["currentReceivedCheckpoint"], false);
-        assert_eq!(events[5].data["currentReceivedCheckpoint"], true);
+            .is_none());
         // An independently changed but valid profile cursor is not an invitation
         // to overwrite it with an older sidecar cursor, even on an apparent no-op.
         let binding = core.identity_binding("one").unwrap().unwrap();
@@ -436,15 +426,7 @@ mod tests {
             .to_string()
             .contains("profile_checkpoint_generation_changed"));
         assert!(store.pending_cursor_projection("one").unwrap());
-        assert_eq!(
-            store
-                .events("one", 0, 100)
-                .unwrap()
-                .iter()
-                .filter(|e| e.kind == "sync.committed")
-                .count(),
-            6
-        );
+        assert_eq!(checkpoints(&core), 4);
         let actual = wechat_profile::read_account_sync_key(
             &location,
             &identity,

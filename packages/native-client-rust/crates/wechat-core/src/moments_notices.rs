@@ -2,15 +2,41 @@
 //! account's posts and comments that the Moments sync stored in the
 //! profile's `SnsMessage_tmp3`, read from there as the official client lists
 //! them, newest first. Unread counts are read, not stored.
+//!
+//! The event log announces them: `moment_notice.committed` carries a notice
+//! the Moments sync stored, as the list shows it, and
+//! `moment_notice.removed` a notice a deleted comment took off the list. Both
+//! are appended after the `sns.db` write commits, once per notice, keyed by a
+//! digest of the notice's content (`notice_identity`), never by its row
+//! ID, so applying a staged reply again after a restart appends only what is
+//! missing.
 use crate::moments::coded;
-use crate::moments_types::{MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeReplyTo};
+use crate::moments_types::{
+    MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeRemoved, MomentNoticeReplyTo,
+};
 use crate::Core;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use wechat_error::codes;
 use wechat_profile::{
-    MomentNoticeRecord, MOMENT_ACTION_COMMENT, MOMENT_ACTION_LIKE, MOMENT_ACTION_MENTION,
+    MomentNoticeRecord, MomentSyncWrite, MOMENT_ACTION_COMMENT, MOMENT_ACTION_LIKE,
+    MOMENT_ACTION_MENTION,
 };
+
+/// Event kind of a notice the Moments sync stored.
+pub(crate) const MOMENT_NOTICE_COMMITTED: &str = "moment_notice.committed";
+/// Event kind of a notice a deleted comment took off the list.
+pub(crate) const MOMENT_NOTICE_REMOVED: &str = "moment_notice.removed";
+
+/// Whether a Moments sync write names notices: a notice row, or a deleted
+/// comment's notices.
+fn names_notices(write: &MomentSyncWrite) -> bool {
+    matches!(
+        write,
+        MomentSyncWrite::Notice(_) | MomentSyncWrite::RetractComment { .. }
+    )
+}
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
@@ -63,6 +89,24 @@ fn comment_id(id32: i32, id64: u64) -> Option<String> {
     }
 }
 
+/// What makes a stored notice the same notice, hashed: its post, type,
+/// time, author, comment IDs and text, which a deleted comment leaves as
+/// they were. Not its row ID, which starts again at 1 if `sns.db` is ever
+/// created anew, so a receipt kept for a notice could otherwise silence a
+/// later one.
+fn notice_identity(record: &MomentNoticeRecord) -> String {
+    let identity = serde_json::json!([
+        record.feed_id,
+        record.kind,
+        record.create_time,
+        record.from_username,
+        record.comment_id,
+        record.comment64_id,
+        record.content,
+    ]);
+    format!("{:x}", Sha256::digest(identity.to_string().as_bytes()))
+}
+
 /// Build the API payload of a stored notice.
 pub(crate) fn notice(record: &MomentNoticeRecord) -> MomentNotice {
     let kind = match record.kind {
@@ -99,6 +143,66 @@ pub(crate) fn notice(record: &MomentNoticeRecord) -> MomentNotice {
 }
 
 impl Core {
+    /// Append an event for each notice Moments sync `writes` name, as the
+    /// profile now holds it: a stored notice as `moment_notice.committed`, a
+    /// notice a deleted comment marked as `moment_notice.removed`. Each is
+    /// keyed by a digest of the notice's content, so naming the same notices
+    /// again appends nothing twice. Called under the account lock, right
+    /// after the writes commit.
+    pub(crate) fn announce_moment_notices(
+        &self,
+        account: &str,
+        writes: &[MomentSyncWrite],
+    ) -> Result<()> {
+        if !writes.iter().any(names_notices) {
+            return Ok(());
+        }
+        let found = self
+            .profile_reader_owned(account)?
+            .moment_sync_notices(writes)?;
+        for record in &found.listed {
+            let notice = notice(record);
+            let key = format!("moment-notice:{}", notice_identity(record));
+            let data = serde_json::to_value(&notice)?;
+            self.store
+                .append_event_once(account, &key, MOMENT_NOTICE_COMMITTED, &data)?;
+        }
+        for record in &found.removed {
+            let removed = MomentNoticeRemoved {
+                id: record.local_id.to_string(),
+                moment_id: record.feed_id.to_string(),
+                comment_id: notice(record).comment_id,
+            };
+            let key = format!("moment-notice-removed:{}", notice_identity(record));
+            let data = serde_json::to_value(&removed)?;
+            self.store
+                .append_event_once(account, &key, MOMENT_NOTICE_REMOVED, &data)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::announce_moment_notices`] for writes that were not applied,
+    /// under the account lock: what an earlier apply stored before a stop,
+    /// whose event was not appended yet, is announced; nothing is written.
+    pub(crate) async fn announce_stored_moment_notices(
+        self: &Arc<Self>,
+        account: &str,
+        writes: Vec<MomentSyncWrite>,
+    ) -> Result<()> {
+        if !writes.iter().any(names_notices) {
+            return Ok(());
+        }
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            core.announce_moment_notices(&account, &writes)
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
     /// One page of Moments notices from the profile, newest first.
     pub async fn moment_notices(
         self: &Arc<Self>,
@@ -144,6 +248,24 @@ mod tests {
             comment_id: 12,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_notice_is_identified_by_its_content_not_its_row_id() {
+        let comment = record(MOMENT_ACTION_COMMENT);
+        // The same notice under another row ID, as after `sns.db` was created
+        // anew, or read again after a deleted comment marked it, is the same.
+        let mut moved = comment.clone();
+        moved.local_id = 1;
+        moved.is_unread = false;
+        assert_eq!(notice_identity(&moved), notice_identity(&comment));
+        // Another notice that reuses the row ID is not.
+        let mut other = comment.clone();
+        other.comment_id = 13;
+        assert_ne!(notice_identity(&other), notice_identity(&comment));
+        let like = record(MOMENT_ACTION_LIKE);
+        assert_ne!(notice_identity(&like), notice_identity(&comment));
+        assert_eq!(notice_identity(&comment).len(), 64);
     }
 
     #[test]
