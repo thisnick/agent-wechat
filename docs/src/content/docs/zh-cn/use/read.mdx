@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
-sourceHash: "bf5a34468ad6"
+sourceHash: "7689c39784d0"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -335,5 +335,28 @@ curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
 </TabItem>
 </Tabs>
 
-第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞、评论和发布动态暂不支持。
+第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞、评论和发布动态的方法请参见[朋友圈点赞与评论](/use/send/#react-to-moments)；发布动态暂不支持。
+
+### 朋友圈通知 \{#moments-notices}
+
+当有人赞了或评论你的动态、回复你的评论，或 @ 你时，微信会通知 Daemon，Daemon 会像官方客户端一样将该通知保存在 Profile 中。按从新到旧的顺序列出：
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments notices --unread
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unread=true"
+```
+
+</TabItem>
+</Tabs>
+
+每条通知会说明它是 `like`（赞）、`comment`（评论）、`reply`（回复）还是 `mention`（@ 提醒），显示发送者、动态 ID 以及是否未读。若要查看更早的通知，请将 `next` 作为 `--before` 传入（HTTP API 中为 `before=`）。已静音的动态所产生的通知会直接以已读状态到达；已删除评论的通知会消失。
 

@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，并撤回你发出的消息。
-sourceHash: "5de8c556ce14"
+sourceHash: "c8d39ffbf402"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -306,7 +306,38 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </TabItem>
 </Tabs>
 
+## 朋友圈点赞与评论 \{#react-to-moments}
+
+为朋友圈动态点赞、取消点赞、发表评论、回复评论，或删除你自己的评论。使用 `wx moments list` 或 `wx moments get` 获取动态和评论的 ID。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments like POST_ID
+wx moments comment POST_ID "Looks great!"
+wx moments comment POST_ID "Thanks" --reply-to COMMENT_ID
+wx moments uncomment POST_ID COMMENT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID/like"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: comment-001" -d '{"text": "Looks great!"}' \
+  "$WX/accounts/$ACCOUNT/moments/POST_ID/comments"
+```
+
+`DELETE …/like` 取消点赞，`DELETE …/comments/COMMENT_ID` 删除评论。两者与点赞本身一样，都会返回该动态，且都不需要幂等键。评论请求返回 `202` 以及一个需要轮询的操作；操作成功后，其结果包含新评论的 `commentId`，而 `GET …/moments/POST_ID` 会返回该评论本身。令牌需要 `send` 权限范围。
+
+</TabItem>
+</Tabs>
+
 <Aside title="使用提示">
+- **评论只发送一次。** 如果守护进程无法确定微信是否已收到，该操作会停在 `needs_review`，而不会再次发送。通过 HTTP 时，`Idempotency-Key` 是可选的：使用相同的键重试会返回同一个操作，而不带键重试则可能导致评论被发布两次。无论状态如何，评论的操作及其键都会在评论发布 7 天后删除；之后该操作显示为已过期，再次使用该键会发布一条新评论。`wx` 始终会发送一个键并将其打印出来；如需重试，请使用 `--idempotency-key` 并传入该键。`wx moments comment` 会显示新评论的 ID；`wx moments get POST_ID` 会显示该评论。
+- **只能回复好友的评论**，与官方客户端一致。
 - **响应丢失并不代表发送失败。** 发送前，`wx` 会保存一条带有幂等键的回执。如果网络中断，请使用 `wx messages sends lookup --idempotency-key KEY` 查询发送情况，而不是再次发送。通过 HTTP 时，使用 `GET /sends/by-idempotency-key?key=`。参见[发送与恢复](/how-it-works/sends/)。
 - **引用回复目前为实验性功能。** 服务器是否接受，以及手机上的显示方式，尚未完全验证。文本限制为 16 KiB，其中包括提及的名称。引用媒体消息并不保证之后可以下载。
 </Aside>
