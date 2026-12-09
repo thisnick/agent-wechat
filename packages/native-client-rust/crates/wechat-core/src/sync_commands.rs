@@ -497,10 +497,10 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("contact:{receipt}"),
-            &crate::ContactsUpdatedEvent {
-                contact_id: contact.username.clone(),
-                operation_id: None,
-                origin: origin.to_owned(),
+            &crate::ContactUpdatedEvent {
+                origin: Some(origin.to_owned()),
+                source: Some("remote_sync".into()),
+                ..crate::ContactUpdatedEvent::of(&contact.username)
             },
         )?;
         if contact.username.ends_with("@chatroom") {

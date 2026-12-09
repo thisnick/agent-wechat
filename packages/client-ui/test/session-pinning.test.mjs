@@ -134,8 +134,7 @@ test("overlapping thread, group and contact changes share a fresh first-page inv
   await Promise.all([
     f.hub.consume({ kind: "thread.updated", data: { threadId: "old" } }, "a"),
     f.hub.consume({ kind: "group.updated", data: { groupId: "room@chatroom" } }, "a"),
-    f.hub.consume({ kind: "contacts.updated", data: { contactId: "old" } }, "a"),
-    f.hub.consume({ kind: "sync.completed", data: {} }, "a"),
+    f.hub.consume({ kind: "contact.updated", data: { contactId: "old", origin: "live", source: "remote_sync" } }, "a"),
   ]);
   assert.deepEqual(f.calls.lists, [undefined, undefined]);
   assert.equal(f.calls.catalog, 2);
@@ -323,7 +322,7 @@ test("a selected group's overlapping contact and group events do not duplicate g
   await until(() => groups === 1);
   await Promise.all([
     f.hub.consume({ kind: "group.updated", data: { groupId: "room@chatroom" } }, "a"),
-    f.hub.consume({ kind: "contacts.updated", data: { contactId: "someone" } }, "a"),
+    f.hub.consume({ kind: "contact.updated", data: { contactId: "someone", origin: "live", source: "remote_sync" } }, "a"),
   ]);
   assert.equal(groups, 2, "one initial read and one coalesced refresh");
 });

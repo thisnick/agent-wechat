@@ -57,6 +57,13 @@ pub enum MessageChange {
     /// An upload notice was deleted because its file was already saved or was
     /// recalled first. The message no longer exists.
     FileUploadRemoved,
+    /// A transfer or red packet changed status, such as accepted, refused or
+    /// expired.
+    PaymentStatusChanged,
+    /// A voice note that was still being recorded finished.
+    VoiceNoteFinished,
+    /// A forwarded chat history's full content was fetched and saved.
+    ChatHistoryExpanded,
 }
 
 /// Data of `message.updated`.
@@ -194,8 +201,8 @@ impl GroupUpdatedEvent {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactUpdatedEvent {
-    /// The change an operation made, such as `update_remark`, when an operation made it.
-    /// Omitted otherwise.
+    /// The change an operation made, such as `update_remark` or `mute`, when an operation made
+    /// it. Omitted otherwise.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
@@ -205,8 +212,8 @@ pub struct ContactUpdatedEvent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
-    /// How the change arrived, such as `live` or `catchup`, when it came from WeChat. Omitted
-    /// otherwise.
+    /// How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat,
+    /// `native_mutation` for a mute set here. Omitted for other edits made here.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
@@ -221,7 +228,8 @@ pub struct ContactUpdatedEvent {
     #[schemars(extend("x-sends-null" = true))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<Option<String>>,
-    /// `openim` for a WeChat Work contact change. Omitted otherwise.
+    /// Where the change came from: `remote_sync` for a contact record in a sync from WeChat (a
+    /// contact sync sends many), `openim` for a WeChat Work contact change. Omitted otherwise.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -242,23 +250,6 @@ impl ContactUpdatedEvent {
             source: None,
         }
     }
-}
-
-/// Data of `contacts.updated`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ContactsUpdatedEvent {
-    /// ID of the contact.
-    pub contact_id: String,
-    /// ID of the operation that changed the contact, when one did. Omitted otherwise.
-    #[ts(optional)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation_id: Option<String>,
-    /// How the change arrived, such as `live`, `catchup`, `contact_sync` or `native_mutation`.
-    pub origin: String,
-}
-impl EventPayload for ContactsUpdatedEvent {
-    const KIND: EventKind = EventKind::ContactsUpdated;
 }
 
 /// Data of `friend_request.updated`. Which fields are present depends on what

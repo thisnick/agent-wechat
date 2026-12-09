@@ -69,7 +69,8 @@ export function useContactRequests(connection: Connection, account: string) {
   }, [connection, account, revision]);
   useEffect(() => {
     const off = connection.session.onEvent((event, a) => {
-      if (a === account && ["friend_request.updated", "contact.updated"].includes(event.kind)) refresh();
+      const change = event.kind === "friend_request.updated" || (event.kind === "contact.updated" && event.data.source !== "remote_sync");
+      if (a === account && change) refresh();
     });
     const gap = connection.session.onEventGap((a) => {
       if (a === account) refresh();

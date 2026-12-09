@@ -725,7 +725,7 @@ impl Core {
                         account,
                         &format!("payment-updated:{receipt}:{id}"),
                         &crate::MessageUpdatedEvent {
-                            change: None,
+                            change: Some(crate::MessageChange::PaymentStatusChanged),
                             direction: crate::MessageDirection::of(message.outgoing),
                             message_id: id.clone(),
                             origin: origin.to_owned(),
@@ -863,7 +863,7 @@ impl Core {
             account,
             &format!("payment-updated:{receipt}:{id}"),
             &crate::MessageUpdatedEvent {
-                change: None,
+                change: Some(crate::MessageChange::PaymentStatusChanged),
                 direction: crate::MessageDirection::of(outgoing),
                 message_id: id.clone(),
                 origin: origin.to_owned(),

@@ -438,7 +438,7 @@ mod tests {
                 .events("one", 0, 200)
                 .unwrap()
                 .iter()
-                .filter(|event| event.kind == "contacts.updated")
+                .filter(|event| event.kind == "contact.updated" && event.data["source"] == "remote_sync")
                 .count(),
             3
         );

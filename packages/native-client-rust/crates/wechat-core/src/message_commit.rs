@@ -37,6 +37,8 @@ fn change_key(change: MessageChange, id: &str) -> String {
     match change {
         MessageChange::FileUploadCompleted => format!("upload-completed:{id}"),
         MessageChange::FileUploadRemoved => format!("upload-removed:{id}"),
+        // The other changes are announced where they happen, with keys of their own.
+        other => unreachable!("{other:?} is not an upload change"),
     }
 }
 
@@ -138,7 +140,7 @@ impl Core {
             if voice_updated {
                 let version = crate::media::digest(&message.content);
                 let key = format!("voice-updated:{id}:{version}");
-                let data = updated(id, message, origin, None);
+                let data = updated(id, message, origin, Some(MessageChange::VoiceNoteFinished));
                 self.store.append_event_once(account, &key, &data)?;
             }
         }

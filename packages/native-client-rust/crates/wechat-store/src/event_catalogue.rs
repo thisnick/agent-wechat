@@ -73,11 +73,10 @@ event_kinds! {
     ThreadReadState = "thread.read-state", Consumer;
     /// A group's details, settings or members changed.
     GroupUpdated = "group.updated", Consumer;
-    /// A contact changed: an edit made here, a deletion, or a change from
-    /// WeChat Work contacts.
+    /// A contact changed: in a sync from WeChat (`source` is `remote_sync`),
+    /// by an edit made here (`operationId` is set), by a deletion, or in
+    /// WeChat Work contacts (`source` is `openim`).
     ContactUpdated = "contact.updated", Consumer;
-    /// A contact's record changed in a sync from WeChat.
-    ContactsUpdated = "contacts.updated", Consumer;
     /// A friend request arrived, changed or was answered.
     FriendRequestUpdated = "friend_request.updated", Consumer;
     /// The account's contact labels were fetched and saved again.
