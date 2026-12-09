@@ -4531,9 +4531,10 @@ path?: string,
  */
 query?: string,
 /**
- * The LiteApp source value.
+ * The LiteApp source value (`<liteApp><source>`). Named apart from
+ * the video kind's `source` upload ID.
  */
-source?: string,
+liteAppSource?: string,
 /**
  * The lowest LiteApp version that opens the page.
  */

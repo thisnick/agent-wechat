@@ -348,7 +348,7 @@ async fn a_lite_app_page_and_a_note_upload_their_covers() {
         lite_app_id: "wxalite123".into(),
         path: Some("pages/detail".into()),
         query: None,
-        source: None,
+        lite_app_source: None,
         min_version: None,
         app_id: Some("wx123".into()),
         cover: Some(cover_source(&core)),

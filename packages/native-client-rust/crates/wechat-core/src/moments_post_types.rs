@@ -247,10 +247,11 @@ pub enum MomentContent {
         #[ts(optional)]
         #[serde(default)]
         query: Option<String>,
-        /// The LiteApp source value.
+        /// The LiteApp source value (`<liteApp><source>`). Named apart from
+        /// the video kind's `source` upload ID.
         #[ts(optional)]
         #[serde(default)]
-        source: Option<String>,
+        lite_app_source: Option<String>,
         /// The lowest LiteApp version that opens the page.
         #[ts(optional)]
         #[serde(default)]

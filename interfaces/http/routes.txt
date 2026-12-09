@@ -133,6 +133,7 @@ request MomentPostRequest.content.items[].fields | object, default {} | The item
 request MomentPostRequest.content.items[].htmlId | string, nullable, default null | The note's HTML element ID (`htmlid`).
 request MomentPostRequest.content.kind | string, required, values text|images|video|link|article|channels_video|channels_live|lite_app|note | text: Text only; images: One to nine photos (JPEG, PNG or BMP) and optional text; video: One video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) and optional text; link: A web page, shared as the official client shares one from its web view: a card with the page's title and an optional cover; article: An Official Account article, shared as the official client shares one from its article view. With `photoSet` it is a photo-set article; channels_video: A Channels post, shared as the official Channels player shares one. Its addresses are kept as given; nothing is uploaded; channels_live: A Channels live stream, shared as the official Channels player shares one. Its addresses are kept as given; nothing is uploaded; lite_app: A LiteApp page, shared as the official client shares one from its web view; note: A note from Favorites, shared as the official Favorites viewer shares one. Its items keep their Favorites addresses; only the cover is uploaded
 request MomentPostRequest.content.liteAppId | string, required, when kind lite_app | The LiteApp's ID.
+request MomentPostRequest.content.liteAppSource | string, nullable, default null, when kind lite_app | The LiteApp source value (`<liteApp><source>`). Named apart from the video kind's `source` upload ID.
 request MomentPostRequest.content.liveStatus | integer, nullable, min 0, format uint32, default null, when kind channels_live | The live status as the player reports it.
 request MomentPostRequest.content.media | array of object, default [], when kind channels_video | The Channels post's videos or photos.
 request MomentPostRequest.content.mediaCount | integer, nullable, min 0, format uint32, default null, when kind channels_video | How many photos or videos the Channels post has.
@@ -155,6 +156,7 @@ request MomentPostRequest.content.photoSet.cover | object, required, rejects unk
 request MomentPostRequest.content.photoSet.cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
 request MomentPostRequest.content.photoSet.cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
 request MomentPostRequest.content.query | string, nullable, default null, when kind lite_app | The page's query string.
+request MomentPostRequest.content.source | string, required, when kind video | ID of the video uploaded with `POST /uploads`.
 request MomentPostRequest.content.sources | array of string, required, when kind images | IDs of the photos uploaded with `POST /uploads`, in post order.
 request MomentPostRequest.content.width | integer, nullable, format int32, default null, when kind channels_live | The cover's width in pixels.
 request MomentPostRequest.content[article].appId | string, nullable, default null, when kind article | The WeChat app ID of the app sharing the article; usually absent.
@@ -190,7 +192,6 @@ request MomentPostRequest.content[lite_app].appId | string, nullable, default nu
 request MomentPostRequest.content[lite_app].cover | object, nullable, default null, rejects unknown fields, when kind lite_app | The card's cover.
 request MomentPostRequest.content[lite_app].cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
 request MomentPostRequest.content[lite_app].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
-request MomentPostRequest.content[lite_app].source | string, nullable, default null, when kind lite_app | The LiteApp source value.
 request MomentPostRequest.content[lite_app].text | string, default , when kind lite_app | The post text; may be empty.
 request MomentPostRequest.content[lite_app].title | string, required, when kind lite_app | The card's title; not empty.
 request MomentPostRequest.content[lite_app].url | string, nullable, default null, when kind lite_app | The page's `https://` or `http://` web address.
@@ -200,7 +201,6 @@ request MomentPostRequest.content[note].cover.url | string, nullable, default nu
 request MomentPostRequest.content[note].text | string, default , when kind note | The post text; may be empty.
 request MomentPostRequest.content[note].title | string, required, when kind note | The note's title; not empty.
 request MomentPostRequest.content[text].text | string, required, when kind text | The post text; not empty.
-request MomentPostRequest.content[video].source | string, required, when kind video | ID of the video uploaded with `POST /uploads`.
 request MomentPostRequest.content[video].text | string, default , when kind video | The post text; may be empty.
 request MomentPostRequest.mentions | array of string, default [] | WeChat IDs of up to 10 people to mention. Not allowed with `only_me`.
 request MomentPostRequest.visibility | object, nullable, default null | Who may see it; everyone when absent, as the official composer starts.

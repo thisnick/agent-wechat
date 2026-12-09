@@ -5875,6 +5875,14 @@
                 "description": "The LiteApp's ID.",
                 "type": "string"
               },
+              "liteAppSource": {
+                "default": null,
+                "description": "The LiteApp source value (`<liteApp><source>`). Named apart from\nthe video kind's `source` upload ID.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "minVersion": {
                 "default": null,
                 "description": "The lowest LiteApp version that opens the page.",
@@ -5894,14 +5902,6 @@
               "query": {
                 "default": null,
                 "description": "The page's query string.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "source": {
-                "default": null,
-                "description": "The LiteApp source value.",
                 "type": [
                   "string",
                   "null"

@@ -246,7 +246,7 @@ pub(super) fn content(
             lite_app_id,
             path,
             query,
-            source,
+            lite_app_source,
             min_version,
             app_id,
             cover: given,
@@ -256,7 +256,7 @@ pub(super) fn content(
             lite.url = text(url);
             lite.path = text(path);
             lite.query = text(query);
-            lite.source = text(source);
+            lite.source = text(lite_app_source);
             lite.min_version = text(min_version);
             lite.app_id = text(app_id);
             lite.cover = cover(given);
