@@ -156,7 +156,8 @@ impl Core {
             .run_openim_sync(account, &fence, OpenImTrigger::Login)
             .await;
         self.openim_outcome(account, login)?;
-        self.drain_contact_sync(account, &fence).await?;
+        self.drain_contact_sync(account, &fence, ContactSyncScene::Login, 0)
+            .await?;
         let login = self
             .drain_openim_contact_sync(
                 account,
@@ -280,8 +281,10 @@ impl Core {
         // disconnect or replacement of its authenticated key generation.
         self.push_state(account, fence)?;
         self.store.append_event(account,"account.push",&json!({"state":"notified","command":notification.command,"selector":notification.selector}))?;
-        if notification.command == 356 {
-            self.drain_contact_sync(account, fence).await?;
+        if notification.is_contact_notice() {
+            let notify = u64::from(notification.selector);
+            self.drain_contact_sync(account, fence, ContactSyncScene::Notified, notify)
+                .await?;
         } else if notification.is_openim_contact_notice() {
             let notify = u64::from(notification.selector);
             let run = self

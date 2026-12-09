@@ -1,11 +1,15 @@
 //! Linux 4.1.13.26 contact stream (CGI8674). This stream has its own
 //! `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 use crate::errors::{Service, ServiceRejected};
-use crate::{protobuf as p, wire, AccountState};
+use crate::openim::ContactSyncScene;
+use crate::{protobuf as p, wire, AccountState, ContactRpc};
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// The field-3 value [`request`] always sends: the notify sequence of a live
+/// phone mute toggle. Linux sends the notice's own sequence instead; see
+/// [`sync_request`].
 pub const CONTACT_SELECTOR: u64 = 0x20004;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -37,11 +41,48 @@ pub fn validate_cursor(input: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The request body earlier builds sent for every page: scene 3, or 4 when
+/// `continuation`, with field 3 = [`CONTACT_SELECTOR`]. Linux sends the
+/// login scene and the notice's own sequence; see [`sync_request`].
 pub fn request(
     state: &AccountState,
     cursor: &[u8],
     message_cursor: &[u8],
     continuation: bool,
+) -> Result<Vec<u8>> {
+    let scene = match continuation {
+        true => ContactSyncScene::Continuation,
+        false => ContactSyncScene::Notified,
+    };
+    body(state, scene, CONTACT_SELECTOR, cursor, message_cursor)
+}
+
+/// The CGI 8674 request as Linux 4.1.13.26 builds it (`ReliableSync::CoDoSync`):
+/// `scene`'s number, field 3 = `[notify]`, the `sync_11` cursor and the
+/// message SyncKey. `notify` is the push's notify sequence for
+/// [`ContactSyncScene::Notified`], 0 at login, and the first page's value on
+/// continuations. Send it with [`crate::NativeClient::contact_rpc_raw`] and
+/// read the reply with [`decode`].
+pub fn sync_request(
+    state: &AccountState,
+    scene: ContactSyncScene,
+    notify: u64,
+    cursor: &[u8],
+    message_cursor: &[u8],
+) -> Result<ContactRpc> {
+    Ok(ContactRpc {
+        cgi: 8674,
+        path: "/cgi-bin/micromsg-bin/contactsync".into(),
+        body: body(state, scene, notify, cursor, message_cursor)?,
+    })
+}
+
+fn body(
+    state: &AccountState,
+    scene: ContactSyncScene,
+    notify: u64,
+    cursor: &[u8],
+    message_cursor: &[u8],
 ) -> Result<Vec<u8>> {
     validate_cursor(cursor)?;
     ensure!(
@@ -52,16 +93,14 @@ pub fn request(
         !cursor.is_empty() || !message_cursor.is_empty(),
         "Contact sync has no cursor context"
     );
-    // The drain at 0x6202310 uses scene3 initially and scene4 after a response
-    // with nonzero continuation selectors. Request3 is repeated uint64.
-    let mut fields = vec![
+    // Field 3 is a repeated uint64, sent unpacked with one element.
+    p::message(&[
         p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
-        p::uint(2, if continuation { 4 } else { 3 }),
-        p::uint(3, CONTACT_SELECTOR),
+        p::uint(2, scene.wire()),
+        p::uint(3, notify),
         p::bytes(4, cursor),
-    ];
-    fields.push(p::bytes(5, message_cursor));
-    p::message(&fields)
+        p::bytes(5, message_cursor),
+    ])
 }
 
 pub fn decode(input: &[u8]) -> Result<ContactSyncBatch> {
@@ -114,6 +153,55 @@ mod tests {
             1,
             &p::message(&[p::uint(1, key), p::uint(2, value)]).unwrap(),
         )
+    }
+    #[test]
+    fn the_request_echoes_the_notify_sequence_in_linux_scenes() {
+        let state = AccountState {
+            schema: 1,
+            device: crate::DeviceProfile {
+                device_id: b"0123456789abcdef".to_vec(),
+                device_type: "UnifiedPCLinux x86_64".into(),
+                client_version: -227271398,
+            },
+            uin: 42,
+            own_username: "synthetic_self".into(),
+            cookie: vec![],
+            session_key: vec![1; 16],
+            request_key: vec![2; 24],
+            response_key: vec![3; 24],
+            auto_auth_key: vec![4; 16],
+            key_info: vec![],
+            database_password: vec![],
+            auth_snapshot: crate::AuthSnapshot::default(),
+            long_host: "long.weixin.qq.com".into(),
+            short_host: "short.weixin.qq.com".into(),
+        };
+        let cursor = pair(11, 7);
+        // After the base request: the scene, field 3, the `sync_11` cursor
+        // and the SyncKey, written out by hand from the ReliableSyncRequest
+        // layout in the Linux static report.
+        for (scene, notify, tail) in [
+            (
+                ContactSyncScene::Notified,
+                0x4000004,
+                "1003188480802022060a04080b10072a016b",
+            ),
+            (ContactSyncScene::Login, 0, "1007180022060a04080b10072a016b"),
+            (
+                ContactSyncScene::Continuation,
+                0x4000004,
+                "1004188480802022060a04080b10072a016b",
+            ),
+        ] {
+            let rpc = sync_request(&state, scene, notify, &cursor, b"k").unwrap();
+            assert_eq!(
+                (rpc.cgi, rpc.path.as_str()),
+                (8674, "/cgi-bin/micromsg-bin/contactsync")
+            );
+            assert!(hex::encode(&rpc.body).ends_with(tail));
+            crate::client::validate_contact_rpc(&rpc).unwrap();
+        }
+        assert!(sync_request(&state, ContactSyncScene::Login, 0, b"", b"").is_err());
     }
     #[test]
     fn cursor_values_keep_u64_and_reject_duplicate_or_malformed_keys() {

@@ -27,8 +27,15 @@ pub const FAVORITES_NOTIFY_COMMAND: u32 = 192;
 /// (`ReliableSyncNotifyData` field 1) for the request's field 3, or 0 when it
 /// doesn't fit in 32 bits.
 pub const OPENIM_CONTACT_NOTICE: u32 = 356_012;
-/// ReliableNotify action code whose biz bitmask starts at biz 0.
+/// Longlink command carrying a ReliableNotify (`ActionCodeNotify`), and the
+/// `command` reported for one whose biz bitmask has bit 11 (the contact
+/// drain, CGI 8674).
+const RELIABLE_NOTIFY_COMMAND: u32 = 356;
+/// ReliableNotify action code whose biz bitmask starts at biz 0. Action 12's
+/// starts at biz 64, so it never names either contact stream.
 const RELIABLE_NOTIFY_ACTION: u64 = 11;
+/// ReliableNotify biz 11, the contact drain, as a bit of the action-11 mask.
+const CONTACT_RELIABLE_BIZ: u64 = 1 << 11;
 /// ReliableNotify biz 12, WeCom contact sync, as a bit of the action-11 mask.
 const OPENIM_RELIABLE_BIZ: u64 = 1 << 12;
 
@@ -54,6 +61,14 @@ impl Notification {
         self.command == SYNC_NOTIFY_COMMAND && self.selector & crate::moments::SYNC_SELECTOR != 0
     }
 
+    /// True for a longlink 356 ReliableNotify whose biz bitmask has bit 11:
+    /// run the contact drain (CGI 8674) with scene 3 and this notification's
+    /// `selector` as the notify sequence, 0 when the notice carries none or
+    /// it doesn't fit in 32 bits.
+    pub fn is_contact_notice(&self) -> bool {
+        self.command == RELIABLE_NOTIFY_COMMAND
+    }
+
     /// True for an [`OPENIM_CONTACT_NOTICE`]: run CGI 15031 with scene 3 and
     /// this notification's `selector` as the notify sequence.
     pub fn is_openim_contact_notice(&self) -> bool {
@@ -70,36 +85,51 @@ impl Notification {
     }
 }
 
-/// The WeCom contact-sync notice in a longlink 356 (`ActionCodeNotify`):
-/// action 11 whose `ReliableNotifyCommBizData` mask (field 1) has biz 12. The
-/// notify sequence is field 1 of the `ReliableSyncNotifyData` in field 2.
-fn openim_contact_notice(packet: &Longlink) -> Result<Option<Notification>> {
+/// The contact streams a longlink 356 (`ActionCodeNotify`) asks for, as Linux
+/// 4.1.13.26 reads it (`HandleActionNotify`): action 11's
+/// `ReliableNotifyCommBizData` field 1 is a bitmask of biz IDs, and every set
+/// bit runs its stream, so a notice can name several. Biz 11 is the contact
+/// drain and biz 12 WeCom contact sync. Both send the notify sequence, field 1
+/// of the `ReliableSyncNotifyData` in field 2, or 0 when the notice has none.
+/// Notify data that doesn't parse runs neither, as Linux logs "notify data
+/// invalid" and sends nothing.
+fn reliable_notices(packet: &Longlink) -> Result<Vec<Notification>> {
     use crate::protobuf as p;
+    ensure!(
+        packet.payload.len() <= 128 * 1024,
+        "Contact hint exceeds limit"
+    );
     let fields = p::decode(&packet.payload)?;
     if p::scalar(&fields, 2)? != RELIABLE_NOTIFY_ACTION {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let Some(raw) = p::optional_data(&fields, 3)? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let notice = p::decode(raw)?;
     let Some(p::Value::Varint(mask)) = p::optional(&notice, 1)? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    if mask & OPENIM_RELIABLE_BIZ == 0 {
-        return Ok(None);
-    }
     let sequence = match p::optional_data(&notice, 2)? {
-        Some(data) => match p::optional(&p::decode(data)?, 1)? {
-            Some(p::Value::Varint(sequence)) => *sequence,
-            _ => 0,
+        Some(data) if !data.is_empty() => match p::decode(data) {
+            Ok(notify) => match p::optional(&notify, 1)? {
+                Some(p::Value::Varint(sequence)) => *sequence,
+                _ => 0,
+            },
+            Err(_) => return Ok(Vec::new()),
         },
-        None => 0,
+        _ => 0,
     };
-    Ok(Some(Notification {
-        command: OPENIM_CONTACT_NOTICE,
-        selector: u32::try_from(sequence).unwrap_or(0),
-    }))
+    let selector = u32::try_from(sequence).unwrap_or(0);
+    let streams = [
+        (CONTACT_RELIABLE_BIZ, RELIABLE_NOTIFY_COMMAND),
+        (OPENIM_RELIABLE_BIZ, OPENIM_CONTACT_NOTICE),
+    ];
+    Ok(streams
+        .into_iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .map(|(_, command)| Notification { command, selector })
+        .collect())
 }
 
 /// Push command announcing sync work, with a four-byte big-endian selector.
@@ -109,10 +139,8 @@ pub const SYNC_NOTIFY_COMMAND: u32 = 24;
 /// work. Command 24 has a four-byte big-endian selector, not protobuf data.
 /// One longlink 356 can announce both the contact drain and WeCom sync.
 fn notifications(packet: &Longlink) -> Result<Vec<Notification>> {
-    if packet.sequence == 0 && packet.command == 356 {
-        let mut found: Vec<Notification> = notification(packet)?.into_iter().collect();
-        found.extend(openim_contact_notice(packet)?);
-        return Ok(found);
+    if packet.sequence == 0 && packet.command == RELIABLE_NOTIFY_COMMAND {
+        return reliable_notices(packet);
     }
     Ok(notification(packet)?.into_iter().collect())
 }
@@ -120,40 +148,6 @@ fn notifications(packet: &Longlink) -> Result<Vec<Notification>> {
 fn notification(packet: &Longlink) -> Result<Option<Notification>> {
     if packet.sequence != 0 {
         return Ok(None);
-    }
-    if packet.command == 356 {
-        use crate::protobuf as p;
-        ensure!(
-            packet.payload.len() <= 128 * 1024,
-            "Contact hint exceeds limit"
-        );
-        let fields = p::decode(&packet.payload)?;
-        if p::scalar(&fields, 2)? != 11 {
-            return Ok(None);
-        }
-        let notice = p::decode(p::data(&fields, 3)?)?;
-        if p::scalar(&notice, 1)? != 2048 {
-            return Ok(None);
-        }
-        // Some namespace notices have no selector payload. They do not match
-        // the mapped contact hint and must not interrupt an in-flight reply.
-        let Some(raw_selectors) = p::optional_data(&notice, 2)? else {
-            return Ok(None);
-        };
-        let selectors = p::decode(raw_selectors)?;
-        if p::optional(&selectors, 1)?.is_none() {
-            return Ok(None);
-        }
-        let selector = u32::try_from(p::scalar(&selectors, 1)?)?;
-        // Contact notices vary their high selector bits with the kind of
-        // change: a phone mute toggle carried 0x20004 and a phone remark edit
-        // 0x4000004. Any notice sharing a contact-sync bit asks for the same
-        // contactsync drain; the drain itself still uses CONTACT_SELECTOR.
-        let contact_bits = crate::contact_sync::CONTACT_SELECTOR as u32;
-        return Ok((selector & contact_bits != 0).then_some(Notification {
-            command: 356,
-            selector,
-        }));
     }
     if packet.command == FAVORITES_NOTIFY_COMMAND {
         let selector = <[u8; 4]>::try_from(packet.payload.as_slice()).map_or(0, u32::from_be_bytes);
@@ -193,12 +187,13 @@ impl Inbox {
                 // Repeated notifications announce work; they are not message IDs.
                 // Coalesce them while a business response is in flight, keeping a
                 // push that asks only for WeCom sync apart from message pushes.
-                // A WeCom contact notice keeps its newest notify sequence.
+                // A contact or WeCom contact notice keeps its newest notify
+                // sequence.
                 match self.pending.iter_mut().find(|prior| {
                     prior.command == next.command
                         && prior.is_openim_sync_notice() == next.is_openim_sync_notice()
                 }) {
-                    Some(prior) if next.is_openim_contact_notice() => {
+                    Some(prior) if next.is_contact_notice() || next.is_openim_contact_notice() => {
                         prior.selector = next.selector
                     }
                     Some(prior) => prior.selector |= next.selector,
@@ -497,59 +492,74 @@ mod tests {
         assert_eq!((messages.command, messages.selector), (24, 2));
         assert!(!messages.is_favorites_notice());
     }
-    #[test]
-    fn unmapped_contact_notices_without_selectors_leave_the_inbox_intact() {
-        use crate::protobuf as p;
-        let mut inbox = Inbox::default();
-        inbox.observe(&push(0, &2u32.to_be_bytes())).unwrap();
-        for notice in [
-            p::uint(1, 2048),
-            p::message(&[p::uint(1, 2048), p::bytes(2, b"")]).unwrap(),
-        ] {
-            inbox
-                .observe(&Longlink {
-                    command: 356,
-                    sequence: 0,
-                    payload: p::message(&[p::uint(2, 11), p::bytes(3, &notice)]).unwrap(),
-                })
-                .unwrap();
-        }
-        assert_eq!(
-            inbox.pending.pop_front().unwrap(),
-            Notification {
-                command: 24,
-                selector: 2
-            }
-        );
-        assert!(inbox.pending.is_empty());
-    }
-    #[test]
-    fn contact_notices_with_other_contact_selector_bits_request_a_drain() {
-        use crate::protobuf as p;
-        let notice = |selector: u64| Longlink {
+    /// A longlink 356 from hand-written hex.
+    fn reliable(payload: &str) -> Longlink {
+        Longlink {
             command: 356,
             sequence: 0,
-            payload: p::message(&[
-                p::uint(2, 11),
-                p::bytes(
-                    3,
-                    &p::message(&[p::uint(1, 2048), p::bytes(2, &p::uint(1, selector))]).unwrap(),
-                ),
-            ])
-            .unwrap(),
-        };
-        for selector in [0x20004, 0x4000004, 0x20000] {
-            assert_eq!(
-                notification(&notice(selector)).unwrap(),
-                Some(Notification {
-                    command: 356,
-                    selector: selector as u32
-                })
-            );
+            payload: hex::decode(payload).unwrap(),
         }
-        for selector in [0, 0x8, 0x4000000] {
-            assert_eq!(notification(&notice(selector)).unwrap(), None);
+    }
+    fn contact(selector: u32) -> Notification {
+        Notification {
+            command: 356,
+            selector,
         }
+    }
+
+    #[test]
+    fn any_action_11_mask_with_bit_11_asks_for_the_contact_drain() {
+        // Hand-written from a notice seen live right after a longlink
+        // connected: {2: 11, 3: {1: 537921664}}, bits 7, 11, 20 and 29, with
+        // no notify data. Linux runs the contact drain for bit 11 with
+        // sequence 0; bits 7, 20 and 29 name nothing this build syncs.
+        let found = notifications(&reliable("100b1a06088091c08002")).unwrap();
+        assert_eq!(found, vec![contact(0)]);
+        assert!(found[0].is_contact_notice() && !found[0].is_openim_contact_notice());
+        // Mask 2048 with the notify sequence of a live phone remark edit,
+        // {2: 11, 3: {1: 2048, 2: {1: 0x4000004}}}.
+        assert_eq!(
+            notifications(&reliable("100b1a0a08801012050884808020")).unwrap(),
+            vec![contact(0x4000004)]
+        );
+        // An empty notify buffer also sends 0.
+        assert_eq!(
+            notifications(&reliable("100b1a050880101200")).unwrap(),
+            vec![contact(0)]
+        );
+        // A sequence above 32 bits is reported as 0.
+        assert_eq!(
+            notifications(&reliable("100b1a0c088010120708808080808020")).unwrap(),
+            vec![contact(0)]
+        );
+        // Notify data that doesn't parse runs nothing, as on Linux.
+        assert!(notifications(&reliable("100b1a060880101201ff"))
+            .unwrap()
+            .is_empty());
+        // Action 12's mask starts at biz 64: bits 11 and 12 there are
+        // neither contact stream.
+        assert!(notifications(&reliable("100c1a0708803012020807"))
+            .unwrap()
+            .is_empty());
+        // A command 356 that isn't a push is never a notice.
+        let mut reply = reliable("100b1a06088091c08002");
+        reply.sequence = 3;
+        assert!(notifications(&reply).unwrap().is_empty());
+    }
+
+    #[test]
+    fn queued_contact_notices_keep_the_newest_notify_sequence() {
+        let mut inbox = Inbox::default();
+        inbox.observe(&push(0, &2u32.to_be_bytes())).unwrap();
+        // {2: 11, 3: {1: 2048, 2: {1: 0x20004}}}, then the same with 0x4000004.
+        inbox
+            .observe(&reliable("100b1a09088010120408848008"))
+            .unwrap();
+        inbox
+            .observe(&reliable("100b1a0a08801012050884808020"))
+            .unwrap();
+        assert_eq!(inbox.pending.len(), 2);
+        assert_eq!(inbox.pending[1], contact(0x4000004));
     }
     #[test]
     fn wecom_sync_pushes_are_kept_apart_from_message_pushes() {
@@ -592,13 +602,20 @@ mod tests {
             }]
         );
         assert!(found[0].is_openim_contact_notice());
-        // Biz 11 and 12 together (mask 6144) with notify sequence 0x20004.
-        // The contact drain keeps its existing exact-2048 rule, so only WeCom
-        // sync runs here.
+        // Biz 11 and 12 together (mask 6144) with notify sequence 0x20004 run
+        // both streams with that sequence, the contact drain first as Linux
+        // walks the bits upward.
         let both = notifications(&notice("100b1a09088030120408848008")).unwrap();
-        assert_eq!(both.len(), 1);
-        assert!(both[0].is_openim_contact_notice());
-        assert_eq!(both[0].selector, 0x20004);
+        assert_eq!(
+            both,
+            vec![
+                contact(0x20004),
+                Notification {
+                    command: OPENIM_CONTACT_NOTICE,
+                    selector: 0x20004
+                }
+            ]
+        );
         // Action 12 masks start at biz 64, so bit 12 there is not WeCom sync.
         assert!(notifications(&notice("100c1a0708802012020807"))
             .unwrap()
@@ -652,7 +669,7 @@ mod tests {
         );
         let mut malformed = hint;
         malformed.payload = p::message(&[p::uint(2, 11), p::bytes(3, b"invalid")]).unwrap();
-        assert!(notification(&malformed).is_err());
+        assert!(notifications(&malformed).is_err());
     }
     #[test]
     fn interleaved_pushes_coalesce_without_confusing_keepalive_or_unknown_commands() {
