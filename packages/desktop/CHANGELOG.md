@@ -1,5 +1,12 @@
 # @agent-wechat/desktop
 
+## 4.3.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @agent-wechat/client-ui@0.13.3
+
 ## 4.2.0
 
 ### Patch Changes
