@@ -137,7 +137,7 @@ async fn update_contact(
     Json(input): Json<contracts::NativeContactUpdate>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
+    let key = optional_key(&headers)?;
     let update = wechat_core::ContactUpdate {
         privacy: input.privacy.map(privacy_settings),
         remark: input.remark,
@@ -147,7 +147,7 @@ async fn update_contact(
     accepted(
         app.core
             .contact_account(&a)
-            .update(key, &id, update)
+            .update(&key, &id, update)
             .await?,
     )
 }
@@ -158,8 +158,18 @@ async fn remove(
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
-    accepted(app.core.contact_account(&a).remove(key, id).await?)
+    let key = optional_key(&headers)?;
+    accepted(app.core.contact_account(&a).remove(&key, id).await?)
+}
+/// Editing or removing a contact leaves the same state when repeated and
+/// shows nothing to anyone else, so the Idempotency-Key is optional: with
+/// one, a repeat returns the original operation; without one, each request
+/// is its own attempt.
+fn optional_key(headers: &HeaderMap) -> ApiResult<String> {
+    if headers.contains_key("idempotency-key") {
+        return Ok(idempotency_key(headers)?.to_owned());
+    }
+    Ok(format!("generated:{:032x}", rand::random::<u128>()))
 }
 async fn by_key(
     State(app): State<App>,
@@ -191,7 +201,7 @@ mod tests {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
     #[tokio::test]
-    async fn every_contact_mutation_requires_account_admin_and_a_key() {
+    async fn contact_mutations_require_account_admin_and_a_key_where_needed() {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -230,10 +240,15 @@ mod tests {
                 json!({"privacy":{"chatsOnly":true,"hideMyPosts":false,"hideTheirPosts":false},"expectedVersion":"current"}),
             ),
         ] {
+            // Editing or removing a contact takes an optional key.
+            let key_required = path != "contacts/peer";
             for (bearer, key, status) in [
                 (&read, Some("key"), StatusCode::FORBIDDEN),
                 (&token.to_string(), None, StatusCode::BAD_REQUEST),
             ] {
+                if key.is_none() && !key_required {
+                    continue;
+                }
                 let mut request = Request::builder()
                     .method(method)
                     .uri(format!("/v1/accounts/one/{path}"))

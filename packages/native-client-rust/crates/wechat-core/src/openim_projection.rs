@@ -15,7 +15,7 @@
 //! the sidecar (operational records only; results go to the profile) and run
 //! on the account's tick with growing retry delays, like remark lookups.
 use super::*;
-use wechat_protocol::openim::{self, OpenImCommand};
+use wechat_protocol::openim::{self, OpenImCommand, OpenImContactRecord};
 use wechat_protocol::wire::SyncCommand;
 
 /// Labels are fetched in Simplified Chinese (maintainer decision, 2026-12-08):
@@ -26,6 +26,8 @@ const LABEL_REFRESH_SECONDS: i64 = 1800;
 const MAX_ATTEMPTS: u8 = 8;
 const JOBS_PER_PASS: usize = 10;
 const LOOKUP_PREFIX: &str = "openim-refresh:";
+/// `contact.flag` bit for a pinned chat, as for ordinary contacts.
+const PIN_FLAG: u32 = 0x800;
 const LABEL_PREFIX: &str = "openim-labels:";
 const LABEL_FETCHED_PREFIX: &str = "openim-labels-fetched:";
 const LOOKUP_RECEIPT: &str = "openim-lookup-receipt";
@@ -132,14 +134,7 @@ impl Core {
         let options = self.write_options(account, receipt)?;
         let (event, contact) = match decoded {
             OpenImCommand::ModContact(record) => {
-                let row = openim_contacts::contact_row(&record);
-                wechat_profile::apply_openim_contact(&location, &keys, &row, &options)?;
-                self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)?;
-                if record.is_friend() {
-                    // Settles a pending add or accept and clears the request's
-                    // attention, as an ordinary contact's membership does.
-                    self.settle_contact_relationship(account, &record.username, true, receipt)?;
-                }
+                self.save_openim_record(account, &record, receipt)?;
                 ("saved", record.username)
             }
             OpenImCommand::DelContact(username) => {
@@ -171,6 +166,47 @@ impl Core {
         )?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
+    }
+
+    /// Save one synced WeCom contact record (command 400, a CGI 881 reply or
+    /// a search lookup) as Linux does: replace the row, move the chat in the
+    /// chat list when the pin bit changed, fetch the company label, and finish
+    /// operations the record now shows.
+    pub(in crate::runtime) fn save_openim_record(
+        &self,
+        account: &str,
+        record: &OpenImContactRecord,
+        intent: &str,
+    ) -> Result<()> {
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, intent)?;
+        let before = self
+            .profile_reader_owned(account)?
+            .contact(&record.username)
+            .ok()
+            .and_then(|contact| match contact.raw_fields.get("flag") {
+                Some(wechat_profile::SqlValue::Integer(value)) => value.parse::<u32>().ok(),
+                _ => None,
+            });
+        let row = openim_contacts::contact_row(record);
+        wechat_profile::apply_openim_contact(&location, &keys, &row, &options)?;
+        if before.is_some_and(|flag| (flag ^ record.flag) & PIN_FLAG != 0) {
+            let now = u32::try_from(chrono::Utc::now().timestamp()).unwrap_or(u32::MAX);
+            wechat_profile::apply_openim_pin_transition(
+                &location,
+                &keys,
+                &record.username,
+                now,
+                &options,
+            )?;
+        }
+        self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)?;
+        if record.is_friend() {
+            // Settles a pending add or accept and clears the request's
+            // attention, as an ordinary contact's membership does.
+            self.settle_contact_relationship(account, &record.username, true, intent)?;
+        }
+        self.settle_wecom_contact_edits(account, record)
     }
 
     fn skip_openim_command(
@@ -484,9 +520,7 @@ impl Core {
                 })?;
                 self.keep_openim_receipt(account, LOOKUP_RECEIPT, &raw)?;
                 let record = openim::decode_contact_reply(&raw, username)?;
-                let row = openim_contacts::contact_row(&record);
-                wechat_profile::apply_openim_contact(&location, &keys, &row, &options)?;
-                self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)?;
+                self.save_openim_record(account, &record, "openim-work")?;
             }
             OpenImWork::Labels {
                 app_id,

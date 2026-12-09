@@ -73,6 +73,16 @@ pub enum ContactMutation {
         /// Saved label ID.
         label_id: u32,
     },
+    /// Pin or mute a WeCom contact's chat (CGI 806). Ordinary chats use the
+    /// group route's oplog requests instead.
+    SetContactFlag {
+        /// Exact WeCom (`@openim`) contact identity.
+        username: String,
+        /// Which setting to change.
+        flag: super::wecom_edits::ContactFlag,
+        /// The desired state.
+        on: bool,
+    },
     /// Replace the inspected canonical contact's labels.
     SetLabels {
         /// Exact saved ordinary contact identity.
@@ -96,6 +106,7 @@ impl ContactMutation {
             Self::RenameLabel { .. } => "rename_label",
             Self::DeleteLabel { .. } => "delete_label",
             Self::SetLabels { .. } => "set_labels",
+            Self::SetContactFlag { .. } => "set_contact_flag",
         }
     }
 }
@@ -369,6 +380,9 @@ impl Core {
                     None
                 }
             }
+            ContactMutation::RemoveContact { username } if super::wecom::is_wecom(username) => {
+                Some(self.wecom_remove_rpc(account, username)?)
+            }
             ContactMutation::RemoveContact { username } => {
                 let contact = self.profile_reader_owned(account)?.contact(username)?;
                 ensure!(
@@ -403,7 +417,21 @@ impl Core {
                 username,
                 remark,
                 expected_version,
+            } if super::wecom::is_wecom(username) => {
+                self.wecom_remark_rpc(account, username, remark.as_deref(), expected_version)?
+            }
+            ContactMutation::UpdateRemark {
+                username,
+                remark,
+                expected_version,
             } => self.remark_rpc(account, username, remark.as_deref(), expected_version)?,
+            ContactMutation::SetContactFlag { username, flag, on } => {
+                self.wecom_flag_rpc(account, username, *flag, *on)?
+            }
+            // Linux offers no labels for WeCom contacts and stores none.
+            ContactMutation::SetLabels { username, .. } if super::wecom::is_wecom(username) => {
+                bail!(codes::WECOM_LABELS_UNSUPPORTED)
+            }
             ContactMutation::CreateLabel { .. }
             | ContactMutation::RenameLabel { .. }
             | ContactMutation::DeleteLabel { .. }
@@ -452,7 +480,10 @@ impl Core {
     }
     /// The account's saved login and connection must be current before a
     /// mutation is admitted; returns the authorization cipher and logout epoch.
-    fn authorized_contact_admission(&self, account: &str) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+    pub(super) fn authorized_contact_admission(
+        &self,
+        account: &str,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
         let cipher = self
             .store
             .runtime(account, "account-state")?
@@ -598,7 +629,11 @@ impl Core {
             ..
         } = &attempt.action
         {
-            self.current_contact_privacy(account, username, Some(expected_version))?;
+            if super::wecom::is_wecom(username) {
+                self.current_wecom_contact(account, username, expected_version)?;
+            } else {
+                self.current_contact_privacy(account, username, Some(expected_version))?;
+            }
             self.ensure_no_active_contact_privacy(account, username, Some(id))?;
         }
         self.check_label_mutation(account, &attempt.action)?;

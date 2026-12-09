@@ -1,7 +1,8 @@
 //! WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them:
 //! the exact contact lookup (CGI 881), the full contact record, company labels
-//! (CGI 453), the two contact sync streams (CGI 810 and 15031) and the requests
-//! that add or accept a WeCom contact (CGI 667, 243 and 853).
+//! (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests
+//! that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and
+//! removal (CGI 806).
 //!
 //! Request builders other than the 881 lookup return a [`crate::ContactRpc`];
 //! submit it with [`NativeClient::contact_rpc_raw`](crate::NativeClient::contact_rpc_raw)
@@ -13,6 +14,9 @@ use serde::{Deserialize, Serialize};
 #[path = "openim_chatroom.rs"]
 mod chatroom;
 pub use chatroom::*;
+#[path = "openim_oplog.rs"]
+mod oplog;
+pub use oplog::*;
 #[path = "openim_record.rs"]
 mod record;
 pub use record::*;

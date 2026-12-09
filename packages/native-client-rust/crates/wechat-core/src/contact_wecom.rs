@@ -12,7 +12,7 @@
 //! WeCom requests never use CGI 137, and the only privacy option they carry is
 //! "Hide Their Moments".
 use super::*;
-use wechat_profile::{OpenImContactDetails, OpenImContactRow};
+use wechat_profile::OpenImContactDetails;
 use wechat_protocol::openim::{self, OpenImAddOutcome, OpenImContactRecord};
 
 /// The scene Linux opens a group member's card with. WeCom requests carry no
@@ -175,15 +175,6 @@ fn card_ticket(xml: &str) -> Option<String> {
         .then(|| ticket.to_owned())
 }
 
-fn apply_openim_row(
-    location: &wechat_profile::ProfileLocation,
-    keys: &wechat_profile::KeyFile,
-    row: &OpenImContactRow,
-    options: &wechat_profile::WriteOptions,
-) -> wechat_profile::Result<()> {
-    wechat_profile::apply_openim_contact(location, keys, row, options).map(drop)
-}
-
 fn openim_details(
     reader: &wechat_profile::ProfileReader,
     username: &str,
@@ -200,16 +191,9 @@ impl Core {
         record: &OpenImContactRecord,
         intent: &str,
     ) -> Result<()> {
-        let (location, keys) = self.profile_location_keys(account)?;
-        let row = super::super::openim_contacts::contact_row(record);
-        apply_openim_row(
-            &location,
-            &keys,
-            &row,
-            &self.write_options(account, intent)?,
-        )?;
-        // Linux fetches the person's company label after every 881 reply.
-        self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)
+        // The same save as a synced record: row, pin order, label fetch and
+        // settling waiting operations.
+        self.save_openim_record(account, record, intent)
     }
 
     /// Find a WeCom person with CGI 881: in `group`, or with the ticket saved
