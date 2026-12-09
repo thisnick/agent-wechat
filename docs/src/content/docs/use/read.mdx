@@ -374,6 +374,8 @@ The first page comes from WeChat; older pages come from the profile until it run
 
 Photos and videos are downloaded only over encrypted connections, with the server's certificate checked. As in the official client, a video on one of WeChat's video servers comes through the Moments CDN; anything else comes from its own server over HTTPS. Where the official client would fall back to an unencrypted connection, agent-wechat uses HTTPS or refuses. If a server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers.
 
+A shared link or article shows only its cover's thumbnail, as in the official client: download it with `--thumb` (`variant=thumb`). Its full photo answers `moment_media_full_not_offered`, and each media item's `full` field says whether the full photo or video is offered.
+
 ### Moments notices
 
 When someone likes or comments on your posts, replies to your comments or mentions you, WeChat tells the daemon, which stores the notice in the profile as the official client does. List them newest first:

@@ -87,6 +87,10 @@ pub struct MomentMediaItem {
     pub height: Option<u32>,
     /// Video length in seconds, when advertised.
     pub duration_seconds: Option<f64>,
+    /// Whether the full photo or video is offered. False for a share card's
+    /// media, which the official client shows only as its thumbnail: ask for
+    /// the thumbnail, as the full file answers `moment_media_full_not_offered`.
+    pub full: bool,
 }
 
 /// Whether a post's media item is a photo or a video.

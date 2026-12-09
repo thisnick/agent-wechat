@@ -4513,7 +4513,13 @@ height: number | null,
 /**
  * Video length in seconds, when advertised.
  */
-durationSeconds: number | null, };
+durationSeconds: number | null,
+/**
+ * Whether the full photo or video is offered. False for a share card's
+ * media, which the official client shows only as its thumbnail: ask for
+ * the thumbnail, as the full file answers `moment_media_full_not_offered`.
+ */
+full: boolean, };
 export type MomentMediaKind = "image" | "video";
 export type MomentShare = {
 /**

@@ -756,8 +756,12 @@ impl Core {
             let own = core.profile_username(&a)?;
             let reader = core.profile_reader_owned(&a)?;
             let rows = reader.moments(&timeline, before, limit)?;
-            let posts = rows.iter().filter_map(|r| Some((r.tid, r.post.as_ref()?)));
-            let cards = moments_view::cards(&reader, posts)?;
+            let posts: Vec<_> = rows
+                .iter()
+                .filter_map(|r| Some((r.tid, r.post.as_ref()?)))
+                .collect();
+            let cards = moments_view::cards(&reader, posts.iter().copied())?;
+            let files = moments_view::media_files(&reader, posts)?;
             let full = rows.len() == limit;
             let mut items = Vec::new();
             let mut last = None;
@@ -770,7 +774,8 @@ impl Core {
                     let mine = own.as_deref() == Some(post.username.as_str());
                     if !(mine && core.has_deletion_receipt(&a, row.tid)?) {
                         let card = cards.get(&row.tid);
-                        items.push(moments_view::moment(post, card, own.as_deref()));
+                        let offered = files.get(&row.tid);
+                        items.push(moments_view::moment(post, card, offered, own.as_deref()));
                     }
                 }
                 let gap = row.break_flag != 0;
