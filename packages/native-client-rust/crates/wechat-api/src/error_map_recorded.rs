@@ -494,6 +494,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_METADATA_IDENTITY, 400, "invalid_request"),
     (
+        codes::INVALID_MOMENT_COMMENT_TRANSITION,
+        400,
+        "invalid_request",
+    ),
+    (
         codes::INVALID_MOMENTS_REQUEST,
         400,
         "invalid_moments_request",
@@ -686,11 +691,27 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (
+        codes::MOMENT_COMMENT_NOT_DELETABLE,
+        409,
+        "moment_comment_not_deletable",
+    ),
+    (
+        codes::MOMENT_COMMENT_NOT_FOUND,
+        404,
+        "moment_comment_not_found",
+    ),
+    (codes::MOMENT_COMMENT_NOT_OWN, 409, "moment_comment_not_own"),
+    (
         codes::MOMENT_MEDIA_UNAVAILABLE,
         404,
         "moment_media_unavailable",
     ),
     (codes::MOMENT_NOT_FOUND, 404, "moment_not_found"),
+    (
+        codes::MOMENT_REPLY_NOT_ALLOWED,
+        409,
+        "moment_reply_not_allowed",
+    ),
     (
         codes::MOMENTS_MEDIA_DOWNLOAD_FAILED,
         502,
@@ -724,6 +745,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::MOMENTS_REJECTED, 502, "moments_rejected"),
     (codes::MOMENTS_REPLY_INVALID, 502, "moments_reply_invalid"),
     (codes::MOMENTS_REQUEST_FAILED, 502, "moments_request_failed"),
+    (codes::MOMENTS_SYNC_KEY_CHANGED, 500, "operation_failed"),
     (codes::NO_CONTACT_CHANGE, 400, "no_contact_change"),
     (codes::NORMAL_VIDEO_FORMAT, 500, "operation_failed"),
     (codes::NORMAL_VIDEO_SIZE_LIMIT, 500, "operation_failed"),
@@ -770,6 +792,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::OPERATION_EXPIRED, 410, "operation_expired"),
     (codes::OPERATION_IN_PROGRESS, 409, "operation_in_progress"),
+    (codes::OPERATION_INTERRUPTED, 500, "operation_failed"),
     (codes::OPUS_DECODE_FAILED, 500, "operation_failed"),
     (
         codes::ORDINARY_CONTACT_REQUIRED,
@@ -1100,6 +1123,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::STICKER_TRIM_INVALID, 400, "sticker_trim_invalid"),
     (codes::STICKER_UPLOAD_REJECTED, 500, "operation_failed"),
     (codes::STICKER_VERSION_UNAVAILABLE, 500, "operation_failed"),
+    (codes::SUBMISSION_OUTCOME_UNKNOWN, 500, "operation_failed"),
     (
         codes::SYNC_CONTROL_RECEIPT_CONFLICT,
         500,

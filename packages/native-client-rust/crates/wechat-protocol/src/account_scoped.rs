@@ -325,6 +325,15 @@ impl AsyncAccountRequest {
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
     scoped!(
+        /// Run one Moments sync with the account's sync key.
+        moments_sync(key: &[u8]) -> crate::moments::SyncReply);
+    scoped!(
+        /// Like or comment on a Moments post, once.
+        moments_comment(request: &crate::moments::CommentRequest) -> Option<crate::moments::SnsObject>);
+    scoped!(
+        /// Unlike a Moments post or delete one of its comments, once.
+        moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
+    scoped!(
         /// Fetch one sync page.
         sync(cursor: &[u8]) -> crate::SyncBatch);
     scoped!(

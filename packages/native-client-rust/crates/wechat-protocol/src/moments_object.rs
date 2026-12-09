@@ -561,7 +561,7 @@ impl SnsEmojiInfo {
         Self::decode_at(raw, "SnsEmojiInfo".into())
     }
 
-    fn decode_at(raw: &[u8], path: String) -> Result<Self> {
+    pub(crate) fn decode_at(raw: &[u8], path: String) -> Result<Self> {
         let m = Message::decode(raw, path)?;
         Ok(Self {
             md5: m.text(1)?,
@@ -584,7 +584,7 @@ impl SnsCommentImageInfo {
         Self::decode_at(raw, "SnsCommentImageInfo".into())
     }
 
-    fn decode_at(raw: &[u8], path: String) -> Result<Self> {
+    pub(crate) fn decode_at(raw: &[u8], path: String) -> Result<Self> {
         let m = Message::decode(raw, path)?;
         Ok(Self {
             url: m.text(1)?,

@@ -55,7 +55,13 @@ pub use message_summary::{
 mod mention_send;
 mod moments;
 mod moments_album;
+mod moments_comments;
+pub use moments_comments::MomentCommentInput;
 mod moments_media;
+mod moments_notices;
+pub use moments_notices::MomentNoticeQuery;
+mod moments_reactions;
+mod moments_sync;
 pub use moments::MomentQuery;
 mod moments_types;
 pub use moments_types::*;

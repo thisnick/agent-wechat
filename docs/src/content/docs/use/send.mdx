@@ -1,6 +1,6 @@
 ---
 title: Send messages
-description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, and recall a message you sent.
+description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, recall a message you sent, and like or comment on Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -305,7 +305,38 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 </TabItem>
 </Tabs>
 
+## React to Moments
+
+Like a Moments post, take the like back, comment, reply to a comment or delete your own comment. Get post and comment IDs from `wx moments list` or `wx moments get`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments like POST_ID
+wx moments comment POST_ID "Looks great!"
+wx moments comment POST_ID "Thanks" --reply-to COMMENT_ID
+wx moments uncomment POST_ID COMMENT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID/like"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: comment-001" -d '{"text": "Looks great!"}' \
+  "$WX/accounts/$ACCOUNT/moments/POST_ID/comments"
+```
+
+`DELETE …/like` takes the like back and `DELETE …/comments/COMMENT_ID` deletes a comment; both, like the like itself, return the post and need no idempotency key. A comment returns `202` with an operation to poll; once it succeeds, the operation's result holds the new comment's `commentId`, and `GET …/moments/POST_ID` returns the comment itself. The token needs `send` scope.
+
+</TabItem>
+</Tabs>
+
 <Aside title="Good to know">
+- **A comment is sent once.** If the daemon can't tell whether WeChat got it, the operation stops at `needs_review` instead of sending it again. Over HTTP the `Idempotency-Key` is optional: retrying with the same key returns the same operation, while a retry without one may post the comment twice. The comment operation and its key are removed 7 days after the comment was made, whatever its state; after that the operation reads as expired and reusing the key posts a new comment. `wx` always sends a key and prints it; retry with `--idempotency-key` and that key. `wx moments comment` shows the new comment's ID; `wx moments get POST_ID` shows the comment.
+- **You can reply only to a friend's comment**, as in the official client.
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
 </Aside>

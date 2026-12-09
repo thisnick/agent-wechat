@@ -29,8 +29,7 @@ pub(crate) struct TimelineOverlay {
 
 impl TimelineOverlay {
     /// The values a stored `<TimelineObject>` already holds, for rewriting a
-    /// stored row unchanged.
-    #[cfg(test)]
+    /// stored row.
     pub(crate) fn from_stored(t: Src<'_, '_>) -> Self {
         let first = t.child("ContentObject").child("mediaList").child("media");
         Self {

@@ -179,7 +179,8 @@ impl UserPage {
     }
 }
 
-fn base_code(m: &Message) -> Result<i32> {
+/// A reply's `BaseResponse` code (field 1, then its field 1).
+pub(super) fn base_code(m: &Message) -> Result<i32> {
     let Some(base) = m.child(1, "BaseResponse")? else {
         anyhow::bail!("{} field 1: missing BaseResponse", m.path());
     };

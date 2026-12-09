@@ -507,6 +507,7 @@ impl Core {
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
+            core.store.recover_moment_comments(&account.id)?;
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;
@@ -814,15 +815,6 @@ impl Core {
             &self.vault.seal(account, "received-cursor", cursor)?,
         )
     }
-    fn cursor(&self, account: &str) -> Result<Vec<u8>> {
-        match self.store.runtime(account, "received-cursor")? {
-            Some(v) => Ok(self
-                .vault
-                .open_record(account, "received-cursor", &v)?
-                .to_vec()),
-            None => Ok(vec![]),
-        }
-    }
     pub fn account_status(&self, account: &str) -> Result<Value> {
         let record = self.store.account(account)?;
         let saved = self.account_state(account).is_ok();
@@ -873,7 +865,11 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        if op.kind == "message_recall" {
+        // A Moments comment is handed to WeChat as soon as it is admitted.
+        if matches!(
+            op.kind.as_str(),
+            "message_recall" | wechat_store::MOMENT_COMMENT_KIND
+        ) {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {
@@ -2682,8 +2678,13 @@ impl Core {
                     retry_delay,
                 });
             }
+            // Asked for first, so a failed message sync can't drop it; it
+            // waits for the last page of a catch-up.
+            if heartbeat.requests_moments_sync() {
+                self.request_moments_sync(account, true);
+            }
             if !self.push_connected(account)
-                && (heartbeat.selector & 7 != 0
+                && (heartbeat.requests_message_sync()
                     || self.store.runtime(account, "history-caught-up")?.is_none())
             {
                 for _ in 0..8 {

@@ -15,7 +15,7 @@ pub(crate) fn migrate(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 /// The account `control.sqlite` schema version after every migration.
-pub const ACCOUNT_SCHEMA_VERSION: i64 = 16;
+pub const ACCOUNT_SCHEMA_VERSION: i64 = 17;
 /// One sync batch to stage, and where it came from.
 pub(crate) struct SyncStage<'a> {
     pub(crate) id: &'a str,
@@ -337,99 +337,82 @@ impl Store {
             tx.execute_batch(include_str!("../migrations/account/V002__operations.sql"))?;
             tx.commit()?;
         }
-        if version < 3 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("../migrations/account/V003__media_jobs.sql"))?;
-            tx.commit()?;
-        }
-        if version < 4 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V004__pagination_views.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 5 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V005__message_recalls.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 6 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V006__outgoing_recalls.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 7 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V007__group_mutations.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 8 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("../migrations/account/V008__contact_sync.sql"))?;
-            tx.commit()?;
-        }
-        if version < 9 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("../migrations/account/V009__call_actions.sql"))?;
-            tx.commit()?;
-        }
-        if version < 10 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V010__call_request_context.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 11 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V011__call_non_submission.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 12 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V012__call_local_closure.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 13 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("../migrations/account/V013__media_files.sql"))?;
-            tx.commit()?;
-        }
-        if version < 14 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V014__contact_mutations.sql"
-            ))?;
-            tx.commit()?;
-        }
-        if version < 15 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("../migrations/account/V015__retired_keys.sql"))?;
-            tx.commit()?;
-        }
-        if version < 16 {
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!(
-                "../migrations/account/V016__message_forwards.sql"
-            ))?;
-            tx.commit()?;
+        // Each later migration runs in its own transaction, in order, and sets
+        // its own `user_version`.
+        const MIGRATIONS: &[(i64, &str)] = &[
+            (
+                3,
+                include_str!("../migrations/account/V003__media_jobs.sql"),
+            ),
+            (
+                4,
+                include_str!("../migrations/account/V004__pagination_views.sql"),
+            ),
+            (
+                5,
+                include_str!("../migrations/account/V005__message_recalls.sql"),
+            ),
+            (
+                6,
+                include_str!("../migrations/account/V006__outgoing_recalls.sql"),
+            ),
+            (
+                7,
+                include_str!("../migrations/account/V007__group_mutations.sql"),
+            ),
+            (
+                8,
+                include_str!("../migrations/account/V008__contact_sync.sql"),
+            ),
+            (
+                9,
+                include_str!("../migrations/account/V009__call_actions.sql"),
+            ),
+            (
+                10,
+                include_str!("../migrations/account/V010__call_request_context.sql"),
+            ),
+            (
+                11,
+                include_str!("../migrations/account/V011__call_non_submission.sql"),
+            ),
+            (
+                12,
+                include_str!("../migrations/account/V012__call_local_closure.sql"),
+            ),
+            (
+                13,
+                include_str!("../migrations/account/V013__media_files.sql"),
+            ),
+            (
+                14,
+                include_str!("../migrations/account/V014__contact_mutations.sql"),
+            ),
+            (
+                15,
+                include_str!("../migrations/account/V015__retired_keys.sql"),
+            ),
+            (
+                16,
+                include_str!("../migrations/account/V016__message_forwards.sql"),
+            ),
+            (
+                17,
+                include_str!("../migrations/account/V017__moment_comments.sql"),
+            ),
+        ];
+        for (target, sql) in MIGRATIONS {
+            if version < *target {
+                let tx = db.transaction()?;
+                tx.execute_batch(sql)?;
+                tx.commit()?;
+            }
         }
         Ok(())
     }
     pub fn protected_state_exists(&self) -> Result<bool> {
         for account in self.accounts()? {
-            if self.control(&account.id,|db|Ok(db.query_row("SELECT (SELECT count(*) FROM runtime WHERE key NOT GLOB 'retention-day:*')+(SELECT count(*) FROM outbox)+(SELECT count(*) FROM apply_intents)+(SELECT count(*) FROM media_sources)+(SELECT count(*) FROM media_jobs)+(SELECT count(*) FROM media_assets)+(SELECT count(*) FROM pagination_views)+(SELECT count(*) FROM message_recalls)+(SELECT count(*) FROM outgoing_recalls)+(SELECT count(*) FROM group_mutations)+(SELECT count(*) FROM contact_mutations)+(SELECT count(*) FROM message_forwards)+(SELECT count(*) FROM call_sessions)+(SELECT count(*) FROM call_actions)",[],|r|r.get::<_,i64>(0))?>0))? {return Ok(true);}
+            if self.control(&account.id,|db|Ok(db.query_row("SELECT (SELECT count(*) FROM runtime WHERE key NOT GLOB 'retention-day:*')+(SELECT count(*) FROM outbox)+(SELECT count(*) FROM apply_intents)+(SELECT count(*) FROM media_sources)+(SELECT count(*) FROM media_jobs)+(SELECT count(*) FROM media_assets)+(SELECT count(*) FROM pagination_views)+(SELECT count(*) FROM message_recalls)+(SELECT count(*) FROM outgoing_recalls)+(SELECT count(*) FROM group_mutations)+(SELECT count(*) FROM contact_mutations)+(SELECT count(*) FROM message_forwards)+(SELECT count(*) FROM moment_comments)+(SELECT count(*) FROM call_sessions)+(SELECT count(*) FROM call_actions)",[],|r|r.get::<_,i64>(0))?>0))? {return Ok(true);}
         }
         Ok(false)
     }
@@ -864,7 +847,11 @@ impl Store {
                 .optional()?)
         })
     }
-    fn pending_sync_stream(&self, account: &str, stream: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    pub(crate) fn pending_sync_stream(
+        &self,
+        account: &str,
+        stream: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>> {
         self.control(account,|db|{
         let mut q=db.prepare("SELECT id,payload FROM apply_intents WHERE stream=?1 AND state='pending' ORDER BY created_at,id LIMIT 100")?;
         let rows=q.query_map([stream],|r|Ok((r.get(0)?,r.get(1)?)))?;Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1426,7 +1413,7 @@ mod runtime_prefix_tests {
             .stage_sync("test", "old", b"old sealed commands", b"message cursor")
             .unwrap();
         store.control("test", |db| {
-            db.execute_batch("ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE call_actions;DROP TABLE call_sessions;DROP INDEX apply_intents_stream;ALTER TABLE apply_intents DROP COLUMN stream;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=7;")?;
+            db.execute_batch("ALTER TABLE media_assets DROP COLUMN payload_file;ALTER TABLE media_assets DROP COLUMN profile_key;ALTER TABLE media_sources DROP COLUMN payload_file;DROP TABLE call_actions;DROP TABLE call_sessions;DROP INDEX apply_intents_stream;ALTER TABLE apply_intents DROP COLUMN stream;DROP TABLE contact_mutations;DROP TABLE retired_keys;DROP TABLE message_forwards;DROP TABLE moment_comments;PRAGMA user_version=7;")?;
             Ok(())
         }).unwrap();
         drop(store);

@@ -298,13 +298,20 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteBatch> {
         bail!(unavailable(self.kind()))
     }
-    /// Read Moments: a feed or album page, or one post (CGI 211, 212, 210).
+    /// Send a Moments request: a feed or album page or one post (CGI 211, 212,
+    /// 210), a sync (CGI 214), a like or comment (CGI 213), or an unlike or
+    /// comment deletion (CGI 218).
     fn moments(
         &self,
         _state: &mut AccountState,
         _request: &MomentsRequest,
     ) -> Result<MomentsReply> {
         bail!(unavailable(self.kind()))
+    }
+    /// Whether [`Self::moments`] answers Moments requests. The native
+    /// upstream does; a simulator that implements it says so.
+    fn answers_moments(&self) -> bool {
+        self.kind() == UpstreamKind::Native
     }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
@@ -849,6 +856,13 @@ fn unavailable(kind: UpstreamKind) -> wechat_error::ErrorCode {
     } else {
         codes::ACCOUNT_RUNTIME_REQUIRED
     }
+}
+
+/// Refuse a Moments request the upstream does not answer, before anything is
+/// written or sent.
+pub(crate) fn require_moments(upstream: &dyn Upstream) -> Result<()> {
+    ensure!(upstream.answers_moments(), unavailable(upstream.kind()));
+    Ok(())
 }
 
 pub(crate) fn require_native(kind: UpstreamKind) -> Result<()> {
