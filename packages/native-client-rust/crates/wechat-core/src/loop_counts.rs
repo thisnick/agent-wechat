@@ -94,6 +94,9 @@ pub enum SyncWork {
     ContactSyncBatch,
     /// A contact sync pass caught up to the server cursor.
     ContactSyncCaughtUp,
+    /// A pushed contact sync failed for a reason other than a rejected
+    /// session.
+    ContactSyncFailed,
     /// A WeChat Work sync batch (CGI 810 or 15031) received and staged.
     OpenImSyncBatch,
     /// A WeChat Work contact sync reset (CGI 15031).
@@ -139,6 +142,7 @@ impl SyncWork {
             Self::ProfileCheckpoint => "profileCheckpoint",
             Self::ContactSyncBatch => "contactSyncBatch",
             Self::ContactSyncCaughtUp => "contactSyncCaughtUp",
+            Self::ContactSyncFailed => "contactSyncFailed",
             Self::OpenImSyncBatch => "openimSyncBatch",
             Self::OpenImSyncReset => "openimSyncReset",
             Self::OpenImSyncFailed => "openimSyncFailed",

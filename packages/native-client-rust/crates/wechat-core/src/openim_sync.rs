@@ -152,11 +152,18 @@ impl Core {
     /// WeCom sync never ends the push session, except when the session itself
     /// needs a new sign-in or renewal; other failures are counted.
     pub(super) fn openim_outcome(&self, _account: &str, result: Result<()>) -> Result<()> {
+        self.sync_outcome(crate::SyncWork::OpenImSyncFailed, result)
+    }
+
+    /// The end of a pushed contact sync: a failure other than a rejected
+    /// session is counted as `failed` and the push session goes on, as Linux
+    /// waits for the next trigger after a failed sync.
+    pub(super) fn sync_outcome(&self, failed: crate::SyncWork, result: Result<()>) -> Result<()> {
         match result {
             Ok(()) => Ok(()),
             Err(error) if auth_rejected(&error) || authentication_required(&error) => Err(error),
             Err(_) => {
-                self.count_sync(crate::SyncWork::OpenImSyncFailed);
+                self.count_sync(failed);
                 Ok(())
             }
         }
