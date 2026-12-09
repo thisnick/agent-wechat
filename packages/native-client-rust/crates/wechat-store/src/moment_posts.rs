@@ -388,12 +388,11 @@ impl Store {
         self.control(account, |db| read(db, account, id))
     }
 
-    /// The job stored under `key`, or `None`. The same key with another
-    /// request hash is `idempotency_conflict`; a retired key is
-    /// `idempotency_key_expired`.
-    /// The uploads each post job names, and whether the job finished (done or
-    /// failed) at least `settled_seconds` ago, so they may be released; an
-    /// unfinished job, or one finished more recently, still needs them.
+    /// The uploads each post job names, and whether they may be released: the
+    /// job finished (done or failed) or its review expired at least
+    /// `settled_seconds` ago. An expired review counts as finished, as it does
+    /// for sends. An unfinished job, or one finished more recently, still
+    /// needs them.
     pub fn moment_post_sources_for_release(
         &self,
         account: &str,
@@ -403,8 +402,8 @@ impl Store {
         let before = (chrono::Utc::now() - chrono::Duration::seconds(settled_seconds)).to_rfc3339();
         let rows: Vec<(String, bool)> = self.control(account, |db| {
             let mut query = db.prepare(
-                "SELECT m.source_ids,(m.phase IN ('done','failed') AND o.updated_at<=?1) \
-                 FROM moment_posts m JOIN operations o ON o.id=m.operation_id",
+                "SELECT m.source_ids,((m.phase IN ('done','failed') OR o.state='expired') \
+                 AND o.updated_at<=?1) FROM moment_posts m JOIN operations o ON o.id=m.operation_id",
             )?;
             let rows = query.query_map([&before], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -428,6 +427,9 @@ impl Store {
         })
     }
 
+    /// The job stored under `key`, or `None`. The same key with another
+    /// request hash is `idempotency_conflict`; a retired key is
+    /// `idempotency_key_expired`.
     pub fn moment_post_by_key(
         &self,
         account: &str,

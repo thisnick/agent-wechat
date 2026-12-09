@@ -106,6 +106,56 @@ fn a_post_keeps_its_uploads_until_it_finished_and_settled() {
 }
 
 #[test]
+fn an_expired_review_releases_its_uploads() {
+    let (_temporary, store) = store();
+    authorize(&store);
+    store
+        .create_moment_post(
+            &op("review"),
+            "review-key",
+            &"a".repeat(64),
+            "client-review",
+            &["source-1".to_owned()],
+            b"plan",
+        )
+        .unwrap();
+    assert!(store
+        .begin_moment_post_step("one", "review", MomentPostPhase::Posting, &fence())
+        .unwrap());
+    store.recover_moment_posts("one").unwrap();
+    let finished = || store.moment_post_sources_for_release("one", 0).unwrap();
+    // Waiting for review: needed.
+    assert_eq!(finished(), [("source-1".into(), false)]);
+    // Past the review window, retention expires the review and the upload may
+    // go, though the post's phase stays `needs_review`.
+    let old = (chrono::Utc::now() - chrono::Duration::days(REVIEW_DAYS + 1)).to_rfc3339();
+    store
+        .control("one", |db| {
+            db.execute(
+                "UPDATE operations SET updated_at=?1 WHERE id='review'",
+                [&old],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let now = crate::unix_seconds();
+    assert_eq!(
+        store.retention_step("one", now, 0).unwrap().expired_reviews,
+        1
+    );
+    let review = store.moment_post("one", "review").unwrap();
+    assert_eq!(review.phase, MomentPostPhase::NeedsReview);
+    assert_eq!(review.job().unwrap().state, MomentPostState::Expired);
+    assert_eq!(finished(), [("source-1".into(), true)]);
+    // Settled by the same cutoff as other finished jobs.
+    assert!(store
+        .moment_post_sources_for_release("one", 3600)
+        .unwrap()
+        .iter()
+        .all(|(_, finished)| !*finished));
+}
+
+#[test]
 fn a_client_id_is_used_by_one_job_only() {
     let (_temporary, store) = store();
     create(&store, "p1", "key-1");

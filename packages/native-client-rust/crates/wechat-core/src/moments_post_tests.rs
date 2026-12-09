@@ -819,6 +819,40 @@ async fn an_upload_an_unfinished_post_needs_is_not_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_expired_review_releases_its_upload() {
+    let server = Arc::new(Server::default());
+    let (temporary, core) = fixture(server.clone());
+    *server.post.lock().unwrap() = Answer::Lose;
+    let request = photos(&core, &[(64, 64)]);
+    let source = request.content.sources()[0].clone();
+    let lost = post(&core, "lost", request).await;
+    assert_eq!(lost.result.phase, MomentPostPhase::NeedsReview);
+    // Waiting for review: its upload stays.
+    let error = core.release_upload("one", &source).err().unwrap();
+    assert!(codes::UPLOAD_IN_USE.is(&error), "{error:#}");
+    // Past the review window, retention expires the review; the upload is
+    // then released as `DELETE /uploads/{id}` does.
+    let old = chrono::Utc::now() - chrono::Duration::days(wechat_store::REVIEW_DAYS + 1);
+    rusqlite::Connection::open(
+        temporary
+            .path()
+            .join("data/accounts/one/agent/control.sqlite"),
+    )
+    .unwrap()
+    .execute(
+        "UPDATE operations SET updated_at=?1 WHERE id=?2",
+        [old.to_rfc3339(), lost.operation.id.clone()],
+    )
+    .unwrap();
+    let step = core
+        .store
+        .retention_step("one", wechat_store::unix_seconds(), 0)
+        .unwrap();
+    assert_eq!(step.expired_reviews, 1);
+    assert!(core.release_upload("one", &source).unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_upload_fails_and_a_lost_one_needs_review_without_posting() {
     let server = Arc::new(Server::default());
     let (_temporary, core) = fixture(server.clone());
