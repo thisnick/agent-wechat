@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
-sourceHash: "08dd0db0e1ff"
+sourceHash: "2a3cfb5ad5f6"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -335,7 +335,9 @@ curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
 </TabItem>
 </Tabs>
 
-第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞、评论和发布动态的方法请参见[朋友圈点赞与评论](/use/send/#react-to-moments)；发布动态暂不支持。
+第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞和评论的方法请参见[朋友圈点赞与评论](/use/send/#react-to-moments)；发表或删除你自己的动态，请参见[发表朋友圈](/use/send/#post-to-moments)。
+
+照片和视频只通过加密连接下载，并会检查服务器的证书。与官方客户端一样，位于微信视频服务器上的视频通过朋友圈 CDN 获取；其他内容则从其自身服务器通过 HTTPS 获取。官方客户端会回退到未加密连接的情况，agent-wechat 会改用 HTTPS 或拒绝下载。如果服务器出示的证书与其名称不匹配，下载会失败并返回 `moments_media_certificate_mismatch`，守护进程日志会列出主机名以及证书涵盖的名称。
 
 ### 朋友圈通知 \{#moments-notices}
 
