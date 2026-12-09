@@ -479,10 +479,8 @@ fn a_synced_message_in_a_folded_chat_writes_the_holder_row_lists_still_hide() {
             )],
         }
     };
-    core.commit_sync_batch("one", batch(1, 100), "fixture", "fixture")
-        .unwrap();
-    core.commit_sync_batch("one", batch(2, 101), "fixture", "fixture")
-        .unwrap();
+    core.commit_sync_batch("one", batch(1, 100)).unwrap();
+    core.commit_sync_batch("one", batch(2, 101)).unwrap();
     let threads = core
         .profile_reader_owned("one")
         .unwrap()
