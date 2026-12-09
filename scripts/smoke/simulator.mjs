@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { zstdDecompressSync } from "node:zlib";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import { assertSameUnavailableMedia } from "./media-assertions.mjs";
+import { countOf, readCounts } from "./soak-counts.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const binary =
@@ -88,6 +89,14 @@ async function remoteState() {
   const response = await fetch(`http://${remote.ready.upstream}/state`, { headers: { Authorization: `Bearer ${controlToken}` } });
   assert.equal(response.status, 200);
   return response.json();
+}
+// Sync batches the hub has received, for all its accounts, from its work
+// counts (`/wx-dev/counts`); the account event log doesn't record them.
+async function syncBatches() {
+  const token = (await readFile(hub.ready.tokenFile, "utf8")).trim();
+  const { sync } = await readCounts(hub.ready.endpoint, token);
+  assert.ok(Array.isArray(sync), `counts without a sync list: ${JSON.stringify(sync)}`);
+  return countOf(sync, "syncBatch");
 }
 async function attach() {
   const token = (await readFile(hub.ready.tokenFile, "utf8")).trim();
@@ -517,12 +526,10 @@ try {
   }
   assert.equal((await b.sendText("personal", "sim_mei", "Sent from client A", "send-from-a")).id, send.id);
   assert.equal((await remoteState()).accounts.find((item) => item.id === "personal").head, initialRemoteHead);
-  const beforeEcho = streamA.events.at(-1).cursor;
+  const batchesBeforeEcho = await syncBatches();
   await control({ op: "echo_send", account: "personal", client_id: Number(send.clientId) });
   await control({ op: "notify", account: "personal", count: 2 });
-  await waitFor("explicit fault-injected echo caught up", () =>
-    streamA.events.some((event) => event.kind === "sync.received" && BigInt(event.cursor) > BigInt(beforeEcho)),
-  );
+  await waitFor("explicit fault-injected echo caught up", async () => (await syncBatches()) > batchesBeforeEcho);
   assert.equal((await a.messages("personal", "sim_mei")).items.filter((item) => item.body === "Sent from client A").length, 1);
   assert.equal((await remoteState()).accounts.find((item) => item.id === "personal").acceptedSends, 1);
 

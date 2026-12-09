@@ -380,6 +380,7 @@ struct MomentsServer {
 #[derive(Default)]
 struct PngServer {
     requests: std::sync::atomic::AtomicUsize,
+    urls: std::sync::Mutex<Vec<String>>,
 }
 
 const PNG: &str =
@@ -397,13 +398,14 @@ fn png() -> Vec<u8> {
 impl wechat_protocol::transport::HttpTransport for PngServer {
     fn send<'a>(
         &'a self,
-        _: wechat_protocol::transport::HttpRequest,
+        request: wechat_protocol::transport::HttpRequest,
     ) -> wechat_protocol::transport::TransportFuture<
         'a,
         Result<wechat_protocol::transport::HttpResponse>,
     > {
         self.requests
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.urls.lock().unwrap().push(request.url.to_string());
         Box::pin(async move {
             Ok(wechat_protocol::transport::HttpResponse {
                 status: 200,
@@ -533,6 +535,152 @@ async fn a_photo_that_will_not_be_cached_needs_no_profile_writes() {
     assert_eq!(requests(), 1);
     assert_eq!(media.bytes, png());
     assert_eq!(media.media_type, "image/png");
+}
+
+/// Store a friend's post whose `<ContentObject>` holds `content`.
+fn store_post(core: &Arc<Core>, id: u64, content: &str) {
+    let xml = format!(
+        "<TimelineObject><username>wxid_friend</username><contentDesc>shared</contentDesc>\
+         <ContentObject>{content}</ContentObject></TimelineObject>"
+    );
+    let staged = wechat_profile::stage_moment(
+        &MomentObject {
+            id,
+            create_time: 1_790_000_000,
+            object_desc: xml.into_bytes(),
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    wechat_profile::apply_moment(&location, &keys, &staged, &options).unwrap();
+}
+
+/// A photo item with a thumbnail on the Moments host and a full photo on
+/// the article host; with `thumb` false, only a full photo on the Moments
+/// host.
+fn cover(n: u32, thumb: bool) -> String {
+    let addresses = if thumb {
+        format!(
+            "<url type=\"1\">http://mmbiz.qpic.cn/mmbiz_jpg/cover{n}/0?wx_fmt=jpeg</url>\
+             <thumb type=\"1\">http://mmsns.qpic.cn/sns/cover{n}/150</thumb>"
+        )
+    } else {
+        format!("<url type=\"1\">http://mmsns.qpic.cn/sns/cover{n}/0</url>")
+    };
+    format!(
+        "<media><id>{n}</id><type>2</type>{addresses}\
+         <size width=\"900\" height=\"500\" totalSize=\"40000\"/></media>"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_card_offers_only_its_thumbnail() {
+    let server = Arc::new(MomentsServer::default());
+    let (_temporary, core) = fixture_with(server.clone());
+    let (link, photos, bare) = (BIG + 11, BIG + 12, BIG + 13);
+    let page = "<title>Article</title><contentUrl>https://mp.weixin.qq.com/s/sample</contentUrl>";
+    store_post(
+        &core,
+        link,
+        &format!(
+            "<contentStyle>3</contentStyle>{page}<mediaList>{}</mediaList>",
+            cover(1, true)
+        ),
+    );
+    // An Official Account photo post, which the official client shows in
+    // full.
+    store_post(
+        &core,
+        photos,
+        &format!(
+            "<contentStyle>3</contentStyle>{page}<mediaList>{}{}</mediaList>\
+             <mmreadershare><itemshowtype>8</itemshowtype><piccount>2</piccount></mmreadershare>",
+            cover(2, true),
+            cover(3, true)
+        ),
+    );
+    store_post(
+        &core,
+        bare,
+        &format!(
+            "<contentStyle>5</contentStyle>{page}<mediaList>{}</mediaList>",
+            cover(4, false)
+        ),
+    );
+    let urls = || server.http.urls.lock().unwrap().clone();
+    // A missing item stays unavailable.
+    let error = core
+        .moment_media("one", &link.to_string(), 5, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_MEDIA_UNAVAILABLE.is(&error), "{error:#}");
+    // The full photo of a share card: refused without a request.
+    for id in [link, bare] {
+        let error = core
+            .moment_media("one", &id.to_string(), 0, false)
+            .await
+            .err()
+            .unwrap();
+        assert!(codes::MOMENT_MEDIA_FULL_NOT_OFFERED.is(&error), "{error:#}");
+    }
+    assert!(urls().is_empty());
+    assert!(server.asked.lock().unwrap().is_empty());
+    // Its thumbnail, from `<thumb>`; or from `<url>` when it has none, as
+    // the official client shows it.
+    for id in [link, bare] {
+        let media = core
+            .moment_media("one", &id.to_string(), 0, true)
+            .await
+            .unwrap();
+        assert_eq!(media.bytes, png());
+    }
+    // The Official Account photo post's full photo is downloaded.
+    core.moment_media("one", &photos.to_string(), 0, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        urls(),
+        [
+            "https://mmsns.qpic.cn/sns/cover1/150",
+            "https://mmsns.qpic.cn/sns/cover4/0",
+            "https://mmbiz.qpic.cn/mmbiz_jpg/cover2/0?wx_fmt=jpeg",
+        ]
+    );
+    // A share card's full photo already in the cache is served from it.
+    let post = core.stored_moment("one", link).await.unwrap().unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    wechat_profile::apply_moment_media(
+        &location,
+        &keys,
+        &post,
+        0,
+        wechat_profile::MomentMediaVariant::Full,
+        &png(),
+        &options,
+    )
+    .unwrap();
+    let cached = core
+        .moment_media("one", &link.to_string(), 0, false)
+        .await
+        .unwrap();
+    assert_eq!(cached.bytes, png());
+    assert_eq!(urls().len(), 3);
+    // The listing says which items offer their full file.
+    let full = |id: u64| {
+        let core = core.clone();
+        async move {
+            let moment = core.moment("one", &id.to_string(), false).await.unwrap();
+            moment.media.iter().map(|m| m.full).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(full(link).await, [false]);
+    assert_eq!(full(bare).await, [false]);
+    assert_eq!(full(photos).await, [true, true]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

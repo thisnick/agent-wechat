@@ -223,8 +223,9 @@ fn fixture(answers: Vec<Answer>) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) 
     (temporary, core, server)
 }
 
-fn stored_tags(core: &Core) -> Vec<(u32, String, u64)> {
+async fn stored_tags(core: &Arc<Core>) -> Vec<(u32, String, u64)> {
     core.favorite_tags("one")
+        .await
         .unwrap()
         .tags
         .into_iter()
@@ -278,7 +279,7 @@ async fn a_refused_or_unanswered_delete_keeps_the_favorite() {
     );
     let silent = core.delete_favorite("one", 1).await.unwrap();
     assert_eq!(silent.outcome, FavoriteChangeOutcome::Unconfirmed);
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     assert_eq!(server.sent().len(), 2);
 }
 
@@ -287,7 +288,7 @@ async fn a_lost_reply_is_uncertain_writes_nothing_and_is_not_retried() {
     let (_temporary, core, server) = fixture(vec![Answer::Lost]);
     let lost = core.delete_favorite("one", 1).await.unwrap_err();
     assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&lost));
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     assert_eq!(server.sent(), [Sent::Delete(vec![1])]);
 }
 
@@ -307,7 +308,7 @@ async fn a_logout_during_the_request_writes_nothing_and_is_uncertain() {
     let (_temporary, core, _server) = fixture(vec![Answer::LogoutDuring]);
     let error = core.delete_favorite("one", 1).await.unwrap_err();
     assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&error));
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
 }
 
 fn name(text: &str) -> FavoriteTagName {
@@ -375,7 +376,7 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
     // The created tag is stored now; the item's own tag list follows with
     // the next sync, so its links are unchanged.
     assert_eq!(
-        stored_tags(&core),
+        stored_tags(&core).await,
         [
             (7, "work".into(), 2),
             (8, "home".into(), 1),
@@ -491,7 +492,7 @@ async fn an_applied_change_is_reported_even_when_storing_it_fails() {
         change.profile_error.as_deref(),
         Some(codes::PROFILE_WRITES_NOT_ENABLED.as_str())
     );
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     // Without profile writes, the next change is refused before it is sent.
     let refused = core.delete_favorite("one", 2).await.unwrap_err();
     assert!(codes::PROFILE_WRITES_NOT_ENABLED.is(&refused));
@@ -565,7 +566,7 @@ async fn renaming_and_deleting_tags_store_what_the_server_confirms() {
         core.delete_favorite_tag("one", 8).await.unwrap(),
         applied(8)
     );
-    assert_eq!(stored_tags(&core), [(7, "office".into(), 2)]);
+    assert_eq!(stored_tags(&core).await, [(7, "office".into(), 2)]);
     assert_eq!(
         server.sent(),
         [

@@ -1,0 +1,59 @@
+//! One page of the feed or an album as the profile stores it: the posts in
+//! list order, down to the first gap or to where WeChat said the list ends.
+use super::*;
+
+/// The stored page of `timeline` below `before`, at most `limit` posts,
+/// ending where `end` says the list ends.
+pub(super) fn stored_page(
+    core: &Core,
+    account: &str,
+    timeline: &MomentTimeline,
+    before: Option<u64>,
+    limit: usize,
+    end: Option<ListEnd>,
+) -> Result<MomentPage> {
+    let own = core.profile_username(account)?;
+    let reader = core.profile_reader_owned(account)?;
+    let rows = reader.moments(timeline, before, limit)?;
+    let posts: Vec<_> = rows
+        .iter()
+        .filter_map(|r| Some((r.tid, r.post.as_ref()?)))
+        .collect();
+    let cards = moments_view::cards(&reader, posts.iter().copied())?;
+    let files = moments_view::media_files(&reader, posts)?;
+    let full = rows.len() == limit;
+    let mut items = Vec::new();
+    let mut last = None;
+    let mut ended = false;
+    for row in rows {
+        // This account's post deleted within the last 30 days can
+        // stay in its album until the album's next read drops it;
+        // lists never show it.
+        if let Some(post) = &row.post {
+            let mine = own.as_deref() == Some(post.username.as_str());
+            if !(mine && core.has_deletion_receipt(account, row.tid)?) {
+                let card = cards.get(&row.tid);
+                let offered = files.get(&row.tid);
+                items.push(moments_view::moment(post, card, offered, own.as_deref()));
+            }
+        }
+        let gap = row.break_flag != 0;
+        last = Some((row.tid, gap));
+        // The server said the list ends at this post.
+        ended = end.as_ref().is_some_and(|end| end.below == row.tid);
+        if gap || ended {
+            break;
+        }
+    }
+    let next = match last {
+        _ if ended => None,
+        Some((tid, gap)) if gap || full => Some(tid.to_string()),
+        _ => None,
+    };
+    let notice = end.filter(|_| ended).and_then(|end| end.notice);
+    Ok(MomentPage {
+        items,
+        next,
+        notice,
+    })
+}

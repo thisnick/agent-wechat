@@ -320,8 +320,9 @@ impl Core {
             .read(account, move |core| {
                 let own = core.profile_username(&a)?;
                 let post = core.profile_reader_owned(&a)?.moment(id)?;
-                // Only the comments are read, so the share card is not needed.
-                Ok(post.map(|post| moments_view::moment(&post, None, own.as_deref())))
+                // Only the comments are read, so the share card and the
+                // offered media files are not needed.
+                Ok(post.map(|post| moments_view::moment(&post, None, None, own.as_deref())))
             })
             .await?
             .and_then(|moment| moment.comments.into_iter().find(|c| c.id == comment_id));

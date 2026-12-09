@@ -11,6 +11,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "contact_hydration.rs"]
+mod contact_hydration;
 #[path = "contact_labels.rs"]
 pub(crate) mod contact_labels;
 #[path = "contact_profile_backfill.rs"]
@@ -183,6 +185,8 @@ pub struct CoreShared {
     pub(crate) cursor_vault: Arc<Vault>,
     pub(crate) password_proofs: Mutex<BTreeMap<String, String>>,
     pub(crate) recall_sync_cache: Mutex<BTreeMap<String, crate::recall_evidence::RecallSyncCache>>,
+    /// Calls a server call-record bubble was saved for since start-up.
+    pub(crate) seen_call_bubbles: Mutex<crate::call_records::SeenCallBubbles>,
     pub(crate) profile_readers:
         Mutex<BTreeMap<String, (std::time::Instant, wechat_profile::OwnedReaderCache)>>,
     #[cfg(test)]
@@ -378,6 +382,9 @@ mod pat_tests;
 mod recall_send_author;
 #[path = "send_submit.rs"]
 mod send_submit;
+#[cfg(test)]
+#[path = "sync_call_records_tests.rs"]
+mod sync_call_records_tests;
 struct SendReceipt {
     accepted: bool,
     correlated: bool,
@@ -468,6 +475,7 @@ impl Core {
                 cursor_vault: Arc::new(cursor_vault),
                 password_proofs: Mutex::new(BTreeMap::new()),
                 recall_sync_cache: Mutex::new(BTreeMap::new()),
+                seen_call_bubbles: Mutex::new(Default::default()),
                 profile_readers: Mutex::new(BTreeMap::new()),
                 #[cfg(test)]
                 profile_snapshot_opens: std::sync::atomic::AtomicUsize::new(0),
@@ -1381,8 +1389,6 @@ impl Core {
             let result = core.commit_sync_batch_with_yield(
                 &account,
                 batch,
-                "shortlink",
-                "manual_or_fallback",
                 Some(&mut || {
                     core.yield_sync_writer(&account, &mut permit, &replay_fence, desired.as_deref())
                 }),

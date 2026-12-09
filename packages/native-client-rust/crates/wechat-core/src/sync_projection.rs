@@ -1408,11 +1408,21 @@ pub(crate) mod encrypted_roundtrip {
         store.block_sync("one", "empty-handoff").unwrap();
         store.append_event_once("one", &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"control":{"commandId":5,"messageType":51,"operationIds":[11]},"projection":"blocked"}))).unwrap();
         assert!(store.pending_cursor_projection("one").unwrap());
+        let checkpoints = || {
+            core.sync_counts()
+                .get(&crate::SyncWork::ProfileCheckpoint)
+                .copied()
+        };
+        let published = checkpoints().unwrap_or_default();
         let result = core.recover_projection("one").unwrap();
+        // Recovery publishes the sync position exactly once.
+        assert_eq!(checkpoints(), Some(published + 1));
         assert_eq!(result["projectedCommands"], 11);
         assert_eq!(result["pendingCommands"], 0);
         assert_eq!(store.pending_sync_count("one").unwrap(), 0);
         assert!(!store.pending_cursor_projection("one").unwrap());
+        // Sealed with a fresh nonce, so a second publication would change it.
+        let projected = store.runtime("one", "projected-cursor").unwrap().unwrap();
         for (index, command) in batch.commands.iter().enumerate() {
             let receipt = format!("projected:empty-handoff:{index}");
             assert!(store.runtime("one", &receipt).unwrap().is_some());
@@ -1509,11 +1519,8 @@ pub(crate) mod encrypted_roundtrip {
             "message.committed" | "thread.read-state"
         )));
         assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.kind == "sync.committed")
-                .count(),
-            1
+            store.runtime("one", "projected-cursor").unwrap(),
+            Some(projected)
         );
         let conflicting = add(
             51,
@@ -1561,9 +1568,7 @@ pub(crate) mod encrypted_roundtrip {
             ],
             continuation: false,
         };
-        let result = core
-            .commit_sync_batch("one", batch.clone(), "fixture", "fixture")
-            .unwrap();
+        let result = core.commit_sync_batch("one", batch.clone()).unwrap();
         // 4 no-effect controls, 8 skipped as handled, 1 message.
         assert_eq!(result["projection"]["projectedCommands"], 13);
         assert_eq!(result["projection"]["pendingCommands"], 0);
@@ -1613,9 +1618,7 @@ pub(crate) mod encrypted_roundtrip {
             )],
             ..batch
         };
-        let result = core
-            .commit_sync_batch("one", later, "fixture", "fixture")
-            .unwrap();
+        let result = core.commit_sync_batch("one", later).unwrap();
         assert_eq!(result["projection"]["projectedCommands"], 1);
         assert_eq!(result["projection"]["pendingCommands"], 0);
         assert_eq!(
@@ -2593,13 +2596,8 @@ pub(crate) mod encrypted_roundtrip {
             0
         );
         // With nothing left blocking, recovery saves the sync position.
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.kind == "sync.committed")
-                .count(),
-            1
-        );
+        assert!(!store.pending_cursor_projection("one").unwrap());
+        assert!(store.runtime("one", "projected-cursor").unwrap().is_some());
     }
     #[test]
     #[expect(clippy::too_many_lines)]

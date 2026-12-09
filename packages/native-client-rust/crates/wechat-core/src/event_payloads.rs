@@ -213,7 +213,8 @@ pub struct ContactUpdatedEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
     /// How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat,
-    /// `native_mutation` for a mute set here. Omitted for other edits made here.
+    /// `native_mutation` for a mute set here, `lookup` when a lookup that gave up released the
+    /// contact's saved settings. Omitted for other edits made here.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,

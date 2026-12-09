@@ -2691,8 +2691,8 @@ mod tests {
             .append_event(
                 "one",
                 &wechat_store::Diagnostic::new(
-                    wechat_store::EventKind::SyncReceived,
-                    json!({"projection":"pending"}),
+                    wechat_store::EventKind::AccountPush,
+                    json!({"synthetic":true}),
                 ),
             )
             .unwrap();
