@@ -3990,6 +3990,50 @@
           }
         ]
       },
+      "MessageArticle": {
+        "description": "An Official Account article as Markdown.",
+        "properties": {
+          "accountName": {
+            "description": "Name of the Official Account that published the article. Omitted when the page\nnames none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "author": {
+            "description": "Author named on the article. Omitted when the page names none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "markdown": {
+            "description": "The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,\ncode blocks, simple tables and images by address. Scripts, styles and embedded\nplayers are left out.",
+            "type": "string"
+          },
+          "publishedAt": {
+            "description": "When the article was published, as an RFC 3339 time. Omitted when the page does\nnot say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Article title. Empty when the page has none.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The article's address as the message carries it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "title",
+          "markdown"
+        ],
+        "type": "object"
+      },
       "MessageDownload": {
         "description": "Ephemeral download bundle state and live transfer progress.",
         "properties": {
@@ -15771,6 +15815,65 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeMessage"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/article": {
+      "get": {
+        "operationId": "getMessageArticle",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageArticle"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageArticle"
           }
         ]
       }

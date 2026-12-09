@@ -4499,3 +4499,32 @@ next: string | null,
  * a limit on what the author shows; null otherwise.
  */
 notice: string | null, };
+export type MessageArticle = {
+/**
+ * The article's address as the message carries it.
+ */
+url: string,
+/**
+ * Article title. Empty when the page has none.
+ */
+title: string,
+/**
+ * Author named on the article. Omitted when the page names none.
+ */
+author?: string,
+/**
+ * Name of the Official Account that published the article. Omitted when the page
+ * names none.
+ */
+accountName?: string,
+/**
+ * When the article was published, as an RFC 3339 time. Omitted when the page does
+ * not say.
+ */
+publishedAt?: string,
+/**
+ * The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,
+ * code blocks, simple tables and images by address. Scripts, styles and embedded
+ * players are left out.
+ */
+markdown: string, };

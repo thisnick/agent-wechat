@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
-sourceHash: "d1fa81e22662"
+description: 列出和搜索聊天与消息，阅读分享的文章，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
+sourceHash: "d6b206d8c23b"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -88,6 +88,49 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 </Tabs>
 
 搜索不区分大小写，且每个词都必须匹配。因此搜索 `invoice march` 会找到同时包含这两个词的消息。
+
+## 阅读分享的文章 \{#read-a-shared-article}
+
+当消息中包含公众号文章（`mp.weixin.qq.com`）的链接时，你可以以 Markdown 格式阅读文章本身。使用 `wx messages list --json` 输出中的消息 ID。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages article MESSAGE_ID
+```
+
+```text
+# Weekend opening hours
+
+Book Club News · 2026-01-01T00:00:00+00:00
+
+We are open on **Saturday** from 10:00.
+
+![](https://mmbiz.qpic.cn/…)
+```
+
+添加 `--json` 后，标题、作者、公众号名称、发布时间和 Markdown 会分别作为独立字段输出。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+```
+
+响应包含 `url`（消息中携带的链接）、`title` 和 `markdown`；页面提供时，还会包含 `author`、`accountName` 和 `publishedAt`。令牌需要 `read` 权限范围。
+
+</TabItem>
+</Tabs>
+
+守护进程会以你的账号身份打开页面，与微信打开文章的方式相同，并且不运行页面中的任何脚本。文字、标题、列表、引用、代码、简单表格和链接会被保留；图片显示为图片链接；视频、音频和小程序卡片会被省略。内容不会被保存，因此每次请求都会重新获取页面。
+
+<Aside title="使用提示">
+- **只读取文章链接。** 不含链接的消息，或指向其他网站的链接，会返回 `article_link_required`（HTTP 409）。
+- **页面不是文章时返回 `article_unavailable`（HTTP 502）：** 文章已被删除、页面要求验证，或网站无法访问。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。
+- **每次读取都会向微信请求每个页面一次**，与你在应用中点击链接时发出的请求相同。
+</Aside>
 
 ## 置顶聊天 \{#pin-chats}
 

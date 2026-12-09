@@ -1,5 +1,6 @@
 //! Authenticated, account-scoped native daemon API.
 mod actions;
+mod article;
 mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
@@ -961,6 +962,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(groups::routes())
         .merge(contact_requests::routes())
         .merge(moments::routes())
+        .merge(article::routes())
         .merge(contact_labels::routes())
         .merge(call_routes())
         .with_state(app.clone());

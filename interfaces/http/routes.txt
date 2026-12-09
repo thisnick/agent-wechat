@@ -595,6 +595,13 @@ response MediaJob.state | string, required | Where the job stands: `queued`, `ru
 response MediaJob.threadId | string, required, nullable | ID of the chat a send goes to. Null for downloads.
 response MediaJob.totalBytes | integer, required, nullable, min 0, format uint64 | Total bytes to transfer, when known. Null otherwise.
 response MediaJob.updatedAt | string, required | When the job last changed, as an RFC 3339 time.
+response MessageArticle | object | An Official Account article as Markdown.
+response MessageArticle.accountName | string, nullable | Name of the Official Account that published the article. Omitted when the page names none.
+response MessageArticle.author | string, nullable | Author named on the article. Omitted when the page names none.
+response MessageArticle.markdown | string, required | The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes, code blocks, simple tables and images by address. Scripts, styles and embedded players are left out.
+response MessageArticle.publishedAt | string, nullable | When the article was published, as an RFC 3339 time. Omitted when the page does not say.
+response MessageArticle.title | string, required | Article title. Empty when the page has none.
+response MessageArticle.url | string, required | The article's address as the message carries it.
 response MessageDownload | object | Ephemeral download bundle state and live transfer progress.
 response MessageDownload.accountId | string, required | ID of the account this download belongs to.
 response MessageDownload.completedBytes | integer, required, min 0, format uint64 | Aggregate bytes ready or transferred so far across all included items.
@@ -2623,6 +2630,7 @@ route GET /v1/accounts/{a}/media/{id} | scope media, response untyped, sdk respo
 route GET /v1/accounts/{a}/media/{id}/content | scope media, query ContentQuery, response bytes of the asset's media type | Get the cached bytes of a media asset. It supports Range and If-None-Match, and never starts a download.
 route GET /v1/accounts/{a}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | Search the saved messages of every chat in the account.
 route GET /v1/accounts/{a}/messages/{id} | scope read, response NativeMessage, sdk response NativeMessage | Show one saved message.
+route GET /v1/accounts/{a}/messages/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
 route GET /v1/accounts/{a}/messages/{id}/card-avatar | scope media, response image/* | Get the avatar picture for a saved contact-card message, proxying and caching the advertised avatar URL when not stored locally.
 route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, response image/* | Get a saved image message at the requested quality.
 route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.

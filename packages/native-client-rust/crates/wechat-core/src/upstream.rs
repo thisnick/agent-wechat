@@ -116,6 +116,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Ask WeChat to authorize a web address for the account (`geta8key` family). The
+    /// reply is credential material and stays inside the daemon.
+    fn resolve_web_a8key(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
