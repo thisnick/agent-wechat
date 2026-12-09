@@ -88,8 +88,8 @@ event_kinds! {
     AccountConnection = "account.connection", Consumer;
     /// The account's daemon settings were changed.
     AccountSettingsUpdated = "account.settings_updated", Consumer;
-    /// An operation moved to a new state. Background `metadata` refresh
-    /// operations do not emit this event.
+    /// An operation moved to a new state. A `metadata` operation (a contact,
+    /// avatar, label or group refresh or sync) announces only its final state.
     OperationUpdated = "operation.updated", Consumer;
     /// A send moved to a new state.
     SendUpdated = "send.updated", Consumer;

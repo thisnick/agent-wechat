@@ -214,7 +214,7 @@ fn day_key(now: i64, days: i64) -> String {
     format!("{MARK_PREFIX}{}", at(now, days).format("%Y-%m-%d"))
 }
 fn operation_event(tx: &Connection, id: &str, kind: &str, state: &str, now: &str) -> Result<()> {
-    if crate::OperationKind::name_emits_events(kind) {
+    if crate::OperationKind::name_announces(kind, state) {
         crate::insert_event(tx, &OperationUpdatedEvent::new(id, kind, state), now)?;
         crate::trim_events(tx)?;
     }

@@ -101,7 +101,10 @@ impl Core {
                 let cursor = core.contact_cursor(&owned)?;
                 let sync_cursor = core.cursor(&owned)?;
                 let rpc = contact_sync::sync_request(&state, scene, notify, &cursor, &sync_cursor)?;
-                let raw = permit.transfer(&core, &owned, || core.account_upstream(&owned)?.contact_rpc_raw(&mut state, &rpc))?;
+                let raw = permit.transfer(&core, &owned, || {
+                    core.account_upstream(&owned)?
+                        .contact_rpc_raw(&mut state, &rpc)
+                })?;
                 let batch = contact_sync::decode(&raw)?;
                 core.save_push_state(&owned, &state, &expected, &active)?;
                 let more = batch.continuation.iter().any(|value| *value != 0);

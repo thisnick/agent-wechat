@@ -572,7 +572,7 @@ impl Store {
         self.control(&op.account_id,|db|{
             let tx=db.transaction()?;
             let changed=tx.execute("INSERT INTO operations VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,result_json=excluded.result_json,updated_at=excluded.updated_at WHERE operations.state NOT IN ('cancelled','succeeded','failed','expired','rejected','needs_login','needs_review') OR operations.state=excluded.state",params![op.id,op.kind,op.state,serde_json::to_string(&op.result)?,op.created_at,op.updated_at])?;
-            if changed == 1 && OperationKind::name_emits_events(&op.kind) {
+            if changed == 1 && OperationKind::name_announces(&op.kind, &op.state) {
                 crate::insert_event(&tx, &OperationUpdatedEvent::of(op), &op.updated_at)?;
                 crate::trim_events(&tx)?;
             }
@@ -604,7 +604,7 @@ impl Store {
                 if parsed == Some(OperationKind::Login) {
                     tx.execute("DELETE FROM runtime WHERE key=?1", [format!("qr:{id}")])?;
                 }
-                if parsed.is_none_or(OperationKind::emits_events) {
+                if parsed.is_none_or(|kind| kind.announces("failed")) {
                     crate::insert_event(&tx, &OperationUpdatedEvent::new(id, kind, "failed"), &now)?;
                     wrote_event = true;
                 }

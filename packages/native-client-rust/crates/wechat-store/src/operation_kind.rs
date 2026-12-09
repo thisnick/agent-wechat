@@ -84,19 +84,38 @@ impl OperationKind {
         }
     }
 
-    /// Whether state changes for this operation kind append `operation.updated`
-    /// to the account event log. Background `metadata` refreshes stay out of
-    /// the event log while remaining readable through the operations route.
-    pub const fn emits_events(self) -> bool {
-        !matches!(self, Self::Metadata)
+    /// Whether an operation of this kind reaching `state` appends
+    /// `operation.updated` to the account event log. A `metadata` operation (a
+    /// contact, avatar, label or group refresh or sync, which clients such as
+    /// the bundled UI start often) announces only its final state; its queued
+    /// and running steps stay readable through the operations route. Every
+    /// other kind announces each state.
+    pub fn announces(self, state: &str) -> bool {
+        !matches!(self, Self::Metadata) || is_final_state(state)
     }
 
-    /// Whether a stored operation kind string emits `operation.updated`.
-    /// Unknown kinds keep emitting so future or test kinds are not silently
-    /// dropped.
-    pub fn name_emits_events(name: &str) -> bool {
-        Self::from_name(name).is_none_or(Self::emits_events)
+    /// [`Self::announces`] for a stored kind name. Unknown kinds announce every
+    /// state, so future or test kinds are not silently dropped.
+    pub fn name_announces(name: &str, state: &str) -> bool {
+        Self::from_name(name).is_none_or(|kind| kind.announces(state))
     }
+}
+
+/// Operation states after which an operation never changes again: the same
+/// set the operations table refuses to update.
+const FINAL_STATES: [&str; 7] = [
+    "cancelled",
+    "succeeded",
+    "failed",
+    "expired",
+    "rejected",
+    "needs_login",
+    "needs_review",
+];
+
+/// Whether an operation in `state` has finished.
+fn is_final_state(state: &str) -> bool {
+    FINAL_STATES.contains(&state)
 }
 
 #[cfg(test)]
@@ -116,16 +135,28 @@ mod tests {
             assert_eq!(parsed, *kind);
         }
         assert_eq!(OperationKind::from_name("unknown"), None);
-        assert!(!OperationKind::Metadata.emits_events());
-        assert!(OperationKind::Login.emits_events());
-        assert!(OperationKind::Sync.emits_events());
+        assert!(!OperationKind::Metadata.announces("queued"));
+        assert!(!OperationKind::Metadata.announces("running"));
+        assert!(OperationKind::Metadata.announces("succeeded"));
+        assert!(OperationKind::Metadata.announces("failed"));
+        assert!(OperationKind::Login.announces("running"));
+        assert!(OperationKind::Sync.announces("queued"));
+        assert!(OperationKind::name_announces("unknown", "running"));
     }
 
     #[test]
-    fn metadata_operations_are_stored_and_recovered_without_event_log_entries() {
+    fn metadata_operations_announce_only_their_final_state() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(&temp.path().join("data")).unwrap();
         store.create_account("test").unwrap();
+        let operation_events = |store: &Store| {
+            store
+                .events("test", 0, 100)
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.data["id"].as_str().unwrap().to_owned(), e.data["state"].as_str().unwrap().to_owned()))
+                .collect::<Vec<_>>()
+        };
 
         let mut meta = Operation {
             id: "meta-1".into(),
@@ -140,19 +171,28 @@ mod tests {
         meta.state = "running".into();
         meta.updated_at = "2026-01-01T00:00:01Z".into();
         store.save_operation(&meta).unwrap();
-
-        // Still readable through the operations store (backing GET /account-operations/{id}).
+        // Queued and running stay readable (GET /account-operations/{id})
+        // but are not announced.
         let stored = store.operation("test", "meta-1").unwrap();
-        assert_eq!(stored.kind, "metadata");
         assert_eq!(stored.state, "running");
-        assert!(store.events("test", 0, 100).unwrap().is_empty());
+        assert!(operation_events(&store).is_empty());
+        // Its final state is announced, so a caller that started it hears back.
+        meta.state = "succeeded".into();
+        meta.updated_at = "2026-01-01T00:00:02Z".into();
+        store.save_operation(&meta).unwrap();
+        assert_eq!(operation_events(&store), [("meta-1".into(), "succeeded".into())]);
 
-        // Interrupted metadata operations recover to `failed` without emitting an event.
+        // An interrupted metadata operation's recovery to `failed` is
+        // announced too.
+        let mut interrupted = meta.clone();
+        interrupted.id = "meta-2".into();
+        interrupted.state = "running".into();
+        store.save_operation(&interrupted).unwrap();
         assert_eq!(store.recover_interrupted_operations("test").unwrap(), 1);
-        let recovered = store.operation("test", "meta-1").unwrap();
+        let recovered = store.operation("test", "meta-2").unwrap();
         assert_eq!(recovered.state, "failed");
         assert_eq!(recovered.result["code"], "operation_interrupted");
-        assert!(store.events("test", 0, 100).unwrap().is_empty());
+        assert_eq!(operation_events(&store)[1], ("meta-2".into(), "failed".into()));
 
         // Non-metadata operations still emit `operation.updated`.
         store
@@ -167,9 +207,9 @@ mod tests {
             })
             .unwrap();
         let events = store.events("test", 0, 100).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].kind, "operation.updated");
-        assert_eq!(events[0].data["id"], "sync-1");
-        assert_eq!(events[0].data["kind"], "sync");
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[2].kind, "operation.updated");
+        assert_eq!(events[2].data["id"], "sync-1");
+        assert_eq!(events[2].data["kind"], "sync");
     }
 }
