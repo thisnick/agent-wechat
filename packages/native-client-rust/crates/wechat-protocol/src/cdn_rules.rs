@@ -28,6 +28,8 @@ pub(super) struct RoutedEntry {
     pub(super) config: CdnConfig,
     pub(super) ports: Vec<u16>,
     pub(super) rule: RouteQuery,
+    /// The rule's sequence.
+    pub(super) sequence: i32,
 }
 
 /// Read the routing table in field `field` of a decoded `getcdndns` reply and
@@ -91,7 +93,7 @@ pub(super) fn route_table(
             _ => selected = Some((sequence, proid, named, false)),
         }
     }
-    let Some((_, proid, rule, ambiguous)) = selected else {
+    let Some((sequence, proid, rule, ambiguous)) = selected else {
         return Ok(None);
     };
     ensure!(!ambiguous, "Ambiguous CDN routing priority");
@@ -142,6 +144,7 @@ pub(super) fn route_table(
             config,
             ports,
             rule,
+            sequence,
         });
     }
     match routed {

@@ -299,6 +299,11 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     assert!(decode_sns_cdn_routes(&bootstrap(&[]), &account).is_err());
     // SnsDnsInfo alone: its built-in rule (business 3, wildcards).
     let sns = routes();
+    // The logged form names each route's source and addresses, no credentials.
+    assert_eq!(
+        format!("{sns:?}"),
+        "photo: SnsDnsInfo 9.9.9.9 ports 443,80; video: SnsDnsInfo 9.9.9.9 ports 443,80"
+    );
     assert_eq!(
         sns.photo.config.server_ips,
         [std::net::Ipv4Addr::new(9, 9, 9, 9)]
@@ -339,6 +344,10 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     );
     assert_eq!((routed.photo.rule.app, routed.photo.rule.op), (101, 1));
     assert_eq!(routed.video.config.auth_key, b"sns");
+    assert_eq!(
+        format!("{routed:?}"),
+        "photo: rule 5 5.5.5.5 ports 8080; video: SnsDnsInfo 9.9.9.9 ports 443,80"
+    );
     // A table naming another UIN is refused.
     let foreign = table(99, &rule_list, &entries);
     let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&foreign))]);
@@ -659,6 +668,23 @@ fn a_refused_photo_is_a_service_refusal_and_no_connection_sends_nothing() {
     assert!(matches!(refusal.service, Service::CdnUpload));
     assert_eq!(refusal.code, -5_103_059);
     assert_eq!(refusing.requests().len(), 1);
+    // The CDN closes the connection after the request: the error says where.
+    let reset = Streams::new(0, |_| vec![]);
+    let error = block_on(upload_sns(
+        &routes(),
+        &photo(),
+        &reset,
+        Duration::from_secs(5),
+    ))
+    .unwrap_err();
+    assert!(!error.is::<crate::NativeRequestNotSubmitted>());
+    let message = format!("{error:#}");
+    assert!(
+        message
+            .starts_with("Moments photo upload to 9.9.9.9:443 (SnsDnsInfo 9.9.9.9 ports 443,80)")
+            && message.contains("closed before its reply, 0 reply bytes received"),
+        "{message}"
+    );
     // Every address refuses the connection: nothing was sent.
     let closed = Streams::new(usize::MAX, |_| vec![]);
     let error = block_on(upload_sns(

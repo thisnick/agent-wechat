@@ -29,12 +29,43 @@ pub(super) struct SnsCdnRoute {
     pub(super) config: CdnConfig,
     pub(super) ports: Vec<u16>,
     pub(super) rule: RouteQuery,
+    pub(super) source: RouteSource,
+}
+
+/// Which part of the `getcdndns` reply a route came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RouteSource {
+    /// A `CDNDnsRuleBuf` rule, by its sequence.
+    Rule(i32),
+    /// `AppDnsInfo` (field 4).
+    AppDnsInfo,
+    /// `SnsDnsInfo` (field 3).
+    SnsDnsInfo,
+}
+
+impl std::fmt::Display for SnsCdnRoute {
+    /// Where the route came from and its addresses, without credentials.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.source {
+            RouteSource::Rule(sequence) => write!(f, "rule {sequence}")?,
+            RouteSource::AppDnsInfo => f.write_str("AppDnsInfo")?,
+            RouteSource::SnsDnsInfo => f.write_str("SnsDnsInfo")?,
+        }
+        let ips: Vec<String> = self
+            .config
+            .server_ips
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let ports: Vec<String> = self.ports.iter().map(ToString::to_string).collect();
+        write!(f, " {} ports {}", ips.join(","), ports.join(","))
+    }
 }
 
 impl SnsCdnRoute {
     /// An older group, matched by its built-in rule (business type 3, every
     /// app type, file type and operation).
-    fn group(config: CdnConfig) -> Self {
+    fn group(config: CdnConfig, source: RouteSource) -> Self {
         Self {
             config,
             ports: DEFAULT_PORTS.to_vec(),
@@ -44,6 +75,7 @@ impl SnsCdnRoute {
                 file_type: 0,
                 op: 0,
             },
+            source,
         }
     }
 
@@ -64,10 +96,9 @@ pub struct SnsCdnRoutes {
 }
 
 impl std::fmt::Debug for SnsCdnRoutes {
+    /// Each route's source and addresses; credentials are left out.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SnsCdnRoutes")
-            .field("credentials", &"[redacted]")
-            .finish()
+        write!(f, "photo: {}; video: {}", self.photo, self.video)
     }
 }
 
@@ -94,9 +125,13 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
         if p::optional(&response, number)?.is_none() {
             return Ok(None);
         }
-        Ok(Some(SnsCdnRoute::group(decode_cdn_group(
-            input, account, number,
-        )?)))
+        let source = if number == 4 {
+            RouteSource::AppDnsInfo
+        } else {
+            RouteSource::SnsDnsInfo
+        };
+        let config = decode_cdn_group(input, account, number)?;
+        Ok(Some(SnsCdnRoute::group(config, source)))
     };
     let fallback = match group(4)? {
         Some(app) => Some(app),
@@ -121,6 +156,7 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
                     config: entry.config,
                     ports,
                     rule: entry.rule,
+                    source: RouteSource::Rule(entry.sequence),
                 });
             }
         }

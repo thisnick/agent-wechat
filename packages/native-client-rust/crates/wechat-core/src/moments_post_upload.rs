@@ -116,6 +116,7 @@ impl Core {
         let (core, owned, request) = (self.clone(), account.to_owned(), plan.request.clone());
         let prepared = work(move || core.prepare_moment_media(&owned, &request)).await?;
         let routes = self.moments_cdn_routes(account).await?;
+        eprintln!("[wechat-moments] upload routes: {routes:?}");
         for (index, item) in prepared.iter().enumerate() {
             let (upload, client_id) = item.upload(index, plan.created_ms);
             let (width, height) = (upload.width, upload.height);

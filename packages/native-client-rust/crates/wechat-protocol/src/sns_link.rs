@@ -39,22 +39,25 @@ impl<'a> Link<'a> {
         }
     }
 
-    /// A connection to the route's first address that accepts one, and the
-    /// index of its IP in the route.
-    async fn connect(&self) -> Result<(Box<dyn AsyncByteStream>, usize)> {
+    /// A connection to the route's first address that accepts one, the
+    /// index of its IP in the route and its port.
+    async fn connect(&self) -> Result<(Box<dyn AsyncByteStream>, usize, u16)> {
         let mut last = None;
         let timeout = CONNECT_TIMEOUT.min(self.timeout);
         for (index, ip) in self.route.config.server_ips.iter().enumerate() {
             for port in &self.route.ports {
                 match self.streams.connect(&ip.to_string(), *port, timeout).await {
-                    Ok(stream) => return Ok((stream, index)),
+                    Ok(stream) => return Ok((stream, index, *port)),
                     Err(error) => last = Some(error),
                 }
             }
         }
         let error = last
             .unwrap_or_else(|| anyhow::anyhow!("Moments CDN route has no address"))
-            .context("No Moments CDN address accepted a connection");
+            .context(format!(
+                "No Moments CDN address accepted a connection ({})",
+                self.route
+            ));
         // Nothing of this upload reached WeChat.
         Err(if self.sent {
             error
@@ -71,11 +74,12 @@ impl<'a> Link<'a> {
         data: &[u8],
         sequence: u32,
     ) -> Result<CdnFields> {
-        let (mut stream, _) = self.connect().await?;
+        let (mut stream, index, port) = self.connect().await?;
         self.sent = true;
         let result = photo_on(&mut *stream, head, data, sequence, self.timeout).await;
         let _ = stream.close().await;
-        result
+        let ip = self.route.config.server_ips[index];
+        result.with_context(|| format!("Moments photo upload to {ip}:{port} ({})", self.route))
     }
 
     /// Send one multiphase step to `path`. `body(ip index)` builds its body
@@ -86,13 +90,14 @@ impl<'a> Link<'a> {
         sequence: u32,
         body: impl FnOnce(usize) -> Vec<u8>,
     ) -> Result<CdnFields> {
-        let (mut stream, index) = self.connect().await?;
+        let (mut stream, index, port) = self.connect().await?;
         let ip = self.route.config.server_ips[index];
         let request = http_request(path, ip, sequence, &body(index));
         self.sent = true;
         let result = step_on(&mut *stream, &request, self.timeout).await;
         let _ = stream.close().await;
-        let fields = result?;
+        let fields = result
+            .with_context(|| format!("Moments upload {path} to {ip}:{port} ({})", self.route))?;
         check_reply(&fields, sequence)?;
         Ok(fields)
     }
@@ -105,11 +110,17 @@ async fn photo_on(
     sequence: u32,
     timeout: Duration,
 ) -> Result<CdnFields> {
-    stream.write_all(head, timeout).await?;
-    for piece in data.chunks(WRITE_CHUNK_BYTES) {
-        stream.write_all(piece, timeout).await?;
+    let total = head.len() + data.len();
+    let mut written = 0;
+    for piece in std::iter::once(head).chain(data.chunks(WRITE_CHUNK_BYTES)) {
+        stream
+            .write_all(piece, timeout)
+            .await
+            .with_context(|| format!("while sending, {written} of {total} bytes written"))?;
+        written += piece.len();
     }
     let mut buffer = Vec::new();
+    let mut received = 0;
     let mut frames = 0;
     loop {
         while let Some((used, fields)) = reply_frame(&buffer)? {
@@ -124,10 +135,15 @@ async fn photo_on(
                 return Ok(fields);
             }
         }
+        let before = buffer.len();
+        let more = read_more(stream, &mut buffer, timeout)
+            .await
+            .with_context(|| format!("after sending, {received} reply bytes received"))?;
         ensure!(
-            read_more(stream, &mut buffer, timeout).await?,
-            "Moments upload connection closed before its reply"
+            more,
+            "Moments upload connection closed before its reply, {received} reply bytes received"
         );
+        received += buffer.len() - before;
     }
 }
 
