@@ -932,7 +932,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
+        summary: "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
     },
     Route {
         method: "PUT",
@@ -946,7 +946,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Pin or unpin a chat.",
+        summary: "Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
     },
     Route {
         method: "GET",

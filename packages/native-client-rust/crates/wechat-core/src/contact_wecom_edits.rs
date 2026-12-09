@@ -55,11 +55,7 @@ pub(in crate::runtime) fn wecom_chat_setting(
 /// The WeCom contact a remark, pin or mute changes, or `None` for any other
 /// operation.
 pub(super) fn wecom_edit_target(action: &ContactMutation) -> Option<&str> {
-    match action {
-        ContactMutation::UpdateRemark { username, .. } if is_wecom(username) => Some(username),
-        ContactMutation::SetContactFlag { username, .. } => Some(username),
-        _ => None,
-    }
+    edited_setting(action).map(|(username, _)| username)
 }
 
 fn saved_flag(contact: &wechat_profile::Contact) -> Result<u32> {
@@ -110,7 +106,7 @@ impl Core {
 
     /// Set or clear a WeCom contact's remark (type 3) against the version
     /// returned with the contact. Nothing is sent when the saved remark
-    /// already matches.
+    /// already matches and no earlier remark edit is still waiting for sync.
     pub(super) fn wecom_remark_rpc(
         &self,
         account: &str,
@@ -119,9 +115,12 @@ impl Core {
         expected_version: &str,
     ) -> Result<Option<ContactRpc>> {
         let contact = self.current_wecom_contact(account, username, expected_version)?;
+        self.ensure_no_active_contact_privacy(account, username, None)?;
         self.authorized_contact_admission(account)?;
         let desired = remark.unwrap_or("");
-        if contact.remark.as_deref().unwrap_or("") == desired {
+        if contact.remark.as_deref().unwrap_or("") == desired
+            && !self.wecom_edit_awaiting(account, username, Setting::Remark)?
+        {
             return Ok(None);
         }
         Ok(Some(openim::oplog_request(&OpenImOplog::SetRemark {
@@ -132,7 +131,8 @@ impl Core {
 
     /// Pin or mute a WeCom contact's chat (types 1 and 5). Linux offers both
     /// from the chat list for any WeCom chat; pinning needs the chat to exist.
-    /// Nothing is sent when the setting already matches.
+    /// Nothing is sent when the setting already matches and no earlier edit
+    /// of it is still waiting for sync.
     pub(super) fn wecom_flag_rpc(
         &self,
         account: &str,
@@ -153,7 +153,9 @@ impl Core {
             );
         }
         self.authorized_contact_admission(account)?;
-        if (saved_flag(&contact)? & flag.bit() != 0) == on {
+        if (saved_flag(&contact)? & flag.bit() != 0) == on
+            && !self.wecom_edit_awaiting(account, username, Setting::Flag(flag))?
+        {
             return Ok(None);
         }
         Ok(Some(openim::oplog_request(&flag.change(username, on))?))
@@ -180,6 +182,28 @@ impl Core {
         self.settle_shown_wecom_edits(account, username, &remark, saved_flag(&contact)?)
     }
 
+    /// Mark earlier edits of the same setting that still wait for sync as
+    /// superseded by operation `id`, which WeChat has just accepted: sync
+    /// shows only the latest value, so they would otherwise wait forever.
+    pub(super) fn supersede_wecom_edits(
+        &self,
+        account: &str,
+        id: &str,
+        action: &ContactMutation,
+    ) -> Result<()> {
+        let Some((username, setting)) = edited_setting(action) else {
+            return Ok(());
+        };
+        for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
+            if stored.operation.id != id
+                && edited_setting(&attempt.action).map(|(_, s)| s) == Some(setting)
+            {
+                self.finish_wecom_edit(stored, Projection::Superseded)?;
+            }
+        }
+        Ok(())
+    }
+
     fn settle_shown_wecom_edits(
         &self,
         account: &str,
@@ -187,14 +211,7 @@ impl Core {
         shown_remark: &str,
         shown_flag: u32,
     ) -> Result<()> {
-        for stored in self.store.pending_contact_relationships(account)? {
-            if stored.operation.state != "succeeded" {
-                continue;
-            }
-            let (attempt, _) = self.load_contact_attempt(&stored)?;
-            if wecom_edit_target(&attempt.action) != Some(username) {
-                continue;
-            }
+        for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
             let shown = match &attempt.action {
                 ContactMutation::UpdateRemark { remark, .. } => {
                     shown_remark == remark.as_deref().unwrap_or("")
@@ -205,15 +222,85 @@ impl Core {
                 _ => false,
             };
             if shown {
-                let step = stored.step;
-                let mut op = stored.operation;
-                op.result["profileProjection"] = json!("complete");
-                op.updated_at = now();
-                self.store
-                    .advance_contact_mutation(&op, "succeeded", step)?;
+                self.finish_wecom_edit(stored, Projection::Complete)?;
             }
         }
         Ok(())
+    }
+
+    fn wecom_edit_awaiting(&self, account: &str, username: &str, setting: Setting) -> Result<bool> {
+        Ok(self
+            .awaiting_wecom_edits(account, username)?
+            .iter()
+            .any(|(_, attempt)| edited_setting(&attempt.action).map(|(_, s)| s) == Some(setting)))
+    }
+
+    /// Accepted WeCom edits of `username` still waiting for sync. Other
+    /// waiting operations are skipped before their sealed attempt is opened.
+    fn awaiting_wecom_edits(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<Vec<(wechat_store::StoredContactMutation, Attempt)>> {
+        let mut edits = Vec::new();
+        for stored in self.store.pending_contact_relationships(account)? {
+            let result = &stored.operation.result;
+            let projection = Projection::deserialize(&result["profileProjection"]).ok();
+            if result["peerId"] != username || projection != Some(Projection::AwaitingContactSync) {
+                continue;
+            }
+            let (attempt, _) = self.load_contact_attempt(&stored)?;
+            if wecom_edit_target(&attempt.action) == Some(username) {
+                edits.push((stored, attempt));
+            }
+        }
+        Ok(edits)
+    }
+
+    fn finish_wecom_edit(
+        &self,
+        stored: wechat_store::StoredContactMutation,
+        projection: Projection,
+    ) -> Result<()> {
+        let step = stored.step;
+        let phase = stored.phase.clone();
+        let mut op = stored.operation;
+        op.result["profileProjection"] = json!(projection);
+        op.updated_at = now();
+        self.store.advance_contact_mutation(&op, &phase, step)
+    }
+}
+
+/// Where an accepted WeCom edit stands against contact sync, as the
+/// operation's `profileProjection`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Projection {
+    /// Waiting for sync to show the change.
+    AwaitingContactSync,
+    /// Sync shows the change.
+    Complete,
+    /// A later edit of the same setting replaced it before sync showed it.
+    Superseded,
+}
+
+/// The setting a WeCom edit changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Setting {
+    Remark,
+    Flag(ContactFlag),
+}
+
+/// The contact and setting a WeCom remark, pin or mute changes.
+fn edited_setting(action: &ContactMutation) -> Option<(&str, Setting)> {
+    match action {
+        ContactMutation::UpdateRemark { username, .. } if is_wecom(username) => {
+            Some((username, Setting::Remark))
+        }
+        ContactMutation::SetContactFlag { username, flag, .. } => {
+            Some((username, Setting::Flag(*flag)))
+        }
+        _ => None,
     }
 }
 

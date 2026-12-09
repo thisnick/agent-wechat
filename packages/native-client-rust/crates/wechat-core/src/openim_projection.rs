@@ -28,6 +28,8 @@ const JOBS_PER_PASS: usize = 10;
 const LOOKUP_PREFIX: &str = "openim-refresh:";
 /// `contact.flag` bit for a pinned chat, as for ordinary contacts.
 const PIN_FLAG: u32 = 0x800;
+/// `contact.flag` bit of a muted chat.
+const MUTE_FLAG: u32 = 0x200;
 const LABEL_PREFIX: &str = "openim-labels:";
 const LABEL_FETCHED_PREFIX: &str = "openim-labels-fetched:";
 const LOOKUP_RECEIPT: &str = "openim-lookup-receipt";
@@ -134,7 +136,7 @@ impl Core {
         let options = self.write_options(account, receipt)?;
         let (event, contact) = match decoded {
             OpenImCommand::ModContact(record) => {
-                self.save_openim_record(account, &record, receipt)?;
+                self.save_openim_record(account, &record, receipt, Some(receipt))?;
                 ("saved", record.username)
             }
             OpenImCommand::DelContact(username) => {
@@ -168,15 +170,18 @@ impl Core {
         Ok(())
     }
 
-    /// Save one synced WeCom contact record (command 400, a CGI 881 reply or
-    /// a search lookup) as Linux does: replace the row, move the chat in the
-    /// chat list when the pin bit changed, fetch the company label, and finish
-    /// operations the record now shows.
+    /// Save one WeCom contact record as Linux does: replace the row, move the
+    /// chat in the chat list when the pin bit changed, fetch the company
+    /// label, and finish operations the record now shows. `receipt` names a
+    /// synced command 400; a lookup (a CGI 881 reply or a search) has none
+    /// and doesn't settle friend requests, which key their staged writes by
+    /// receipt.
     pub(in crate::runtime) fn save_openim_record(
         &self,
         account: &str,
         record: &OpenImContactRecord,
         intent: &str,
+        receipt: Option<&str>,
     ) -> Result<()> {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, intent)?;
@@ -190,7 +195,8 @@ impl Core {
             });
         let row = openim_contacts::contact_row(record);
         wechat_profile::apply_openim_contact(&location, &keys, &row, &options)?;
-        if before.is_some_and(|flag| (flag ^ record.flag) & PIN_FLAG != 0) {
+        let changed = before.map_or(0, |flag| flag ^ record.flag);
+        if changed & PIN_FLAG != 0 {
             let now = u32::try_from(chrono::Utc::now().timestamp()).unwrap_or(u32::MAX);
             wechat_profile::apply_openim_pin_transition(
                 &location,
@@ -200,11 +206,25 @@ impl Core {
                 &options,
             )?;
         }
+        if changed & (PIN_FLAG | MUTE_FLAG) != 0 {
+            // The chat's pinned or muted state changed, from this account or
+            // another device.
+            let key = match receipt {
+                Some(receipt) => format!("thread-openim:{receipt}"),
+                None => format!("thread-openim:{}", uuid::Uuid::new_v4()),
+            };
+            self.store.append_event_once(
+                account,
+                &key,
+                "thread.updated",
+                &json!({"threadId":record.username,"origin":"contact_sync","refetchRequired":true}),
+            )?;
+        }
         self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)?;
-        if record.is_friend() {
+        if let Some(receipt) = receipt.filter(|_| record.is_friend()) {
             // Settles a pending add or accept and clears the request's
             // attention, as an ordinary contact's membership does.
-            self.settle_contact_relationship(account, &record.username, true, intent)?;
+            self.settle_contact_relationship(account, &record.username, true, receipt)?;
         }
         self.settle_wecom_contact_edits(account, record)
     }
@@ -520,7 +540,7 @@ impl Core {
                 })?;
                 self.keep_openim_receipt(account, LOOKUP_RECEIPT, &raw)?;
                 let record = openim::decode_contact_reply(&raw, username)?;
-                self.save_openim_record(account, &record, "openim-work")?;
+                self.save_openim_record(account, &record, "openim-work", None)?;
             }
             OpenImWork::Labels {
                 app_id,

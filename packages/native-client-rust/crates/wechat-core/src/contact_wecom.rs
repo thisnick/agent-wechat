@@ -193,7 +193,7 @@ impl Core {
     ) -> Result<()> {
         // The same save as a synced record: row, pin order, label fetch and
         // settling waiting operations.
-        self.save_openim_record(account, record, intent)
+        self.save_openim_record(account, record, intent, None)
     }
 
     /// Find a WeCom person with CGI 881: in `group`, or with the ticket saved

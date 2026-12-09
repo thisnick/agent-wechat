@@ -46,6 +46,9 @@ impl Core {
         op.state = "succeeded".into();
         op.updated_at = now();
         self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+        if wecom_edit && attempt.rpc.is_some() {
+            self.supersede_wecom_edits(account, id, &attempt.action)?;
+        }
         self.reconcile_contact_mutation(account, id, attempt, &op)
     }
     /// Read WeChat's sealed reply into the operation. Returns false when WeChat

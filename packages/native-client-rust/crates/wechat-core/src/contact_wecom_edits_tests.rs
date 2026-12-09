@@ -245,12 +245,23 @@ async fn pin_and_mute_send_806_and_finish_when_sync_shows_the_bit() {
 
     let pin = run(&core, flag(true, ContactFlag::Pin), "pin").await;
     assert_eq!(sent(&server), [(1, ANN.into(), "1".into())]);
-    assert_eq!(pin.result["setting"], "pin");
+    // The thread routes' clients see the chat they changed.
+    assert_eq!(
+        (&pin.result["action"], &pin.result["targetId"]),
+        (&json!("pin"), &json!(ANN))
+    );
     assert_eq!(pin.result["profileProjection"], "awaiting_contact_sync");
     sync(&core, 0x801, "Old", "openim-pin:0");
     assert_eq!(reload(&core, &pin).result["profileProjection"], "complete");
     // Linux moves a newly pinned chat to now in the chat list.
     assert!(sort_time(&core, ANN) > 100);
+    let thread = core.catalog_item("one", "threads", ANN).unwrap();
+    assert_eq!(
+        (&thread["pinned"], &thread["muted"]),
+        (&json!(true), &json!(false))
+    );
+    let events = core.store.events("one", 0, 100).unwrap();
+    assert!(events.iter().any(|event| event.kind == "thread.updated"));
 
     let mute = run(&core, flag(true, ContactFlag::Mute), "mute").await;
     assert_eq!(sent(&server)[1], (5, ANN.into(), "1".into()));
@@ -262,12 +273,51 @@ async fn pin_and_mute_send_806_and_finish_when_sync_shows_the_bit() {
     );
     sync(&core, 0xa01, "Old", "openim-mute:1");
     assert_eq!(reload(&core, &mute).result["profileProjection"], "complete");
+    assert_eq!(
+        core.catalog_item("one", "threads", ANN).unwrap()["muted"],
+        true
+    );
 
     // Already pinned: nothing is sent. Unpinning sends 2.
     let again = run(&core, flag(true, ContactFlag::Pin), "pin-again").await;
     assert_eq!(again.result["changed"], false);
     run(&core, flag(false, ContactFlag::Pin), "unpin").await;
     assert_eq!(sent(&server)[2..], [(1, ANN.into(), "2".into())]);
+}
+
+#[tokio::test]
+async fn a_later_edit_of_the_same_setting_supersedes_one_still_waiting() {
+    let (_temp, core, server) = fixture(0);
+    let set = |remark: &str, core: &Core| ContactMutation::UpdateRemark {
+        username: ANN.into(),
+        remark: Some(remark.into()),
+        expected_version: version(core),
+    };
+    let first = run(&core, set("New", &core), "first").await;
+    assert_eq!(first.result["profileProjection"], "awaiting_contact_sync");
+    // The saved remark is still "Old", but an edit is waiting: going back to
+    // "Old" is sent rather than skipped, and replaces the first edit.
+    let second = run(&core, set("Old", &core), "second").await;
+    assert_eq!(sent(&server)[1], (3, ANN.into(), "Old".into()));
+    assert_eq!(
+        reload(&core, &first).result["profileProjection"],
+        "superseded"
+    );
+    // The saved row already shows "Old", so the second edit is done.
+    assert_eq!(second.result["profileProjection"], "complete");
+    sync(&core, 1, "Old", "openim-second:0");
+    assert_eq!(
+        reload(&core, &first).result["profileProjection"],
+        "superseded"
+    );
+
+    // "A" then "B" before sync: sync brings only "B", which finishes the second.
+    let a = run(&core, set("A", &core), "a").await;
+    let b = run(&core, set("B", &core), "b").await;
+    assert_eq!(reload(&core, &a).result["profileProjection"], "superseded");
+    assert_eq!(b.result["profileProjection"], "awaiting_contact_sync");
+    sync(&core, 1, "B", "openim-b:0");
+    assert_eq!(reload(&core, &b).result["profileProjection"], "complete");
 }
 
 #[tokio::test]

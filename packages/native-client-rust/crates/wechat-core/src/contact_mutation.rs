@@ -106,7 +106,12 @@ impl ContactMutation {
             Self::RenameLabel { .. } => "rename_label",
             Self::DeleteLabel { .. } => "delete_label",
             Self::SetLabels { .. } => "set_labels",
-            Self::SetContactFlag { .. } => "set_contact_flag",
+            // The thread routes' action names, so their clients see the
+            // same operation for a WeCom chat as for any other chat.
+            Self::SetContactFlag { flag, .. } => match flag {
+                super::wecom_edits::ContactFlag::Pin => "pin",
+                super::wecom_edits::ContactFlag::Mute => "mute",
+            },
         }
     }
 }
@@ -246,7 +251,7 @@ impl Core {
         self.write_options(account, "contact-admission")?;
         let (cipher, epoch) = self.authorized_contact_admission(account)?;
         let stamp = now();
-        let op = Operation {
+        let mut op = Operation {
             id: uuid::Uuid::new_v4().to_string(),
             account_id: account.into(),
             kind: "contact_mutation".into(),
@@ -255,6 +260,10 @@ impl Core {
             created_at: stamp.clone(),
             updated_at: stamp,
         };
+        if let ContactMutation::SetContactFlag { username, .. } = &action {
+            // The thread routes name the chat they changed.
+            op.result["targetId"] = json!(username);
+        }
         let attempt = Attempt {
             action,
             rpc,
