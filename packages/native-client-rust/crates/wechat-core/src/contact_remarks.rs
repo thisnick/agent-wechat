@@ -170,6 +170,13 @@ impl Core {
             // on every tick.
             self.clear_remark_refresh(account, key, &job.source)?;
             marks?;
+            // Clients refetch the contact, whose mute and privacy now read
+            // the saved values.
+            self.store.append_event(
+                account,
+                "contacts.updated",
+                &json!({"contactId":job.contact,"origin":"lookup"}),
+            )?;
         } else {
             job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
             self.store.put_runtime(
@@ -450,6 +457,10 @@ mod tests {
                 &json!({"contactId":"peer","state":state,"reason":"contact_record_unreadable","attempts":index+1,"error":null})
             );
         }
+        // Clients are told to refetch the contact once its marks clear.
+        assert!(core.store.events("one", 0, 200).unwrap().iter().any(|event| {
+            event.kind == "contacts.updated" && event.data == json!({"contactId":"peer","origin":"lookup"})
+        }));
     }
 
     #[test]
