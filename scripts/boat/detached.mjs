@@ -18,6 +18,7 @@ import {
   shellQuote,
 } from "./remote.mjs";
 
+export const DEFAULT_SANDBOX_TTL = 3600;
 export const DEFAULT_DETACHED_WAIT_TIMEOUT = 300;
 export const DEFAULT_DETACHED_POLL_INTERVAL = 10;
 export const DEFAULT_DETACHED_TAIL_LINES = 80;
@@ -340,6 +341,7 @@ export function formatWaitCommand(targetName, jobId, opts = {}) {
     "--wait-timeout",
     String(opts.waitTimeout || DEFAULT_DETACHED_WAIT_TIMEOUT),
   ];
+  if (opts.ttl && opts.ttl !== DEFAULT_SANDBOX_TTL) parts.push("--ttl", String(opts.ttl));
   if (opts.keep) parts.push("--keep");
   for (const pull of opts.pulls || []) {
     parts.push("--pull", quoteArgIfNeeded(`${pull.remotePath}:${pull.localPath}`));

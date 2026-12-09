@@ -1170,9 +1170,12 @@ test("detached scripts release lock before writing exit_code, bound chunk reads,
   assert.throws(() => parseArgs(["--detach", "--timeout", "60", "--", "echo", "hi"]), /--timeout cannot be combined with --detach/);
 
   const waitCmd = formatWaitCommand("aw-build-main", "job-1", {
+    ttl: 7200,
     pulls: [{ remotePath: "out/a b.bin", localPath: "/tmp/my dir/a b.bin" }],
   });
+  assert.match(waitCmd, /--ttl 7200/);
   assert.match(waitCmd, /--pull 'out\/a b\.bin:\/tmp\/my dir\/a b\.bin'/);
+  assert.doesNotMatch(formatWaitCommand("aw-build-main", "job-1", { ttl: 3600 }), /--ttl/);
 
   // resolveStagingBaseDir must not fail or call homedir when AW_BOAT_TMPDIR or TMPDIR is set.
   assert.equal(resolveStagingBaseDir({ env: { AW_BOAT_TMPDIR: "/custom/tmp" } }), "/custom/tmp");
