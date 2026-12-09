@@ -1,0 +1,309 @@
+//! Editing and removing WeCom (`@openim`) contacts with CGI 806, as Linux
+//! 4.1.13.26 does: one request per change, nothing written locally, and the
+//! operation finishes when sync shows the change (command 400 for a remark,
+//! pin or mute; command 402 for a removal). Labels aren't offered for WeCom
+//! contacts: Linux has no way to set them and stores none.
+use super::*;
+use wechat_protocol::openim::{self, OpenImContactRecord, OpenImOplog};
+
+/// A setting of a WeCom contact's chat, changed with CGI 806.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactFlag {
+    /// Pin the chat (type 1); `contact.flag` bit `0x800` after sync.
+    Pin,
+    /// Mute the chat (type 5); `contact.flag` bit `0x200` after sync.
+    Mute,
+}
+
+impl ContactFlag {
+    /// The `contact.flag` bit that shows the setting after sync.
+    pub(in crate::runtime) fn bit(self) -> u32 {
+        match self {
+            Self::Pin => 0x800,
+            Self::Mute => 0x200,
+        }
+    }
+
+    fn change(self, username: &str, on: bool) -> OpenImOplog {
+        let username = username.to_owned();
+        match self {
+            Self::Pin => OpenImOplog::SetTop { username, on },
+            Self::Mute => OpenImOplog::SetMute { username, on },
+        }
+    }
+}
+
+/// The contact request for pinning or muting a WeCom (`@openim`) chat from
+/// the thread routes, or `None` for every other group route action.
+pub(in crate::runtime) fn wecom_chat_setting(
+    action: &wechat_protocol::GroupMutation,
+) -> Option<ContactMutation> {
+    use wechat_protocol::GroupMutation;
+    let (username, flag, on) = match action {
+        GroupMutation::Pin { thread_id, pinned } => (thread_id, ContactFlag::Pin, *pinned),
+        GroupMutation::Mute { thread_id, muted } => (thread_id, ContactFlag::Mute, *muted),
+        _ => return None,
+    };
+    is_wecom(username).then(|| ContactMutation::SetContactFlag {
+        username: username.clone(),
+        flag,
+        on,
+    })
+}
+
+/// The WeCom contact a remark, pin or mute changes, or `None` for any other
+/// operation.
+pub(super) fn wecom_edit_target(action: &ContactMutation) -> Option<&str> {
+    edited_setting(action).map(|(username, _)| username)
+}
+
+fn saved_flag(contact: &wechat_profile::Contact) -> Result<u32> {
+    match contact.raw_fields.get("flag") {
+        Some(wechat_profile::SqlValue::Integer(value)) => Ok(value
+            .parse::<u32>()
+            .context(codes::CONTACT_FLAGS_UNRESOLVED)?),
+        _ => bail!(codes::CONTACT_FLAGS_UNRESOLVED),
+    }
+}
+
+impl Core {
+    /// A saved WeCom friend's row; anyone else is not a contact to edit.
+    fn wecom_friend(&self, account: &str, username: &str) -> Result<wechat_profile::Contact> {
+        let contact = self.profile_reader_owned(account)?.contact(username)?;
+        ensure!(
+            contact.local_type == Some(5) && saved_flag(&contact)? & 1 != 0,
+            codes::CONTACT_NOT_FOUND
+        );
+        Ok(contact)
+    }
+
+    /// A saved WeCom friend's row, checked against the version returned with
+    /// the contact. Admission and the recheck before sending both use it.
+    pub(super) fn current_wecom_contact(
+        &self,
+        account: &str,
+        username: &str,
+        expected_version: &str,
+    ) -> Result<wechat_profile::Contact> {
+        let contact = self.wecom_friend(account, username)?;
+        let snapshot = canonical_privacy(account, username, &contact)?;
+        ensure!(
+            snapshot.version == expected_version,
+            codes::STALE_CONTACT_PRIVACY
+        );
+        Ok(contact)
+    }
+
+    /// Remove a WeCom contact (type 4). Chat history stays, as for ordinary
+    /// contacts; the row goes when command 402 arrives.
+    pub(super) fn wecom_remove_rpc(&self, account: &str, username: &str) -> Result<ContactRpc> {
+        self.wecom_friend(account, username)?;
+        openim::oplog_request(&OpenImOplog::DelContact {
+            username: username.to_owned(),
+        })
+    }
+
+    /// Set or clear a WeCom contact's remark (type 3) against the version
+    /// returned with the contact. Nothing is sent when the saved remark
+    /// already matches and no earlier remark edit is still waiting for sync.
+    pub(super) fn wecom_remark_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        remark: Option<&str>,
+        expected_version: &str,
+    ) -> Result<Option<ContactRpc>> {
+        let contact = self.current_wecom_contact(account, username, expected_version)?;
+        self.ensure_no_active_contact_privacy(account, username, None)?;
+        self.authorized_contact_admission(account)?;
+        let desired = remark.unwrap_or("");
+        if contact.remark.as_deref().unwrap_or("") == desired
+            && !self.wecom_edit_awaiting(account, username, Setting::Remark)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(openim::oplog_request(&OpenImOplog::SetRemark {
+            username: username.to_owned(),
+            remark: desired.to_owned(),
+        })?))
+    }
+
+    /// Pin or mute a WeCom contact's chat (types 1 and 5). Linux offers both
+    /// from the chat list for any WeCom chat; pinning needs the chat to exist.
+    /// Nothing is sent when the setting already matches and no earlier edit
+    /// of it is still waiting for sync.
+    pub(super) fn wecom_flag_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        flag: ContactFlag,
+        on: bool,
+    ) -> Result<Option<ContactRpc>> {
+        let reader = self.profile_reader_owned(account)?;
+        let contact = reader.contact(username)?;
+        ensure!(
+            matches!(contact.local_type, Some(5 | 6)),
+            codes::CONTACT_NOT_FOUND
+        );
+        if flag == ContactFlag::Pin {
+            ensure!(
+                reader.thread_exists(username)?,
+                codes::THREAD_SESSION_UNAVAILABLE
+            );
+        }
+        self.authorized_contact_admission(account)?;
+        if (saved_flag(&contact)? & flag.bit() != 0) == on
+            && !self.wecom_edit_awaiting(account, username, Setting::Flag(flag))?
+        {
+            return Ok(None);
+        }
+        Ok(Some(openim::oplog_request(&flag.change(username, on))?))
+    }
+
+    /// Finish WeCom remark, pin and mute operations that a synced record
+    /// (command 400 or an 881 reply) now shows.
+    pub(in crate::runtime) fn settle_wecom_contact_edits(
+        &self,
+        account: &str,
+        record: &OpenImContactRecord,
+    ) -> Result<()> {
+        self.settle_shown_wecom_edits(account, &record.username, &record.remark, record.flag)
+    }
+
+    /// Finish WeCom edits for `username` that the saved row already shows:
+    /// sync can save the change before the operation is published as waiting
+    /// for it.
+    pub(super) fn settle_saved_wecom_edits(&self, account: &str, username: &str) -> Result<()> {
+        let Ok(contact) = self.profile_reader_owned(account)?.contact(username) else {
+            return Ok(());
+        };
+        let remark = contact.remark.clone().unwrap_or_default();
+        self.settle_shown_wecom_edits(account, username, &remark, saved_flag(&contact)?)
+    }
+
+    /// Mark earlier edits of the same setting that still wait for sync as
+    /// superseded by operation `id`, which WeChat has just accepted: sync
+    /// shows only the latest value, so they would otherwise wait forever.
+    pub(super) fn supersede_wecom_edits(
+        &self,
+        account: &str,
+        id: &str,
+        action: &ContactMutation,
+    ) -> Result<()> {
+        let Some((username, setting)) = edited_setting(action) else {
+            return Ok(());
+        };
+        for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
+            if stored.operation.id != id
+                && edited_setting(&attempt.action).map(|(_, s)| s) == Some(setting)
+            {
+                self.finish_wecom_edit(stored, Projection::Superseded)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn settle_shown_wecom_edits(
+        &self,
+        account: &str,
+        username: &str,
+        shown_remark: &str,
+        shown_flag: u32,
+    ) -> Result<()> {
+        for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
+            let shown = match &attempt.action {
+                ContactMutation::UpdateRemark { remark, .. } => {
+                    shown_remark == remark.as_deref().unwrap_or("")
+                }
+                ContactMutation::SetContactFlag { flag, on, .. } => {
+                    (shown_flag & flag.bit() != 0) == *on
+                }
+                _ => false,
+            };
+            if shown {
+                self.finish_wecom_edit(stored, Projection::Complete)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn wecom_edit_awaiting(&self, account: &str, username: &str, setting: Setting) -> Result<bool> {
+        Ok(self
+            .awaiting_wecom_edits(account, username)?
+            .iter()
+            .any(|(_, attempt)| edited_setting(&attempt.action).map(|(_, s)| s) == Some(setting)))
+    }
+
+    /// Accepted WeCom edits of `username` still waiting for sync. Other
+    /// waiting operations are skipped before their sealed attempt is opened.
+    fn awaiting_wecom_edits(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<Vec<(wechat_store::StoredContactMutation, Attempt)>> {
+        let mut edits = Vec::new();
+        for stored in self.store.pending_contact_relationships(account)? {
+            let result = &stored.operation.result;
+            let projection = Projection::deserialize(&result["profileProjection"]).ok();
+            if result["peerId"] != username || projection != Some(Projection::AwaitingContactSync) {
+                continue;
+            }
+            let (attempt, _) = self.load_contact_attempt(&stored)?;
+            if wecom_edit_target(&attempt.action) == Some(username) {
+                edits.push((stored, attempt));
+            }
+        }
+        Ok(edits)
+    }
+
+    fn finish_wecom_edit(
+        &self,
+        stored: wechat_store::StoredContactMutation,
+        projection: Projection,
+    ) -> Result<()> {
+        let step = stored.step;
+        let phase = stored.phase.clone();
+        let mut op = stored.operation;
+        op.result["profileProjection"] = json!(projection);
+        op.updated_at = now();
+        self.store.advance_contact_mutation(&op, &phase, step)
+    }
+}
+
+/// Where an accepted WeCom edit stands against contact sync, as the
+/// operation's `profileProjection`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Projection {
+    /// Waiting for sync to show the change.
+    AwaitingContactSync,
+    /// Sync shows the change.
+    Complete,
+    /// A later edit of the same setting replaced it before sync showed it.
+    Superseded,
+}
+
+/// The setting a WeCom edit changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Setting {
+    Remark,
+    Flag(ContactFlag),
+}
+
+/// The contact and setting a WeCom remark, pin or mute changes.
+fn edited_setting(action: &ContactMutation) -> Option<(&str, Setting)> {
+    match action {
+        ContactMutation::UpdateRemark { username, .. } if is_wecom(username) => {
+            Some((username, Setting::Remark))
+        }
+        ContactMutation::SetContactFlag { username, flag, .. } => {
+            Some((username, Setting::Flag(*flag)))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "contact_wecom_edits_tests.rs"]
+mod tests;

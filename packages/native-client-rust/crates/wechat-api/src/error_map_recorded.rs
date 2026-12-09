@@ -1317,6 +1317,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::WECOM_CONTACT_REQUIRED, 400, "wecom_contact_required"),
     (codes::WECOM_CONTEXT_REQUIRED, 400, "wecom_context_required"),
     (
+        codes::WECOM_LABELS_UNSUPPORTED,
+        400,
+        "wecom_labels_unsupported",
+    ),
+    (
         codes::WECOM_PRIVACY_UNSUPPORTED,
         400,
         "wecom_privacy_unsupported",

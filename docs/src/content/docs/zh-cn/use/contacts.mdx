@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "b00f2bea5bcc"
+sourceHash: "1e3f92185843"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -158,12 +158,12 @@ DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 DELETE /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID
 ```
 
-两者都需要 `Idempotency-Key` 请求头。删除申请记录时还需要 `expectedVersion`。
+删除申请记录需要 `Idempotency-Key` 请求头和 `expectedVersion`。删除联系人可选择提供 `Idempotency-Key`：提供后，重复请求会返回最初的操作。
 
 </TabItem>
 </Tabs>
 
-删除联系人会保留你的聊天记录。对方自行管理其联系人列表。
+删除联系人会保留你的聊天记录。对方自行管理其联系人列表。企业微信联系人的删除方式相同，微信同步此变更后，该联系人会从你的联系人中消失。
 
 ## 重命名联系人 \{#rename-a-contact}
 
@@ -187,17 +187,16 @@ wx contacts set CONTACT_ID --clear-remark
 
 ```http
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
-Idempotency-Key: rename-monster-1
 
 { "remark": "Monster", "expectedVersion": "PRIVACY_VERSION" }
 ```
 
-`PRIVACY_VERSION` 为该联系人的 `privacyVersion`。将备注设为 `null` 即可清除。
+`PRIVACY_VERSION` 为该联系人的 `privacyVersion`。将备注设为 `null` 即可清除。`Idempotency-Key` 请求头为可选。
 
 </TabItem>
 </Tabs>
 
-新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。
+新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。企业微信联系人不显示 `remarkPending`：其备注会在微信将该联系人信息同步回来时出现，操作也会在那时完成。
 
 ## 标签 \{#labels}
 

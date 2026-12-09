@@ -40,10 +40,12 @@ export class NativeGroupMethods extends NativeDaemonMethods {
       signal,
     });
     const result = operation?.result as Record<string, unknown> | undefined;
+    // A WeCom chat's pin or mute is a contact change, answered with a contact operation.
+    const kinds = action === "pin" || action === "mute" ? ["group_mutation", "contact_mutation"] : ["group_mutation"];
     if (
       !operation ||
       operation.accountId !== accountId ||
-      operation.kind !== "group_mutation" ||
+      !kinds.includes(operation.kind) ||
       typeof operation.id !== "string" ||
       !operation.id ||
       !result ||

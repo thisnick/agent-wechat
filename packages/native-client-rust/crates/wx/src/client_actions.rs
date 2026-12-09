@@ -309,9 +309,14 @@ pub async fn setting(
     }
     let op = r.request(method, &r.path(path)?, Some(body), None).await?;
     let id = op["id"].as_str().unwrap_or_default().to_owned();
+    // A WeCom chat's pin or mute is a contact change, so the thread routes
+    // answer it with a contact operation.
+    let thread = path.starts_with("threads/");
     let check = |op: &Value| {
+        let kind_ok =
+            op["kind"] == "group_mutation" || (thread && op["kind"] == "contact_mutation");
         if op["accountId"].as_str() != Some(r.account()?)
-            || op["kind"] != "group_mutation"
+            || !kind_ok
             || op["id"] != id
             || id.is_empty()
         {

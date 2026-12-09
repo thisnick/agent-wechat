@@ -220,7 +220,7 @@ async fn input_checked_before_the_account_is_reported_first() {
 }
 
 #[tokio::test]
-async fn contact_mutations_need_a_valid_idempotency_key() {
+async fn contact_mutations_need_a_valid_idempotency_key_where_one_is_taken() {
     let (_temp, _core, app) = setup();
     let mut cases = Vec::new();
     for account in ["one", "nobody"] {
@@ -253,14 +253,36 @@ async fn contact_mutations_need_a_valid_idempotency_key() {
                     )
                     .body(json!({"expectedVersion":"v"})),
                 ),
-                with_key(case("DELETE", format!("{account}/contacts/peer"), expected)),
-                with_key(
-                    case("PATCH", format!("{account}/contacts/peer"), expected)
-                        .body(json!({"expectedVersion":"v"})),
-                ),
             ]);
         }
+        // Editing or removing a contact takes an optional key: a bad one is
+        // still refused, and without one the request goes on to the account.
+        cases.extend([
+            case(
+                "DELETE",
+                format!("{account}/contacts/peer"),
+                (400, "invalid_idempotency_key"),
+            )
+            .key(""),
+            case(
+                "PATCH",
+                format!("{account}/contacts/peer"),
+                (400, "invalid_idempotency_key"),
+            )
+            .body(json!({"expectedVersion":"v"}))
+            .key(""),
+            case(
+                "PATCH",
+                format!("{account}/contacts/peer"),
+                (400, "no_contact_change"),
+            )
+            .body(json!({"expectedVersion":"v"})),
+        ]);
     }
+    cases.extend([
+        case("DELETE", "one/contacts/peer", (409, "auth_required")),
+        case("DELETE", "nobody/contacts/peer", (404, "account_not_found")),
+    ]);
     check(&app, cases).await;
 }
 
