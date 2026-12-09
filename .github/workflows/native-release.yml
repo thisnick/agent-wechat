@@ -139,6 +139,9 @@ jobs:
           if-no-files-found: error
   portable:
     needs: [plan, reserve-tag]
+    permissions:
+      contents: read
+      actions: read
     if: needs.plan.outputs.publish == 'true'
     uses: ./.github/workflows/native-portable.yml
     with:
@@ -186,6 +189,9 @@ jobs:
   # and tests). No publishing job waits for it.
   checks:
     needs: plan
+    permissions:
+      contents: read
+      pull-requests: read
     if: needs.plan.outputs.publish == 'true' || needs.plan.outputs.crate_publish == 'true'
     uses: ./.github/workflows/native-client.yml
     with:

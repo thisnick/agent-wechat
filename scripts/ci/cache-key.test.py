@@ -392,6 +392,54 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             self.assertIn("pnpm client:smoke", runs)
             self.assertIn("scripts/smoke/calls-api.mjs", runs)
 
+    def test_reusable_workflow_caller_permissions_cover_callees(self):
+        if yaml is None:
+            self.skipTest("PyYAML not available")
+        rank = {"none": 0, "read": 1, "write": 2}
+        workflows = {}
+        for path in sorted((REPO_ROOT / ".github/workflows").glob("*.yml")):
+            workflows[path.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+        def normalize_perms(perms):
+            if isinstance(perms, dict):
+                return {k: rank[str(v)] for k, v in perms.items()}
+            return {}
+
+        def required_perms(wf_name, seen=()):
+            if wf_name in seen:
+                return {}
+            wf = workflows[wf_name]
+            wf_perms = normalize_perms(wf.get("permissions"))
+            needed = dict(wf_perms)
+            for job in (wf.get("jobs") or {}).values():
+                job_perms = normalize_perms(job.get("permissions")) or wf_perms
+                for scope, level in job_perms.items():
+                    needed[scope] = max(needed.get(scope, 0), level)
+                uses = str(job.get("uses", ""))
+                if uses.startswith("./.github/workflows/"):
+                    sub = uses.split("/")[-1]
+                    for scope, level in required_perms(sub, seen + (wf_name,)).items():
+                        needed[scope] = max(needed.get(scope, 0), level)
+            return needed
+
+        for caller_name, wf in workflows.items():
+            wf_perms = normalize_perms(wf.get("permissions"))
+            for job_id, job in (wf.get("jobs") or {}).items():
+                uses = str(job.get("uses", ""))
+                if not uses.startswith("./.github/workflows/"):
+                    continue
+                callee_name = uses.split("/")[-1]
+                granted = normalize_perms(job.get("permissions")) or wf_perms
+                needed = required_perms(callee_name)
+                for scope, req_level in needed.items():
+                    if req_level == 0:
+                        continue
+                    self.assertGreaterEqual(
+                        granted.get(scope, 0),
+                        req_level,
+                        f"{caller_name}:{job_id} calling {callee_name} missing permission {scope}",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

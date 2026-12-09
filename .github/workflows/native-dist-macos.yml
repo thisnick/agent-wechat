@@ -158,6 +158,9 @@ jobs:
   # desktop builds while still running all macOS Rust tests and clippy.
   portable:
     needs: changes
+    permissions:
+      contents: read
+      actions: read
     if: needs.changes.outputs.native_release == 'true' || needs.changes.outputs.native_tests == 'true'
     uses: ./.github/workflows/native-portable.yml
     with:
