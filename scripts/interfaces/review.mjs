@@ -10,7 +10,7 @@ import { pullRequestEvent, upsertComment } from "./github.mjs";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const MARKER = "<!-- agent-wechat-interfaces -->";
-export const APPROVAL_LABEL = "interfaces-approved";
+export const APPROVAL_LABEL = "documentation";
 const MISSING = /^MISSING (HELP|DESCRIPTION|DOC)$/;
 const DIFF_LIMIT = 120;
 
