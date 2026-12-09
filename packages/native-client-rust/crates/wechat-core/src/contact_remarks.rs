@@ -247,10 +247,12 @@ impl Core {
         };
         // Network retries stay quiet as before.
         if dropped || failure == LookupFailure::RecordUnreadable {
+            let state = if dropped { "dropped" } else { "retrying" };
+            let data = json!({"contactId":job.contact,"state":state,"reason":failure,
+                "attempts":job.attempts,"error":error,"released":released});
             self.store.append_event(
                 account,
-                "contacts.lookup",
-                &json!({"contactId":job.contact,"state":if dropped {"dropped"} else {"retrying"},"reason":failure,"attempts":job.attempts,"error":error,"released":released}),
+                &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsLookup, data),
             )?;
         }
         if released {
@@ -264,8 +266,11 @@ impl Core {
     fn announce_released(&self, account: &str, contact: &str) -> Result<()> {
         self.store.append_event(
             account,
-            "contacts.updated",
-            &json!({"contactId":contact,"origin":"lookup"}),
+            &crate::ContactsUpdatedEvent {
+                contact_id: contact.to_owned(),
+                operation_id: None,
+                origin: "lookup".into(),
+            },
         )?;
         Ok(())
     }

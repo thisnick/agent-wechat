@@ -123,6 +123,9 @@ event_kinds! {
     ContactsOpenimSync = "contacts.openim_sync", Diagnostic;
     /// A WeChat Work contact detail job changed state.
     ContactsOpenimJob = "contacts.openim_job", Diagnostic;
+    /// A contact lookup that keeps a remark current is retrying or was given
+    /// up.
+    ContactsLookup = "contacts.lookup", Diagnostic;
     /// A saved attachment was checked against the profile and repaired if
     /// needed.
     MediaWritebackExamined = "media.writeback_examined", Diagnostic;

@@ -254,7 +254,8 @@ pub struct ContactsUpdatedEvent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
-    /// How the change arrived, such as `live`, `catchup`, `contact_sync` or `native_mutation`.
+    /// How the change arrived, such as `live`, `catchup`, `contact_sync` or `native_mutation`,
+    /// or `lookup` when a lookup that gave up released the contact's saved settings.
     pub origin: String,
 }
 impl EventPayload for ContactsUpdatedEvent {
