@@ -122,8 +122,10 @@ jobs:
           targets: ${{ matrix.suite == 'test' && runner.arch == 'X64' && 'wasm32-unknown-unknown' || '' }}
       - uses: ./.github/actions/rust-cache
         with:
-          # A release skips the simulator and so builds a different set.
-          key-prefix: native-${{ matrix.runner }}-${{ matrix.suite }}-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ env.SIMULATOR_CHECKS }}
+          # A release skips the simulator and so builds a different set. The
+          # lint job also builds wechat-protocol's tests, which its older
+          # entries (clippy metadata only) lack; `lint-tests` gives it a new key.
+          key-prefix: native-${{ matrix.runner }}-${{ matrix.suite == 'lint' && 'lint-tests' || matrix.suite }}-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ env.SIMULATOR_CHECKS }}
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
           # Each PR saving its own copy filled the repository's 10 GB cache
           # limit and evicted the others. PRs read what main saved.
@@ -216,16 +218,20 @@ jobs:
           # the runner's disk.
           export TMPDIR=/dev/shm/native-tests
           mkdir -p "$TMPDIR"
+          # Run every command even when one fails, so one run reports all
+          # failures, and fail the step at the end.
+          status=0
           # nextest runs the tests of every binary in one pool, so the short
           # binaries run beside wechat-core's long tests instead of after them,
           # and the log shows each test's time.
-          cargo nextest run --workspace "${packages[@]}" --locked --profile ci
+          cargo nextest run --workspace "${packages[@]}" --locked --profile ci || status=1
           # nextest does not run documentation tests.
-          cargo test --workspace "${packages[@]}" --locked --doc
+          cargo test --workspace "${packages[@]}" --locked --doc || status=1
           # x64 runs this in its lint job.
           if [ "$RUNNER_ARCH" != X64 ]; then
-            cargo test --locked -p wechat-protocol
+            cargo test --locked -p wechat-protocol || status=1
           fi
+          exit "$status"
       # Workspace default-feature tests above already cover the native codec and
       # audio libraries. Keep the virtual-device and portable-target checks here
       # instead of scheduling another Linux runner for the same unit tests.

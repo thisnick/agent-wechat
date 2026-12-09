@@ -242,13 +242,19 @@ fn key_new_database(c: &Connection, password: &[u8]) -> Result<([u8; 16], Secret
     let mut salt = [0u8; 16];
     openssl::rand::rand_bytes(&mut salt).map_err(|_| ProfileError::Database)?;
     let raw = derive_key(password, &salt);
-    let mut sql = Zeroizing::new(String::with_capacity(128));
-    sql.push_str("PRAGMA key = \"x'");
+    // Passed to sqlite3_key rather than in SQL text, which SQLite would copy
+    // into its own memory without clearing it.
+    let mut key = Zeroizing::new(String::with_capacity(99));
+    key.push_str("x'");
     for byte in raw.expose().iter().chain(&salt) {
-        let _ = write!(sql, "{byte:02x}");
+        let _ = write!(key, "{byte:02x}");
     }
-    sql.push_str("'\";");
-    c.execute_batch(&sql)?;
+    key.push('\'');
+    let rc =
+        unsafe { rusqlite::ffi::sqlite3_key(c.handle(), key.as_ptr().cast(), key.len() as i32) };
+    if rc != rusqlite::ffi::SQLITE_OK {
+        return Err(ProfileError::Database);
+    }
     c.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;PRAGMA synchronous=FULL;")?;
     Ok((salt, raw))
 }
@@ -457,6 +463,38 @@ mod publication_tests {
         assert_eq!(fs::read(target.join("unknown")).unwrap(), b"another writer");
         assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
         assert!(!target.join("created").exists());
+    }
+}
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    /// The key is derived here, not by SQLCipher, so check the file against
+    /// SQLCipher's own derivation from the password with the official settings.
+    #[test]
+    fn a_new_database_opens_from_the_password_alone() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("new.db");
+        let password = [0x5a_u8; 32];
+        let salt = {
+            let c = Connection::open(&path).unwrap();
+            let (salt, _) = key_new_database(&c, &password).unwrap();
+            c.execute_batch("CREATE TABLE kept(value TEXT); INSERT INTO kept VALUES('row');")
+                .unwrap();
+            salt
+        };
+        assert_eq!(&fs::read(&path).unwrap()[..16], &salt);
+        let c = Connection::open(&path).unwrap();
+        let rc = unsafe { rusqlite::ffi::sqlite3_key(c.handle(), password.as_ptr().cast(), 32) };
+        assert_eq!(rc, rusqlite::ffi::SQLITE_OK);
+        c.execute_batch(
+            "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+        )
+        .unwrap();
+        let value: String = c
+            .query_row("SELECT value FROM kept", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(value, "row");
     }
 }
 /// Observed directory naming in the inspected Linux profile. The suffix is the
