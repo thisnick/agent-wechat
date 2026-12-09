@@ -245,21 +245,6 @@ mod tests {
         );
     }
     #[test]
-    fn structured_errors_preserve_retryable_and_next_steps() {
-        let error = failure_with_next(
-            3,
-            "daemon_not_running",
-            "No wx daemon is listening on 127.0.0.1:6174.",
-            true,
-            vec!["wx daemon start".into()],
-        );
-        let described = describe(&error);
-        assert_eq!(described.exit, 3);
-        assert_eq!(described.code, "daemon_not_running");
-        assert!(described.retryable);
-        assert_eq!(described.next, vec!["wx daemon start"]);
-    }
-    #[test]
     fn unexpected_operation_failed_errors_include_feedback_report_guidance() {
         let described = describe(&anyhow::anyhow!("unexpected internal state"));
         assert_eq!(

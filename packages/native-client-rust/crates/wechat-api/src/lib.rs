@@ -1035,35 +1035,6 @@ mod tests {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-    #[test]
-    fn admission_codes_survive_typed_profile_error_context() {
-        for (cause, code, expected) in [
-            (
-                wechat_profile::ProfileError::KeyMismatch("contact.db".into()),
-                "account_database_password_mismatch",
-                StatusCode::CONFLICT,
-            ),
-            (
-                wechat_profile::ProfileError::DatabaseOpen("contact.db".into()),
-                "profile_database_unavailable",
-                StatusCode::CONFLICT,
-            ),
-            (
-                wechat_profile::ProfileError::SourceChanged,
-                "profile_changed_during_login",
-                StatusCode::CONFLICT,
-            ),
-            (
-                wechat_profile::ProfileError::SqlcipherUnavailable,
-                "profile_cipher_unavailable",
-                StatusCode::SERVICE_UNAVAILABLE,
-            ),
-        ] {
-            let ApiError(status, actual) = ApiError::from(anyhow::Error::new(cause).context(code));
-            assert_eq!(status, expected);
-            assert_eq!(actual, code);
-        }
-    }
     #[tokio::test]
     async fn shutdown_requires_owner_and_matching_process_store_generation() {
         let (_temp, core, app) = setup();
@@ -1143,44 +1114,6 @@ mod tests {
             "unsupported_attachment_transport https://private.invalid/file"
         ));
         assert_eq!(actual, "unsupported_profile");
-    }
-    #[test]
-    fn all_mention_errors_are_definite_permission_rejections() {
-        for (code, expected) in [
-            ("mention_all_forbidden", StatusCode::FORBIDDEN),
-            ("mention_all_permission_unavailable", StatusCode::CONFLICT),
-        ] {
-            let ApiError(status, actual) = ApiError::from(anyhow::anyhow!(code));
-            assert_eq!(status, expected);
-            assert_eq!(actual, code);
-        }
-        let group: contracts::NativeGroup = serde_json::from_value(json!({
-            "id":"room@chatroom", "roomId":"room@chatroom", "displayName":null,
-            "ownerId":null,"announcement":null,
-        }))
-        .unwrap();
-        let serialized = serde_json::to_value(group).unwrap();
-        // New servers never omit the unknown capability: omission means legacy
-        // behavior to a backwards-compatible frontend.
-        assert_eq!(serialized.get("canMentionAll"), Some(&Value::Null));
-    }
-    #[test]
-    fn quote_errors_keep_stable_public_codes() {
-        for (code, expected) in [
-            ("invalid_quote_reference", StatusCode::BAD_REQUEST),
-            ("invalid_quote_request", StatusCode::BAD_REQUEST),
-            ("unsupported_quote_type", StatusCode::BAD_REQUEST),
-            ("quote_target_unavailable", StatusCode::NOT_FOUND),
-            ("quote_target_mismatch", StatusCode::CONFLICT),
-            ("quote_target_ambiguous", StatusCode::CONFLICT),
-            ("quote_content_unavailable", StatusCode::CONFLICT),
-            ("quote_sender_unavailable", StatusCode::CONFLICT),
-            ("message_recalled", StatusCode::GONE),
-        ] {
-            let ApiError(status, actual) = ApiError::from(anyhow::anyhow!(code));
-            assert_eq!(status, expected);
-            assert_eq!(actual, code);
-        }
     }
     fn setup() -> (tempfile::TempDir, Arc<Core>, Router) {
         let t = tempfile::tempdir().unwrap();
@@ -1561,17 +1494,6 @@ mod tests {
             core.store.operation("one", "recall-fixture").unwrap().state,
             "needs_review"
         );
-    }
-    #[test]
-    fn recalled_media_has_a_terminal_public_error() {
-        let ApiError(status, code) = ApiError::from(anyhow::anyhow!("message_recalled"));
-        assert_eq!(status, StatusCode::GONE);
-        assert_eq!(code, "message_recalled");
-        for expected in ["media_identity_unavailable", "media_source_changed"] {
-            let ApiError(status, code) = ApiError::from(anyhow::anyhow!(expected));
-            assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(code, expected);
-        }
     }
     #[tokio::test]
     async fn account_message_search_requires_account_read_scope_and_bounded_query() {

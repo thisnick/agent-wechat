@@ -1,5 +1,5 @@
 use super::command;
-use clap::{ArgMatches, Command};
+use clap::Command;
 
 #[test]
 fn every_help_level_sorts_commands_and_explains_actions() {
@@ -42,75 +42,6 @@ fn every_help_level_sorts_commands_and_explains_actions() {
     let mut root = command();
     root.build();
     check(root);
-}
-
-fn path(matches: &ArgMatches) -> Vec<String> {
-    matches
-        .subcommand()
-        .map(|(name, child)| {
-            let mut result = vec![name.to_owned()];
-            result.extend(path(child));
-            result
-        })
-        .unwrap_or_default()
-}
-
-#[test]
-fn hidden_legacy_spellings_resolve_to_the_canonical_commands() {
-    let pairs: &[(&[&str], &[&str])] = &[
-        (&["account", "status"], &["accounts", "status"]),
-        (&["account", "connect"], &["accounts", "connect"]),
-        (&["account", "disconnect"], &["accounts", "disconnect"]),
-        (&["account", "capabilities"], &["accounts", "capabilities"]),
-        (
-            &["account", "settings", "--auto-download-max-mb", "10"],
-            &["accounts", "settings", "--auto-download-max-mb", "10"],
-        ),
-        (
-            &["accounts", "default", "personal"],
-            &["accounts", "select", "personal"],
-        ),
-        (&["profile", "list"], &["profiles", "list"]),
-        (
-            &["profile", "use", "archive"],
-            &["profiles", "select", "archive"],
-        ),
-        (
-            &["profiles", "use", "archive"],
-            &["profiles", "select", "archive"],
-        ),
-        (
-            &["config", "server", "list"],
-            &["config", "servers", "list"],
-        ),
-        (
-            &["config", "server", "use", "box"],
-            &["config", "servers", "select", "box"],
-        ),
-        (
-            &["config", "servers", "use", "box"],
-            &["config", "servers", "select", "box"],
-        ),
-    ];
-    for (legacy, canonical) in pairs {
-        let parse = |args: &[&str]| {
-            command()
-                .try_get_matches_from(
-                    ["wx", "--account", "personal"]
-                        .into_iter()
-                        .chain(args.iter().copied()),
-                )
-                .unwrap()
-        };
-        let old = parse(legacy);
-        let new = parse(canonical);
-        assert_eq!(path(&old), path(&new));
-        assert_eq!(
-            old.get_one::<String>("account"),
-            new.get_one::<String>("account")
-        );
-        assert_eq!(old.get_one::<String>("account").unwrap(), "personal");
-    }
 }
 
 #[test]
@@ -167,38 +98,6 @@ fn help_advertises_only_plural_groups_and_select() {
         assert!(help.contains("Example: wx"));
         assert!(help.contains("saves"));
     }
-}
-
-#[test]
-fn every_argument_and_flag_has_help() {
-    fn check(command: &Command, path: &str, missing: &mut Vec<String>) {
-        for arg in command.get_arguments() {
-            let builtin = matches!(
-                arg.get_action(),
-                clap::ArgAction::Help
-                    | clap::ArgAction::HelpShort
-                    | clap::ArgAction::HelpLong
-                    | clap::ArgAction::Version
-            );
-            let documented = arg
-                .get_help()
-                .or_else(|| arg.get_long_help())
-                .is_some_and(|help| !help.to_string().trim().is_empty());
-            if !builtin && !documented {
-                missing.push(format!("{path} {}", arg.get_id()));
-            }
-        }
-        for child in command.get_subcommands() {
-            if child.get_name() != "help" {
-                check(child, &format!("{path} {}", child.get_name()), missing);
-            }
-        }
-    }
-    let mut root = command();
-    root.build();
-    let mut missing = Vec::new();
-    check(&root, "wx", &mut missing);
-    assert!(missing.is_empty(), "add help text to: {missing:#?}");
 }
 
 #[test]

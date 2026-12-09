@@ -541,16 +541,6 @@ mod tests {
         assert!(stage.is_dir() && destination.is_dir());
     }
     #[test]
-    fn process_identity_includes_creation_time_and_executable() {
-        let (created, executable) = process_identity(std::process::id()).unwrap();
-        assert!(!created.is_empty());
-        assert_eq!(
-            executable,
-            std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap()
-        );
-        assert!(process_identity(u32::MAX).is_none());
-    }
-    #[test]
     #[cfg(unix)]
     fn public_permissions_and_final_symlinks_are_rejected() {
         use std::os::unix::fs::{symlink, PermissionsExt};

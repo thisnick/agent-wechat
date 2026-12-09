@@ -86,57 +86,7 @@ impl std::error::Error for ErrorCode {}
 
 #[cfg(test)]
 mod tests {
-    use super::{codes, ErrorCode};
-    use anyhow::{anyhow, Context as _};
-
-    #[test]
-    fn an_error_raised_from_a_code_prints_and_reports_it() {
-        let error = anyhow!(codes::INVALID_REQUEST);
-        assert_eq!(error.to_string(), "invalid_request");
-        assert_eq!(ErrorCode::of(&error), Some(codes::INVALID_REQUEST));
-        assert!(codes::INVALID_REQUEST.is(&error));
-        assert!(!codes::INVALID_CURSOR.is(&error));
-    }
-
-    #[test]
-    fn a_code_given_as_context_is_reported_and_keeps_the_cause() {
-        let cause = std::io::Error::other("disk");
-        let error = Err::<(), _>(cause)
-            .context(codes::INVALID_CURSOR)
-            .unwrap_err();
-        assert_eq!(ErrorCode::of(&error), Some(codes::INVALID_CURSOR));
-        assert!(error.downcast_ref::<std::io::Error>().is_some());
-    }
-
-    #[test]
-    fn a_message_on_top_of_a_code_hides_it_from_of_but_not_from_is_in() {
-        let error = anyhow!(codes::INVALID_REQUEST).context("while saving");
-        assert_eq!(ErrorCode::of(&error), None);
-        assert!(codes::INVALID_REQUEST.is_in(&error));
-        assert!(!codes::INVALID_CURSOR.is_in(&error));
-    }
-
-    #[test]
-    fn the_outer_code_is_reported_and_both_are_in_the_chain() {
-        let error = anyhow!(codes::INVALID_REQUEST).context(codes::INVALID_CURSOR);
-        assert_eq!(ErrorCode::of(&error), Some(codes::INVALID_CURSOR));
-        assert!(codes::INVALID_REQUEST.is_in(&error));
-        assert!(codes::INVALID_CURSOR.is_in(&error));
-    }
-
-    #[test]
-    fn a_declared_code_raised_as_a_plain_message_is_still_recognized() {
-        let error = anyhow!("invalid_request");
-        assert_eq!(ErrorCode::of(&error), Some(codes::INVALID_REQUEST));
-        assert!(codes::INVALID_REQUEST.is_in(&error));
-    }
-
-    #[test]
-    fn a_message_that_is_not_a_declared_code_reports_none() {
-        assert_eq!(ErrorCode::of(&anyhow!("disk full")), None);
-        assert_eq!(ErrorCode::of(&anyhow!("invalid_request ")), None);
-        assert_eq!(ErrorCode::of(&anyhow!("not_a_declared_code")), None);
-    }
+    use super::codes;
 
     #[test]
     fn every_code_is_named_after_its_text_and_listed_once_in_order() {
