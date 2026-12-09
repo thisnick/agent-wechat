@@ -250,6 +250,7 @@ const BY_MESSAGE_BEFORE_PROFILE: &[(&str, StatusCode)] = &[
         StatusCode::SERVICE_UNAVAILABLE,
     ),
     ("profile_io_failed", StatusCode::SERVICE_UNAVAILABLE),
+    ("profile_busy", StatusCode::SERVICE_UNAVAILABLE),
 ];
 
 /// Checked after the typed profile mapping.
@@ -567,6 +568,24 @@ mod tests {
         assert_eq!(
             classify(&anyhow!("Invalid thing")),
             (StatusCode::BAD_REQUEST, "invalid_request")
+        );
+    }
+
+    /// A reader that found the profile changing is busy, which is safe to
+    /// retry (#1137); a bare `SourceChanged` from elsewhere, such as a cache
+    /// file with other bytes, stays a conflict.
+    #[test]
+    fn a_busy_reader_is_retryable_but_other_changes_stay_conflicts() {
+        use wechat_profile::ProfileError;
+        let busy = anyhow::Error::new(ProfileError::SourceChanged)
+            .context(wechat_error::codes::PROFILE_BUSY);
+        assert_eq!(
+            classify(&busy),
+            (StatusCode::SERVICE_UNAVAILABLE, "profile_busy")
+        );
+        assert_eq!(
+            classify(&anyhow::Error::new(ProfileError::SourceChanged)),
+            (StatusCode::CONFLICT, "profile_unavailable")
         );
     }
 

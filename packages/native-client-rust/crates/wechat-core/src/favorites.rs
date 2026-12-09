@@ -634,12 +634,20 @@ impl Core {
     /// whose details are still pending. Reading the first page (no cursor)
     /// also starts reading changes from WeChat in the background, as opening
     /// the Favorites view does; a refused query starts nothing.
-    pub fn favorites(
+    ///
+    /// Like every profile read a request makes, it runs in a read view
+    /// ([`Core::read`]): on a profile this daemon owns, it reads a pinned
+    /// SQLite snapshot that the daemon's own writes don't disturb, instead of
+    /// copying the whole profile.
+    pub async fn favorites(
         self: &Arc<Self>,
         account: &str,
         filter: &FavoriteFilter,
     ) -> Result<FavoriteList> {
-        let list = self.stored_favorites(account, filter)?;
+        let (owned, query) = (account.to_owned(), filter.clone());
+        let list = self
+            .read(account, move |view| view.stored_favorites(&owned, &query))
+            .await?;
         if filter.cursor.is_none() {
             self.start_favorites_sync(account, FavoriteSyncScene::Opened);
         }
@@ -651,7 +659,7 @@ impl Core {
             Some(kind) => Some(kind.code().context(codes::INVALID_FAVORITE_TYPE)?),
             None => None,
         };
-        let reader = self.profile_reader(account)?;
+        let reader = self.profile_reader_owned(account)?;
         let page = reader.favorite_items(&wechat_profile::FavoriteQuery {
             item_type,
             tag: filter.tag,
@@ -671,28 +679,40 @@ impl Core {
         })
     }
 
-    /// One stored favorite with the fields of its type.
-    pub fn favorite(&self, account: &str, id: u32) -> Result<Favorite> {
-        let reader = self.profile_reader(account)?;
+    /// One stored favorite with the fields of its type, read in a read view
+    /// like [`Core::favorites`].
+    pub async fn favorite(self: &Arc<Self>, account: &str, id: u32) -> Result<Favorite> {
+        let owned = account.to_owned();
+        self.read(account, move |view| view.stored_favorite(&owned, id))
+            .await
+    }
+
+    fn stored_favorite(&self, account: &str, id: u32) -> Result<Favorite> {
+        let reader = self.profile_reader_owned(account)?;
         let item = reader
             .favorite_item(id)?
             .context(codes::FAVORITE_NOT_FOUND)?;
         Ok(view::favorite(&item, &tag_names(&reader)?))
     }
 
-    /// Every stored Favorites tag with its item count.
-    pub fn favorite_tags(&self, account: &str) -> Result<FavoriteTags> {
-        let tags = self.profile_reader(account)?.favorite_tags()?;
-        Ok(FavoriteTags {
-            tags: tags
-                .into_iter()
-                .map(|tag| FavoriteTag {
-                    id: tag.id,
-                    name: tag.name,
-                    item_count: tag.item_count,
-                })
-                .collect(),
+    /// Every stored Favorites tag with its item count, read in a read view
+    /// like [`Core::favorites`].
+    pub async fn favorite_tags(self: &Arc<Self>, account: &str) -> Result<FavoriteTags> {
+        let owned = account.to_owned();
+        self.read(account, move |view| {
+            let tags = view.profile_reader_owned(&owned)?.favorite_tags()?;
+            Ok(FavoriteTags {
+                tags: tags
+                    .into_iter()
+                    .map(|tag| FavoriteTag {
+                        id: tag.id,
+                        name: tag.name,
+                        item_count: tag.item_count,
+                    })
+                    .collect(),
+            })
         })
+        .await
     }
 }
 

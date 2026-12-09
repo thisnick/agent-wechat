@@ -71,26 +71,28 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<Option<FavoriteMediaBytes>> {
-        let core = self.clone();
+        // Outside the account lock: read in a read view, which the daemon's
+        // own writes don't disturb.
         let (owned, id) = (account.to_owned(), message_id.to_owned());
-        let needed = blocking(move || {
-            let own = core.account_state(&owned)?.own_username.clone();
-            let mut draft = core.favorite_draft(&owned, &id, &own)?;
-            let super::AddItem::Chat(item) = &mut draft.item else {
-                return Ok(false);
-            };
-            if media_content(&mut item.content).is_none() {
-                return Ok(false);
-            }
-            let rows = core
-                .profile_reader(&owned)?
-                .favorite_source_rows(&draft.source_id)?;
-            Ok(match rows.first() {
-                None => true,
-                Some(row) => stored_for_upload(row).is_some(),
+        let needed = self
+            .read(account, move |core| {
+                let own = core.account_state(&owned)?.own_username.clone();
+                let mut draft = core.favorite_draft(&owned, &id, &own)?;
+                let super::AddItem::Chat(item) = &mut draft.item else {
+                    return Ok(false);
+                };
+                if media_content(&mut item.content).is_none() {
+                    return Ok(false);
+                }
+                let rows = core
+                    .profile_reader_owned(&owned)?
+                    .favorite_source_rows(&draft.source_id)?;
+                Ok(match rows.first() {
+                    None => true,
+                    Some(row) => stored_for_upload(row).is_some(),
+                })
             })
-        })
-        .await?;
+            .await?;
         if !needed {
             return Ok(None);
         }

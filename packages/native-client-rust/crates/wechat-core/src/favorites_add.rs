@@ -313,9 +313,7 @@ impl Core {
         }
         let mut add = result?;
         if let Some(id) = add.id {
-            let core = self.clone();
-            let account = account.to_owned();
-            add.favorite = blocking(move || Ok(core.favorite(&account, id).ok())).await?;
+            add.favorite = self.favorite(account, id).await.ok();
         }
         Ok(add)
     }
@@ -587,11 +585,12 @@ impl Core {
             Err(error) if authentication_required(&error) => return Err(error),
             _ => {}
         }
-        let core = self.clone();
-        let account = account.to_owned();
-        blocking(move || {
-            let rows = core
-                .profile_reader(&account)?
+        // Outside the account lock: read in a read view, which the daemon's
+        // own writes don't disturb.
+        let owned = account.to_owned();
+        self.read(account, move |view| {
+            let rows = view
+                .profile_reader_owned(&owned)?
                 .favorite_source_rows(&source_id)?;
             Ok(match rows.iter().find(|row| row.id != 0) {
                 Some(row) => done(Some(row.id), FavoriteChangeOutcome::Applied),
@@ -601,10 +600,11 @@ impl Core {
         .await
     }
 
-    /// The favorite a profile message makes.
+    /// The favorite a profile message makes. Called within an add's step,
+    /// which holds the account lock, or in a read view.
     fn favorite_draft(&self, account: &str, message_id: &str, own: &str) -> Result<AddDraft> {
         let id = crate::source_message_id(message_id).context(codes::MESSAGE_NOT_FOUND)?;
-        let msg = match self.profile_reader(account)?.message(&id, Some(own)) {
+        let msg = match self.profile_reader_owned(account)?.message(&id, Some(own)) {
             Ok(msg) => msg,
             Err(
                 wechat_profile::ProfileError::NotCached

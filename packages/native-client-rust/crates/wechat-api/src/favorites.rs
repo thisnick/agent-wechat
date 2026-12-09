@@ -102,14 +102,9 @@ async fn list(
         limit: query.limit,
         cursor: query.cursor,
     };
-    let core = app.core.clone();
-    Ok(Json(
-        work(move || {
-            core.store.account(&a)?;
-            core.favorites(&a, &filter)
-        })
-        .await?,
-    ))
+    // Core reads in a read view, like messages: a pinned snapshot that the
+    // daemon's own writes don't disturb.
+    Ok(Json(app.core.favorites(&a, &filter).await?))
 }
 
 async fn add(
@@ -134,8 +129,7 @@ async fn item(
 ) -> ApiResult<Json<wechat_core::Favorite>> {
     c.require(Some(&a), "read")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
-    let core = app.core.clone();
-    Ok(Json(work(move || core.favorite(&a, id)).await?))
+    Ok(Json(app.core.favorite(&a, id).await?))
 }
 
 async fn tags(
@@ -144,8 +138,7 @@ async fn tags(
     Path(a): Path<String>,
 ) -> ApiResult<Json<FavoriteTags>> {
     c.require(Some(&a), "read")?;
-    let core = app.core.clone();
-    Ok(Json(work(move || core.favorite_tags(&a)).await?))
+    Ok(Json(app.core.favorite_tags(&a).await?))
 }
 
 async fn delete(
