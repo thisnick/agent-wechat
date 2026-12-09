@@ -157,7 +157,11 @@ impl Core {
             if voice_updated {
                 let version = crate::media::digest(&message.content);
                 let key = format!("voice-updated:{id}:{version}");
-                let data = updated(id, message, origin, Some(MessageChange::VoiceNoteFinished));
+                // A streaming note can be updated before it ends, or ended by
+                // a cancel; only a complete one is announced as finished.
+                let change = voice_finished(&message.content, &message.peer)
+                    .then_some(MessageChange::VoiceNoteFinished);
+                let data = updated(id, message, origin, change);
                 self.store.append_event_once(account, &key, &data)?;
             }
         }
@@ -166,5 +170,35 @@ impl Core {
             self.record_payment_message(account, message, sender, payment, own, receipt, origin)?;
         }
         self.store.put_runtime(account, receipt, b"1")
+    }
+}
+
+/// Whether an incoming voice note is complete: neither still being recorded
+/// (`endflag` 0) nor cancelled.
+fn voice_finished(content: &[u8], peer: &str) -> bool {
+    std::str::from_utf8(content)
+        .ok()
+        .and_then(|text| crate::media::voice::parse_voice_xml(text, Some(peer)))
+        .is_some_and(|voice| voice.end_flag != Some(0) && voice.cancel_flag != Some(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::voice_finished;
+
+    #[test]
+    fn only_a_complete_voice_note_is_finished() {
+        let note =
+            |attrs: &str| format!("<msg><voicemsg voiceformat='4' length='6000' {attrs}/></msg>");
+        // A later chunk of a note still being recorded, and a cancelled one,
+        // update the row but have not finished.
+        assert!(!voice_finished(note("endflag='0'").as_bytes(), "peer"));
+        assert!(!voice_finished(
+            note("endflag='1' cancelflag='1'").as_bytes(),
+            "peer"
+        ));
+        assert!(voice_finished(note("endflag='1'").as_bytes(), "peer"));
+        assert!(voice_finished(note("").as_bytes(), "peer"));
+        assert!(!voice_finished(b"not a voice note", "peer"));
     }
 }
