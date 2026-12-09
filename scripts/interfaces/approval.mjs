@@ -13,23 +13,31 @@ export const APPROVAL_MARKER = "<!-- agent-wechat-interfaces-approval";
 export const BOT = "github-actions[bot]";
 /** How long a run that finds the label without a recorded approval waits for the run that records it. */
 export const RECORD_WAIT_SECONDS = 180;
+/**
+ * A label added longer ago than this whose approval isn't recorded is not waiting for its
+ * record run: it was never recorded (an older label, or a failed write), so it resets as before.
+ */
+export const RECENT_LABEL_MINUTES = 15;
 /** What the check does after deciding. */
 export const ACTION = Object.freeze({ none: "none", record: "record", reset: "reset", wait: "wait" });
 
 /**
  * `canRecord` is false when this run's token can't write the record (a fork's PR). Such a PR
- * never gets a record, so waiting for one would only delay the failure.
+ * never gets a record, so waiting for one would only delay the failure. `recentLabel` is false
+ * when the label was added more than RECENT_LABEL_MINUTES ago.
  */
-export function decide({ changed, labeled, approvedTree, currentTree, labelAdded, canRecord = true }) {
-  if (!changed) return { pass: true, action: ACTION.none, message: "No interface listing changed; no approval needed." };
+export function decide({ changed, labeled, approvedTree, currentTree, labelAdded, canRecord = true, recentLabel = true }) {
+  // An added label is recorded even when no listing changed yet, so a later push that
+  // changes them resets it at once.
   if (labelAdded) return { pass: true, action: ACTION.record, message: `Approved interface listings ${currentTree.slice(0, 12)}.` };
+  if (!changed) return { pass: true, action: ACTION.none, message: "No interface listing changed; no approval needed." };
   if (labeled && approvedTree === currentTree)
     return { pass: true, action: ACTION.none, message: `Approval covers the current listings ${currentTree.slice(0, 12)}.` };
   // The label is on the PR but no approval is recorded: the run for the label event
   // hasn't written it yet. Wait for it rather than removing the owner's label (#1122).
   // Recording the current listings here instead could approve a push that landed
   // after the label.
-  if (labeled && approvedTree === undefined && canRecord)
+  if (labeled && approvedTree === undefined && canRecord && recentLabel)
     return { pass: false, action: ACTION.wait, message: `The ${APPROVAL_LABEL} label has no recorded approval yet.` };
   if (labeled)
     return {
@@ -66,6 +74,27 @@ export async function awaitRecord({ first, evaluate, sleep, now, seconds = RECOR
   return unrecorded(seconds);
 }
 
+/**
+ * Whether a run that found the label gone may mark the record "not approved". It may not when
+ * the label is back, or when the record was written after this run started: removing the label
+ * and adding it again records a fresh approval that this run must not overwrite.
+ */
+export function mayMarkUnapproved({ labelBack, latest, started }) {
+  if (labelBack || !latest || latest.body.includes("tree=none")) return false;
+  return Date.parse(latest.updated_at) < started;
+}
+
+/** When the approval label was last added to the PR, from its issue events (listed oldest first). */
+async function latestLabeledAt(issue) {
+  let latest;
+  for (let page = 1; page <= 10; page += 1) {
+    const events = await api(`/issues/${issue}/events?per_page=100&page=${page}`);
+    for (const item of events) if (item.event === "labeled" && item.label?.name === APPROVAL_LABEL) latest = item.created_at;
+    if (events.length < 100) break;
+  }
+  return latest;
+}
+
 const tree = (ref) => {
   try {
     return execFileSync("git", ["rev-parse", `${ref}:interfaces`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -81,12 +110,24 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mergeBase = execFileSync("git", ["merge-base", baseRef, "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const currentTree = tree("HEAD");
   const changed = tree(mergeBase) !== currentTree;
-  const labeled = pr.labels.some((label) => label.name === APPROVAL_LABEL);
+  const started = Date.now();
+  // The labels now, not when the event fired: a run can start long after its event.
+  const liveLabeled = () => api(`/issues/${pr.number}/labels?per_page=100`).then((labels) => labels.some((label) => label.name === APPROVAL_LABEL));
+  const labeled = await liveLabeled().catch(() => pr.labels.some((label) => label.name === APPROVAL_LABEL));
   const labelAdded = event.action === "labeled" && event.label?.name === APPROVAL_LABEL;
   const canRecord = pr.head.repo?.full_name === pr.base.repo.full_name;
+  let recentLabel;
+  const labelIsRecent = async () => {
+    if (recentLabel === undefined) {
+      recentLabel = await latestLabeledAt(pr.number)
+        .then((at) => at !== undefined && started - Date.parse(at) < RECENT_LABEL_MINUTES * 60_000)
+        .catch(() => true);
+    }
+    return recentLabel;
+  };
   let existing;
   const evaluate = async () => {
-    if (!changed) return { outcome: decide({ changed }) };
+    if (!changed && !labelAdded) return { outcome: decide({ changed }) };
     let error;
     try {
       existing = await findComment(APPROVAL_MARKER, { issue: pr.number, author: BOT });
@@ -97,7 +138,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (error && labeled && !labelAdded)
       return { outcome: { pass: false, action: ACTION.wait, message: `Could not read the recorded approval: ${error.message}` }, error };
     const approvedTree = existing?.body.match(/tree=([0-9a-f]+)/)?.[1];
-    return { outcome: decide({ changed, labeled, approvedTree, currentTree, labelAdded, canRecord }), error };
+    const recent = labeled && !labelAdded && approvedTree === undefined ? await labelIsRecent() : true;
+    return { outcome: decide({ changed, labeled, approvedTree, currentTree, labelAdded, canRecord, recentLabel: recent }), error };
   };
   let outcome = await awaitRecord({
     first: await evaluate(),
@@ -110,9 +152,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     if (outcome.action === ACTION.record) {
       // The record run can't be cancelled, so the label may already be gone again.
-      const stillLabeled = await api(`/issues/${pr.number}/labels?per_page=100`)
-        .then((labels) => labels.some((label) => label.name === APPROVAL_LABEL))
-        .catch(() => true);
+      const stillLabeled = await liveLabeled().catch(() => true);
       if (stillLabeled) {
         await upsertComment({
           issue: pr.number,
@@ -137,7 +177,16 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         author: BOT,
         body: `${APPROVAL_MARKER} tree=none -->\n**Interface approval reset** at commit \`${short}\`. ${outcome.message}`,
       });
-    } else if (changed && !labeled && existing && !existing.body.includes("tree=none")) {
+    } else if (
+      changed &&
+      !labeled &&
+      existing &&
+      mayMarkUnapproved({
+        labelBack: await liveLabeled().catch(() => true),
+        latest: await findComment(APPROVAL_MARKER, { issue: pr.number, author: BOT }),
+        started,
+      })
+    ) {
       await upsertComment({
         issue: pr.number,
         marker: APPROVAL_MARKER,

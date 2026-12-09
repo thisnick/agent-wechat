@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { compareListing, parseChangesets, parseListing, renderComment, surface } from "./review.mjs";
-import { awaitRecord, decide, unrecorded } from "./approval.mjs";
+import { awaitRecord, decide, mayMarkUnapproved, unrecorded } from "./approval.mjs";
 
 const listing = (rows) => parseListing(`# header\n${rows.join("\n")}\n`);
 const compare = (kind, before, after) => compareListing(kind, before && listing(before), listing(after));
@@ -245,6 +245,23 @@ test("approval follows the label and resets when the listings change afterwards"
   assert.equal(unrecorded().action, "none");
   // A fork's PR can't write the record, so it fails at once as before.
   assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb", canRecord: false }).action, "reset");
+  // A label added long ago that was never recorded isn't waiting for a record run.
+  assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb", recentLabel: false }).action, "reset");
+  // An added label is recorded even before any listing changes, so a later change resets it.
+  assert.equal(decide({ changed: false, labeled: true, labelAdded: true, currentTree: "aaa" }).action, "record");
+});
+
+test("a run that found the label gone never overwrites a fresher approval", () => {
+  const started = Date.parse("2026-12-09T18:00:00Z");
+  const record = (tree, at) => ({ body: `<!-- agent-wechat-interfaces-approval tree=${tree} -->`, updated_at: at });
+  const older = record("aaa", "2026-12-09T17:59:00Z");
+  assert.equal(mayMarkUnapproved({ labelBack: false, latest: older, started }), true);
+  // The label was added again since this run read the labels.
+  assert.equal(mayMarkUnapproved({ labelBack: true, latest: older, started }), false);
+  // The re-added label's record was written after this run started.
+  assert.equal(mayMarkUnapproved({ labelBack: false, latest: record("aaa", "2026-12-09T18:00:05Z"), started }), false);
+  assert.equal(mayMarkUnapproved({ labelBack: false, latest: record("none", "2026-12-09T17:59:00Z"), started }), false);
+  assert.equal(mayMarkUnapproved({ labelBack: false, latest: undefined, started }), false);
 });
 
 test("a check that finds the label without a record waits for it, then fails without resetting", async () => {
