@@ -66,7 +66,7 @@ impl Fixture {
     }
     pub(super) fn stage(&self, cancel: bool, member: u32) {
         self.core
-            .commit_sync_batch("one", self.batch(cancel, member), "synthetic", "synthetic")
+            .commit_sync_batch("one", self.batch(cancel, member))
             .unwrap();
     }
     /// The notification `after_sync_staged` builds from `batch(cancel, member)`,

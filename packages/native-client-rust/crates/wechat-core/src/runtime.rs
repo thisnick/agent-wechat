@@ -1373,8 +1373,6 @@ impl Core {
             let result = core.commit_sync_batch_with_yield(
                 &account,
                 batch,
-                "shortlink",
-                "manual_or_fallback",
                 Some(&mut || {
                     core.yield_sync_writer(&account, &mut permit, &replay_fence, desired.as_deref())
                 }),
