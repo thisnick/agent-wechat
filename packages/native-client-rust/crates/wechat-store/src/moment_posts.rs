@@ -391,6 +391,32 @@ impl Store {
     /// The job stored under `key`, or `None`. The same key with another
     /// request hash is `idempotency_conflict`; a retired key is
     /// `idempotency_key_expired`.
+    /// The uploads each post job names, and whether the job finished (done or
+    /// failed) at least `settled_seconds` ago, so they may be released; an
+    /// unfinished job, or one finished more recently, still needs them.
+    pub fn moment_post_sources_for_release(
+        &self,
+        account: &str,
+        settled_seconds: i64,
+    ) -> Result<Vec<(String, bool)>> {
+        anyhow::ensure!(settled_seconds >= 0, codes::INVALID_LIMIT);
+        let before = (chrono::Utc::now() - chrono::Duration::seconds(settled_seconds)).to_rfc3339();
+        let rows: Vec<(String, bool)> = self.control(account, |db| {
+            let mut query = db.prepare(
+                "SELECT m.source_ids,(m.phase IN ('done','failed') AND o.updated_at<=?1) \
+                 FROM moment_posts m JOIN operations o ON o.id=m.operation_id",
+            )?;
+            let rows = query.query_map([&before], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        let mut out = Vec::new();
+        for (ids, finished) in rows {
+            let ids: Vec<String> = serde_json::from_str(&ids)?;
+            out.extend(ids.into_iter().map(|id| (id, finished)));
+        }
+        Ok(out)
+    }
+
     /// Whether a stored job already uses this CGI 209 client ID.
     pub fn moment_post_client_id_used(&self, account: &str, client_id: &str) -> Result<bool> {
         self.control(account, |db| {
@@ -438,6 +464,7 @@ impl Store {
         key: &str,
         hash: &str,
         client_id: &str,
+        sources: &[String],
         request: &[u8],
     ) -> Result<(StoredMomentPost, bool)> {
         let key = key_hash(key)?;
@@ -477,9 +504,9 @@ impl Store {
                 ],
             )?;
             tx.execute(
-                "INSERT INTO moment_posts(operation_id,key_hash,request_hash,phase,in_flight,client_id,encrypted_request) \
-                 VALUES(?1,?2,?3,'pending',0,?4,?5)",
-                params![op.id, key, hash, client_id, request],
+                "INSERT INTO moment_posts(operation_id,key_hash,request_hash,phase,in_flight,client_id,source_ids,encrypted_request) \
+                 VALUES(?1,?2,?3,'pending',0,?4,?5,?6)",
+                params![op.id, key, hash, client_id, serde_json::to_string(sources)?, request],
             )?;
             tx.execute(
                 "INSERT INTO events(kind,data_json,created_at)VALUES('operation.updated',?1,?2)",

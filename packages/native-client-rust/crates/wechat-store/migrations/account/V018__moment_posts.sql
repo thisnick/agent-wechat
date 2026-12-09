@@ -9,6 +9,9 @@ CREATE TABLE moment_posts(
     phase TEXT NOT NULL CHECK(phase IN ('pending','uploading','posting','done','failed','needs_review')),
     in_flight INTEGER NOT NULL DEFAULT 0 CHECK(in_flight IN (0,1)),
     client_id TEXT NOT NULL,
+    -- The uploads the post names, as a JSON array of source IDs, so a
+    -- finished job releases them after its sealed plan is compacted.
+    source_ids TEXT NOT NULL DEFAULT '[]',
     encrypted_request BLOB NOT NULL
 );
 -- WeChat answers a repeated client ID with the post it already has, so no two

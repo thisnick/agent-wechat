@@ -132,11 +132,14 @@ pub(super) fn route_table(
             ensure!((1..=65535).contains(&value), "Invalid CDN port");
             ports.push(value as u16);
         }
-        let tls = optional_number(&config, 21)? != 0 || optional_number(&config, 22)? != 0;
-        let mut quic = false;
-        for field in [10, 11, 13, 14] {
-            quic |= ints(&config, field)?.iter().any(|v| *v != 0);
-        }
+        // Read leniently: a malformed TLS or QUIC value reads as not
+        // offered, so it never fails a route chat large-file transfers use.
+        // A Moments upload then refuses the route as offering no TLS.
+        let flag = |field| optional_number(&config, field).is_ok_and(|v| v != 0);
+        let tls = flag(21) || flag(22);
+        let quic = [10, 11, 13, 14]
+            .into_iter()
+            .any(|field| ints(&config, field).is_ok_and(|v| v.iter().any(|v| *v != 0)));
         let config = CdnConfig {
             version,
             uin: u64::from(uin),

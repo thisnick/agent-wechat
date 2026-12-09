@@ -26,7 +26,9 @@ use super::route::SnsCdnRoute;
 use super::wire::{frame_header_for, put_field, FRAME_HEADER_BYTES};
 use super::*;
 use crate::moments::{SnsEncryption, SnsMediaKind, SnsMediaReply, SnsMediaSource};
-use crate::transport::{AsyncByteStream, Clock, HttpTransport, StreamTransport};
+use crate::transport::{
+    AsyncByteStream, CertificateNameMismatch, Clock, HttpTransport, StreamTransport,
+};
 
 /// The official client's approved video hosts (`clicfg_approved_videohosts`,
 /// the list it sets at startup), in its order. A host is compared exactly,
@@ -214,6 +216,10 @@ pub struct SnsCdnDownloadNotes {
     pub https_redirect: Option<String>,
     /// Hosts of `http://` redirect addresses refused.
     pub refused_redirects: Vec<String>,
+    /// `https://` redirect addresses that failed, by host, with why (a
+    /// certificate not valid for the host names it): the download went on
+    /// with command 10005, as the official client goes back to it.
+    pub failed_redirects: Vec<(String, String)>,
 }
 
 /// Download `source` through the Moments CDN with command 10005, over TLS:
@@ -265,10 +271,15 @@ pub async fn download_sns_video_cdn(
     download.close().await;
     let reply = result.map_err(|error| {
         if error.downcast_ref::<SnsRouteStale>().is_some() {
-            error
-        } else {
-            error.context("moments_media_download_failed")
+            return error;
         }
+        // As on the HTTPS path: a certificate not valid for its name is its
+        // own failure, naming the host and the certificate's names.
+        if let Some(mismatch) = error.downcast_ref::<CertificateNameMismatch>() {
+            return anyhow::Error::new(mismatch.clone())
+                .context("moments_media_certificate_mismatch");
+        }
+        error.context("moments_media_download_failed")
     })?;
     Ok((reply, download.notes))
 }
@@ -486,8 +497,13 @@ impl Download<'_> {
                 Ok(Some(reply))
             }
             // As the official client, a failed redirect goes back to
-            // command 10005.
-            Err(_) => Ok(None),
+            // command 10005; why it failed is kept for the log.
+            Err(error) => {
+                self.notes
+                    .failed_redirects
+                    .push((host, format!("{error:#}")));
+                Ok(None)
+            }
         }
     }
 

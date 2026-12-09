@@ -177,6 +177,21 @@ mod tests {
     }
 
     #[test]
+    fn malformed_tls_or_quic_values_never_fail_a_chat_route() {
+        // An entry whose TLS flag (field 21) is a byte string, whose second
+        // TLS flag (22) repeats, and whose QUIC versions (13) are a broken
+        // packed list.
+        let mut odd = config(1, [8, 8, 8, 8], &[1; 73]);
+        odd.extend(p::bytes(21, b"x"));
+        odd.extend(p::uint(22, 1));
+        odd.extend(p::uint(22, 1));
+        odd.extend(p::bytes(13, &[0x80]));
+        let input = bootstrap(&[rule(1, 1, 0, 7, 0, 1)], &[odd]);
+        let selected = decode_large_cdn_config(&input, &state(), LargeCdnRoute::Upload).unwrap();
+        assert_eq!(selected.server_ips, vec![Ipv4Addr::new(8, 8, 8, 8)]);
+    }
+
+    #[test]
     fn route_must_match_all_predicates_and_join_one_config() {
         let configs = [config(1, [8, 8, 8, 8], &[1; 73])];
         for candidate in [

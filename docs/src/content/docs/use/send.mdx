@@ -305,6 +305,11 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 </TabItem>
 </Tabs>
 
+<Aside title="Good to know">
+- **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
+- **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
+</Aside>
+
 ## Post to Moments
 
 Post text, up to 9 photos (JPEG, PNG or BMP) or one video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) to your Moments, and choose who sees it. Photos are resized and videos re-encoded as the official client does before they're uploaded.
@@ -343,11 +348,9 @@ The token needs `send` scope. Posting returns `202` with a `moment_post` job to 
 Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`, the last two with WeChat IDs and contact label IDs. A post can mention up to 10 people, but not when only you can see it. You can only delete your own posts.
 
 <Aside title="Good to know">
-- **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. Deleting a post again is harmless.
+- **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. To find a post job after a lost response, read it with `GET /account-operations/{id}`, or send the same request again with the same `Idempotency-Key`; `wx moments post` keeps a receipt and returns the same job when run again with the same `--idempotency-key`. Deleting a post again is harmless.
 - **Photos and videos upload only over an encrypted connection.** If WeChat offers none for your account, or the host can't open one, the post fails before anything is sent (`moment_upload_unsupported`). The official client would fall back to an unencrypted connection; agent-wechat doesn't.
 - **A deleted post drops out of your feed and album.** Read by its ID within 30 days, it comes back marked `deleted: true`, with only its ID, author and time once the profile no longer holds it; its photos and video aren't served.
-- **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
-- **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
 </Aside>
 
 ## React to Moments
@@ -382,6 +385,4 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 <Aside title="Good to know">
 - **A comment is sent once.** If the daemon can't tell whether WeChat got it, the operation stops at `needs_review` instead of sending it again. Over HTTP the `Idempotency-Key` is optional: retrying with the same key returns the same operation, while a retry without one may post the comment twice. The comment operation and its key are removed 7 days after the comment was made, whatever its state; after that the operation reads as expired and reusing the key posts a new comment. `wx` always sends a key and prints it; retry with `--idempotency-key` and that key. `wx moments comment` shows the new comment's ID; `wx moments get POST_ID` shows the comment.
 - **You can reply only to a friend's comment**, as in the official client.
-- **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
-- **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
 </Aside>

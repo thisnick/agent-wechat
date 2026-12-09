@@ -58,10 +58,51 @@ fn create(store: &Store, id: &str, key: &str) -> StoredMomentPost {
             key,
             &"a".repeat(64),
             &format!("client-{id}"),
+            &[],
             b"sealed plan",
         )
         .unwrap()
         .0
+}
+
+#[test]
+fn a_post_keeps_its_uploads_until_it_finished_and_settled() {
+    let (_temporary, store) = store();
+    let sources = vec!["source-1".to_owned(), "source-2".to_owned()];
+    store
+        .create_moment_post(
+            &op("p1"),
+            "key-1",
+            &"a".repeat(64),
+            "client-1",
+            &sources,
+            b"plan",
+        )
+        .unwrap();
+    let all = |settled| {
+        store
+            .moment_post_sources_for_release("one", settled)
+            .unwrap()
+    };
+    // Still pending: needed.
+    assert_eq!(
+        all(0),
+        [("source-1".into(), false), ("source-2".into(), false)]
+    );
+    // Finished just now: released once settled, not before.
+    let now = chrono::Utc::now().to_rfc3339();
+    store
+        .control("one", |db| {
+            db.execute(
+                "UPDATE moment_posts SET phase='done' WHERE operation_id='p1'",
+                [],
+            )?;
+            db.execute("UPDATE operations SET updated_at=?1 WHERE id='p1'", [&now])?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(all(3600).iter().all(|(_, finished)| !*finished));
+    assert!(all(0).iter().all(|(_, finished)| *finished));
 }
 
 #[test]
@@ -76,7 +117,14 @@ fn a_client_id_is_used_by_one_job_only() {
         .unwrap());
     // WeChat would answer a second job under it with the first post.
     let error = store
-        .create_moment_post(&op("p2"), "key-2", &"a".repeat(64), "client-p1", b"plan")
+        .create_moment_post(
+            &op("p2"),
+            "key-2",
+            &"a".repeat(64),
+            "client-p1",
+            &[],
+            b"plan",
+        )
         .err();
     assert!(error.is_some());
 }
@@ -85,14 +133,14 @@ fn a_client_id_is_used_by_one_job_only() {
 fn a_key_returns_its_job_and_another_body_conflicts() {
     let (_temp, store) = store();
     let (first, fresh) = store
-        .create_moment_post(&op("p1"), "key", &"a".repeat(64), "client-1", b"plan")
+        .create_moment_post(&op("p1"), "key", &"a".repeat(64), "client-1", &[], b"plan")
         .unwrap();
     assert!(fresh);
     assert_eq!(first.job().unwrap().state, MomentPostState::Queued);
     assert_eq!(first.result.phase, MomentPostPhase::Pending);
     // The same key and body return the first job with its client ID.
     let (again, fresh) = store
-        .create_moment_post(&op("p2"), "key", &"a".repeat(64), "client-2", b"plan")
+        .create_moment_post(&op("p2"), "key", &"a".repeat(64), "client-2", &[], b"plan")
         .unwrap();
     assert!(!fresh);
     assert_eq!(
@@ -100,7 +148,7 @@ fn a_key_returns_its_job_and_another_body_conflicts() {
         ("p1", "client-1")
     );
     let error = store
-        .create_moment_post(&op("p3"), "key", &"b".repeat(64), "client-3", b"plan")
+        .create_moment_post(&op("p3"), "key", &"b".repeat(64), "client-3", &[], b"plan")
         .err()
         .unwrap();
     assert!(codes::IDEMPOTENCY_CONFLICT.is(&error));
@@ -283,14 +331,14 @@ fn finished_posts_compact_and_their_keys_retire() {
     assert_eq!(review.result.review_expired, Some(true));
     // The same key still returns the compacted job.
     let (again, fresh) = store
-        .create_moment_post(&op("other"), "done-key", &"a".repeat(64), "c", b"p")
+        .create_moment_post(&op("other"), "done-key", &"a".repeat(64), "c", &[], b"p")
         .unwrap();
     assert!(!fresh && again.operation.id == "done");
     settle(now + 120 * day);
     let error = store.moment_post("one", "done").err().unwrap();
     assert!(codes::OPERATION_EXPIRED.is(&error));
     let error = store
-        .create_moment_post(&op("again"), "done-key", &"a".repeat(64), "c", b"p")
+        .create_moment_post(&op("again"), "done-key", &"a".repeat(64), "c", &[], b"p")
         .err()
         .unwrap();
     assert!(codes::IDEMPOTENCY_KEY_EXPIRED.is(&error));

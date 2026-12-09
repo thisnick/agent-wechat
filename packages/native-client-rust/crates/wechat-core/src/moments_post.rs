@@ -423,6 +423,7 @@ impl Core {
         // The upload file keys follow the post's time.
         let created_ms = u64::from(create_time) * 1000 + now_ms % 1000;
         let media = u32::try_from(request.content.sources().len())?;
+        let sources = request.content.sources().to_vec();
         let plan = PostPlan {
             request,
             own,
@@ -449,7 +450,7 @@ impl Core {
             .vault
             .seal(account, &purpose(&id), &serde_json::to_vec(&plan)?)?;
         self.store
-            .create_moment_post(&op, key, &hash, &client_id, &sealed)
+            .create_moment_post(&op, key, &hash, &client_id, &sources, &sealed)
     }
 
     fn moment_post_plan(&self, account: &str, record: &StoredMomentPost) -> Result<PostPlan> {

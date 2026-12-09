@@ -665,3 +665,49 @@ fn a_video_thumbnail_request_has_no_video_fields() {
     }
     assert_eq!(value(&fields, "rangestart"), Some(&b"0"[..]));
 }
+
+/// A transport whose TLS handshakes find a certificate for other names.
+struct WrongName;
+impl StreamTransport for WrongName {
+    fn connect<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: Duration,
+    ) -> crate::transport::TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        panic!("a Moments video download never opens a plain connection");
+    }
+
+    fn connect_tls<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: &'a str,
+        _: Duration,
+    ) -> crate::transport::TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        Box::pin(async {
+            Err(anyhow::Error::new(TransportError::Disconnected)
+                .context(crate::transport::CertificateNameMismatch {
+                    host: "wxapp.tc.qq.com".into(),
+                    presented: vec!["*.example.net".into()],
+                })
+                .context("TLS certificate not verified"))
+        })
+    }
+}
+
+#[test]
+fn a_certificate_for_other_names_on_the_cdn_has_its_own_code() {
+    let error = block_on(download_sns_video_cdn(
+        &routes(),
+        &video_source(VIDEO_URL),
+        SnsDownloadTarget::Video,
+        &WrongName,
+        &NoHttp,
+        &Waits::default(),
+    ))
+    .err()
+    .unwrap();
+    assert_eq!(error.to_string(), "moments_media_certificate_mismatch");
+    assert!(format!("{error:#}").contains("valid only for *.example.net"));
+}

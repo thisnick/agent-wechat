@@ -342,10 +342,17 @@ fn trace_download(
     let mismatch = fetched
         .as_ref()
         .is_err_and(|error| codes::MOMENTS_MEDIA_CERTIFICATE_MISMATCH.is(error));
-    // A refused plain-HTTP redirect is logged whenever it happens.
+    // A refused plain-HTTP redirect, and a failed HTTPS one, are logged
+    // whenever they happen.
     for host in &carried.notes.refused_redirects {
         eprintln!(
             "[wechat-moments] media-download host={host} transport=cdn10005 result=redirect_refused"
+        );
+    }
+    for (host, reason) in &carried.notes.failed_redirects {
+        eprintln!(
+            "[wechat-moments] media-download host={host} transport=https_redirect \
+             result=redirect_failed reason=\"{reason}\""
         );
     }
     if !mismatch && !*TRACE {

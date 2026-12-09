@@ -35,20 +35,11 @@ impl Core {
         let (core, owned) = (self.clone(), account.to_owned());
         let own = work(move || Ok(core.account_state(&owned)?.own_username.clone())).await?;
         ensure!(read.post.username == own, codes::MOMENT_NOT_OWN);
-        // WeChat already reports it deleted: nothing is sent, and it is
-        // recorded as an accepted deletion would be, so lists drop it.
+        // CGI 218 is always sent for an own post this account has no deletion
+        // receipt for, even when a read suggests it is gone (CGI 210 `-2` or
+        // its DeleteFlag): only WeChat's acceptance is recorded as a
+        // deletion, and a refusal is returned as it is.
         let created = read.post.create_time;
-        if read.deleted {
-            let (core, owned) = (self.clone(), account.to_owned());
-            let fence = work(move || core.session_fence(&owned)).await?;
-            let profile_error = self
-                .record_moment_deletion(account, &fence, (tid, created), own)
-                .await;
-            return Ok(MomentDeletion {
-                id: tid.to_string(),
-                profile_error,
-            });
-        }
         let sent = Arc::new(AtomicBool::new(false));
         let marker = sent.clone();
         let result = self

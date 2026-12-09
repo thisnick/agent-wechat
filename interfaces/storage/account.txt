@@ -23,7 +23,7 @@ migration account/V014__contact_mutations.sql | sha256 41d06bbf1a02261f | -
 migration account/V015__retired_keys.sql | sha256 5bf7d1b04f3c4308 | -
 migration account/V016__message_forwards.sql | sha256 7358592a102ad58d | -
 migration account/V017__moment_comments.sql | sha256 1b356eb34881bb9b | -
-migration account/V018__moment_posts.sql | sha256 8c92f7aa5d0b14d3 | -
+migration account/V018__moment_posts.sql | sha256 c5904c8776787fbc | -
 schema version | 18 | -
 table apply_intents | CREATE TABLE apply_intents(id TEXT PRIMARY KEY,payload BLOB NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL, stream TEXT NOT NULL DEFAULT 'message') | -
 table apply_intents.created_at | TEXT, not null | -
@@ -138,7 +138,7 @@ table moment_comments.operation_id | TEXT, primary key 1 | -
 table moment_comments.operation_id foreign key #0 | references operations(id), on delete NO ACTION | -
 table moment_comments.phase | TEXT, not null | -
 table moment_comments.request_hash | TEXT, not null | -
-table moment_posts | CREATE TABLE moment_posts( operation_id TEXT PRIMARY KEY REFERENCES operations(id), key_hash TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('pending','uploading','posting','done','failed','needs_review')), in_flight INTEGER NOT NULL DEFAULT 0 CHECK(in_flight IN (0,1)), client_id TEXT NOT NULL, encrypted_request BLOB NOT NULL ) | -
+table moment_posts | CREATE TABLE moment_posts( operation_id TEXT PRIMARY KEY REFERENCES operations(id), key_hash TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('pending','uploading','posting','done','failed','needs_review')), in_flight INTEGER NOT NULL DEFAULT 0 CHECK(in_flight IN (0,1)), client_id TEXT NOT NULL, -- The uploads the post names, as a JSON array of source IDs, so a -- finished job releases them after its sealed plan is compacted. source_ids TEXT NOT NULL DEFAULT '[]', encrypted_request BLOB NOT NULL ) | -
 table moment_posts.client_id | TEXT, not null | -
 table moment_posts.encrypted_request | BLOB, not null | -
 table moment_posts.in_flight | INTEGER, not null, default 0 | -
@@ -147,6 +147,7 @@ table moment_posts.operation_id | TEXT, primary key 1 | -
 table moment_posts.operation_id foreign key #0 | references operations(id), on delete NO ACTION | -
 table moment_posts.phase | TEXT, not null | -
 table moment_posts.request_hash | TEXT, not null | -
+table moment_posts.source_ids | TEXT, not null, default '[]' | -
 table operations | CREATE TABLE operations(id TEXT PRIMARY KEY,kind TEXT NOT NULL,state TEXT NOT NULL,result_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL) | -
 table operations.created_at | TEXT, not null | -
 table operations.id | TEXT, primary key 1 | -

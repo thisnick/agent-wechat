@@ -807,6 +807,18 @@ async fn download_routes_are_kept_for_the_session() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upload_an_unfinished_post_needs_is_not_deleted() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let request = photos(&core, &[(64, 64)]);
+    let source = request.content.sources()[0].clone();
+    // Admitted and not yet run: its upload stays.
+    core.admit_moment_post("one", "kept", request).unwrap();
+    let error = core.release_upload("one", &source).err().unwrap();
+    assert!(codes::UPLOAD_IN_USE.is(&error), "{error:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_upload_fails_and_a_lost_one_needs_review_without_posting() {
     let server = Arc::new(Server::default());
     let (_temporary, core) = fixture(server.clone());
@@ -1140,8 +1152,9 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
         assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
     }
     assert_eq!(details(&server), 10);
-    // Deleting the post WeChat reports deleted sends no deletion but records
-    // it, as an accepted deletion would.
+    // Deleting the post WeChat reports deleted still sends CGI 218: only
+    // WeChat's acceptance is recorded. A refusal (as for a post already
+    // deleted from the phone) is returned, and nothing is recorded.
     let deletions = || {
         server
             .asked
@@ -1151,11 +1164,20 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
             .filter(|r| matches!(r, MomentsRequest::DeletePost(..)))
             .count()
     };
-    let before = deletions();
-    core.delete_moment("one", &id).await.unwrap();
-    assert_eq!(deletions(), before);
     let key = format!("moment-deleted:{}", BIG + 1);
+    *server.delete.lock().unwrap() = Answer::Refuse;
+    let before = deletions();
+    let error = core.delete_moment("one", &id).await.err().unwrap();
+    assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
+    assert_eq!(deletions(), before + 1);
+    assert!(core.store.runtime("one", &key).unwrap().is_none());
+    // Accepted, it is recorded; deleting it again then sends nothing.
+    *server.delete.lock().unwrap() = Answer::Accept;
+    core.delete_moment("one", &id).await.unwrap();
+    assert_eq!(deletions(), before + 2);
     assert!(core.store.runtime("one", &key).unwrap().is_some());
+    core.delete_moment("one", &id).await.unwrap();
+    assert_eq!(deletions(), before + 2);
     assert!(read(false).await.unwrap().deleted);
 }
 

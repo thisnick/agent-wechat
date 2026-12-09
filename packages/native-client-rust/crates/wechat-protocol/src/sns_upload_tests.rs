@@ -429,6 +429,21 @@ fn routes_carry_the_entry_flags_and_the_group_ports() {
     let with_ports = [group("9.9.9.9", b"sns"), ports(&[80, 8080]), ports(&[9999])].concat();
     let routes = decode_sns_cdn_routes(&bootstrap(&[(3, with_ports)]), &account).unwrap();
     assert_eq!(routes.photo.ports, [80, 8080]);
+    // A malformed TLS flag reads as no TLS, which an upload refuses, rather
+    // than failing the routes.
+    let malformed = [
+        p::uint(1, 2),
+        p::uint(2, 502),
+        p::int32(3, u32::from_le_bytes([5, 5, 5, 5]) as i32),
+        p::uint(7, 443),
+        p::bytes(8, b"rule"),
+        p::bytes(21, b"x"),
+    ]
+    .concat();
+    let rules = table(UIN, &[rule([5, 3, 0, 0, 1, 2])], &[malformed]);
+    let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&rules))]);
+    let routed = decode_sns_cdn_routes(&input, &account).unwrap();
+    assert!(!routed.video.tls);
 }
 
 #[test]

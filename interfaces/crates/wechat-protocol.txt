@@ -1283,6 +1283,7 @@ field wechat_protocol::moments::SnsActionGroup::object_create_time | u32 | The p
 field wechat_protocol::moments::SnsActionGroup::parent_id | u64 | Field 2.
 field wechat_protocol::moments::SnsActionGroup::refer | core::option::Option<wechat_protocol::moments::sync::SnsAction> | The comment a reply answers (field 4), when present.
 field wechat_protocol::moments::SnsActionGroup::refer_raw | alloc::vec::Vec<u8> | Field 4's bytes as received, or empty when absent.
+field wechat_protocol::moments::SnsCdnDownloadNotes::failed_redirects | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | `https://` redirect addresses that failed, by host, with why (a certificate not valid for the host names it): the download went on with command 10005, as the official client goes back to it.
 field wechat_protocol::moments::SnsCdnDownloadNotes::https_redirect | core::option::Option<alloc::string::String> | The host of the `https://` redirect address the file came from.
 field wechat_protocol::moments::SnsCdnDownloadNotes::private_redirects | u32 | Moves to other CDN addresses (`redirect_proto` PRIVATE) followed.
 field wechat_protocol::moments::SnsCdnDownloadNotes::refused_redirects | alloc::vec::Vec<alloc::string::String> | Hosts of `http://` redirect addresses refused.
