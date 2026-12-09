@@ -271,6 +271,7 @@ fn code_of(error: &anyhow::Error, fallback: wechat_error::ErrorCode) -> String {
 fn ended(error: &anyhow::Error, sent: bool, mut result: MomentPostResult) -> MomentPostResult {
     let upload = result.phase == MomentPostPhase::Uploading;
     if !sent || not_sent(error) {
+        eprintln!("[wechat-moments] not sent: {error:#}");
         result.phase = MomentPostPhase::Failed;
         result.remote_outcome = MomentPostOutcome::NotAttempted;
         result.code = Some(code_of(error, codes::MOMENTS_REQUEST_FAILED));

@@ -140,6 +140,7 @@ enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::ObjectOp | enum | One post operation the official client sends with CGI 218.
 enum wechat_protocol::moments::PostContent | #[non_exhaustive] enum | What a post holds, and its photos or video as uploaded.
 enum wechat_protocol::moments::PostVisibility | enum | Who may see a post: the official composer's four choices.
+enum wechat_protocol::moments::SnsCarrierUnsupported | #[non_exhaustive] enum | Why a Moments upload can't be sent the way the official client sends it. Nothing was sent.
 enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are encrypted, from its headers.
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
 enum wechat_protocol::moments::SnsUploadKind | enum | Whether an upload is a photo or a video.
@@ -2161,6 +2162,7 @@ fn wechat_protocol::transport::ProtocolTransport::spawner | fn(&self) -> core::o
 fn wechat_protocol::transport::ProtocolTransport::with_lan_login | #[cfg(not(target_arch = \"wasm32\"))] fn(self) -> Self | Let async QR login answer a LAN risk challenge by opening a temporary local TCP listener (ports 8050–8100 on this host's IPv4 addresses). [`Self::native`] enables this; enable it on another bundle only when the host may accept connections from the phone on the local network.
 fn wechat_protocol::transport::ProtocolTransport::with_spawner | fn(self, spawner: alloc::sync::Arc<dyn wechat_protocol::transport::TaskSpawner>) -> Self | Attach a [`TaskSpawner`] so submitted account exchanges detach from the caller's future, preserving handoff barriers and reply adoption across caller cancellation on non-Tokio and `wasm32` executors.
 fn wechat_protocol::transport::StreamTransport::connect | required fn<'a>(&'a self, host: &'a str, port: u16, timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<alloc::boxed::Box<dyn wechat_protocol::transport::AsyncByteStream>>> | Open a raw byte stream to `host:port` within `timeout`.
+fn wechat_protocol::transport::StreamTransport::connect_tls | provided fn<'a>(&'a self, host: &'a str, port: u16, server_name: &'a str, timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<alloc::boxed::Box<dyn wechat_protocol::transport::AsyncByteStream>>> | Open a TLS connection to `host:port`, presenting `server_name` as its SNI and verifying the server's certificate for that name, within `timeout`, and return the decrypted byte stream. A Moments photo upload needs it: the official client sends it over TLS.
 fn wechat_protocol::transport::SystemClock::new | fn() -> Self | Construct a clock anchored at the current monotonic instant.
 fn wechat_protocol::transport::TaskSpawner::spawn | required fn(&self, task: wechat_protocol::transport::TransportFuture<'static, ()>) | Spawn `task` to run to completion independently of the caller's future.
 fn wechat_protocol::transport::TokioSpawner::current | fn() -> anyhow::Result<Self> | Spawn onto the Tokio runtime the caller is running in. Fails outside a runtime.
@@ -2380,6 +2382,7 @@ impl core::clone::Clone for wechat_protocol::moments::PostObject | impl | -
 impl core::clone::Clone for wechat_protocol::moments::PostRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::PostVisibility | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SkippedObject | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCdnRoutes | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentInfo | impl | -
@@ -2553,6 +2556,7 @@ impl core::cmp::Eq for wechat_protocol::moments::PostMedia | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::PostObject | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::PostRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::PostVisibility | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsEmojiInfo | impl | -
@@ -2695,6 +2699,7 @@ impl core::cmp::PartialEq for wechat_protocol::moments::PostMedia | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::PostObject | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::PostRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::PostVisibility | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsEmojiInfo | impl | -
@@ -2783,6 +2788,7 @@ impl core::error::Error for wechat_protocol::media::ChannelsDownloadFailure | im
 impl core::error::Error for wechat_protocol::media::LargeFileDownloadError | impl | -
 impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
+impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountIdentity | impl | -
@@ -2921,6 +2927,7 @@ impl core::fmt::Debug for wechat_protocol::moments::PostObject | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::PostRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::PostVisibility | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SkippedObject | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsCdnRoutes | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
@@ -2972,6 +2979,7 @@ impl core::fmt::Display for wechat_protocol::media::ChannelsDownloadFailure | im
 impl core::fmt::Display for wechat_protocol::media::LargeFileDownloadError | impl | -
 impl core::fmt::Display for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
+impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
 impl core::hash::Hash for wechat_protocol::AccountInterrupted | impl | -
@@ -3034,6 +3042,7 @@ impl core::marker::Copy for wechat_protocol::media::MediaQuality | impl | -
 impl core::marker::Copy for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::Copy for wechat_protocol::moments::ObjectOp | impl | -
+impl core::marker::Copy for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsUploadKind | impl | -
@@ -3157,6 +3166,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostMedia |
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostObject | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::PostVisibility | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsEmojiInfo | impl | -
@@ -3957,6 +3967,8 @@ variant wechat_protocol::moments::PostVisibility::Everyone | - | Everyone who ma
 variant wechat_protocol::moments::PostVisibility::HiddenFrom | { public fields } | Everyone but these users and the contacts with these tags (mode 4).
 variant wechat_protocol::moments::PostVisibility::OnlyMe | - | Only this account (mode 2): `<private>1</private>` and `Privacy` 1. The official composer allows no mentions with it.
 variant wechat_protocol::moments::PostVisibility::VisibleTo | { public fields } | Only these users and the contacts with these tags (mode 3).
+variant wechat_protocol::moments::SnsCarrierUnsupported::PlainTcp | - | The route offers no TLS: the official client would use plain TCP with a connect-time check, or QUIC, neither of which this crate sends.
+variant wechat_protocol::moments::SnsCarrierUnsupported::Tls | - | The route offers TLS, but the stream transport opens no TLS connections ([`crate::transport::StreamTransport::connect_tls`]).
 variant wechat_protocol::moments::SnsEncryption::None | - | The reply is the plain file.
 variant wechat_protocol::moments::SnsEncryption::Prefix | (usize) | Only the first bytes are (`X-encflag` nonzero and `X-enclen`); videos only.
 variant wechat_protocol::moments::SnsEncryption::Whole | - | Every byte is encrypted (`x-Enc` nonzero).
@@ -3995,3 +4007,4 @@ variant wechat_protocol::transport::TransportError::Disconnected | - | Connectio
 variant wechat_protocol::transport::TransportError::Interrupted | - | The connection was established but failed or closed before the response completed. CDN transfers retry the same address once for this, as for a dropped keep-alive connection, rather than failing over.
 variant wechat_protocol::transport::TransportError::ResponseTooLarge | - | The HTTP response body exceeded `HttpRequest::max_response_bytes`.
 variant wechat_protocol::transport::TransportError::Timeout | - | Connection, read, or write deadline elapsed.
+variant wechat_protocol::transport::TransportError::TlsUnsupported | - | The transport opens no TLS connections: [`StreamTransport::connect_tls`] has no implementation here. No connection was made.

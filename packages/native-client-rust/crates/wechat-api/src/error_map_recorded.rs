@@ -706,6 +706,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::MOMENT_UPLOAD_REJECTED, 500, "operation_failed"),
     (codes::MOMENT_UPLOAD_UNCERTAIN, 500, "operation_failed"),
     (
+        codes::MOMENT_UPLOAD_UNSUPPORTED,
+        501,
+        "moment_upload_unsupported",
+    ),
+    (
         codes::MOMENTS_MEDIA_DOWNLOAD_FAILED,
         502,
         "moments_media_download_failed",

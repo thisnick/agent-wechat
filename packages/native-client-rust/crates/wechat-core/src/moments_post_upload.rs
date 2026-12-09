@@ -129,6 +129,7 @@ impl Core {
                     move |core, account, _| {
                         core.account_upstream(account)?
                             .moments_upload(&routes, &upload)
+                            .map_err(unsupported_carrier)
                     },
                 )
                 .await?;
@@ -253,5 +254,20 @@ impl Core {
             eprintln!("[wechat-moments] media not cached after a post: {error:#}");
             code_of(&error, codes::MOMENTS_REQUEST_FAILED)
         })
+    }
+}
+
+/// An upload this host can't send the official way (no TLS, or a route
+/// needing plain TCP with a check the crate doesn't send) carries
+/// `moment_upload_unsupported`; it was not sent.
+fn unsupported_carrier(error: anyhow::Error) -> anyhow::Error {
+    // `downcast_ref` also finds it where it was attached as context.
+    if error
+        .downcast_ref::<wechat_protocol::moments::SnsCarrierUnsupported>()
+        .is_some()
+    {
+        error.context(codes::MOMENT_UPLOAD_UNSUPPORTED)
+    } else {
+        error
     }
 }

@@ -39,6 +39,8 @@ struct Server {
     detail: Mutex<Detail>,
     /// Set: the CDN answers uploads with this HTTP status.
     upload_status: Mutex<Option<u16>>,
+    /// Set: the host can't open the connection an upload needs.
+    upload_unsupported: Mutex<bool>,
     /// Refuse: an album read fails.
     album: Mutex<Answer>,
     asked: Mutex<Vec<MomentsRequest>>,
@@ -189,6 +191,10 @@ impl crate::upstream::Upstream for Server {
             uploads.push(upload.clone());
             uploads.len()
         };
+        if *self.upload_unsupported.lock().unwrap() {
+            let error = anyhow::Error::new(wechat_protocol::moments::SnsCarrierUnsupported::Tls);
+            return Err(error.context(wechat_protocol::NativeRequestNotSubmitted));
+        }
         if let Some(status) = *self.upload_status.lock().unwrap() {
             let error = anyhow::Error::new(wechat_protocol::CdnHttpStatus { status });
             return Err(error.context("Moments upload failed"));
@@ -672,6 +678,19 @@ async fn a_cdn_4xx_is_a_refusal_and_a_5xx_needs_review() {
         Some("moment_upload_uncertain")
     );
     assert_eq!(uploads(&server).len(), 2);
+    assert!(posts(&server).is_empty());
+    // The host can't open the connection the upload needs: nothing was sent.
+    *server.upload_status.lock().unwrap() = None;
+    *server.upload_unsupported.lock().unwrap() = true;
+    let unsupported = post(&core, "no-tls", photos(&core, &[(64, 64)])).await;
+    assert_eq!(
+        (unsupported.result.phase, unsupported.result.remote_outcome),
+        (MomentPostPhase::Failed, MomentPostOutcome::NotAttempted)
+    );
+    assert_eq!(
+        unsupported.result.code.as_deref(),
+        Some("moment_upload_unsupported")
+    );
     assert!(posts(&server).is_empty());
 }
 

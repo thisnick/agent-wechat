@@ -80,6 +80,33 @@ fn next_sequence() -> u32 {
     }
 }
 
+/// Why a Moments upload can't be sent the way the official client sends it.
+/// Nothing was sent.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnsCarrierUnsupported {
+    /// The route offers TLS, but the stream transport opens no TLS
+    /// connections ([`crate::transport::StreamTransport::connect_tls`]).
+    Tls,
+    /// The route offers no TLS: the official client would use plain TCP
+    /// with a connect-time check, or QUIC, neither of which this crate sends.
+    PlainTcp,
+}
+
+impl std::fmt::Display for SnsCarrierUnsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Tls => "Moments photo upload needs TLS, which this transport doesn't open",
+            Self::PlainTcp => {
+                "Moments photo upload on this route needs plain TCP with a connect-time check \
+                 or QUIC, which this crate doesn't send"
+            }
+        })
+    }
+}
+
+impl std::error::Error for SnsCarrierUnsupported {}
+
 /// Whether an upload is a photo or a video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnsUploadKind {

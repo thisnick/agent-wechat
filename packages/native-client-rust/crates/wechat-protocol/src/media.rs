@@ -854,7 +854,11 @@ async fn post_cdn_once(
                         prefer_failover: false,
                     }
                 }
-                Some(TransportError::ResponseTooLarge | TransportError::DestinationNotAllowed)
+                Some(
+                    TransportError::ResponseTooLarge
+                    | TransportError::DestinationNotAllowed
+                    | TransportError::TlsUnsupported,
+                )
                 | None => PostAttemptError::Fatal(error),
             })?;
     let status = response.status;

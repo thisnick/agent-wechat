@@ -425,7 +425,12 @@ type Respond = Box<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
 struct Cdn {
     refuse: Mutex<usize>,
     respond: Respond,
+    /// Whether the transport opens TLS connections.
+    tls: bool,
+    /// Plain connections: host and port.
     attempts: Mutex<Vec<(String, u16)>>,
+    /// TLS connections: host, port and SNI.
+    tls_attempts: Mutex<Vec<(String, u16, String)>>,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
@@ -443,15 +448,41 @@ impl Streams {
         Self(Arc::new(Cdn {
             refuse: Mutex::new(refuse),
             respond: Box::new(respond),
+            tls: true,
             attempts: Mutex::default(),
+            tls_attempts: Mutex::default(),
             requests: Arc::default(),
         }))
+    }
+    /// A transport that opens plain connections only, as the trait's default.
+    fn without_tls(respond: impl Fn(&[u8]) -> Vec<u8> + Send + Sync + 'static) -> Self {
+        let mut cdn = Arc::try_unwrap(Self::new(0, respond).0).ok().unwrap();
+        cdn.tls = false;
+        Self(Arc::new(cdn))
     }
     fn requests(&self) -> Vec<Vec<u8>> {
         self.0.requests.lock().unwrap().clone()
     }
     fn attempts(&self) -> Vec<(String, u16)> {
         self.0.attempts.lock().unwrap().clone()
+    }
+    fn tls_attempts(&self) -> Vec<(String, u16, String)> {
+        self.0.tls_attempts.lock().unwrap().clone()
+    }
+    /// An accepted connection, or the next scripted refusal.
+    fn open(&self) -> Result<Box<dyn AsyncByteStream>> {
+        let mut refuse = self.0.refuse.lock().unwrap();
+        if *refuse > 0 {
+            *refuse -= 1;
+            return Err(anyhow::Error::new(TransportError::Disconnected));
+        }
+        let mut requests = self.0.requests.lock().unwrap();
+        requests.push(vec![]);
+        Ok(Box::new(Connection {
+            cdn: self.0.clone(),
+            index: requests.len() - 1,
+            reply: None,
+        }))
     }
 }
 
@@ -468,18 +499,27 @@ impl StreamTransport for Streams {
                 .lock()
                 .unwrap()
                 .push((host.to_owned(), port));
-            let mut refuse = self.0.refuse.lock().unwrap();
-            if *refuse > 0 {
-                *refuse -= 1;
-                return Err(anyhow::Error::new(TransportError::Disconnected));
+            self.open()
+        })
+    }
+
+    fn connect_tls<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        server_name: &'a str,
+        _: Duration,
+    ) -> crate::transport::TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        Box::pin(async move {
+            if !self.0.tls {
+                return Err(anyhow::Error::new(TransportError::TlsUnsupported));
             }
-            let mut requests = self.0.requests.lock().unwrap();
-            requests.push(vec![]);
-            Ok(Box::new(Connection {
-                cdn: self.0.clone(),
-                index: requests.len() - 1,
-                reply: None,
-            }) as Box<dyn AsyncByteStream>)
+            self.0.tls_attempts.lock().unwrap().push((
+                host.to_owned(),
+                port,
+                server_name.to_owned(),
+            ));
+            self.open()
         })
     }
 }
@@ -612,7 +652,7 @@ const PHOTO_KEYS: [&str; 41] = [
 #[test]
 fn a_photo_is_one_stream_frame_in_packer_order_with_the_file_last() {
     let upload = photo();
-    let streams = Streams::new(1, |request| {
+    let streams = Streams::new(0, |request| {
         let (fields, _) = frame_request(request);
         let seq = field(&fields, "seq").to_vec();
         // A progress frame, then the result.
@@ -639,11 +679,13 @@ fn a_photo_is_one_stream_frame_in_packer_order_with_the_file_last() {
         Duration::from_secs(5),
     ))
     .unwrap();
-    // The first address on 443 refused; 80 accepted.
+    // The route offers TLS: one TLS connection on 443 with the official SNI,
+    // no plain one.
     assert_eq!(
-        streams.attempts(),
-        [("9.9.9.9".into(), 443), ("9.9.9.9".into(), 80)]
+        streams.tls_attempts(),
+        [("9.9.9.9".into(), 443, "sni.wxapp.tc.qq.com".into())]
     );
+    assert!(streams.attempts().is_empty());
     let [request] = streams.requests().try_into().unwrap();
     assert_eq!(&request[5..7], &[0x27, 0x12]);
     assert_eq!(&request[7..11], &UIN.to_le_bytes());
@@ -733,8 +775,73 @@ fn a_refused_photo_is_a_service_refusal_and_no_connection_sends_nothing() {
     ))
     .unwrap_err();
     assert!(error.is::<crate::NativeRequestNotSubmitted>());
-    assert_eq!(closed.attempts().len(), 2);
+    assert_eq!(closed.tls_attempts().len(), 1);
     assert!(closed.requests().is_empty());
+}
+
+#[test]
+fn the_default_transport_opens_no_tls() {
+    struct PlainOnly;
+    impl StreamTransport for PlainOnly {
+        fn connect<'a>(
+            &'a self,
+            _: &'a str,
+            _: u16,
+            _: Duration,
+        ) -> crate::transport::TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+            Box::pin(async { anyhow::bail!("not used") })
+        }
+    }
+    let error = block_on(PlainOnly.connect_tls(
+        "9.9.9.9",
+        443,
+        "sni.wxapp.tc.qq.com",
+        Duration::from_secs(1),
+    ))
+    .err()
+    .unwrap();
+    assert_eq!(
+        error.downcast_ref::<TransportError>(),
+        Some(&TransportError::TlsUnsupported)
+    );
+}
+
+#[test]
+fn a_photo_needing_tls_or_plain_tcp_the_host_lacks_fails_before_sending() {
+    // The host opens no TLS: nothing is sent, and the upload says why.
+    let streams = Streams::without_tls(|_| vec![]);
+    let error = block_on(upload_sns(
+        &routes(),
+        &photo(),
+        &streams,
+        Duration::from_secs(5),
+    ))
+    .unwrap_err();
+    assert!(error.is::<crate::NativeRequestNotSubmitted>());
+    let reason = error.downcast_ref::<SnsCarrierUnsupported>();
+    assert_eq!(reason, Some(&SnsCarrierUnsupported::Tls));
+    assert!(streams.requests().is_empty() && streams.attempts().is_empty());
+    // A route offering neither TLS nor QUIC needs plain TCP with a check this
+    // crate doesn't send: nothing is tried.
+    let plain = table(
+        UIN,
+        &[rule([5, 3, 0, 0, 1, 2])],
+        &[entry(2, [5, 5, 5, 5], 443, b"rule")],
+    );
+    let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&plain))]);
+    let routes = decode_sns_cdn_routes(&input, &state()).unwrap();
+    let streams = Streams::new(0, |_| vec![]);
+    let error = block_on(upload_sns(
+        &routes,
+        &photo(),
+        &streams,
+        Duration::from_secs(5),
+    ))
+    .unwrap_err();
+    assert!(error.is::<crate::NativeRequestNotSubmitted>());
+    let reason = error.downcast_ref::<SnsCarrierUnsupported>();
+    assert_eq!(reason, Some(&SnsCarrierUnsupported::PlainTcp));
+    assert!(streams.attempts().is_empty() && streams.tls_attempts().is_empty());
 }
 
 fn http_reply(status: u16, pairs: &[(&str, &[u8])]) -> Vec<u8> {
@@ -892,5 +999,5 @@ fn invalid_uploads_are_refused_before_any_connection() {
         .unwrap_err();
         assert!(error.is::<crate::NativeRequestNotSubmitted>());
     }
-    assert!(streams.attempts().is_empty());
+    assert!(streams.attempts().is_empty() && streams.tls_attempts().is_empty());
 }

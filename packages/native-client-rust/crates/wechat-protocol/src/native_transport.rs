@@ -100,6 +100,40 @@ impl TokioStreamTransport {
     }
 }
 
+impl TokioStreamTransport {
+    /// A TCP connection to the first address of `host:port` that accepts
+    /// one, and the deadline it was made within.
+    async fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<(TcpStream, Instant)> {
+        ensure!(!timeout.is_zero(), "Invalid connect timeout");
+        let deadline = Instant::now() + timeout;
+        let addresses = tokio::time::timeout_at(deadline, tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| {
+                anyhow::Error::new(TransportError::Timeout).context("Native connection failed")
+            })?
+            .map_err(|error| {
+                anyhow::Error::new(TransportError::Disconnected)
+                    .context(format!("Native connection failed: {error}"))
+            })?;
+        let mut last_error = None;
+        for address in addresses {
+            match tokio::time::timeout_at(deadline, TcpStream::connect(address)).await {
+                Ok(Ok(stream)) => return Ok((stream, deadline)),
+                Ok(Err(error)) => last_error = Some(error),
+                Err(_) => {
+                    return Err(anyhow::Error::new(TransportError::Timeout)
+                        .context("Native connection failed"))
+                }
+            }
+        }
+        let message = match last_error {
+            Some(error) => format!("Native connection failed: {error}"),
+            None => "Native connection failed: host has no addresses".to_owned(),
+        };
+        Err(anyhow::Error::new(TransportError::Disconnected).context(message))
+    }
+}
+
 impl StreamTransport for TokioStreamTransport {
     fn connect<'a>(
         &'a self,
@@ -108,40 +142,30 @@ impl StreamTransport for TokioStreamTransport {
         timeout: Duration,
     ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
         Box::pin(async move {
-            ensure!(!timeout.is_zero(), "Invalid connect timeout");
-            let deadline = Instant::now() + timeout;
-            let addresses =
-                tokio::time::timeout_at(deadline, tokio::net::lookup_host((host, port)))
-                    .await
-                    .map_err(|_| {
-                        anyhow::Error::new(TransportError::Timeout)
-                            .context("Native connection failed")
-                    })?
-                    .map_err(|error| {
-                        anyhow::Error::new(TransportError::Disconnected)
-                            .context(format!("Native connection failed: {error}"))
-                    })?;
-            let mut last_error = None;
-            for address in addresses {
-                match tokio::time::timeout_at(deadline, TcpStream::connect(address)).await {
-                    Ok(Ok(stream)) => {
-                        return Ok(Box::new(TokioByteStream { stream }) as Box<dyn AsyncByteStream>)
-                    }
-                    Ok(Err(error)) => last_error = Some(error),
-                    Err(_) => {
-                        return Err(anyhow::Error::new(TransportError::Timeout)
-                            .context("Native connection failed"))
-                    }
-                }
-            }
-            let message = match last_error {
-                Some(error) => format!("Native connection failed: {error}"),
-                None => "Native connection failed: host has no addresses".to_owned(),
-            };
-            Err(anyhow::Error::new(TransportError::Disconnected).context(message))
+            let (stream, _) = Self::connect_tcp(host, port, timeout).await?;
+            Ok(Box::new(TokioByteStream { stream }) as Box<dyn AsyncByteStream>)
+        })
+    }
+
+    /// TLS 1.3 (or 1.2) with `server_name` as SNI and no ALPN, the server's
+    /// certificate verified for that name against the webpki roots. A
+    /// failed verification describes the presented chain in the error.
+    fn connect_tls<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        server_name: &'a str,
+        timeout: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        Box::pin(async move {
+            let (stream, deadline) = Self::connect_tcp(host, port, timeout).await?;
+            tls::handshake(stream, server_name, &format!("{host}:{port}"), deadline).await
         })
     }
 }
+
+#[path = "native_tls.rs"]
+mod tls;
 
 struct TokioByteStream {
     stream: TcpStream,
