@@ -24,10 +24,11 @@ export async function api(path, { method = "GET", body, env = process.env, fetch
   return response.status === 204 ? null : response.json();
 }
 
-export async function findComment(marker, { issue, ...options }) {
+/** The first comment carrying `marker`, written by `author` when one is given. */
+export async function findComment(marker, { issue, author, ...options }) {
   for (let page = 1; page <= 20; page += 1) {
     const comments = await api(`/issues/${issue}/comments?per_page=100&page=${page}`, options);
-    const found = comments.find((comment) => comment.body?.includes(marker));
+    const found = comments.find((comment) => comment.body?.includes(marker) && (!author || comment.user?.login === author));
     if (found) return found;
     if (comments.length < 100) return undefined;
   }
@@ -35,9 +36,9 @@ export async function findComment(marker, { issue, ...options }) {
 }
 
 /** Updates the comment carrying `marker`, or creates it when `createIfMissing`. */
-export async function upsertComment({ marker, body, createIfMissing = true, issue, ...options }) {
+export async function upsertComment({ marker, body, createIfMissing = true, issue, author, ...options }) {
   const number = issue ?? pullRequestEvent(options.env).pull_request.number;
-  const existing = await findComment(marker, { issue: number, ...options });
+  const existing = await findComment(marker, { issue: number, author, ...options });
   if (existing) return api(`/issues/comments/${existing.id}`, { method: "PATCH", body: { body }, ...options });
   if (createIfMissing) return api(`/issues/${number}/comments`, { method: "POST", body: { body }, ...options });
   return null;

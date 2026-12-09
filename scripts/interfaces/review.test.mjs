@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { compareListing, parseChangesets, parseListing, renderComment, surface } from "./review.mjs";
-import { decide } from "./approval.mjs";
+import { awaitRecord, decide, unrecorded } from "./approval.mjs";
 
 const listing = (rows) => parseListing(`# header\n${rows.join("\n")}\n`);
 const compare = (kind, before, after) => compareListing(kind, before && listing(before), listing(after));
@@ -235,7 +235,44 @@ test("approval follows the label and resets when the listings change afterwards"
   const reset = decide({ changed: true, labeled: true, approvedTree: "aaa", currentTree: "bbb" });
   assert.equal(reset.pass, false);
   assert.equal(reset.action, "reset");
-  assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb" }).action, "reset");
+  // The label is on the PR but its approval isn't recorded yet (#1122): wait, never reset.
+  assert.deepEqual(decide({ changed: true, labeled: true, currentTree: "bbb" }), {
+    pass: false,
+    action: "wait",
+    message: "The interfaces-approved label has no recorded approval yet.",
+  });
+  assert.equal(unrecorded().pass, false);
+  assert.equal(unrecorded().action, "none");
+  // A fork's PR can't write the record, so it fails at once as before.
+  assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb", canRecord: false }).action, "reset");
+});
+
+test("a check that finds the label without a record waits for it, then fails without resetting", async () => {
+  const clock = () => {
+    let t = 0;
+    return { now: () => t, sleep: async (ms) => (t += ms) };
+  };
+  const waiting = { outcome: decide({ changed: true, labeled: true, currentTree: "aaa" }) };
+  const recorded = { outcome: decide({ changed: true, labeled: true, approvedTree: "aaa", currentTree: "aaa" }) };
+
+  // The record appears on the third read.
+  let reads = 0;
+  const appears = await awaitRecord({ first: waiting, evaluate: async () => (++reads >= 3 ? recorded : waiting), ...clock() });
+  assert.equal(appears.pass, true);
+  assert.equal(reads, 3);
+
+  // It never appears: fail after the wait, and leave the label.
+  const c = clock();
+  const never = await awaitRecord({ first: waiting, evaluate: async () => waiting, ...c, seconds: 30, interval: 5000 });
+  assert.deepEqual(never, unrecorded(30));
+  assert.equal(c.now(), 30000);
+
+  // The comments can't be read: report that, not a missing approval.
+  const failed = { outcome: { ...waiting.outcome }, error: new Error("HTTP 502") };
+  const unreadable = await awaitRecord({ first: failed, evaluate: async () => failed, ...clock(), seconds: 10 });
+  assert.equal(unreadable.pass, false);
+  assert.equal(unreadable.action, "none");
+  assert.match(unreadable.message, /Could not read the recorded approval: HTTP 502/);
 });
 
 test("SQL schema listings flag migrations, version bumps and risky column changes", () => {
