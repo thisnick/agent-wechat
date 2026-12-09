@@ -1626,7 +1626,82 @@ sourceName: string | null,
  * Length of a Channels video in seconds. Omitted for other cards and when the card does not
  * say.
  */
-durationSeconds?: number, };
+durationSeconds?: number,
+/**
+ * Song details of a music card (subtype 3 or 76). Omitted for other cards.
+ */
+music?: LinkMusic, };
+export type LinkMusic = {
+/**
+ * `3` for a song card, `76` for a music-video card.
+ */
+subtype: number,
+/**
+ * Singer: the card's song singer, else its description.
+ */
+singer: string | null,
+/**
+ * Album name.
+ */
+album: string | null,
+/**
+ * Song cover address. When the card has none, the official client shows the card's
+ * thumbnail instead, which comes with the message's media like any link card's.
+ */
+coverUrl: string | null,
+/**
+ * Audio stream address: the stream, else the lower-bitrate stream.
+ */
+dataUrl: string | null,
+/**
+ * Lower-bitrate audio stream address, as the card states it.
+ */
+lowDataUrl: string | null,
+/**
+ * Lower-bandwidth page address, as the card states it.
+ */
+lowUrl: string | null,
+/**
+ * App ID. WeChat shows the icon and name registered under it below the card.
+ */
+appId: string | null,
+/**
+ * App name as the card states it. WeChat doesn't show it.
+ */
+appName: string | null,
+/**
+ * Song ID in the source app.
+ */
+mid: string | null,
+/**
+ * Song length as the card's `musicDuration` gives it. Its unit is set by the source app and
+ * has not been verified.
+ */
+duration: number | null,
+/**
+ * Lyrics.
+ */
+lyric: string | null,
+/**
+ * Channels object ID of a music video.
+ */
+mvObjectId: string | null,
+/**
+ * Channels nonce ID of a music video.
+ */
+mvNonceId: string | null,
+/**
+ * Channels nickname of the music video's maker.
+ */
+mvMakerNickname: string | null,
+/**
+ * Channels username of the music video's maker.
+ */
+mvMakerUsername: string | null,
+/**
+ * Address that operates the music video.
+ */
+mvOperationUrl: string | null, };
 export type LocationCoordinateSystem = "unknown";
 export type LocationCard = {
 /**
@@ -3247,7 +3322,89 @@ description?: string,
  * Address of a preview image for the card. It must be an http or https address without a
  * port or fragment.
  */
-thumbnailUrl?: string, };
+thumbnailUrl?: string, } | { "kind": "music" } & MusicSendRequest;
+export type MusicSendRequest = {
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * `3` for a song card (the default) or `76` for a music-video card. The official Linux
+ * client can't send or show a music-video card, so how one looks to the recipient is
+ * unverified.
+ */
+subtype?: number,
+/**
+ * Card title. It must not be blank.
+ */
+title: string,
+/**
+ * Address the card opens. It must be an http or https address.
+ */
+url: string,
+/**
+ * Singer. Optional.
+ */
+singer?: string,
+/**
+ * Album name. Optional.
+ */
+album?: string,
+/**
+ * Cover image address: an http or https address without a port, a fragment or a private IP
+ * address. It is also the card's thumbnail address. Optional.
+ */
+coverUrl?: string,
+/**
+ * Audio stream the card plays. Optional.
+ */
+dataUrl?: string,
+/**
+ * Lower-bitrate audio stream. Optional.
+ */
+lowDataUrl?: string,
+/**
+ * Lower-bandwidth page address. Optional.
+ */
+lowUrl?: string,
+/**
+ * App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it
+ * below the card, and no footer without one. Optional.
+ */
+appId?: string,
+/**
+ * Song ID in the source app. Optional.
+ */
+mid?: string,
+/**
+ * Song length, written as given to the card's `musicDuration`. Its unit is set by the source
+ * app and has not been verified. Optional.
+ */
+duration?: number,
+/**
+ * Lyrics. Optional.
+ */
+lyric?: string,
+/**
+ * Channels object ID of the music video. Required on a music-video card.
+ */
+mvObjectId?: string,
+/**
+ * Channels nonce ID of the music video. Required on a music-video card.
+ */
+mvNonceId?: string,
+/**
+ * Channels nickname of the music video's maker. Optional.
+ */
+mvMakerNickname?: string,
+/**
+ * Channels username of the music video's maker. Optional.
+ */
+mvMakerUsername?: string,
+/**
+ * Address that operates the music video. Optional.
+ */
+mvOperationUrl?: string, };
 export type ContactCardSendRequest = { "kind": "contact_card",
 /**
  * ID of the chat to send to.
