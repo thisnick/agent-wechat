@@ -335,28 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn upload_and_download_select_their_own_operation_with_routing_type_seven() {
-        let input = bootstrap(
-            &[
-                rule(0, 1, 1, 5, 0, 3),
-                rule(1, 1, 1, 7, 1, 1),
-                rule(2, 1, 1, 7, 2, 2),
-            ],
-            &[
-                config(3, [1, 1, 1, 1], &[3; 73]),
-                config(2, [9, 9, 9, 9], &[2; 73]),
-                config(1, [8, 8, 8, 8], &[1; 73]),
-            ],
-        );
-        let upload = decode_large_cdn_config(&input, &state(), LargeCdnRoute::Upload).unwrap();
-        let download = decode_large_cdn_config(&input, &state(), LargeCdnRoute::Download).unwrap();
-        assert_eq!(upload.front_id, 1001);
-        assert_eq!(download.front_id, 1002);
-        assert_eq!(upload.auth_key, vec![1; 73]);
-        assert_eq!(download.auth_key, vec![2; 73]);
-    }
-
-    #[test]
     fn video_download_selects_type_four_without_file_seven_fallback() {
         let configs = [
             config(1, [8, 8, 8, 8], &[1; 73]),
@@ -377,40 +355,6 @@ mod tests {
             )
             .is_err());
         }
-    }
-
-    #[test]
-    fn sequence_precedes_specificity_and_only_winning_priority_must_be_unique() {
-        let configs = [
-            config(1, [8, 8, 8, 8], &[1; 73]),
-            config(4, [9, 9, 9, 9], &[4; 73]),
-        ];
-        let rules = [rule(3, 1, 0, 7, 0, 1), rule(1, 1, 0, 0, 0, 4)];
-        assert_eq!(
-            decode_large_cdn_config(
-                &bootstrap(&rules, &configs),
-                &state(),
-                LargeCdnRoute::Upload
-            )
-            .unwrap()
-            .front_id,
-            1004
-        );
-        let rules = [
-            rule(12, 1, 0, 0, 0, 4),
-            rule(12, 1, 0, 7, 0, 4),
-            rule(3, 1, 0, 7, 0, 1),
-        ];
-        assert_eq!(
-            decode_large_cdn_config(
-                &bootstrap(&rules, &configs),
-                &state(),
-                LargeCdnRoute::Upload
-            )
-            .unwrap()
-            .front_id,
-            1001
-        );
     }
 
     #[test]

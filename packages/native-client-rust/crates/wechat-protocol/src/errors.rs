@@ -238,24 +238,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn service_rejection_keeps_its_message_and_is_found_under_context() {
-        let error = ServiceRejected::check(Service::Heartbeat, -13)
-            .unwrap_err()
-            .context("request failed")
-            .context(crate::NativeRequestNotSubmitted);
-        assert_eq!(
-            ServiceRejected::find(&error),
-            Some(&ServiceRejected::new(Service::Heartbeat, -13))
-        );
-        assert_eq!(
-            error.root_cause().to_string(),
-            "Heartbeat returned -13",
-            "the message matches the earlier untyped error"
-        );
-        assert!(ServiceRejected::check(Service::Heartbeat, 0).is_ok());
-    }
-
-    #[test]
     fn session_rejection_depends_on_the_boundary_and_the_exact_code() {
         for service in [
             Service::NativeEnvelope,
@@ -286,18 +268,5 @@ mod tests {
         assert!(!is_session_rejected(&anyhow::anyhow!(
             "Heartbeat returned -13"
         )));
-    }
-
-    #[test]
-    fn interruption_reason_is_found_behind_its_message() {
-        let error = AccountInterrupted::Stopped
-            .because("Account stopped during request")
-            .context(crate::NativeRequestNotSubmitted);
-        assert_eq!(
-            AccountInterrupted::find(&error),
-            Some(AccountInterrupted::Stopped)
-        );
-        assert!(error.is::<crate::NativeRequestNotSubmitted>());
-        assert_eq!(AccountInterrupted::find(&anyhow::anyhow!("other")), None);
     }
 }

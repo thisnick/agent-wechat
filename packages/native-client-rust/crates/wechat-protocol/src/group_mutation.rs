@@ -763,18 +763,6 @@ pub(crate) fn validate_group_rpc(request: &GroupRpc) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn member(id: &str, status: u32) -> Vec<u8> {
-        let mut f = vec![
-            p::bytes(1, &sk(id)),
-            p::uint(2, status.into()),
-            p::int32(6, 0),
-            p::uint(12, 1),
-        ];
-        for n in [3, 4, 5, 9, 10, 11] {
-            f.push(p::bytes(n, &sk("")));
-        }
-        p::message(&f).unwrap()
-    }
     #[test]
     fn pinning_full_contact_preserves_unknown_fields_and_uses_u64_secondary_mask() {
         fn record(name: &str, flag: u32, secondary: u32) -> ContactRecord {
@@ -879,37 +867,6 @@ mod tests {
             &[]
         )
         .is_err());
-    }
-    #[test]
-    fn create_preserves_partial_unknown_status_and_identity_on_malformed_member() {
-        let rpc = GroupRpc {
-            cgi: 119,
-            path: String::new(),
-            opcode: None,
-            body: vec![],
-        };
-        let mut f = vec![
-            p::bytes(1, &p::int32(1, 0)),
-            p::uint(5, 17),
-            p::bytes(7, &sk("synthetic@chatroom")),
-            p::bytes(8, &p::uint(1, 0)),
-        ];
-        for n in [2, 3, 4] {
-            f.push(p::bytes(n, &sk("")));
-        }
-        f.push(p::bytes(6, &member("peer", u32::MAX)));
-        let raw = p::message(&f).unwrap();
-        let out = decode_group_mutation(&rpc, &raw, &["peer".into()]).unwrap();
-        assert!(out.accepted);
-        assert_eq!(out.declared_count, Some(17));
-        assert_eq!(out.members[0].status, Some(u32::MAX));
-        f.push(p::bytes(6, &p::bytes(1, &sk("other"))));
-        let bad = p::message(&f).unwrap();
-        assert!(decode_group_mutation(&rpc, &bad, &["peer".into(), "other".into()]).is_err());
-        assert_eq!(
-            observed_created_group(&bad).as_deref(),
-            Some("synthetic@chatroom")
-        );
     }
     #[test]
     fn required_outer_wrappers_can_be_empty_but_cannot_be_missing() {

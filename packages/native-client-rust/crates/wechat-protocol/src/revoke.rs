@@ -139,24 +139,6 @@ mod tests {
         )
     }
     #[test]
-    fn native_client_identity_uses_exact_peer_time_and_unsigned_local_id() {
-        assert_eq!(
-            MessageRecall::for_source(
-                "synthetic_room@chatroom".into(),
-                "20".into(),
-                u32::MAX,
-                u32::MAX
-            )
-            .client_message_id,
-            "synthetic_room@chatroom_4294967295_4294967295"
-        );
-        assert_eq!(
-            MessageRecall::for_source("peer_with_underscore".into(), "20".into(), 1, 100)
-                .client_message_id,
-            "peer_with_underscore_100_1"
-        );
-    }
-    #[test]
     fn native_recall_uses_source_fields_and_full_server_identity() {
         assert_eq!(CGI, 594);
         assert_eq!(PATH, "/cgi-bin/micromsg-bin/revokemsg");

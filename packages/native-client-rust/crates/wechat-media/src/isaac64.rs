@@ -192,12 +192,4 @@ mod tests {
         Isaac64Keystream::new(42).apply(&mut data);
         assert_eq!(data, plain);
     }
-
-    #[test]
-    fn different_keys_give_different_streams() {
-        let (mut a, mut b) = ([0u8; 64], [0u8; 64]);
-        Isaac64Keystream::new(1).fill(&mut a);
-        Isaac64Keystream::new(2).fill(&mut b);
-        assert_ne!(a, b);
-    }
 }

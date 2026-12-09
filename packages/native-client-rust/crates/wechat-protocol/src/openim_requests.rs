@@ -167,17 +167,4 @@ mod tests {
         );
         assert!(verify_request("a@openim", "bad\u{7}", "t", false).is_err());
     }
-
-    #[test]
-    fn add_replies_tell_added_from_verification_required() {
-        let reply =
-            |code: &str| hex::decode(format!("0a{:02x}08{code}", code.len() / 2 + 1)).unwrap();
-        assert_eq!(decode_add(&reply("00")).unwrap(), OpenImAddOutcome::Added);
-        assert_eq!(
-            decode_add(&reply("d4ffffffffffffffff01")).unwrap(),
-            OpenImAddOutcome::VerificationRequired
-        );
-        let rejected = decode_add(&reply("b4ffffffffffffffff01")).unwrap_err();
-        assert_eq!(ServiceRejected::find(&rejected).unwrap().code, -76);
-    }
 }

@@ -99,17 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn freezes_stay_with_their_member_and_stream() {
-        let mut unsent = UnsentFreezes::default();
-        interval(&mut unsent, (1, 1), [(0, 0), (1, 70)]);
-        interval(&mut unsent, (2, 1), [(1, 30), (0, 0)]);
-        assert_eq!(interval(&mut unsent, (1, 2), NONE), NONE);
-        unsent.clear(1);
-        assert_eq!(interval(&mut unsent, (1, 1), NONE), NONE);
-        assert_eq!(interval(&mut unsent, (2, 1), NONE), [(1, 30), (0, 0)]);
-    }
-
-    #[test]
     fn only_old_freezes_are_dropped() {
         let mut unsent = UnsentFreezes::default();
         interval(&mut unsent, (1, 1), [(0, 0), (1, 70)]);

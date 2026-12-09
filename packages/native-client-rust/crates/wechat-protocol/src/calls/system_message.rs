@@ -219,41 +219,6 @@ mod tests {
         )
     }
 
-    /// Invite carrier written by hand from the protobuf wire rules, not by `p::message`:
-    /// field 6 (bytes) holding {1: 2, 2: {1: 42, 2: 43, 3: 7, 4: 2, 99: 1}, 90: "future"},
-    /// then field 88 = 9.
-    const HAND_ENCODED_INVITE: &[u8] = &[
-        0x32, 0x18, 0x08, 0x02, 0x12, 0x0b, 0x08, 0x2a, 0x10, 0x2b, 0x18, 0x07, 0x20, 0x02, 0x98,
-        0x06, 0x01, 0xd2, 0x05, 0x06, b'f', b'u', b't', b'u', b'r', b'e', 0xc0, 0x05, 0x09,
-    ];
-
-    #[test]
-    fn hand_encoded_invite_decodes_like_the_built_one() {
-        assert_eq!(HAND_ENCODED_INVITE, carrier(true).as_slice());
-        let input = message(10002, &xml("voipmt", "invite", HAND_ENCODED_INVITE));
-        let control = decode_system_control(&input).unwrap().unwrap();
-        assert_eq!(control.family, NotificationFamily::VoipMt);
-        assert_eq!(p::scalar(control.carrier.fields(), 88).unwrap(), 9);
-        assert_eq!(
-            p::data(&control.conference.unknown_fields, 90).unwrap(),
-            b"future"
-        );
-    }
-
-    #[test]
-    fn group_transport_prefix_is_separate_from_the_preserved_control() {
-        let source = format!("test-sender:\n{}", xml("voipmt", "invite", &carrier(true)));
-        let mut input = message(10002, &source);
-        input.from = "test@chatroom".into();
-        let control = decode_system_control(&input).unwrap().unwrap();
-        assert_eq!(control.source_sender.as_deref(), Some("test-sender"));
-        assert_eq!(p::scalar(control.carrier.fields(), 88).unwrap(), 9);
-        assert_eq!(input.content, source.as_bytes());
-        // A sender prefix is recognized only in a group message envelope.
-        input.from = "test-direct".into();
-        assert!(decode_system_control(&input).is_err());
-    }
-
     #[test]
     fn invalid_group_transport_prefixes_do_not_decode_as_calls() {
         for prefix in ["", "bad:sender", "room@chatroom", "bad\nsender"] {

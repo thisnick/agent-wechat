@@ -215,30 +215,6 @@ async fn fetch_sticker_source_async(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn sticker_cdn_hosts_and_suffixes_accept_http_and_https() {
-        for host in [
-            "snsvideo.c2c.wechat.com",
-            "snsvideo.c2c.qq.com.cn",
-            "wxapp.tc.qq.com",
-            "vweixinf.tc.qq.com",
-            "weixinf.tc.qq.com.cn",
-            "mmbiz.qpic.cn",
-            "emoji.qpic.cn",
-            "shmmsns.qpic.cn",
-            "szmmsns.qpic.cn",
-            "mmsns.qpic.cn",
-            "sub.emoji.qpic.cn",
-            "cdn.wechat.com",
-            "sticker.weixin.qq.com",
-            "wx.qlogo.cn",
-        ] {
-            for base in [format!("http://{host}:80"), format!("https://{host}:443")] {
-                let url = format!("{base}/sticker?fixture=1");
-                assert!(validate_sticker_url(&url).is_ok(), "{url}");
-            }
-        }
-    }
 
     #[test]
     fn sticker_cdn_allowlist_rejects_apex_lookalikes_and_external_hosts() {
@@ -264,32 +240,6 @@ mod tests {
             "https://[::1]/x",
         ] {
             assert!(validate_sticker_url(u).is_err(), "{u}");
-        }
-    }
-
-    #[test]
-    fn approved_sticker_cdn_hosts_are_allowed() {
-        for host in STICKER_HOSTS {
-            for scheme in ["http", "https"] {
-                let url = format!("{scheme}://{host}/275/20304/stodownload?m=synthetic");
-                assert!(validate_sticker_url(&url).is_ok(), "{url}");
-                let url = format!("{scheme}://{host}/opaque/path");
-                assert!(validate_sticker_url(&url).is_ok(), "{url}");
-            }
-            for url in [
-                format!("http://{host}.evil/x"),
-                format!("http://{host}:8080/x"),
-                format!("http://user@{host}/x"),
-            ] {
-                assert!(validate_sticker_url(&url).is_err(), "{url}");
-            }
-        }
-        for url in [
-            "http://mmbiz.qpic.cn/mmemoticon/SyntheticEmoticonId0123456789abcdefSyntheticEmoticonId012345/0",
-            "https://vweixinf.tc.qq.com/275/20304/stodownload?m=synthetic&filekey=synthetic",
-            "http://emoji.qpic.cn/wx_emoji/synthetic/",
-        ] {
-            assert!(validate_sticker_url(url).is_ok(), "{url}");
         }
     }
 

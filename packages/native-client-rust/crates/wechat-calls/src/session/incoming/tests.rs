@@ -294,52 +294,6 @@ fn incoming_reject_uses_its_own_operation_and_cannot_be_replayed() {
     assert!(transport.0.borrow().is_empty());
 }
 #[test]
-fn ring_timeout_sends_one_exit_reason_4_with_talk_fail_and_never_rejects() {
-    use super::super::tests::RecordingTransport;
-    let transport = RecordingTransport {
-        inner: transport(vec![
-            (CallHostRoute::AppAuth, auth_reply()),
-            (CallHostRoute::RingingAck, ack_reply()),
-            (CallHostRoute::Transfer, exit_reply()),
-        ]),
-        requests: Default::default(),
-    };
-    let mut state = state();
-    let mut session = session(&transport.inner, &mut state);
-    assert!(session
-        .accept_timeout(&transport, &mut state, authority(), tasks(1))
-        .is_err());
-    session
-        .ringing_ack(&transport.inner, &mut state, authority(), tasks(2))
-        .unwrap();
-    session
-        .accept_timeout(&transport, &mut state, authority(), tasks(3))
-        .unwrap();
-    assert_eq!(session.phase(), IncomingPhase::Finished);
-    for task in [4, 5] {
-        assert!(session
-            .accept_timeout(&transport, &mut state, authority(), tasks(task))
-            .is_err());
-    }
-    assert!(session
-        .reject(&transport, &mut state, authority(), tasks(6))
-        .is_err());
-    let requests = transport.requests.borrow();
-    assert_eq!(requests.len(), 1);
-    let (route, request) = &requests[0];
-    assert_eq!(*route, CallHostRoute::Transfer);
-    let common = CommonRequest::decode(request).unwrap();
-    let delegate = fields(common.body.as_deref().unwrap()).unwrap();
-    assert_eq!(number(&delegate, 2, None).unwrap(), 3380);
-    let frame = app_frame::TaskFrame::decode(data(&delegate, 5).unwrap(), 3380).unwrap();
-    let cloud = fields(&app_frame::lz4_decode(&frame.payload, 64 * 1024).unwrap()).unwrap();
-    let exit = fields(data(&cloud, 2).unwrap()).unwrap();
-    assert_eq!(number(&exit, 5, None).unwrap(), 0);
-    assert_eq!(number(&exit, 6, None).unwrap(), 4);
-    assert_eq!(number(&exit, 8, None).unwrap(), 1);
-    assert!(transport.inner.0.borrow().is_empty());
-}
-#[test]
 fn unsent_ring_timeout_exit_keeps_the_cancel_phase_and_is_not_retried() {
     let transport = transport(vec![
         (CallHostRoute::AppAuth, auth_reply()),

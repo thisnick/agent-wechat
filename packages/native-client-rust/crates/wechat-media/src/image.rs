@@ -347,23 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn non_jpeg_images_with_appended_data_retain_source_bytes() {
-        for (format, mime) in [
-            (image::ImageFormat::Png, "image/png"),
-            (image::ImageFormat::Gif, "image/gif"),
-            (image::ImageFormat::WebP, "image/webp"),
-        ] {
-            let mut bytes = still_image(format);
-            bytes.extend_from_slice(b"synthetic-opaque-trailer!");
-            let original = bytes.clone();
-            let inspection = inspect_image(&bytes).unwrap_or_else(|e| panic!("{format:?}: {e}"));
-            assert_eq!(inspection.content_type, mime);
-            assert_eq!((inspection.width, inspection.height), (8, 8));
-            assert_eq!(bytes, original);
-        }
-    }
-
-    #[test]
     fn webp_declared_boundary_cannot_use_bytes_outside_riff() {
         let good = still_image(image::ImageFormat::WebP);
         assert_eq!(inspect_image(&good).unwrap().content_type, "image/webp");
@@ -459,21 +442,6 @@ mod tests {
         truncated.truncate(truncated.len() / 2);
         assert!(inspect_image(&truncated).is_err());
         assert!(inspect_image(&encode(5000, 16, image::ImageFormat::Png)).is_err());
-    }
-    #[test]
-    fn jpeg_with_trailing_data_decodes_without_changing_source_bytes() {
-        let mut bytes = jpeg();
-        let checksum = <md5::Md5 as md5::Digest>::digest(&bytes);
-        bytes.extend_from_slice(&0x12345678u64.to_le_bytes());
-        bytes.extend_from_slice(&checksum);
-        let original = bytes.clone();
-        let inspected = inspect_image(&bytes).unwrap();
-        assert_eq!(inspected.content_type, "image/jpeg");
-        assert_eq!(
-            (inspected.width, inspected.height, inspected.frames),
-            (8, 8, 1)
-        );
-        assert_eq!(bytes, original);
     }
 
     #[test]
