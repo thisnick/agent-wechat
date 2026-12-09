@@ -497,18 +497,22 @@ impl Core {
         if writes.is_empty() {
             return Ok(());
         }
-        let all = writes.iter().map(|(_, write)| write.clone()).collect();
-        match self.write_moments(account, all).await {
+        // A write that succeeds announces its notices; only a write the
+        // profile refuses for good is retried alone and skipped.
+        let all: Vec<_> = writes.iter().map(|(_, write)| write.clone()).collect();
+        match self.write_moments(account, all.clone()).await {
+            Ok(()) => return self.announce_moment_notices(account, all).await,
             Err(error) if refused_for_good(&error) => {}
-            other => return other,
+            Err(error) => return Err(error),
         }
         for (index, write) in writes {
-            match self.write_moments(account, vec![write]).await {
+            match self.write_moments(account, vec![write.clone()]).await {
+                Ok(()) => self.announce_moment_notices(account, vec![write]).await?,
                 Err(error) if refused_for_good(&error) => {
                     let item = &reply.commands[index];
                     self.skip_moments_command(account, batch, index, item, Skipped::Unwritable)?;
                 }
-                other => other?,
+                Err(error) => return Err(error),
             }
         }
         Ok(())

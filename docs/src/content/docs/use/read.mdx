@@ -396,3 +396,5 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unr
 </Tabs>
 
 Each notice says whether it is a `like`, `comment`, `reply` or `mention`, who sent it, the post's ID and whether it is unread. Pass `next` as `--before` (`before=` in the HTTP API) for older notices. Notices of a post you muted arrive already read, and a deleted comment's notice disappears.
+
+To react as notices arrive instead of listing them again, follow the [event stream](#follow-new-messages). Each stored notice arrives once as a `moment_notice.committed` event whose `data` is the notice as the list shows it, with the same `id`. When a deleted comment takes a notice off the list, a `moment_notice.removed` event names its `id`, `momentId` and `commentId`. To answer a comment, see [React to Moments](/use/send/#react-to-moments).

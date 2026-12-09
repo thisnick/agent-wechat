@@ -325,6 +325,9 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:group-refreshed:", 22 + RECEIPT),
     event("event:message:", MESSAGE),
     event("event:message-expanded:", MESSAGE),
+    // A Moments notice's profile row ID: a signed 64-bit integer in decimal.
+    event("event:moment-notice:", 20 + 20),
+    event("event:moment-notice-removed:", 28 + 20),
     event("event:partial-thread-entry-read:", 32 + RECEIPT),
     event("event:partial-thread-exit-read:", 31 + RECEIPT),
     event("event:pat-recall:", 17 + RECEIPT),

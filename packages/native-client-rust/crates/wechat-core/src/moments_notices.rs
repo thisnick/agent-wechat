@@ -2,15 +2,30 @@
 //! account's posts and comments that the Moments sync stored in the
 //! profile's `SnsMessage_tmp3`, read from there as the official client lists
 //! them, newest first. Unread counts are read, not stored.
+//!
+//! The event log announces them: `moment_notice.committed` carries a notice
+//! the Moments sync stored, as the list shows it, and
+//! `moment_notice.removed` a notice a deleted comment took off the list. Both
+//! are appended after the `sns.db` write commits, once per notice ID, so
+//! applying a staged reply again after a restart appends only what is
+//! missing.
 use crate::moments::coded;
-use crate::moments_types::{MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeReplyTo};
+use crate::moments_types::{
+    MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeRemoved, MomentNoticeReplyTo,
+};
 use crate::Core;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::sync::Arc;
 use wechat_error::codes;
 use wechat_profile::{
-    MomentNoticeRecord, MOMENT_ACTION_COMMENT, MOMENT_ACTION_LIKE, MOMENT_ACTION_MENTION,
+    MomentNoticeRecord, MomentSyncWrite, MOMENT_ACTION_COMMENT, MOMENT_ACTION_LIKE,
+    MOMENT_ACTION_MENTION,
 };
+
+/// Event kind of a notice the Moments sync stored.
+pub(crate) const MOMENT_NOTICE_COMMITTED: &str = "moment_notice.committed";
+/// Event kind of a notice a deleted comment took off the list.
+pub(crate) const MOMENT_NOTICE_REMOVED: &str = "moment_notice.removed";
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
@@ -99,6 +114,53 @@ pub(crate) fn notice(record: &MomentNoticeRecord) -> MomentNotice {
 }
 
 impl Core {
+    /// Announce the notices Moments sync `writes` stored or took off the
+    /// list, once they are in the profile. Each event is keyed by its notice
+    /// ID, so announcing the same writes again appends nothing twice.
+    pub(crate) async fn announce_moment_notices(
+        self: &Arc<Self>,
+        account: &str,
+        writes: Vec<MomentSyncWrite>,
+    ) -> Result<()> {
+        let names_notices = writes.iter().any(|write| {
+            matches!(
+                write,
+                MomentSyncWrite::Notice(_) | MomentSyncWrite::RetractComment { .. }
+            )
+        });
+        if !names_notices {
+            return Ok(());
+        }
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let found = core
+                .profile_reader_owned(&account)?
+                .moment_sync_notices(&writes)?;
+            for record in &found.listed {
+                let notice = notice(record);
+                let key = format!("moment-notice:{}", notice.id);
+                let data = serde_json::to_value(&notice)?;
+                core.store
+                    .append_event_once(&account, &key, MOMENT_NOTICE_COMMITTED, &data)?;
+            }
+            for record in &found.removed {
+                let removed = MomentNoticeRemoved {
+                    id: record.local_id.to_string(),
+                    moment_id: record.feed_id.to_string(),
+                    comment_id: notice(record).comment_id,
+                };
+                let key = format!("moment-notice-removed:{}", removed.id);
+                let data = serde_json::to_value(&removed)?;
+                core.store
+                    .append_event_once(&account, &key, MOMENT_NOTICE_REMOVED, &data)?;
+            }
+            Ok(())
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
     /// One page of Moments notices from the profile, newest first.
     pub async fn moment_notices(
         self: &Arc<Self>,

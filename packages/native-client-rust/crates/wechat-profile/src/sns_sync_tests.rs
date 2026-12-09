@@ -255,6 +255,72 @@ fn a_comment_and_its_deletion_in_one_reply_end_deleted_and_a_replay_changes_noth
 }
 
 #[test]
+fn sync_notices_name_what_the_writes_stored_and_what_deleted_comments_marked() {
+    let (_temp, location, keys, options) = profile();
+    let comment = notice(MOMENT_ACTION_COMMENT, "", 0, None);
+    let like = notice(MOMENT_ACTION_LIKE, "l1", 0, None);
+    let mut kept = notice(MOMENT_ACTION_COMMENT, "c2", 0, None);
+    kept.comment_id = 13;
+    let first = [comment.clone(), like.clone(), kept.clone()].map(MomentSyncWrite::Notice);
+    apply_moments_sync(&location, &keys, &first, &options).unwrap();
+    let ids = |records: &[MomentNoticeRecord]| {
+        records
+            .iter()
+            .map(|r| (r.kind, r.comment_id))
+            .collect::<Vec<_>>()
+    };
+    let found = reader(&location, &keys)
+        .moment_sync_notices(&first)
+        .unwrap();
+    assert_eq!(
+        ids(&found.listed),
+        [
+            (MOMENT_ACTION_COMMENT, 12),
+            (MOMENT_ACTION_LIKE, 12),
+            (MOMENT_ACTION_COMMENT, 13)
+        ]
+    );
+    assert!(found.removed.is_empty());
+    let listed: Vec<_> = found.listed.iter().map(|r| r.local_id).collect();
+    // Written again, each notice is found as the one already stored, with the
+    // same row ID.
+    apply_moments_sync(&location, &keys, &first, &options).unwrap();
+    let again = reader(&location, &keys)
+        .moment_sync_notices(&first)
+        .unwrap();
+    assert_eq!(
+        again.listed.iter().map(|r| r.local_id).collect::<Vec<_>>(),
+        listed
+    );
+    // Comment 12 is deleted: its notice is named as removed and no longer as
+    // listed; the like (not a type a deletion marks) and comment 13 stay.
+    let retract = MomentSyncWrite::RetractComment {
+        feed_id: BIG + 1,
+        comment_id: 12,
+        comment64_id: 0,
+    };
+    let second = [MomentSyncWrite::Notice(comment), retract];
+    apply_moments_sync(&location, &keys, &second, &options).unwrap();
+    let found = reader(&location, &keys)
+        .moment_sync_notices(&second)
+        .unwrap();
+    assert!(found.listed.is_empty());
+    assert_eq!(
+        found.removed.iter().map(|r| r.local_id).collect::<Vec<_>>(),
+        [listed[0]]
+    );
+    // Other writes name no notices.
+    let others = [MomentSyncWrite::Mute {
+        tid: BIG + 1,
+        muted: true,
+    }];
+    let found = reader(&location, &keys)
+        .moment_sync_notices(&others)
+        .unwrap();
+    assert!(found.listed.is_empty() && found.removed.is_empty());
+}
+
+#[test]
 fn the_top_item_keeps_its_read_time_and_is_read_only_after_it() {
     let (_temp, location, keys, options) = profile();
     let top = |tid, create_time| MomentSyncWrite::TopItem {
