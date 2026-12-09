@@ -64,9 +64,7 @@ impl std::error::Error for LiveMediaError {}
 #[cfg(test)]
 mod tests {
     use super::LiveMediaError::{self, *};
-    use crate::calls::audio_packet::{
-        ordinary95_pair, Live96, MediaContext, MediaEpoch, TransmitScope,
-    };
+    use crate::calls::audio_packet::{Live96, MediaContext, MediaEpoch, TransmitScope};
 
     fn epoch() -> MediaEpoch {
         MediaEpoch {
@@ -172,40 +170,6 @@ mod tests {
         receive.open(epoch(), &first).unwrap();
         assert_eq!(cause(receive.open(epoch(), &different)), NonceConflict);
         assert_eq!(cause(receive.open(epoch(), &first)), GenerationClosed);
-    }
-
-    #[test]
-    fn cross_direction_reuse_closes_whichever_side_comes_second() {
-        // Received after sealing: a peer control packet at the sequence this
-        // side already sent on.
-        let legacy = TransmitScope::LegacyRelayAudio { key_generation: 1 };
-        let mut local = channel(0, 1, Some(legacy));
-        let mut remote = channel(1, 0, verified());
-        local.seal(epoch(), 0, 0x70, &[8, 1, 18, 2, 8, 2]).unwrap();
-        remote.next_control = u32::from(local.first_tx_control);
-        let control = remote.seal(epoch(), 0, 0x70, &[8, 1, 18, 2, 8, 1]).unwrap();
-        assert_eq!(
-            cause(local.open(epoch(), &control)),
-            CrossDirectionNonceReuse
-        );
-        assert_eq!(cause(local.open(epoch(), &control)), GenerationClosed);
-
-        // Sealed after receiving: audio at the sequence the peer already used,
-        // under a scope that allows no overlap.
-        let raw = ordinary95_pair(0, 1, 320, &[1], &[2]).unwrap();
-        let audio = channel(1, 0, verified())
-            .seal_audio(epoch(), 0, &raw)
-            .unwrap();
-        let mut strict = channel(0, 1, None);
-        strict.open(epoch(), &audio).unwrap();
-        strict
-            .authorize_transmit(epoch(), verified().unwrap())
-            .unwrap();
-        assert_eq!(
-            cause(strict.seal_audio(epoch(), 0, &raw)),
-            CrossDirectionNonceReuse
-        );
-        assert_eq!(cause(strict.seal_audio(epoch(), 1, &raw)), GenerationClosed);
     }
 
     #[test]

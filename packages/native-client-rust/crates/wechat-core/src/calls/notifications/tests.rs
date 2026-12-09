@@ -825,33 +825,3 @@ async fn unregistered_synchronous_preparation_ignores_or_ends_without_false_canc
         assert_eq!(f.backend.stopped.load(Ordering::SeqCst), 0);
     }
 }
-
-#[tokio::test]
-async fn incoming_video_invite_admits_video_offer_when_direct_video_enabled() {
-    let mut f = Fixture::new();
-    f.backend.direct_video.store(true, Ordering::Release);
-    f.live();
-    let mut client = f.client(true).await;
-    f.stage(batch(55, false, 1, "synthetic_self"));
-    let snapshot = f
-        .core
-        .call_service("one")
-        .unwrap()
-        .current("one", "fixture")
-        .await
-        .unwrap();
-    let pending = snapshot.current_pending_offer.unwrap();
-    assert_eq!(pending.call_type, CallType::Video);
-    assert_eq!(
-        ready(&f, &mut client, CallReadyScope::All).await,
-        CallCommandStatus::Accepted
-    );
-    let attempt = tokio::time::timeout(Duration::from_secs(1), f.attempts.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    attempt.reply.send(IncomingPreparation::Acked).unwrap();
-    let offer = offered(&f).await;
-    assert_eq!(offer.call_id, pending.call_id);
-    assert_eq!(offer.call_type, CallType::Video);
-}

@@ -333,6 +333,9 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(group_mutation_raw(request: &wechat_protocol::GroupRpc) -> Vec<u8> => group_mutation_raw);
     forward!(group_detail_raw(room: &str) -> Vec<u8> => group_detail_raw);
     forward!(group_qr_code_raw(room: &str) -> Vec<u8> => group_qr_code_raw);
+    forward!(resolve_web_a8key(
+        request: &wechat_protocol::webview_a8key::WebA8KeyRequest
+    ) -> wechat_protocol::webview_a8key::WebA8KeyResponse => resolve_web_a8key);
     forward!(contact_rpc_raw(request: &wechat_protocol::ContactRpc) -> Vec<u8> => contact_rpc_raw);
     forward!(lookup_room_raw(room: &str, version: u32) -> Vec<u8> => lookup_room_raw);
     forward!(lookup_room_receipt(room: &str, version: u32) -> wechat_protocol::MetadataReply<wechat_protocol::RoomRoster> => lookup_room_receipt);
@@ -355,10 +358,44 @@ impl crate::upstream::Upstream for BoundUpstream {
             request.send(scoped).await
         })
     }
+    fn moments_cdn_download(
+        &self,
+        routes: &wechat_protocol::moments::SnsCdnRoutes,
+        source: &wechat_protocol::moments::SnsMediaSource,
+        target: wechat_protocol::moments::SnsDownloadTarget,
+    ) -> Result<(
+        wechat_protocol::moments::SnsMediaReply,
+        wechat_protocol::moments::SnsCdnDownloadNotes,
+    )> {
+        block_on(wechat_protocol::moments::download_sns_video_cdn(
+            routes,
+            source,
+            target,
+            &*self.transport.streams,
+            &*self.public_http,
+            &*self.transport.clock,
+        ))
+    }
+    fn moments_upload(
+        &self,
+        routes: &wechat_protocol::moments::SnsCdnRoutes,
+        upload: &wechat_protocol::moments::SnsUpload,
+    ) -> Result<wechat_protocol::moments::SnsUploaded> {
+        // Each read or write may wait up to 120 seconds, as for chat uploads.
+        block_on(wechat_protocol::moments::upload_sns(
+            routes,
+            upload,
+            &*self.transport.streams,
+            std::time::Duration::from_secs(120),
+        ))
+    }
     forward!(favorites_delete(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete);
     forward!(favorites_bind_tags(bindings: &[wechat_protocol::favorites::FavoriteTagBinding]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_bind_tags);
     forward!(favorites_rename_tags(renames: &[wechat_protocol::favorites::FavoriteTagRename]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_rename_tags);
     forward!(favorites_delete_tags(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete_tags);
+    forward!(favorites_add(request: &wechat_protocol::favorites::FavoriteAddRequest) -> wechat_protocol::favorites::FavoriteAddReply => favorites_add);
+    forward!(favorites_touch(id: u32, update_time: u32) -> wechat_protocol::favorites::FavoriteTouchReply => favorites_touch);
+    forward!(favorites_check_fast_upload(checks: &[wechat_protocol::favorites::FavoriteFastUploadCheck]) -> Vec<wechat_protocol::favorites::FavoriteFastUploadResult> => favorites_check_fast_upload);
     forward!(download_voice(server_id: u64, length: u32, offset: u32) -> wechat_protocol::VoiceChunk => download_voice_chunk);
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);

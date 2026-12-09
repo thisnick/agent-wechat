@@ -1,8 +1,9 @@
 //! `wx moments`: list the feed or one person's album, read one post, save a
-//! post's photo or video, and publish links, articles, Channels, music, or
-//! other content cards.
+//! post's photo or video, list notices, like, unlike, comment on and delete a
+//! comment of a post, and publish a post and delete your own post.
 use super::*;
-use clap::{Args, ValueEnum};
+use sha2::{Digest, Sha256};
+use wechat_store::MomentPostJob;
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
@@ -43,286 +44,160 @@ pub enum MomentsCommand {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Publish a Moments post (links, articles, Channels, music, and more).
-    Post {
-        /// Kind of Moments post to publish.
-        #[command(subcommand)]
-        command: Box<MomentsPostCommand>,
+    /// List the likes, comments, replies and mentions on your posts and
+    /// comments that the Moments sync stored, newest first.
+    Notices {
+        /// Only unread notices.
+        #[arg(long)]
+        unread: bool,
+        /// Continue below this notice ID: the previous page's `next`.
+        #[arg(long)]
+        before: Option<String>,
+        /// Return at most this many notices (1-100, default 20).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: Option<u32>,
+    },
+    /// Like a post. Liking a post you already like changes nothing.
+    Like {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Take your like of a post back.
+    Unlike {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Comment on a post, or reply to one of its comments. It is sent once:
+    /// retry with the printed idempotency key, never without it.
+    Comment {
+        /// Post ID from wx moments list.
+        id: String,
+        /// Comment text.
+        text: String,
+        /// Reply to this comment ID, from the post's comments.
+        #[arg(long)]
+        reply_to: Option<String>,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// Delete one of your comments on a post.
+    Uncomment {
+        /// Post ID from wx moments list.
+        id: String,
+        /// Comment ID, from the post's comments.
+        comment: String,
+    },
+    /// Publish a post. It is sent once: when its outcome is unknown it is
+    /// not sent again; check your album before posting again.
+    Post(Box<PostArgs>),
+    /// Delete one of your own posts. Deleting it again leaves it deleted.
+    Delete {
+        /// Post ID from wx moments list.
+        id: String,
     },
 }
 
-/// Visibility of a published Moments post.
-#[derive(Clone, Copy, ValueEnum)]
-pub enum PostVisibilityArg {
-    /// Visible to all friends.
-    Public,
-    /// Visible only to the author.
-    Private,
-    /// Visible only to the listed users and tags.
-    Include,
-    /// Hidden from the listed users and tags.
-    Exclude,
+/// What to post and who may see it.
+#[derive(clap::Args)]
+pub struct PostArgs {
+    /// The post text; optional with photos or a video.
+    #[arg(long, value_name = "TEXT")]
+    text: Option<String>,
+    /// Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order.
+    #[arg(long, value_name = "FILE")]
+    image: Vec<PathBuf>,
+    /// Post this video (MP4, MOV or 3GP, more than 1 and at most 30 seconds).
+    #[arg(long, value_name = "FILE", conflicts_with = "image")]
+    video: Option<PathBuf>,
+    /// Show the post only to you.
+    #[arg(long, conflicts_with_all = ["visible_to", "visible_to_label", "hidden_from", "hidden_from_label", "mention"])]
+    only_me: bool,
+    /// Show the post only to this WeChat ID; repeat for more people.
+    #[arg(long, value_name = "WXID", conflicts_with_all = ["hidden_from", "hidden_from_label"])]
+    visible_to: Vec<String>,
+    /// Show the post only to contacts with this label ID (from wx labels); repeat for more labels.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["hidden_from", "hidden_from_label"])]
+    visible_to_label: Vec<u32>,
+    /// Hide the post from this WeChat ID; repeat for more people.
+    #[arg(long, value_name = "WXID")]
+    hidden_from: Vec<String>,
+    /// Hide the post from contacts with this label ID (from wx labels); repeat for more labels.
+    #[arg(long, value_name = "ID")]
+    hidden_from_label: Vec<u32>,
+    /// Mention this WeChat ID; repeat for up to 10 people.
+    #[arg(long, value_name = "WXID")]
+    mention: Vec<String>,
+    /// Reuse this key when retrying so the daemon publishes the post only once.
+    #[arg(long, value_name = "KEY")]
+    idempotency_key: Option<String>,
+    /// Return as soon as the post job is queued instead of waiting for it.
+    #[arg(long)]
+    detach: bool,
+    /// Seconds to wait for the post job; it keeps running after the wait ends.
+    #[arg(
+        long,
+        default_value_t = 60,
+        conflicts_with = "detach",
+        value_name = "SECONDS"
+    )]
+    wait: u64,
 }
 
-/// Common options shared by `wx moments post` subcommands.
-#[derive(Args)]
-pub struct MomentPostCommonArgs {
-    /// Post caption text.
-    #[arg(long)]
-    caption: Option<String>,
-    /// Post visibility.
-    #[arg(long, value_enum, default_value_t = PostVisibilityArg::Public)]
-    visibility: PostVisibilityArg,
-    /// Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude).
-    #[arg(long = "user")]
-    users: Vec<String>,
-    /// Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude).
-    #[arg(long = "tag-id")]
-    tag_ids: Vec<u32>,
-    /// Friend WeChat IDs to mention.
-    #[arg(long = "mention")]
-    mentions: Vec<String>,
-    /// Location city name.
-    #[arg(long)]
-    city: Option<String>,
-    /// Location place name.
-    #[arg(long)]
-    poi_name: Option<String>,
-    /// Location street address.
-    #[arg(long)]
-    poi_address: Option<String>,
-    /// Location latitude.
-    #[arg(long)]
-    latitude: Option<f64>,
-    /// Location longitude.
-    #[arg(long)]
-    longitude: Option<f64>,
-    /// Client deduplication ID; generated automatically when omitted.
-    #[arg(long)]
-    client_id: Option<String>,
-}
+impl PostArgs {
+    /// The files to upload, in post order.
+    fn files(&self) -> Vec<PathBuf> {
+        self.video
+            .clone()
+            .map_or_else(|| self.image.clone(), |video| vec![video])
+    }
 
-/// Subcommands for `wx moments post`.
-#[derive(Subcommand)]
-pub enum MomentsPostCommand {
-    /// Publish a shared web page link.
-    Link {
-        /// Link URL (http or https).
-        #[arg(long)]
-        url: String,
-        /// Link title.
-        #[arg(long)]
-        title: String,
-        /// Optional description.
-        #[arg(long)]
-        description: Option<String>,
-        /// Optional thumbnail URL.
-        #[arg(long)]
-        thumb_url: Option<String>,
-        /// Optional source display name.
-        #[arg(long)]
-        source_name: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a shared Official Account article.
-    Article {
-        /// Article URL (http or https).
-        #[arg(long)]
-        url: String,
-        /// Article title.
-        #[arg(long)]
-        title: String,
-        /// Optional article digest.
-        #[arg(long)]
-        digest: Option<String>,
-        /// Optional cover image URL.
-        #[arg(long)]
-        cover_url: Option<String>,
-        /// Optional Official Account username.
-        #[arg(long)]
-        source_username: Option<String>,
-        /// Optional Official Account display name.
-        #[arg(long)]
-        source_name: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a Channels (视频号) video card.
-    ChannelsVideo {
-        /// Channels object ID.
-        #[arg(long)]
-        object_id: String,
-        /// Channels object nonce ID.
-        #[arg(long)]
-        object_nonce_id: String,
-        /// Channels author nickname.
-        #[arg(long)]
-        nickname: Option<String>,
-        /// Channels author username.
-        #[arg(long)]
-        username: Option<String>,
-        /// Channels author avatar URL.
-        #[arg(long)]
-        avatar: Option<String>,
-        /// Channels post description.
-        #[arg(long)]
-        desc: Option<String>,
-        /// Cover image URL.
-        #[arg(long)]
-        cover_url: Option<String>,
-        /// Media URL.
-        #[arg(long)]
-        media_url: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a Channels (视频号) live stream card.
-    ChannelsLive {
-        /// Channels live ID.
-        #[arg(long)]
-        live_id: String,
-        /// Channels object ID.
-        #[arg(long)]
-        object_id: String,
-        /// Channels object nonce ID.
-        #[arg(long)]
-        nonce_id: String,
-        /// Channels host username.
-        #[arg(long)]
-        finder_username: String,
-        /// Host nickname.
-        #[arg(long)]
-        nickname: Option<String>,
-        /// Live description.
-        #[arg(long)]
-        desc: Option<String>,
-        /// Cover image URL.
-        #[arg(long)]
-        cover_url: Option<String>,
-        /// Emit finderLiveInvite instead of finderLive.
-        #[arg(long)]
-        invite: bool,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a classic music card.
-    Music {
-        /// Song title.
-        #[arg(long)]
-        title: String,
-        /// Singer name.
-        #[arg(long)]
-        singer: Option<String>,
-        /// Web page URL.
-        #[arg(long)]
-        web_url: Option<String>,
-        /// Audio stream URL.
-        #[arg(long)]
-        data_url: Option<String>,
-        /// Low-bandwidth audio stream URL.
-        #[arg(long)]
-        low_band_url: Option<String>,
-        /// Cover image URL.
-        #[arg(long)]
-        cover_url: Option<String>,
-        /// Source app ID.
-        #[arg(long)]
-        app_id: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a music share card (`musicShareItem`).
-    MusicShare {
-        /// Song title.
-        #[arg(long)]
-        title: String,
-        /// Singer name.
-        #[arg(long)]
-        singer: Option<String>,
-        /// Album name.
-        #[arg(long)]
-        album: Option<String>,
-        /// Web page URL.
-        #[arg(long)]
-        web_url: Option<String>,
-        /// Audio stream URL.
-        #[arg(long)]
-        data_url: Option<String>,
-        /// Cover image URL.
-        #[arg(long)]
-        cover_url: Option<String>,
-        /// Music ID (`mid`).
-        #[arg(long)]
-        mid: Option<String>,
-        /// MV Channels object ID.
-        #[arg(long)]
-        mv_object_id: Option<String>,
-        /// MV Channels nonce ID.
-        #[arg(long)]
-        mv_nonce_id: Option<String>,
-        /// Song duration.
-        #[arg(long)]
-        duration: Option<u32>,
-        /// App ID for source display.
-        #[arg(long)]
-        app_id: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a Ting audio card (`tingListenItem`).
-    TingListen {
-        /// Listen ID.
-        #[arg(long)]
-        listen_id: String,
-        /// Serialized `listenItem` payload.
-        #[arg(long)]
-        listen_item: Option<String>,
-        /// Ting item type.
-        #[arg(long)]
-        item_type: Option<u32>,
-        /// Optional display title.
-        #[arg(long)]
-        title: Option<String>,
-        /// Optional web URL.
-        #[arg(long)]
-        url: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish a Ting category/playlist card (`tingCategoryItem`).
-    TingCategory {
-        /// Category ID.
-        #[arg(long)]
-        category_id: String,
-        /// Serialized `categoryItem` payload.
-        #[arg(long)]
-        category_item: Option<String>,
-        /// Ting category type.
-        #[arg(long)]
-        item_type: Option<u32>,
-        /// Optional display title.
-        #[arg(long)]
-        title: Option<String>,
-        /// Optional web URL.
-        #[arg(long)]
-        url: Option<String>,
-        #[command(flatten)]
-        common: MomentPostCommonArgs,
-    },
-    /// Publish any Moments post JSON payload from a file.
-    Raw {
-        /// Path to a JSON file matching POST /moments request schema.
-        #[arg(short, long)]
-        file: PathBuf,
-    },
+    /// The request body: content (with `sources`, the uploads' IDs or, for
+    /// the receipt, the files' digests), visibility and mentions.
+    fn body(&self, sources: &[String]) -> Value {
+        let text = self.text.clone().unwrap_or_default();
+        let content = if self.video.is_some() {
+            json!({"kind": "video", "text": text, "source": sources.first()})
+        } else if !self.image.is_empty() {
+            json!({"kind": "images", "text": text, "sources": sources})
+        } else {
+            json!({"kind": "text", "text": text})
+        };
+        let visibility = if self.only_me {
+            json!({"kind": "only_me"})
+        } else if !self.visible_to.is_empty() || !self.visible_to_label.is_empty() {
+            json!({"kind": "visible_to", "users": self.visible_to, "labelIds": self.visible_to_label})
+        } else if !self.hidden_from.is_empty() || !self.hidden_from_label.is_empty() {
+            json!({"kind": "hidden_from", "users": self.hidden_from, "labelIds": self.hidden_from_label})
+        } else {
+            json!({"kind": "everyone"})
+        };
+        json!({
+            "content": content,
+            "visibility": visibility,
+            "mentions": self.mention,
+        })
+    }
 }
 
 /// Largest Moments file saved: the daemon's video limit.
 const MAX_MEDIA_BYTES: usize = 512 * 1024 * 1024;
 
-pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
+pub(super) async fn run(
+    r: &Remote,
+    settings: &settings::File,
+    command: MomentsCommand,
+) -> Result<Value> {
     match command {
+        MomentsCommand::Post(args) => post(r, settings, *args).await,
+        MomentsCommand::Delete { id } => {
+            r.request(
+                reqwest::Method::DELETE,
+                &r.path(&format!("moments/{}", encode(&id)))?,
+                None,
+                None,
+            )
+            .await
+        }
         MomentsCommand::List {
             author,
             before,
@@ -382,243 +257,323 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
                 .await?;
             Ok(json!({"output": output, "byteLength": size, "mediaType": media_type}))
         }
-        MomentsCommand::Post { command } => {
-            let body = build_post_body(*command)?;
-            r.post(&r.path("moments")?, body).await
+        MomentsCommand::Notices {
+            unread,
+            before,
+            limit,
+        } => {
+            r.get(&query(
+                r.path("moment-notices")?,
+                &[
+                    ("unread", unread.then(|| "true".to_owned())),
+                    ("before", before),
+                    ("limit", limit.map(|n| n.to_string())),
+                ],
+            ))
+            .await
+        }
+        MomentsCommand::Like { id } => {
+            let path = r.path(&format!("moments/{}/like", encode(&id)))?;
+            r.request(reqwest::Method::PUT, &path, None, None).await
+        }
+        MomentsCommand::Unlike { id } => {
+            let path = r.path(&format!("moments/{}/like", encode(&id)))?;
+            r.request(reqwest::Method::DELETE, &path, None, None).await
+        }
+        MomentsCommand::Comment {
+            id,
+            text,
+            reply_to,
+            options,
+        } => {
+            let key = options
+                .idempotency_key
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let path = r.path(&format!("moments/{}/comments", encode(&id)))?;
+            let body = json!({"text": text, "replyTo": reply_to});
+            // A retry must reuse this key, or the comment may be posted twice.
+            eprintln!("Idempotency key: {key}");
+            let retry = || {
+                format!("comment outcome unavailable; retry only with --idempotency-key {key} and the same text")
+            };
+            let op = match r
+                .request(reqwest::Method::POST, &path, Some(body), Some(&key))
+                .await
+            {
+                Ok(op) => op,
+                // The daemon refused the request, so no comment job exists.
+                Err(error) if refused_before_job(&error) => return Err(error),
+                Err(error) => return Err(error.context(retry())),
+            };
+            let wait = if options.detach { 0 } else { options.wait };
+            let mut op = wait_operation(r, op, wait).await.with_context(retry)?;
+            op["idempotencyKey"] = key.into();
+            Ok(op)
+        }
+        MomentsCommand::Uncomment { id, comment } => {
+            let path = r.path(&format!(
+                "moments/{}/comments/{}",
+                encode(&id),
+                encode(&comment)
+            ))?;
+            r.request(reqwest::Method::DELETE, &path, None, None).await
         }
     }
 }
 
-fn build_post_content(command: MomentsPostCommand) -> (MomentPostCommonArgs, Value) {
-    match command {
-        MomentsPostCommand::Link {
-            url,
-            title,
-            description,
-            thumb_url,
-            source_name,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "link",
-                "title": title,
-                "description": description,
-                "url": url,
-                "thumbUrl": thumb_url,
-                "sourceName": source_name,
-            }),
-        ),
-        MomentsPostCommand::Article {
-            url,
-            title,
-            digest,
-            cover_url,
-            source_username,
-            source_name,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "article",
-                "title": title,
-                "digest": digest,
-                "url": url,
-                "coverUrl": cover_url,
-                "sourceUsername": source_username,
-                "sourceName": source_name,
-            }),
-        ),
-        MomentsPostCommand::ChannelsVideo {
-            object_id,
-            object_nonce_id,
-            nickname,
-            username,
-            avatar,
-            desc,
-            cover_url,
-            media_url,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "channels_video",
-                "objectId": object_id,
-                "objectNonceId": object_nonce_id,
-                "nickname": nickname,
-                "username": username,
-                "avatar": avatar,
-                "desc": desc,
-                "coverUrl": cover_url,
-                "mediaUrl": media_url,
-            }),
-        ),
-        MomentsPostCommand::ChannelsLive {
-            live_id,
-            object_id,
-            nonce_id,
-            finder_username,
-            nickname,
-            desc,
-            cover_url,
-            invite,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "channels_live",
-                "liveId": live_id,
-                "objectId": object_id,
-                "nonceId": nonce_id,
-                "finderUsername": finder_username,
-                "nickname": nickname,
-                "desc": desc,
-                "coverUrl": cover_url,
-                "asInvite": invite,
-            }),
-        ),
-        other => build_post_audio_content(other),
-    }
+/// Whether the daemon answered a comment request with a refusal: a request,
+/// sign-in or account error, given before any comment job exists. Any other
+/// failure (no answer, or a server error) leaves the outcome unknown.
+fn refused_before_job(error: &anyhow::Error) -> bool {
+    matches!(crate::outcome::describe(error).exit, 4 | 5 | 9)
 }
 
-fn build_post_audio_content(command: MomentsPostCommand) -> (MomentPostCommonArgs, Value) {
-    match command {
-        MomentsPostCommand::Music {
-            title,
-            singer,
-            web_url,
-            data_url,
-            low_band_url,
-            cover_url,
-            app_id,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "music",
-                "title": title,
-                "singer": singer,
-                "webUrl": web_url,
-                "dataUrl": data_url,
-                "lowBandUrl": low_band_url,
-                "coverUrl": cover_url,
-                "appId": app_id,
-            }),
-        ),
-        MomentsPostCommand::MusicShare {
-            title,
-            singer,
-            album,
-            web_url,
-            data_url,
-            cover_url,
-            mid,
-            mv_object_id,
-            mv_nonce_id,
-            duration,
-            app_id,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "music_share",
-                "title": title,
-                "singer": singer,
-                "album": album,
-                "webUrl": web_url,
-                "dataUrl": data_url,
-                "coverUrl": cover_url,
-                "mid": mid,
-                "mvObjectId": mv_object_id,
-                "mvNonceId": mv_nonce_id,
-                "duration": duration,
-                "appId": app_id,
-            }),
-        ),
-        MomentsPostCommand::TingListen {
-            listen_id,
-            listen_item,
-            item_type,
-            title,
-            url,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "ting_listen",
-                "listenId": listen_id,
-                "listenItem": listen_item,
-                "itemType": item_type,
-                "title": title,
-                "url": url,
-            }),
-        ),
-        MomentsPostCommand::TingCategory {
-            category_id,
-            category_item,
-            item_type,
-            title,
-            url,
-            common,
-        } => (
-            common,
-            json!({
-                "kind": "ting_category",
-                "categoryId": category_id,
-                "categoryItem": category_item,
-                "itemType": item_type,
-                "title": title,
-                "url": url,
-            }),
-        ),
-        _ => unreachable!(),
+/// Publish a post with a receipt beside the client config, as other sends
+/// do: a retry with the same key and body returns the same job.
+async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<Value> {
+    if args.wait > 900 {
+        bail!("wait must be at most 900 seconds");
     }
-}
-
-fn build_post_body(command: MomentsPostCommand) -> Result<Value> {
-    if let MomentsPostCommand::Raw { file } = command {
-        let meta = std::fs::metadata(&file)?;
-        if meta.len() > 2 * 1024 * 1024 {
-            anyhow::bail!("Moments post JSON file exceeds 2 MiB limit");
-        }
-        let text = std::fs::read_to_string(&file)?;
-        return Ok(serde_json::from_str(&text)?);
+    let files = args.files();
+    if files.is_empty() && args.text.as_deref().is_none_or(str::is_empty) {
+        bail!("give --text, --image or --video");
     }
-
-    let (common, content) = build_post_content(command);
-    let visibility = match common.visibility {
-        PostVisibilityArg::Public => json!({"kind": "public"}),
-        PostVisibilityArg::Private => json!({"kind": "private"}),
-        PostVisibilityArg::Include => {
-            json!({"kind": "include", "users": common.users, "tagIds": common.tag_ids})
+    if files.len() > 9 {
+        bail!("a post holds at most 9 photos");
+    }
+    let mut contents = Vec::new();
+    for file in &files {
+        let length = std::fs::metadata(file)?.len();
+        if length == 0 || length > MAX_MEDIA_BYTES as u64 {
+            bail!("{} is empty or too large", file.display());
         }
-        PostVisibilityArg::Exclude => {
-            json!({"kind": "exclude", "users": common.users, "tagIds": common.tag_ids})
-        }
-    };
-    let location = if common.city.is_some()
-        || common.poi_name.is_some()
-        || common.poi_address.is_some()
-        || common.latitude.is_some()
-        || common.longitude.is_some()
-    {
-        Some(json!({
-            "city": common.city,
-            "name": common.poi_name,
-            "address": common.poi_address,
-            "latitude": common.latitude,
-            "longitude": common.longitude,
-        }))
+        contents.push(std::fs::read(file)?);
+    }
+    // The receipt names the files by digest: a retry uploads nothing again
+    // and sends the same request.
+    let digests: Vec<String> = contents
+        .iter()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        .collect();
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&args.body(&digests))?)
+    );
+    let key = args
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(|| format!("moment-{}", uuid::Uuid::new_v4()));
+    let (path, saved) = client_actions::receipt(
+        settings,
+        r,
+        "moments",
+        wechat_store::MOMENT_POST_KIND,
+        &hash,
+        &key,
+        None,
+    )?;
+    let mut saved: PostReceipt =
+        serde_json::from_value(saved).context("invalid Moments post receipt")?;
+    eprintln!("Moments post receipt: {}", path.display());
+    let job = if let Some(id) = saved.operation_id.clone() {
+        r.get(&r.path(&format!("account-operations/{}", encode(&id)))?)
+            .await?
     } else {
-        None
+        let sources = match saved.source_ids.clone() {
+            Some(ids) => ids,
+            None => {
+                let mut ids = Vec::new();
+                for (file, bytes) in files.iter().zip(contents) {
+                    let name = file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .context("invalid file name")?;
+                    let source: wechat_store::OwnedMediaSource =
+                        serde_json::from_value(r.upload(bytes, name).await?)
+                            .context("upload identity missing")?;
+                    ids.push(source.id);
+                }
+                saved.source_ids = Some(ids.clone());
+                saved.write(&path)?;
+                ids
+            }
+        };
+        let body = args.body(&sources);
+        saved.set_state(ReceiptState::Submitting);
+        saved.write(&path)?;
+        let job = r
+            .request(
+                reqwest::Method::POST,
+                &r.path("moments")?,
+                Some(body),
+                Some(&key),
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "post response unavailable; retry with the same post and --idempotency-key {key} (receipt {})",
+                    path.display()
+                )
+            })?;
+        saved.operation_id = Some(check_job(r, &job, None)?.id);
+        saved.set_state(ReceiptState::AcceptedByDaemon);
+        saved.write(&path)?;
+        job
     };
+    let id = saved
+        .operation_id
+        .clone()
+        .context("invalid Moments post receipt")?;
+    let wait = if args.detach { 0 } else { args.wait };
+    let mut result = wait_operation_checked(r, job, wait, |value| {
+        check_job(r, value, Some(&id)).map(|_| ())
+    })
+    .await?;
+    result["receiptPath"] = json!(path);
+    Ok(result)
+}
 
-    Ok(json!({
-        "caption": common.caption,
-        "content": content,
-        "location": location,
-        "visibility": visibility,
-        "mentions": (!common.mentions.is_empty()).then_some(common.mentions),
-        "clientId": common.client_id,
-    }))
+/// The daemon returned this account's post job, the one expected.
+fn check_job(r: &Remote, job: &Value, expected: Option<&str>) -> Result<MomentPostJob> {
+    let job: MomentPostJob = serde_json::from_value(job.clone())
+        .context("daemon returned an unexpected Moments post job")?;
+    if job.account_id != r.account()?
+        || job.kind != wechat_store::MOMENT_POST_KIND
+        || job.id.is_empty()
+        || expected.is_some_and(|id| job.id != id)
+    {
+        bail!("daemon returned an unexpected Moments post job");
+    }
+    Ok(job)
+}
+
+/// The Moments post receipt beside the client config, as `client_actions`
+/// keeps receipts: the uploads' IDs once uploaded, the job's ID once the
+/// daemon accepted it, and the other fields kept as they are.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PostReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_ids: Option<Vec<String>>,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
+}
+
+impl PostReceipt {
+    fn set_state(&mut self, state: ReceiptState) {
+        self.rest
+            .insert("state".into(), Value::String(state.name().into()));
+    }
+
+    fn write(&self, path: &std::path::Path) -> Result<()> {
+        client_actions::write_replace(path, &serde_json::to_value(self)?)
+    }
+}
+
+/// Where a receipt's request stands, as the other send receipts name it.
+#[derive(Clone, Copy)]
+enum ReceiptState {
+    Submitting,
+    AcceptedByDaemon,
+}
+
+impl ReceiptState {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Submitting => "submitting",
+            Self::AcceptedByDaemon => "accepted_by_daemon",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post_args(args: &[&str]) -> PostArgs {
+        let mut argv = vec!["wx", "moments", "post"];
+        argv.extend(args);
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::Moments {
+                command: MomentsCommand::Post(args),
+            } => *args,
+            _ => panic!("moments post expected"),
+        }
+    }
+
+    #[test]
+    fn post_flags_build_the_request_body() {
+        let body = post_args(&["--text", "hi", "--only-me"]).body(&[]);
+        assert_eq!(body["visibility"], json!({"kind": "only_me"}));
+        assert_eq!(body["content"], json!({"kind": "text", "text": "hi"}));
+        let body = post_args(&[
+            "--text",
+            "hi",
+            "--visible-to",
+            "wxid_a",
+            "--visible-to-label",
+            "3",
+            "--mention",
+            "wxid_m",
+        ])
+        .body(&[]);
+        assert_eq!(
+            body["visibility"],
+            json!({"kind": "visible_to", "users": ["wxid_a"], "labelIds": [3]})
+        );
+        assert_eq!(body["mentions"], json!(["wxid_m"]));
+        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"]).body(&[]);
+        assert_eq!(
+            body["visibility"],
+            json!({"kind": "hidden_from", "users": [], "labelIds": [7]})
+        );
+        assert_eq!(
+            post_args(&["--text", "hi"]).body(&[])["visibility"]["kind"],
+            "everyone"
+        );
+        let photos = post_args(&["--image", "a.jpg", "--image", "b.png"]);
+        assert_eq!(photos.files().len(), 2);
+        assert_eq!(
+            photos.body(&["s1".into(), "s2".into()])["content"],
+            json!({"kind": "images", "text": "", "sources": ["s1", "s2"]})
+        );
+        let video = post_args(&["--video", "clip.mp4", "--text", "clip"]);
+        assert_eq!(
+            video.body(&["s".into()])["content"],
+            json!({"kind": "video", "text": "clip", "source": "s"})
+        );
+        // Only me takes no list or mention, the two lists exclude each other,
+        // and photos exclude a video.
+        for argv in [
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--text",
+                "x",
+                "--only-me",
+                "--mention",
+                "wxid_m",
+            ],
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--text",
+                "x",
+                "--visible-to",
+                "a",
+                "--hidden-from",
+                "b",
+            ],
+            vec![
+                "wx", "moments", "post", "--image", "a.jpg", "--video", "b.mp4",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(argv).is_err());
+        }
+    }
 }

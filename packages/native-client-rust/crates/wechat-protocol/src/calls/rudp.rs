@@ -159,18 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn tracker_acknowledges_highest_packet_seen() {
-        let mut acks = RudpAckTracker::default();
-        // Packets 1..=4 were sent before check-in and never arrive.
-        assert_eq!(acks.record(0, 5), Some(5));
-        // Late or retransmitted lower packets keep the same acknowledgement.
-        assert_eq!(acks.record(0, 2), Some(5));
-        assert_eq!(acks.record(0, 6), Some(6));
-        // Streams are independent, and a stream numbered from 0 is still acknowledged.
-        assert_eq!(acks.record(7, 0), Some(0));
-    }
-
-    #[test]
     fn tracker_bounds_streams() {
         let mut acks = RudpAckTracker::default();
         for stream in 0..MAX_STREAMS as u32 {

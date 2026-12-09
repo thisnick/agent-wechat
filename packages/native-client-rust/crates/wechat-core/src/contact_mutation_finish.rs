@@ -10,20 +10,33 @@ impl Core {
         attempt: &Attempt,
         receipts: &mut Receipts,
     ) -> Result<()> {
-        let mut op = self.store.contact_mutation(account, id)?.operation;
-        if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)? {
+        if attempt.wecom.is_some() {
+            return self.finish_wecom_send(account, id, attempt, receipts);
+        }
+        let record = self.store.contact_mutation(account, id)?;
+        // A pinned WeCom chat's fold ends at its unpin, step 1.
+        let step = record.step;
+        let mut op = record.operation;
+        if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)?
+            || !self.record_wecom_unpin_outcome(account, id, attempt, receipts, &mut op)?
+        {
             return Ok(());
         }
-        self.store.advance_contact_mutation(&op, "projecting", 0)?;
+        self.store
+            .advance_contact_mutation(&op, "projecting", step)?;
         self.project_contact_mutation(account, id, attempt, receipts, &mut op)?;
-        let awaits_contact_sync =
-            matches!(
+        // A WeCom remark, pin or mute lands only when sync shows it, as on Linux.
+        let wecom_edit = super::wecom_edits::wecom_edit_target(&attempt.action).is_some();
+        // A removal of someone already removed sends nothing and has nothing
+        // to wait for.
+        let awaits_contact_sync = matches!(attempt.action, ContactMutation::AcceptRequest { .. })
+            || (matches!(
                 attempt.action,
-                ContactMutation::AcceptRequest { .. } | ContactMutation::RemoveContact { .. }
-            ) || matches!(attempt.action, ContactMutation::UpdatePrivacy { .. })
+                ContactMutation::UpdatePrivacy { .. } | ContactMutation::RemoveContact { .. }
+            ) || wecom_edit)
                 && attempt.rpc.is_some();
         let awaits_remark_refresh = match &attempt.action {
-            ContactMutation::UpdateRemark { username, .. } => {
+            ContactMutation::UpdateRemark { username, .. } if !wecom_edit => {
                 self.remark_refresh_pending(account, username)?
             }
             _ => false,
@@ -40,7 +53,12 @@ impl Core {
         }
         op.state = "succeeded".into();
         op.updated_at = now();
-        self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+        self.store
+            .advance_contact_mutation(&op, "succeeded", step)?;
+        if wecom_edit && attempt.rpc.is_some() {
+            self.supersede_wecom_edits(account, id, &attempt.action)?;
+            self.supersede_unpinned(account, id, attempt)?;
+        }
         self.reconcile_contact_mutation(account, id, attempt, &op)
     }
     /// Read WeChat's sealed reply into the operation. Returns false when WeChat
@@ -73,7 +91,11 @@ impl Core {
                         path: rpc.path.clone(),
                         body: rpc.body.clone(),
                         opcode: Some(
-                            if matches!(attempt.action, ContactMutation::UpdateRemark { .. }) {
+                            if matches!(
+                                attempt.action,
+                                ContactMutation::UpdateRemark { .. }
+                                    | ContactMutation::SetContactFlag { .. }
+                            ) {
                                 2
                             } else {
                                 4
@@ -211,7 +233,12 @@ impl Core {
             }
             ContactMutation::RemoveContact { username } => {
                 op.result["peerId"] = json!(username);
-                op.result["relationship"] = json!("awaiting_contact_sync");
+                op.result["changed"] = json!(attempt.rpc.is_some());
+                op.result["relationship"] = json!(if attempt.rpc.is_some() {
+                    "awaiting_contact_sync"
+                } else {
+                    "removed"
+                });
             }
             ContactMutation::UpdatePrivacy {
                 username, privacy, ..
@@ -225,6 +252,29 @@ impl Core {
             | ContactMutation::DeleteLabel { .. }
             | ContactMutation::SetLabels { .. } => {
                 self.project_label_mutation(account, attempt, receipts, op)?;
+            }
+            ContactMutation::SetContactFlag {
+                username, flag, on, ..
+            } => {
+                op.result["peerId"] = json!(username);
+                op.result["setting"] = json!(flag);
+                op.result["on"] = json!(on);
+                op.result["changed"] = json!(attempt.rpc.is_some());
+                // WeChat holds an ordinary star or block now, whether it
+                // accepted the write or already had it: save it. A WeCom
+                // contact's waits for sync.
+                if !super::wecom::is_wecom(username) {
+                    self.project_ordinary_mark(account, username, *flag, *on, id)?;
+                }
+            }
+            ContactMutation::UpdateRemark {
+                username, remark, ..
+            } if super::wecom::is_wecom(username) => {
+                // Linux writes nothing locally; the next sync brings the
+                // remark with its pinyin.
+                op.result["peerId"] = json!(username);
+                op.result["remark"] = json!(remark);
+                op.result["changed"] = json!(attempt.rpc.is_some());
             }
             ContactMutation::UpdateRemark {
                 username, remark, ..
@@ -251,7 +301,7 @@ impl Core {
     /// Sync can finish while the network permit is released. Reconcile the
     /// canonical row after publishing the waiting operation as well, then
     /// announce the change.
-    fn reconcile_contact_mutation(
+    pub(super) fn reconcile_contact_mutation(
         &self,
         account: &str,
         id: &str,
@@ -262,6 +312,11 @@ impl Core {
             ContactMutation::AcceptRequest { .. } => {
                 attempt.target.as_ref().map(|t| t.username.as_str())
             }
+            ContactMutation::SendRequest { .. }
+                if op.result["profileProjection"] == "awaiting_contact_sync" =>
+            {
+                attempt.target.as_ref().map(|t| t.username.as_str())
+            }
             ContactMutation::RemoveContact { username } => Some(username.as_str()),
             ContactMutation::UpdatePrivacy { username, .. } if attempt.rpc.is_some() => {
                 Some(username.as_str())
@@ -269,15 +324,23 @@ impl Core {
             _ => None,
         };
         if let Some(target) = target {
-            if let Some(contact) = self
+            let contact = self
                 .profile_reader_owned(account)?
-                .contact_for_request(target)?
+                .contact_for_request(target)?;
+            if contact.is_none()
+                && is_wecom(target)
+                && matches!(attempt.action, ContactMutation::RemoveContact { .. })
             {
+                // Command 402 deletes a WeCom row: a missing row is the removal.
+                self.settle_contact_relationship(account, target, false, id)?;
+            }
+            if let Some(contact) = contact {
                 let member = flag(&contact);
                 if member
                     == matches!(
                         attempt.action,
                         ContactMutation::AcceptRequest { .. }
+                            | ContactMutation::SendRequest { .. }
                             | ContactMutation::UpdatePrivacy { .. }
                     )
                 {
@@ -285,9 +348,15 @@ impl Core {
                 }
             }
         }
+        if let Some(username) = super::wecom_edits::wecom_edit_target(&attempt.action) {
+            if attempt.rpc.is_some() {
+                self.settle_saved_wecom_edits(account, username)?;
+            }
+        }
         let event = match attempt.action {
             ContactMutation::UpdatePrivacy { .. }
             | ContactMutation::UpdateRemark { .. }
+            | ContactMutation::SetContactFlag { .. }
             | ContactMutation::SetLabels { .. } => "contact.updated",
             // Saving the fetched label list announces `contacts.labels.updated`.
             ContactMutation::CreateLabel { .. }
@@ -376,10 +445,19 @@ impl Core {
                 continue;
             }
             let (a, _) = self.load_contact_attempt(&record)?;
+            // WeCom privacy isn't read back from the contact row, so a WeCom
+            // accept, or a WeCom request that added the person, settles once
+            // they are a saved contact.
+            let wecom = a.target.as_ref().is_some_and(|t| is_wecom(&t.username));
             let matches = match &a.action {
+                ContactMutation::SendRequest { .. } => {
+                    member
+                        && a.wecom.is_some()
+                        && a.target.as_ref().is_some_and(|t| t.username == username)
+                }
                 ContactMutation::AcceptRequest { privacy, .. } => {
                     member
-                        && privacy.is_none_or(|wanted| saved_privacy == Some(wanted))
+                        && (wecom || privacy.is_none_or(|wanted| saved_privacy == Some(wanted)))
                         && a.target.as_ref().is_some_and(|t| {
                             t.username == username
                                 || self
@@ -399,11 +477,16 @@ impl Core {
                 _ => false,
             };
             if matches {
+                // Finish at the step the operation reached: a WeCom card
+                // request ends at step 1 (lookup, then add), and the store
+                // refuses to move a step backwards.
+                let step = record.step;
                 let mut op = record.operation;
                 op.result["profileProjection"] = json!("complete");
                 op.result["relationship"] = json!(if member { "contact" } else { "removed" });
                 op.updated_at = now();
-                self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+                self.store
+                    .advance_contact_mutation(&op, "succeeded", step)?;
             }
         }
         Ok(())

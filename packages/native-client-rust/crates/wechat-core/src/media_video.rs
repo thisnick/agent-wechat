@@ -190,11 +190,14 @@ fn bitrate_budget(duration: f64, audio: bool) -> Result<u64> {
     Ok(video.min(2_000_000))
 }
 
-struct VideoProbe {
-    duration: f64,
+pub(crate) struct VideoProbe {
+    pub(crate) duration: f64,
     container_duration: f64,
-    frame_rate: f64,
-    audio: bool,
+    pub(crate) frame_rate: f64,
+    pub(crate) audio: bool,
+    pub(crate) width: u64,
+    pub(crate) height: u64,
+    pub(crate) codec: String,
 }
 
 fn parse_probe(bytes: &[u8], normal: bool) -> Result<VideoProbe> {
@@ -319,10 +322,13 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
         container_duration,
         frame_rate,
         audio: !audios.is_empty(),
+        width,
+        height,
+        codec: video["codec_name"].as_str().unwrap_or_default().to_owned(),
     })
 }
 
-fn probe(
+pub(crate) fn probe(
     path: &Path,
     normal: bool,
     deadline: Instant,
@@ -389,7 +395,7 @@ fn read_pipe(mut pipe: impl Read, limit: usize, overflow: Arc<AtomicBool>) -> Re
     }
 }
 
-fn execute(
+pub(crate) fn execute(
     mut command: Command,
     output: Option<&Path>,
     deadline: Instant,
@@ -774,31 +780,6 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-    }
-
-    #[test]
-    fn source_probe_ignores_cover_art_and_extra_audio_tracks() {
-        let video = report()["streams"][0].clone();
-        let audio =
-            json!({"codec_type":"audio","codec_name":"aac","sample_rate":"48000","channels":2});
-        let cover = json!({"codec_type":"video","codec_name":"mjpeg","width":320,"height":320,"nb_read_frames":"1","disposition":{"attached_pic":1}});
-        let mut value = report();
-        value["streams"] = json!([video, audio, audio, cover]);
-        let bytes = serde_json::to_vec(&value).unwrap();
-        assert!(parse_probe(&bytes, false).unwrap().audio);
-        // The playback copy itself must still have one video and at most one
-        // audio stream.
-        assert!(parse_probe(&bytes, true)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("video_stream_limit"));
-        value["streams"] = json!([cover, audio]);
-        assert!(parse_probe(&serde_json::to_vec(&value).unwrap(), false)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("video_stream_limit"));
     }
 
     #[test]

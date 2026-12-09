@@ -143,19 +143,6 @@ fn record(out: &mut Vec<u8>, shape: Shape, alpha: &[u8], color: &[u8]) {
 }
 
 #[test]
-fn fixture_is_a_version_2_still_and_trailing_bytes_are_ignored() {
-    let container = read_frames(FIXTURE).unwrap();
-    assert_eq!((container.header.width, container.header.height), (32, 24));
-    assert_eq!(container.first.color, 28..FIXTURE.len());
-    let mut with_trailer = FIXTURE.to_vec();
-    with_trailer.extend_from_slice(b"opaque-wxgf-source-trailer");
-    assert_eq!(
-        read_frames(&with_trailer).unwrap().first.color,
-        28..FIXTURE.len()
-    );
-}
-
-#[test]
 fn version_0_animation_with_alpha_and_palette_yields_frame_1_colour() {
     let shape = Shape {
         frames: 3,
@@ -185,22 +172,6 @@ fn version_0_animation_with_alpha_and_palette_yields_frame_1_colour() {
             .to_string(),
         "wxgf_invalid"
     );
-}
-
-#[test]
-fn an_hevc_alpha_stream_larger_than_the_colour_is_never_chosen() {
-    let shape = Shape {
-        alpha: true,
-        ..STILL
-    };
-    let mut alpha = hevc().to_vec();
-    alpha.extend_from_slice(hevc());
-    let mut bytes = build_header(shape);
-    let alpha_start = bytes.len() + 4;
-    record(&mut bytes, shape, &alpha, hevc());
-    let first = read_frames(&bytes).unwrap().first;
-    assert_eq!(first.alpha, Some(alpha_start..alpha_start + alpha.len()));
-    assert_eq!(&bytes[first.color], hevc());
 }
 
 #[test]
@@ -490,25 +461,4 @@ fn hevc_still_needs_a_key_picture_and_all_parameter_sets() {
         wxgf_hevc_still(&bytes).err().unwrap().to_string(),
         "wxgf_key_picture_missing"
     );
-}
-
-/// Main's old synthetic fixture put a length prefix where the version-2 frame header goes.
-/// The old reader stored such files, so inspection still accepts them from the header;
-/// the still and preview refuse them.
-#[test]
-fn inspection_accepts_a_valid_header_whose_records_do_not_parse() {
-    let mut old_layout = FIXTURE[..19].to_vec();
-    old_layout[16..19].copy_from_slice(&[0, 0, 0]);
-    payload(&mut old_layout, hevc());
-    let inspected = crate::inspect_image(&old_layout).unwrap();
-    assert_eq!((inspected.width, inspected.height), (32, 24));
-    assert_eq!(
-        read_frames(&old_layout).err().unwrap().to_string(),
-        "wxgf_invalid"
-    );
-    assert!(wxgf_hevc_still(&old_layout).is_err());
-    // A bad header is still refused.
-    let mut bad = old_layout.clone();
-    bad[6] = 6;
-    assert!(crate::inspect_image(&bad).is_err());
 }

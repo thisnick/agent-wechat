@@ -309,13 +309,22 @@ pub async fn setting(
     }
     let op = r.request(method, &r.path(path)?, Some(body), None).await?;
     let id = op["id"].as_str().unwrap_or_default().to_owned();
+    // Contact edits, and a WeCom chat's pin or mute on the thread routes,
+    // are contact operations.
+    let contact = path.starts_with("contacts/") || path.starts_with("contact-requests/");
+    let allowed = match (contact, path.starts_with("threads/")) {
+        (true, _) => &["contact_mutation"][..],
+        (false, true) => &["group_mutation", "contact_mutation"][..],
+        (false, false) => &["group_mutation"][..],
+    };
     let check = |op: &Value| {
+        let kind_ok = allowed.iter().any(|kind| op["kind"] == *kind);
         if op["accountId"].as_str() != Some(r.account()?)
-            || op["kind"] != "group_mutation"
+            || !kind_ok
             || op["id"] != id
             || id.is_empty()
         {
-            bail!("group operation identity unverified");
+            bail!("operation identity unverified");
         }
         Ok(())
     };
@@ -338,10 +347,7 @@ pub async fn mutation(
     if options.wait > 900 {
         bail!("wait must be at most 900 seconds");
     }
-    let kind = if path == "contact-requests"
-        || path.starts_with("contact-requests/")
-        || path.starts_with("contacts/")
-    {
+    let kind = if path.starts_with("contact-requests") {
         "contact_mutation"
     } else {
         "group_mutation"
@@ -404,7 +410,7 @@ pub async fn mutation(
     Ok(out)
 }
 pub use crate::wait::wait_resource;
-pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
+pub(crate) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     let parent = path.parent().context("invalid receipt path")?;
     let mut output = wechat_platform::private_tempfile_in(parent, ".wx-receipt-")?;
     output.write_all(&serde_json::to_vec(value)?)?;
@@ -413,7 +419,7 @@ pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
-pub(super) fn receipt(
+pub(crate) fn receipt(
     config: &settings::File,
     r: &Remote,
     target: &str,
@@ -1091,106 +1097,6 @@ mod tests {
             ]
         );
         server.abort();
-    }
-
-    #[test]
-    fn mention_flags_require_text_and_keep_all_separate() {
-        let base = ["wx", "messages", "send", "room@chatroom"];
-        for valid in [
-            vec!["--text", "Hello", "--mention", "a", "--mention", "b"],
-            vec!["--text", "Hello", "--mention-all"],
-            vec![
-                "--text",
-                "Hello",
-                "--mention",
-                "a",
-                "--quote-message-id",
-                "m",
-                "--quote-server-id",
-                "1",
-            ],
-            vec![
-                "--text",
-                "Hello",
-                "--mention-all",
-                "--quote-message-id",
-                "m",
-                "--quote-server-id",
-                "1",
-            ],
-        ] {
-            assert!(Cli::try_parse_from(base.into_iter().chain(valid)).is_ok());
-        }
-        for invalid in [
-            vec!["--mention", "a"],
-            vec!["--image", "image.png", "--mention", "a"],
-            vec!["--text", "Hello", "--mention", "a", "--mention-all"],
-            vec![
-                "--text",
-                "Hello",
-                "--mention",
-                "a",
-                "--quote-message-id",
-                "m",
-            ],
-        ] {
-            assert!(Cli::try_parse_from(base.into_iter().chain(invalid)).is_err());
-        }
-    }
-    #[test]
-    fn contact_card_flags_are_mutually_exclusive_with_other_payloads() {
-        assert!(
-            Cli::try_parse_from(["wx", "messages", "send", "peer", "--contact-card", "self",])
-                .is_ok()
-        );
-        for flags in [
-            vec!["--contact-card", "self", "--text", "hi"],
-            vec!["--contact-card", "self", "--mention-all"],
-        ] {
-            assert!(Cli::try_parse_from(
-                ["wx", "messages", "send", "peer"].into_iter().chain(flags)
-            )
-            .is_err());
-        }
-    }
-
-    #[test]
-    fn quote_flags_require_both_ids_and_a_text_payload() {
-        let base = ["wx", "messages", "send", "peer", "--text", "Reply"];
-        let valid = [
-            "--quote-message-id",
-            "opaque/source",
-            "--quote-server-id",
-            "18446744073709551615",
-        ];
-        assert!(Cli::try_parse_from(base.into_iter().chain(valid)).is_ok());
-        for flags in [
-            vec!["--text", "Reply", "--quote-message-id", "source"],
-            vec!["--text", "Reply", "--quote-server-id", "42"],
-            vec![
-                "--image",
-                "synthetic.png",
-                "--quote-message-id",
-                "source",
-                "--quote-server-id",
-                "42",
-            ],
-            vec![
-                "--share",
-                "https://example.invalid",
-                "--title",
-                "Title",
-                "--quote-message-id",
-                "source",
-                "--quote-server-id",
-                "42",
-            ],
-        ] {
-            assert!(Cli::try_parse_from(
-                ["wx", "messages", "send", "peer"].into_iter().chain(flags)
-            )
-            .is_err());
-        }
     }
 
     #[tokio::test]

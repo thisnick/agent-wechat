@@ -292,8 +292,11 @@ impl Core {
     }
     fn slim_blocked_batch(&self, account: &str, id: &str, sealed: &[u8]) -> Result<bool> {
         let purpose = format!("apply:{id}");
-        let mut batch: wechat_protocol::wire::SyncBatch =
+        // Read the journal entry with its WeCom (CGI 810) marker, so the
+        // rewrite keeps it and a retry still applies WeCom commands.
+        let mut journal: crate::runtime::openim_sync::JournalBatch =
             serde_json::from_slice(&self.vault.open_record(account, &purpose, sealed)?)?;
+        let batch = &mut journal.batch;
         let mut changed = false;
         for start in (0..batch.commands.len()).step_by(500) {
             let end = batch.commands.len().min(start + 500);
@@ -316,7 +319,7 @@ impl Core {
         }
         let resealed = self
             .vault
-            .seal(account, &purpose, &serde_json::to_vec(&batch)?)?;
+            .seal(account, &purpose, &serde_json::to_vec(&journal)?)?;
         self.store
             .replace_blocked_batch_payload(account, id, sealed, &resealed)
     }

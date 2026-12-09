@@ -60,6 +60,7 @@ fn action_name(action: &GroupMutation) -> &'static str {
         GroupMutation::SetAnnouncement { .. } => "set_announcement",
         GroupMutation::Mute { .. } => "mute",
         GroupMutation::Pin { .. } => "pin",
+        GroupMutation::Fold { .. } => "fold",
         GroupMutation::Remark { .. } => "remark",
         GroupMutation::SaveToContacts { .. } => "save_to_contacts",
     }
@@ -170,6 +171,11 @@ impl Core {
         if self.stopping.load(Ordering::Acquire) {
             bail!(codes::SERVICE_STOPPING);
         }
+        // A WeCom chat is pinned and muted with CGI 806, a contact request,
+        // as the official client does.
+        if let Some(action) = super::contact_requests::wecom_chat_setting(&action) {
+            return self.mutate_contact(account, action, key).await;
+        }
         let operation_guard = self.lock_operation(account, "group_recall").await?;
         let (op, created, guard) = self.admit_group_guarded(account, action, key).await?;
         if created {
@@ -231,7 +237,6 @@ impl Core {
         })
         .await
     }
-    #[expect(clippy::too_many_lines)]
     fn admit_group(
         &self,
         account: &str,
@@ -247,56 +252,7 @@ impl Core {
         }
         let mut state = self.account_state(account)?;
         action.validate(&state.own_username)?;
-        let mut minimized = false;
-        if let Some(target) = action.target() {
-            let contact = self.group_contact(account, target)?;
-            if matches!(
-                action,
-                GroupMutation::Mute { .. } | GroupMutation::Pin { .. }
-            ) && !target.ends_with("@chatroom")
-            {
-                ensure!(
-                    !contact.is_group
-                        && contact.local_type == Some(1)
-                        && contact_not_deleted(&contact.raw_fields)
-                        && integer(&contact.raw_fields, "flag").is_some_and(|flag| u32::try_from(
-                            flag
-                        )
-                        .is_ok()
-                            && flag & 1 != 0),
-                    codes::ORDINARY_CONTACT_REQUIRED
-                );
-            } else {
-                ensure!(
-                    contact.is_group
-                        // 1 once saved to Contacts, 3 after the official
-                        // client removes it from Contacts; see joined_group.
-                        && matches!(contact.local_type, Some(1..=3))
-                        && contact_not_deleted(&contact.raw_fields)
-                        && integer(&contact.raw_fields, "is_in_chat_room") == Some(1),
-                    codes::ORDINARY_GROUP_REQUIRED
-                );
-                let flag =
-                    integer(&contact.raw_fields, "flag").context(codes::GROUP_STATE_INCOMPLETE)?;
-                minimized = flag & 0x10000000 != 0;
-            }
-            if matches!(action, GroupMutation::Pin { .. }) {
-                let reader = self.profile_reader_owned(account)?;
-                ensure!(
-                    reader
-                        .thread_pinned(&[target.to_owned()])?
-                        .get(target)
-                        .copied()
-                        .flatten()
-                        .is_some(),
-                    codes::ORDINARY_THREAD_REQUIRED
-                );
-                ensure!(
-                    reader.thread_exists(target)?,
-                    codes::THREAD_SESSION_UNAVAILABLE
-                );
-            }
-        }
+        let minimized = self.check_group_target(account, &action)?;
         if matches!(
             action,
             GroupMutation::Create { .. } | GroupMutation::AddMembers { .. }
@@ -343,23 +299,8 @@ impl Core {
             "local_notices_and_search_indexes_not_reconstructed",
             "unreturned_member_state_unconfirmed"
         ]);
-        // Thread notification operations share the guarded one-attempt journal.
-        if let GroupMutation::Mute { thread_id, .. } | GroupMutation::Pin { thread_id, .. } =
-            &action
-        {
-            result["threadId"] = json!(thread_id);
-            if !thread_id.ends_with("@chatroom") {
-                result["groupId"] = Value::Null;
-            }
-        }
-        if snapshots::projects_completely(&action) {
-            result["projectionGaps"] = json!([]);
-        }
-        if let GroupMutation::Pin { pinned, .. } = &action {
-            result["pinned"] = json!(pinned);
-            result["projectionGaps"] = json!([]);
-            result["crossDatabaseAtomic"] = json!(false);
-        }
+        // Chat settings share the guarded one-attempt journal.
+        threads::thread_result(&action, &mut result);
         let stamp = now();
         let op = Operation {
             id: uuid::Uuid::new_v4().to_string(),
@@ -461,9 +402,7 @@ impl Core {
                 Err(_) => return self.hold_group(account, id),
             };
             receipts.replies.push(raw);
-            if matches!(attempt.action, GroupMutation::Pin { .. }) && rpc.opcode == Some(2) {
-                receipts.pin_projection_time = Some(u32::try_from(wechat_store::unix_seconds())?);
-            }
+            threads::stamp_thread_receipt(&attempt.action, rpc, &mut receipts)?;
             self.store.receive_group_step(
                 account,
                 id,
@@ -897,8 +836,14 @@ impl Core {
         attempt: &Attempt,
         receipt_count: usize,
     ) -> Result<()> {
-        if let GroupMutation::Pin { thread_id, .. } = &attempt.action {
-            self.store.append_event_once(&op.account_id, &format!("thread-pin:{}:{receipt_count}", op.id), "thread.updated", &json!({"operationId":op.id,"threadId":thread_id,"origin":"native_mutation","refetchRequired":true}))?;
+        if let GroupMutation::Pin { thread_id, .. } | GroupMutation::Fold { thread_id, .. } =
+            &attempt.action
+        {
+            let setting = action_name(&attempt.action);
+            let key = format!("thread-{setting}:{}:{receipt_count}", op.id);
+            let event = json!({"operationId":op.id,"threadId":thread_id,"origin":"native_mutation","refetchRequired":true});
+            self.store
+                .append_event_once(&op.account_id, &key, "thread.updated", &event)?;
             return Ok(());
         }
         if let GroupMutation::Mute { thread_id, .. } = &attempt.action {
@@ -1009,3 +954,5 @@ mod snapshots;
 #[cfg(test)]
 #[path = "groups_tests.rs"]
 pub(super) mod tests;
+#[path = "group_threads.rs"]
+mod threads;

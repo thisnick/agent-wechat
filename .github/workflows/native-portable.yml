@@ -226,7 +226,7 @@ jobs:
           # Skip heavy pure-SQLite retention/recall/CAS unit tests on Windows NTFS
           # (already run on Linux and macOS) while keeping every admission, WAL,
           # ownership, preservation, storage, simulator, protocol, and profile test active.
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
       - name: Install verified media helpers for simulator sends

@@ -21,7 +21,9 @@ pub struct Moment {
     /// Photos or the video, in post order. Their content is at
     /// `/moments/{id}/media/{index}/content`.
     pub media: Vec<MomentMediaItem>,
-    /// The shared link, article or Channels post, for a post that shares one.
+    /// What the post shares, for a post that shares something: a link, an
+    /// article, a Channels post or live stream, a song, a Ting item, a Mini
+    /// Program, a LiteApp or a note.
     pub share: Option<MomentShare>,
     /// Where the post was made, when it names a place or city.
     pub location: Option<MomentLocation>,
@@ -31,6 +33,10 @@ pub struct Moment {
     pub comments: Vec<MomentComment>,
     /// Whether this account likes the post, read from the like list.
     pub liked_by_me: bool,
+    /// Whether the post is known to be deleted: this account deleted it, or
+    /// WeChat says it was deleted. Only a read by ID returns such a post;
+    /// lists leave it out and its media are not served.
+    pub deleted: bool,
 }
 
 /// What a Moments post holds.
@@ -49,6 +55,20 @@ pub enum MomentKind {
     Article,
     /// A shared Channels post.
     Channels,
+    /// A shared song.
+    Music,
+    /// A shared Ting audio item.
+    TingListen,
+    /// A shared Ting category or playlist.
+    TingCategory,
+    /// A shared Channels live stream.
+    ChannelsLive,
+    /// A shared Mini Program card.
+    MiniProgram,
+    /// A shared LiteApp card.
+    LiteApp,
+    /// A shared note from Favorites.
+    Note,
     /// Another kind of post; its text, media and share card are shown when present.
     Other,
 }
@@ -79,19 +99,50 @@ pub enum MomentMediaKind {
     Video,
 }
 
-/// A shared link, article or Channels post.
+/// What a post shares: a link, an article, a Channels post or another card.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentShare {
     /// What is shared.
     pub kind: MomentShareKind,
-    /// Title, or the Channels post's text.
+    /// Title, or the Channels post's or live stream's text.
     pub title: String,
     /// The account or Channels author it comes from, when given.
     pub source: Option<String>,
-    /// The page address; article addresses keep only their public parameters.
-    /// Absent for Channels posts.
+    /// The page address, http or https; article addresses keep only their
+    /// public parameters. Absent for Channels posts and live streams, Ting
+    /// items and notes, which open in WeChat rather than at an address.
     pub url: Option<String>,
+    /// A second line: a song's singer, or the shared item's description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subtitle: Option<String>,
+    /// A song's album.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub album: Option<String>,
+    /// A song's audio address, http or https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub audio_url: Option<String>,
+    /// A song's low-bandwidth audio address, http or https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub low_audio_url: Option<String>,
+    /// A cover image address given by the card itself, http or https. Photos
+    /// stored with the post are served by the media route instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cover_url: Option<String>,
+    /// The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_id: Option<String>,
+    /// The shared item's ID: a Ting item or category ID, or a Channels live
+    /// stream ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub item_id: Option<String>,
 }
 
 /// What a post shares.
@@ -104,6 +155,20 @@ pub enum MomentShareKind {
     Article,
     /// A Channels post.
     Channels,
+    /// A song.
+    Music,
+    /// A Ting audio item.
+    TingListen,
+    /// A Ting category or playlist.
+    TingCategory,
+    /// A Channels live stream.
+    ChannelsLive,
+    /// A Mini Program card.
+    MiniProgram,
+    /// A LiteApp card.
+    LiteApp,
+    /// A note from Favorites.
+    Note,
 }
 
 /// Where a post was made.
@@ -191,354 +256,107 @@ pub struct MomentPage {
     pub notice: Option<String>,
 }
 
-/// Request to publish a Moments post (links, articles, Channels, music, and
-/// other official content styles).
+/// A like, comment, reply or mention on this account's posts or comments, as
+/// the profile's interaction notices hold it.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MomentPostRequest {
-    /// Post caption text (`contentDesc`).
-    pub caption: Option<String>,
-    /// Content card to publish.
-    pub content: MomentPostContent,
-    /// Optional location attached to the post.
-    pub location: Option<MomentPostLocation>,
-    /// Post visibility; defaults to public.
-    pub visibility: Option<MomentPostVisibility>,
-    /// Friend WeChat IDs to mention (`WithUserList`).
-    pub mentions: Option<Vec<String>>,
-    /// Client deduplication ID; generated automatically when omitted.
-    pub client_id: Option<String>,
+#[serde(rename_all = "camelCase")]
+pub struct MomentNotice {
+    /// Notice ID: the row's own ID in the profile, written in decimal. It
+    /// stays the same for the notice's life and is never reused.
+    pub id: String,
+    /// What happened.
+    pub kind: MomentNoticeKind,
+    /// The post's ID, an unsigned 64-bit number written in decimal.
+    pub moment_id: String,
+    /// Who did it.
+    pub from: String,
+    /// Their display name, when given.
+    pub from_name: Option<String>,
+    /// Comment text; empty for a like.
+    pub text: String,
+    /// The comment's ID, written in decimal, for a comment, reply or mention.
+    pub comment_id: Option<String>,
+    /// The comment a reply answers; null for anything but a reply.
+    pub reply_to: Option<MomentNoticeReplyTo>,
+    /// When, in Unix seconds.
+    pub at: i64,
+    /// Whether it is unread. Notices of a muted post arrive read.
+    pub unread: bool,
+    /// Whether it concerns this account: a mention, a reply to one of its
+    /// comments, or one WeChat flags as concerning it.
+    pub related_to_me: bool,
 }
 
-/// Who can see a published Moments post.
+/// The comment a reply notice answers, as far as the notice names it.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-pub enum MomentPostVisibility {
-    /// Visible to all friends.
-    Public,
-    /// Visible only to the author.
-    Private,
-    /// Visible only to the listed users and contact tag IDs.
-    Include {
-        /// Allowed friend WeChat IDs.
-        #[serde(default)]
-        users: Vec<String>,
-        /// Allowed contact tag IDs.
-        #[serde(default, rename = "tagIds")]
-        tag_ids: Vec<u32>,
-    },
-    /// Hidden from the listed users and contact tag IDs.
-    Exclude {
-        /// Blocked friend WeChat IDs.
-        #[serde(default)]
-        users: Vec<String>,
-        /// Blocked contact tag IDs.
-        #[serde(default, rename = "tagIds")]
-        tag_ids: Vec<u32>,
-    },
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticeReplyTo {
+    /// Its comment ID, written in decimal, or null when the notice does not
+    /// name it.
+    pub id: Option<String>,
+    /// Its author, or null when the notice does not name them.
+    pub user: Option<String>,
 }
 
-/// Location attached to a published Moments post.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MomentPostLocation {
-    /// City name.
-    pub city: Option<String>,
-    /// Place name (`poiName`).
-    pub name: Option<String>,
-    /// Place address (`poiAddress`).
-    pub address: Option<String>,
-    /// Latitude.
-    pub latitude: Option<f64>,
-    /// Longitude.
-    pub longitude: Option<f64>,
-    /// Country name.
-    pub country: Option<String>,
+/// What a Moments notice says happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentNoticeKind {
+    /// A like.
+    Like,
+    /// A comment.
+    Comment,
+    /// A reply to a comment.
+    Reply,
+    /// This account was mentioned or tagged.
+    Mention,
+    /// A kind the profile stores that this build does not name.
+    Other,
 }
 
-/// Content card to publish to Moments.
+/// A page of Moments notices, newest first.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-pub enum MomentPostContent {
-    /// Shared web page (`contentStyle = 3`).
-    Link {
-        /// Link title.
-        title: String,
-        /// Optional description.
-        description: Option<String>,
-        /// Target HTTP/HTTPS URL.
-        url: String,
-        /// Optional thumbnail URL.
-        #[serde(rename = "thumbUrl")]
-        thumb_url: Option<String>,
-        /// Optional source account display name.
-        #[serde(rename = "sourceName")]
-        source_name: Option<String>,
-    },
-    /// Shared Official Account article (`contentStyle = 3` with `<mmreadershare>`).
-    Article {
-        /// Article title.
-        title: String,
-        /// Optional digest or summary.
-        digest: Option<String>,
-        /// Article URL.
-        url: String,
-        /// Optional cover image URL.
-        #[serde(rename = "coverUrl")]
-        cover_url: Option<String>,
-        /// Optional Official Account username (`gh_...` or `wxid_...`).
-        #[serde(rename = "sourceUsername")]
-        source_username: Option<String>,
-        /// Optional Official Account display name.
-        #[serde(rename = "sourceName")]
-        source_name: Option<String>,
-    },
-    /// External video link (`contentStyle = 5`).
-    VideoLink {
-        /// Video title.
-        title: String,
-        /// Optional description.
-        description: Option<String>,
-        /// Target HTTP/HTTPS URL.
-        url: String,
-        /// Optional thumbnail URL.
-        #[serde(rename = "thumbUrl")]
-        thumb_url: Option<String>,
-    },
-    /// Shared Channels (视频号) video (`contentStyle = 28`).
-    ChannelsVideo {
-        /// Channels object ID (`objectId`).
-        #[serde(rename = "objectId")]
-        object_id: String,
-        /// Channels object nonce ID (`objectNonceId`).
-        #[serde(rename = "objectNonceId")]
-        object_nonce_id: String,
-        /// Channels author nickname.
-        nickname: Option<String>,
-        /// Channels author username.
-        username: Option<String>,
-        /// Channels author avatar URL.
-        avatar: Option<String>,
-        /// Channels post description.
-        desc: Option<String>,
-        /// Cover image URL.
-        #[serde(rename = "coverUrl")]
-        cover_url: Option<String>,
-        /// Media URL.
-        #[serde(rename = "mediaUrl")]
-        media_url: Option<String>,
-        /// Media width in pixels.
-        width: Option<u32>,
-        /// Media height in pixels.
-        height: Option<u32>,
-        /// Video duration in seconds.
-        duration: Option<u32>,
-    },
-    /// Shared Channels long video (`contentStyle = 36`).
-    ChannelsMegaVideo {
-        /// Mega-video object ID (`objectId`).
-        #[serde(rename = "objectId")]
-        object_id: String,
-        /// Mega-video object nonce ID (`objectNonceId`).
-        #[serde(rename = "objectNonceId")]
-        object_nonce_id: String,
-        /// Author nickname.
-        nickname: Option<String>,
-        /// Author username.
-        username: Option<String>,
-        /// Author avatar URL.
-        avatar: Option<String>,
-        /// Description.
-        desc: Option<String>,
-        /// Cover image URL.
-        #[serde(rename = "coverUrl")]
-        cover_url: Option<String>,
-        /// Media URL.
-        #[serde(rename = "mediaUrl")]
-        media_url: Option<String>,
-    },
-    /// Shared Channels live stream (`contentStyle = 34`).
-    ChannelsLive {
-        /// Live ID (`finderLiveID`).
-        #[serde(rename = "liveId")]
-        live_id: String,
-        /// Channels object ID (`finderObjectID`).
-        #[serde(rename = "objectId")]
-        object_id: String,
-        /// Channels object nonce ID (`finderNonceID`).
-        #[serde(rename = "nonceId")]
-        nonce_id: String,
-        /// Channels host username (`finderUsername`).
-        #[serde(rename = "finderUsername")]
-        finder_username: String,
-        /// Host nickname.
-        nickname: Option<String>,
-        /// Host avatar URL.
-        #[serde(rename = "headUrl")]
-        head_url: Option<String>,
-        /// Live description.
-        desc: Option<String>,
-        /// Cover image URL.
-        #[serde(rename = "coverUrl")]
-        cover_url: Option<String>,
-        /// Emit `<finderLiveInvite>` instead of `<finderLive>` when true.
-        #[serde(default, rename = "asInvite")]
-        as_invite: bool,
-    },
-    /// Classic music card (`contentStyle = 4`, `<musicInfo>`).
-    Music {
-        /// Song title.
-        title: String,
-        /// Singer or artist name.
-        singer: Option<String>,
-        /// Web page URL.
-        #[serde(rename = "webUrl")]
-        web_url: Option<String>,
-        /// Audio stream URL.
-        #[serde(rename = "dataUrl")]
-        data_url: Option<String>,
-        /// Low-bandwidth audio stream URL.
-        #[serde(rename = "lowBandUrl")]
-        low_band_url: Option<String>,
-        /// Cover image URL.
-        #[serde(rename = "coverUrl")]
-        cover_url: Option<String>,
-        /// Source app ID.
-        #[serde(rename = "appId")]
-        app_id: Option<String>,
-    },
-    /// Music share card (`contentStyle = 42`, `<musicShareItem>`).
-    MusicShare {
-        /// Song title.
-        title: String,
-        /// Singer name.
-        singer: Option<String>,
-        /// Album name.
-        album: Option<String>,
-        /// Web page URL.
-        #[serde(rename = "webUrl")]
-        web_url: Option<String>,
-        /// Audio stream URL.
-        #[serde(rename = "dataUrl")]
-        data_url: Option<String>,
-        /// Cover image URL.
-        #[serde(rename = "coverUrl")]
-        cover_url: Option<String>,
-        /// Music ID (`mid`).
-        mid: Option<String>,
-        /// MV Channels object ID (`mvObjectId`).
-        #[serde(rename = "mvObjectId")]
-        mv_object_id: Option<String>,
-        /// MV Channels nonce ID (`mvNonceId`).
-        #[serde(rename = "mvNonceId")]
-        mv_nonce_id: Option<String>,
-        /// Song duration (`musicDuration`).
-        duration: Option<u32>,
-        /// App ID for source display (`appIdForSourceDisplay`).
-        #[serde(rename = "appId")]
-        app_id: Option<String>,
-    },
-    /// Ting audio card (`contentStyle = 47`, `<tingListenItem>`).
-    TingListen {
-        /// Listen ID (`listenId`).
-        #[serde(rename = "listenId")]
-        listen_id: String,
-        /// Serialized `listenItem` payload.
-        #[serde(rename = "listenItem")]
-        listen_item: Option<String>,
-        /// Ting item type (`type`).
-        #[serde(rename = "itemType")]
-        item_type: Option<u32>,
-        /// Optional display title.
-        title: Option<String>,
-        /// Optional web URL.
-        url: Option<String>,
-    },
-    /// Ting category or playlist card (`contentStyle = 48`, `<tingCategoryItem>`).
-    TingCategory {
-        /// Category ID (`categoryId`).
-        #[serde(rename = "categoryId")]
-        category_id: String,
-        /// Serialized `categoryItem` payload.
-        #[serde(rename = "categoryItem")]
-        category_item: Option<String>,
-        /// Ting category type (`type`).
-        #[serde(rename = "itemType")]
-        item_type: Option<u32>,
-        /// Optional display title.
-        title: Option<String>,
-        /// Optional web URL.
-        url: Option<String>,
-    },
-    /// WeChat note card (`contentStyle = 26`, `<noteinfo>`).
-    Note {
-        /// Note title.
-        title: String,
-        /// Note description.
-        description: Option<String>,
-        /// Note author.
-        author: Option<String>,
-        /// Validated `<dataitem>` XML elements.
-        #[serde(rename = "dataItemsXml")]
-        data_items_xml: Option<String>,
-        /// Item count in `<datalist>`.
-        #[serde(rename = "itemCount")]
-        item_count: Option<u64>,
-    },
-    /// Mini Program card (`contentStyle = 30`, `<weappInfo>`).
-    MiniProgram {
-        /// Card title.
-        title: String,
-        /// Card description.
-        description: Option<String>,
-        /// Fallback web URL.
-        url: Option<String>,
-        /// Mini Program username (`gh_...@app`).
-        #[serde(rename = "appUsername")]
-        app_username: String,
-        /// Target page path.
-        #[serde(rename = "pagePath")]
-        page_path: Option<String>,
-        /// Mini Program version.
-        version: Option<u32>,
-        /// Thumbnail URL.
-        #[serde(rename = "thumbUrl")]
-        thumb_url: Option<String>,
-    },
-    /// LiteApp card (`contentStyle = 41`, `<liteApp>`).
-    LiteApp {
-        /// Card title.
-        title: String,
-        /// Card description.
-        description: Option<String>,
-        /// Fallback web URL.
-        url: Option<String>,
-        /// LiteApp ID.
-        #[serde(rename = "appId")]
-        app_id: String,
-        /// Target path.
-        path: Option<String>,
-        /// Query string.
-        query: Option<String>,
-        /// Thumbnail URL.
-        #[serde(rename = "thumbUrl")]
-        thumb_url: Option<String>,
-    },
-    /// Chatbot history card (`contentStyle = 60`, `<chatbothistory>`).
-    ChatbotHistory {
-        /// Card title.
-        title: String,
-        /// Card summary.
-        summary: Option<String>,
-        /// File ID.
-        #[serde(rename = "fileId")]
-        file_id: String,
-        /// AES key.
-        #[serde(rename = "aesKey")]
-        aes_key: Option<String>,
-        /// File MD5.
-        md5: Option<String>,
-    },
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticePage {
+    /// Notices, newest first.
+    pub items: Vec<MomentNotice>,
+    /// The `before` value for the next page, or null at the end.
+    pub next: Option<String>,
+}
+
+/// The `result` of a `moment_comment` operation.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentCommentResult {
+    /// The post's ID, written in decimal.
+    pub moment_id: String,
+    /// The ID of the comment this one replies to, when it is a reply.
+    pub reply_to: Option<String>,
+    /// The new comment's ID, written in decimal, once WeChat accepted it and
+    /// its reply named it.
+    pub comment_id: Option<String>,
+    /// The new comment as the profile stores it, only in the response to a
+    /// `POST .../comments` made after the comment succeeded (a repeat with
+    /// the same key). The operation read under `/account-operations` carries
+    /// only `commentId`; read the post with `GET .../moments/{id}` for the
+    /// comment itself.
+    pub comment: Option<MomentComment>,
+    /// Whether WeChat has the comment.
+    pub remote_outcome: MomentCommentOutcome,
+    /// The error code when the comment failed or needs review.
+    pub code: Option<String>,
+}
+
+/// Whether WeChat has a comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentCommentOutcome {
+    /// It was not sent.
+    NotAttempted,
+    /// It was sent and the outcome is not known; it is never sent again.
+    Unknown,
+    /// WeChat accepted it.
+    Accepted,
+    /// WeChat refused it.
+    Rejected,
 }

@@ -1,4 +1,5 @@
 use super::*;
+use wechat_protocol::protobuf as p;
 fn synthetic_record(name: &str) -> ContactRecord {
     wechat_protocol::wire::decode_contact_record(&p::bytes(1, &p::bytes(1, name.as_bytes())))
         .unwrap()
@@ -255,23 +256,6 @@ async fn openim_operation_reports_only_the_numeric_service_failure() {
         &wechat_protocol::openim::OpenImServiceError { service_code: -13 }.into()
     ));
 }
-#[test]
-fn sparse_contacts_preserve_absence_and_explicit_empty() {
-    let raw = p::message(&[
-        p::bytes(1, &p::bytes(1, b"synthetic")),
-        p::bytes(2, &p::bytes(1, b"")),
-        p::uint(7, u64::from(u32::MAX)),
-        p::uint(8, 1),
-        p::uint(24, 4),
-    ])
-    .unwrap();
-    let record = wechat_protocol::wire::decode_contact_record(&raw).unwrap();
-    let patch = contact_patch(&record).unwrap();
-    assert_eq!(patch.fields["nick_name"], SqlValue::Text(String::new()));
-    assert!(!patch.fields.contains_key("remark"));
-    assert_eq!(patch.fields["flag"], SqlValue::Integer("1".into()));
-    assert_eq!(patch.fields["local_type"], SqlValue::Integer("1".into()));
-}
 fn direct_contact(mask: u64, flag: u64, controlled: bool) -> wechat_protocol::wire::SyncCommand {
     let mut fields = vec![
         p::bytes(1, &p::bytes(1, b"peer")),
@@ -295,6 +279,13 @@ fn direct_contact(mask: u64, flag: u64, controlled: bool) -> wechat_protocol::wi
         id: 2,
         payload: p::message(&fields).unwrap(),
     }
+}
+/// A record whose field controls this build can't read (the list count is
+/// text): acknowledged unapplied, with its contact looked up instead.
+fn unreadable_contact(mask: u64, flag: u64) -> wechat_protocol::wire::SyncCommand {
+    let mut command = direct_contact(mask, flag, false);
+    command.payload.extend(p::bytes(89, &p::bytes(1, b"x")));
+    command
 }
 fn direct_muted(core: &Core) -> Value {
     let mut rows = vec![json!({"id":"peer"}), json!({"id":"missing"})];
@@ -345,18 +336,18 @@ fn saved_sort(core: &Core) -> SqlValue {
         .clone()
 }
 #[test]
-fn received_pin_masks_preserve_other_bits_and_order_before_event_and_replay() {
+fn received_pins_replace_the_flag_and_order_before_event_and_replay() {
     let (_temp, core) = pin_fixture();
-    for (receipt, mask, value, timestamp, pinned, muted) in [
-        ("pin-first", 0x800, 0x800, 200, true, false),
-        ("pin-clear", 0x800, 0, 250, false, false),
-        ("pin-and-mute", 0xa00, 0xa00, 300, true, true),
+    for (receipt, value, timestamp, pinned, muted) in [
+        ("pin-first", 259 | 0x800, 200, true, false),
+        ("pin-clear", 259, 250, false, false),
+        ("pin-and-mute", 259 | 0xa00, 300, true, true),
     ] {
         core.contact_pin_time("one", receipt, Some(timestamp))
             .unwrap();
         core.apply_sync_command(
             "one",
-            &direct_contact(mask, value, false),
+            &direct_contact(u64::from(u32::MAX), value, false),
             receipt,
             "contact_sync",
         )
@@ -373,10 +364,9 @@ fn received_pin_masks_preserve_other_bits_and_order_before_event_and_replay() {
             .into_iter()
             .find(|contact| contact.username == "peer")
             .unwrap();
-        let expected = 259 | if pinned { 0x800 } else { 0 } | if muted { 0x200 } else { 0 };
         assert_eq!(
             contact.raw_fields["flag"],
-            SqlValue::Integer(expected.to_string())
+            SqlValue::Integer(value.to_string())
         );
         assert!(core
             .store
@@ -389,9 +379,10 @@ fn received_pin_masks_preserve_other_bits_and_order_before_event_and_replay() {
                     && event.data["pinned"] == pinned
             }));
     }
+    // Replaying an applied receipt changes nothing.
     core.apply_sync_command(
         "one",
-        &direct_contact(0x800, 0x800, false),
+        &direct_contact(u64::from(u32::MAX), 259 | 0x800, false),
         "pin-first",
         "catchup",
     )
@@ -414,56 +405,6 @@ fn received_pin_masks_preserve_other_bits_and_order_before_event_and_replay() {
     );
 }
 #[test]
-fn pin_unknown_masks_and_controls_stay_unapplied_and_old_settlement_keeps_new_unknown() {
-    let (_temp, core) = pin_fixture();
-    for (receipt, command) in [
-        ("pin-controlled", direct_contact(0x800, 0x800, true)),
-        ("pin-unknown-mask", direct_contact(0x801, 0x801, false)),
-    ] {
-        core.apply_sync_command("one", &command, receipt, "contact_sync")
-            .unwrap();
-        assert!(direct_pinned(&core).is_null());
-        // Acknowledged unapplied; a background lookup supplies the pin.
-        assert!(core.store.runtime("one", receipt).unwrap().is_some());
-        assert!(core.remark_refresh_pending("one", "peer").unwrap());
-    }
-    let known = wechat_protocol::wire::decode_contact_record(
-        &direct_contact(u64::from(u32::MAX), 259, false).payload,
-    )
-    .unwrap();
-    core.settle_contact_pinning(
-        "one",
-        &known,
-        &contact_patch(&known).unwrap(),
-        true,
-        "pin-controlled",
-    )
-    .unwrap();
-    assert_eq!(
-        core.store
-            .runtime("one", "contact-pinning-unresolved:peer")
-            .unwrap()
-            .as_deref(),
-        Some(b"pin-unknown-mask".as_slice())
-    );
-    core.apply_sync_command(
-        "one",
-        &direct_contact(0x800, 0, false),
-        "pin-fresh",
-        "contact_sync",
-    )
-    .unwrap();
-    assert_eq!(direct_pinned(&core), false);
-    core.apply_sync_command(
-        "one",
-        &direct_contact(0x801, 0x801, false),
-        "pin-unknown-mask",
-        "catchup",
-    )
-    .unwrap();
-    assert_eq!(direct_pinned(&core), false);
-}
-#[test]
 fn unchanged_contact_pin_refresh_does_not_emit_thread_events_or_advance_order() {
     let (_temp, core) = pin_fixture();
     for (id, pinned, flag) in [
@@ -474,7 +415,7 @@ fn unchanged_contact_pin_refresh_does_not_emit_thread_events_or_advance_order() 
             core.contact_pin_time("one", "pin-set", Some(200)).unwrap();
             core.apply_sync_command(
                 "one",
-                &direct_contact(0x800, 0x800, false),
+                &direct_contact(u64::from(u32::MAX), 259 | 0x800, false),
                 "pin-set",
                 "contact_sync",
             )
@@ -535,7 +476,7 @@ fn interrupted_pin_invalidation_cannot_reset_a_newer_revision_or_unknown_marker(
         .unwrap();
     core.apply_sync_command(
         "one",
-        &direct_contact(0x800, 0x800, false),
+        &direct_contact(u64::from(u32::MAX), 259 | 0x800, false),
         "pin-current",
         "contact_sync",
     )
@@ -554,7 +495,7 @@ fn interrupted_pin_invalidation_cannot_reset_a_newer_revision_or_unknown_marker(
         .unwrap();
     core.apply_sync_command(
         "one",
-        &direct_contact(0x801, 0x801, false),
+        &unreadable_contact(u64::from(u32::MAX), 259),
         "pin-new-unknown",
         "contact_sync",
     )
@@ -665,7 +606,7 @@ fn metadata_pin_uses_received_time_and_stale_full_receipt_cannot_replace_newer_f
         .unwrap();
     core.apply_sync_command(
         "one",
-        &direct_contact(0x800, 0x800, false),
+        &direct_contact(u64::from(u32::MAX), 259 | 0x800, false),
         "pin-newer",
         "contact_sync",
     )
@@ -826,216 +767,61 @@ fn unrequested_contact_metadata_receipt_retires_instead_of_looping_in_recovery()
         .is_none());
 }
 #[test]
-fn received_direct_mute_is_saved_before_event_and_replay_preserves_newer_state() {
+fn an_older_flag_version_keeps_the_saved_flag_and_the_mute_stays_known() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    let baseline = direct_contact(u64::from(u32::MAX), 259, false);
-    core.apply_sync_command("one", &baseline, "baseline", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    let muted = direct_contact(0x200, 0x200, false);
-    core.apply_sync_command("one", &muted, "mute", "live")
+    let all = u64::from(u32::MAX);
+    // The first version seen for the group is accepted.
+    core.apply_sync_command(
+        "one",
+        &direct_contact(all, 259 | 0x200, true),
+        "v14",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(direct_muted(&core), true);
+    // The same version again keeps the saved flag; the state is still known.
+    core.apply_sync_command("one", &direct_contact(all, 259, true), "v14-again", "live")
         .unwrap();
     assert_eq!(direct_muted(&core), true);
-    let contacts = core
-        .profile_reader("one")
-        .unwrap()
-        .contacts(&Default::default())
-        .unwrap();
-    let contact = contacts
-        .items
-        .iter()
-        .find(|c| c.username == "peer")
-        .unwrap();
-    assert_eq!(contact.raw_fields["flag"], SqlValue::Integer("771".into()));
-    assert!(core.store.runtime("one", "mute").unwrap().is_some());
-    assert!(core
-        .store
-        .events("one", 0, 200)
-        .unwrap()
-        .iter()
-        .any(|event| event.kind == "contacts.updated" && event.data["contactId"] == "peer"));
-    core.apply_sync_command("one", &direct_contact(0x200, 0, false), "unmute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    core.apply_sync_command("one", &muted, "mute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    core.store
-        .put_runtime("one", "contact-mute:interrupted-mute", b"1")
-        .unwrap();
-    core.apply_sync_command("one", &muted, "interrupted-mute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-    let contacts = core
-        .profile_reader("one")
-        .unwrap()
-        .contacts(&Default::default())
-        .unwrap();
-    assert_eq!(
-        contacts
-            .items
-            .iter()
-            .find(|c| c.username == "peer")
-            .unwrap()
-            .raw_fields["flag"],
-        SqlValue::Integer("259".into())
-    );
-}
-#[test]
-fn unresolved_or_legacy_direct_flag_controls_do_not_overwrite_saved_preferences() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    for (receipt, command) in [
-        ("controlled-mute", direct_contact(0x200, 0x200, true)),
-        ("other-mask", direct_contact(0x201, 0x201, false)),
-        ("legacy-mute", direct_contact(0x200, 0x200, false)),
-    ] {
-        if receipt == "legacy-mute" {
-            core.store
-                .put_runtime("one", "contact-fields:legacy-mute", b"1")
-                .unwrap();
-        }
-        // Acknowledged without applying the uncertain mute; a background
-        // lookup supplies the current value.
-        core.apply_sync_command("one", &command, receipt, "live")
-            .unwrap();
-        assert!(direct_muted(&core).is_null());
-        assert!(core.store.runtime("one", receipt).unwrap().is_some());
-        assert!(core.remark_refresh_pending("one", "peer").unwrap());
-    }
+    assert!(!core.remark_refresh_pending("one", "peer").unwrap());
 }
 #[test]
 fn uncertain_mute_suppresses_notifications_until_a_newer_known_update() {
     let (_temp, core) = super::super::groups::tests::fixture();
     assert_eq!(direct_muted(&core), false);
-    let unresolved = direct_contact(0x200, 0x200, true);
-    core.apply_sync_command("one", &unresolved, "uncertain", "contact_sync")
+    // Field controls this build can't read (the list count is text): the
+    // record is acknowledged unapplied and the mute is uncertain.
+    let mut unreadable = direct_contact(u64::from(u32::MAX), 3 | 0x200, false);
+    unreadable.payload.extend(p::bytes(89, &p::bytes(1, b"x")));
+    core.apply_sync_command("one", &unreadable, "uncertain", "contact_sync")
         .unwrap();
     assert!(direct_muted(&core).is_null());
+    assert!(core.remark_refresh_pending("one", "peer").unwrap());
     core.apply_sync_command(
         "one",
-        &direct_contact(0x200, 0, false),
+        &direct_contact(u64::from(u32::MAX), 3, false),
         "fresh",
         "contact_sync",
     )
     .unwrap();
     assert_eq!(direct_muted(&core), false);
-    core.apply_sync_command("one", &unresolved, "uncertain", "contact_sync")
+    // The old receipt replayed doesn't make it uncertain again.
+    core.apply_sync_command("one", &unreadable, "uncertain", "contact_sync")
         .unwrap();
     assert_eq!(direct_muted(&core), false);
-    // An unknown field control also prevents stale saved flags becoming a
-    // known unmuted state, without replacing the original profile flag.
-    let raw = p::message(&[p::uint(1, 999)]).unwrap();
-    let info = p::message(&[p::uint(3, 1), p::bytes(4, &raw)]).unwrap();
-    let control = p::message(&[p::uint(1, 1), p::bytes(2, &info)]).unwrap();
-    let mut command = direct_contact(u64::from(u32::MAX), 3, false);
-    command.payload.extend(p::bytes(89, &control));
-    core.apply_sync_command("one", &command, "unknown-control", "contact_sync")
-        .unwrap();
-    assert!(direct_muted(&core).is_null());
+    // An older marker can't clear one a later receipt set.
     let record = wechat_protocol::wire::decode_contact_record(
         &direct_contact(u64::from(u32::MAX), 3, false).payload,
     )
     .unwrap();
     core.invalidate_contact_notifications("one", &record, "lookup")
         .unwrap();
-    let patch = contact_patch(&record).unwrap();
-    core.settle_contact_notifications("one", &record, &patch, false, "lookup")
+    core.settle_contact_notifications("one", &record, "older")
+        .unwrap();
+    assert!(direct_muted(&core).is_null());
+    core.settle_contact_notifications("one", &record, "lookup")
         .unwrap();
     assert_eq!(direct_muted(&core), false);
-}
-#[test]
-fn a_background_lookup_keeps_a_controlled_flag_and_the_mute_stays_uncertain() {
-    let (_temp, mut core) = super::super::groups::tests::fixture();
-    // The pushed update controls the flag (field 8), so it is acknowledged
-    // without applying the mute and an exact lookup is queued.
-    let controlled = direct_contact(u64::from(u32::MAX), 3 | 0x200, true);
-    core.apply_sync_command("one", &controlled, "pushed", "contact_sync")
-        .unwrap();
-    assert!(direct_muted(&core).is_null());
-    assert!(core.remark_refresh_pending("one", "peer").unwrap());
-    struct CurrentContact(Vec<u8>);
-    impl crate::upstream::Upstream for CurrentContact {
-        fn kind(&self) -> crate::upstream::UpstreamKind {
-            crate::upstream::UpstreamKind::Native
-        }
-        fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
-            assert_eq!(ids, ["peer"]);
-            p::message(&[
-                p::bytes(1, &p::int32(1, 0)),
-                p::uint(2, 1),
-                p::bytes(3, &self.0),
-                p::uint(4, 0),
-            ])
-        }
-    }
-    // The lookup reply carries the same control. Without the stored field
-    // versions the official client compares, its flag can't be ordered, so
-    // the saved flag is kept, as the official client does when its stored
-    // version is at least the reply's. The mute stays uncertain, which
-    // keeps notifications suppressed, and the lookup is done.
-    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
-        .unwrap()
-        .upstream = Arc::new(CurrentContact(controlled.payload.clone()));
-    assert_eq!(core.refresh_contact_remarks("one", true).unwrap(), 1);
-    assert!(direct_muted(&core).is_null());
-    assert!(!core.remark_refresh_pending("one", "peer").unwrap());
-    assert!(core
-        .store
-        .runtime("one", "contact-notifications-unresolved:peer")
-        .unwrap()
-        .is_some());
-}
-#[test]
-fn missing_flag_baseline_is_not_overwritten_by_an_old_incomplete_mute() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let (loc, keys) = core.profile_location_keys("one").unwrap();
-    wechat_profile::apply_contact_patch(
-        &loc,
-        &keys,
-        &ContactProjection {
-            username: "peer".into(),
-            fields: [("flag".into(), SqlValue::Null)].into_iter().collect(),
-        },
-        &core.write_options("one", "incomplete").unwrap(),
-    )
-    .unwrap();
-    let command = direct_contact(0x200, 0x200, false);
-    core.apply_sync_command("one", &command, "incomplete-mute", "live")
-        .unwrap();
-    assert!(direct_muted(&core).is_null());
-    core.apply_sync_command(
-        "one",
-        &direct_contact(u64::from(u32::MAX), 3, false),
-        "fresh-contact",
-        "live",
-    )
-    .unwrap();
-    core.apply_sync_command("one", &command, "incomplete-mute", "live")
-        .unwrap();
-    assert_eq!(direct_muted(&core), false);
-}
-#[test]
-fn partial_masks_do_not_replace_flags_or_hide_independent_group_fields() {
-    let raw = p::message(&[
-        p::bytes(1, &p::bytes(1, b"synthetic@chatroom")),
-        p::uint(7, 3),
-        p::uint(8, 1),
-        p::uint(17, 0),
-        p::uint(85, 2),
-    ])
-    .unwrap();
-    let record = wechat_protocol::wire::decode_contact_record(&raw).unwrap();
-    let patch = contact_patch(&record).unwrap();
-    assert!(!patch.fields.contains_key("flag"));
-    assert!(!patch.fields.contains_key("local_type"));
-    assert_eq!(
-        patch.fields["chat_room_notify"],
-        SqlValue::Integer("0".into())
-    );
-    assert_eq!(
-        patch.fields["is_in_chat_room"],
-        SqlValue::Integer("2".into())
-    );
 }
 #[test]
 fn project_metadata_roster_clears_stale_pinyin_only_on_nickname_change() {

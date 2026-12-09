@@ -1,9 +1,7 @@
 //! Operational freshness guards for privacy derived from canonical contact rows.
 use super::*;
-use wechat_profile::{ContactProjection, SqlValue};
-use wechat_protocol::{protobuf as p, wire::ContactRecord};
-
-const PRIVACY_MASK: u32 = 0x810100;
+use wechat_profile::SqlValue;
+use wechat_protocol::wire::ContactRecord;
 
 #[derive(Serialize, Deserialize)]
 struct PrivacyInvalidation {
@@ -14,37 +12,10 @@ fn key(kind: &str, username: &str) -> String {
     format!("contact-privacy-{kind}:{username}")
 }
 
-fn full_flags(record: &ContactRecord) -> Result<Option<u32>> {
-    let fields = p::decode(&record.raw)?;
-    match (p::optional(&fields, 7)?, p::optional(&fields, 8)?) {
-        (Some(p::Value::Varint(mask)), Some(p::Value::Varint(value)))
-            if *mask == u64::from(u32::MAX) =>
-        {
-            Ok(Some(u32::try_from(*value)?))
-        }
-        _ => Ok(None),
-    }
-}
-
-fn relevant(record: &ContactRecord) -> Result<bool> {
-    if record.username.contains('@') {
-        return Ok(false);
-    }
-    let controlled = match wechat_protocol::controlled_contact_fields(&record.raw) {
-        Ok(fields) => fields,
-        Err(_) => return Ok(true),
-    };
-    if controlled.contains(&8) {
-        return Ok(true);
-    }
-    let fields = p::decode(&record.raw)?;
-    Ok(match p::optional(&fields, 7)? {
-        Some(p::Value::Varint(mask)) => {
-            u32::try_from(*mask).map_or(true, |mask| mask & PRIVACY_MASK != 0)
-        }
-        None => false,
-        _ => true,
-    })
+/// Whether a record can change a contact's privacy: every record replaces
+/// the flag column, which holds the privacy bits, for an ordinary username.
+fn relevant(record: &ContactRecord) -> bool {
+    !record.username.contains('@')
 }
 
 impl Core {
@@ -74,7 +45,7 @@ impl Core {
         record: &ContactRecord,
         receipt: &str,
     ) -> Result<()> {
-        if !relevant(record)? {
+        if !relevant(record) {
             return Ok(());
         }
         let revision_key = key("revision", &record.username);
@@ -104,15 +75,15 @@ impl Core {
         )
     }
 
-    /// Clear freshness only after the received full flag value is actually canonical.
+    /// Clear freshness once the record's row is written: its flag, or the
+    /// saved one its field controls keep, is then canonical.
     pub(super) fn settle_contact_privacy_projection(
         &self,
         account: &str,
         record: &ContactRecord,
-        patch: &ContactProjection,
         receipt: &str,
     ) -> Result<()> {
-        if !relevant(record)?
+        if !relevant(record)
             || self
                 .store
                 .runtime(account, &key("revision", &record.username))?
@@ -121,25 +92,16 @@ impl Core {
         {
             return Ok(());
         }
-        let Some(expected) = full_flags(record)? else {
-            return Ok(());
-        };
-        let Some(SqlValue::Integer(applied)) = patch.fields.get("flag") else {
-            return Ok(());
-        };
-        if applied.parse::<u32>()? != expected {
-            return Ok(());
-        }
         let current = self
             .profile_reader_owned(account)?
             .contact(&record.username)?;
-        if !matches!(current.raw_fields.get("flag"), Some(SqlValue::Integer(value)) if value.parse::<u32>().ok() == Some(expected))
-        {
+        let Some(SqlValue::Integer(flag)) = current.raw_fields.get("flag") else {
             return Ok(());
-        }
+        };
+        let flag: u32 = flag.parse()?;
         self.store
             .clear_runtime(account, &key("unresolved", &record.username))?;
-        self.settle_contact_relationship(account, &record.username, expected & 1 != 0, receipt)?;
+        self.settle_contact_relationship(account, &record.username, flag & 1 != 0, receipt)?;
         self.settle_partial_contact_privacy(account, &record.username)
     }
 }

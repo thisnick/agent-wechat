@@ -423,9 +423,15 @@ impl Core {
             let set = if done { &mut finished } else { &mut needed };
             set.extend(ids.into_iter().flatten());
         }
+        // A Moments post job's uploads, as its record names them.
         for (source, done) in self
             .store
-            .sticker_preparation_sources_for_release(account, grace)?
+            .moment_post_sources_for_release(account, grace)?
+            .into_iter()
+            .chain(
+                self.store
+                    .sticker_preparation_sources_for_release(account, grace)?,
+            )
         {
             if done {
                 finished.insert(source);
@@ -437,7 +443,8 @@ impl Core {
     }
     /// Delete one upload now, for a caller that has finished with it, such as
     /// after adding the sticker it was prepared into. An upload that an
-    /// unfinished send or preparation still needs is kept: `upload_in_use`.
+    /// unfinished send, preparation or Moments post still needs is kept:
+    /// `upload_in_use`.
     /// Returns false when the upload no longer exists.
     pub(crate) fn release_upload(&self, account: &str, id: &str) -> Result<bool> {
         self.store.account(account)?;

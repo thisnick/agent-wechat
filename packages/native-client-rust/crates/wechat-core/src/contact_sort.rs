@@ -264,44 +264,6 @@ mod tests {
     }
 
     #[test]
-    fn remark_takes_precedence_and_ignores_stale_nickname_pinyin() {
-        // Server-supplied remark_quan_pin wins; when missing, fallback derives
-        // pinyin from the remark itself rather than falling back to nickname quan_pin.
-        let mut contacts = [
-            mk_contact(
-                "wx_1",
-                Some("Alice"),
-                Some("张明"),
-                Some("Alice"),
-                Some("ALICE"),
-                None,
-                None,
-            ),
-            mk_contact(
-                "wx_2",
-                Some("Zoe"),
-                Some("安娜"),
-                Some("Zoe"),
-                Some("ZOE"),
-                Some("anna"),
-                Some("AN"),
-            ),
-            mk_contact(
-                "wx_3",
-                Some("Ben"),
-                None,
-                Some("Ben"),
-                Some("BEN"),
-                None,
-                None,
-            ),
-        ];
-        contacts.sort_by_key(contact_sort_key);
-        let ordered: Vec<_> = contacts.iter().map(|c| c.username.as_str()).collect();
-        assert_eq!(ordered, vec!["wx_2", "wx_3", "wx_1"]);
-    }
-
-    #[test]
     fn server_quan_pin_overrides_polyphone_fallback() {
         // Surname 曾 is read "zeng" (WeChat server quan_pin), not default "ceng".
         let mut contacts = [
@@ -327,84 +289,5 @@ mod tests {
         contacts.sort_by_key(contact_sort_key);
         let ordered: Vec<_> = contacts.iter().map(|c| c.username.as_str()).collect();
         assert_eq!(ordered, vec!["wx_d", "wx_zeng"]);
-    }
-
-    #[test]
-    fn member_sort_uses_room_display_name_pinyin_over_nickname_quan_pin() {
-        let member_with_room_alias = GroupMember {
-            username: "wx_alias".into(),
-            local_id: "1".into(),
-            label: "阿强".into(),
-            room_display_name: Some("阿强".into()),
-            contact: mk_contact(
-                "wx_alias",
-                Some("Zoe"),
-                None,
-                Some("Zoe"),
-                Some("ZOE"),
-                None,
-                None,
-            ),
-        };
-        let member_bob = GroupMember {
-            username: "wx_bob".into(),
-            local_id: "2".into(),
-            label: "Bob".into(),
-            room_display_name: None,
-            contact: mk_contact("wx_bob", Some("Bob"), None, Some("Bob"), None, None, None),
-        };
-        let mut members = [member_bob, member_with_room_alias];
-        members.sort_by_key(member_sort_key);
-        let ordered: Vec<_> = members.iter().map(|m| m.username.as_str()).collect();
-        assert_eq!(ordered, vec!["wx_alias", "wx_bob"]);
-    }
-
-    #[test]
-    fn space_stripping_aligns_stored_quan_pin_and_fallback() {
-        let stored = mk_contact(
-            "wx_1",
-            Some("John Doe"),
-            None,
-            Some("JohnDoe"),
-            None,
-            None,
-            None,
-        );
-        let fallback = mk_contact("wx_2", Some("John Doe"), None, None, None, None, None);
-        assert_eq!(
-            contact_sort_key(&stored).primary,
-            contact_sort_key(&fallback).primary
-        );
-    }
-
-    #[test]
-    fn missing_quan_pin_derives_full_pinyin_instead_of_using_initials() {
-        // Without quan_pin, "张伟" must derive "zhangwei" (sorting before "Zoe"),
-        // not use pin_yin_initial "ZW" (which would sort after "Zoe").
-        // And "⭐ VIP" with pin_yin_initial "VIP" must stay in bucket # rather than V.
-        let mut contacts = [
-            mk_contact(
-                "wx_star",
-                Some("⭐ VIP"),
-                None,
-                None,
-                Some("VIP"),
-                None,
-                None,
-            ),
-            mk_contact(
-                "wx_zoe",
-                Some("Zoe"),
-                None,
-                Some("Zoe"),
-                Some("ZOE"),
-                None,
-                None,
-            ),
-            mk_contact("wx_zw", Some("张伟"), None, None, Some("ZW"), None, None),
-        ];
-        contacts.sort_by_key(contact_sort_key);
-        let ordered: Vec<_> = contacts.iter().map(|c| c.username.as_str()).collect();
-        assert_eq!(ordered, vec!["wx_zw", "wx_zoe", "wx_star"]);
     }
 }

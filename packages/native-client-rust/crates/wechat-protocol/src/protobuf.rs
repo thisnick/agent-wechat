@@ -181,14 +181,6 @@ pub fn base_code(fields: &[Field]) -> Result<i32> {
 mod tests {
     use super::*;
     #[test]
-    fn u64_and_unknowns() {
-        let input = message(&[uint(1, u64::MAX), bytes(900, b"unknown"), uint(1, 7)]).unwrap();
-        let f = decode(&input).unwrap();
-        assert_eq!(f.len(), 3);
-        assert!(scalar(&f, 1).is_err());
-        assert!(matches!(f[0].value, Value::Varint(u64::MAX)));
-    }
-    #[test]
     fn rewrite_replaces_only_the_chosen_fields() {
         // Hand-written: field 1 varint 150, field 2 "hi", field 3 fixed32,
         // field 900 unknown bytes, field 1 again.

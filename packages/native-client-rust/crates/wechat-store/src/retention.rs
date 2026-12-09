@@ -9,10 +9,12 @@
 //!
 //! | Family | Kept whole while | Then kept as | Removed |
 //! | --- | --- | --- | --- |
-//! | Sync batches (`apply_intents`) | pending or blocked; a message batch among the newest 256, which recall evidence and the voice fallback read | batch ID, for duplicate detection | 30 days after arrival |
+//! | Sync batches (`apply_intents`), Moments sync replies included | pending or blocked; a message batch among the newest 256, which recall evidence and the voice fallback read | batch ID, for duplicate detection | 30 days after arrival |
 //! | Text sends (`outbox`) | unfinished; accepted but not yet written to the profile; for a day | state, server ID and key | 90 days; key retired |
 //! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released | public job record | 90 days; key retired |
 //! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
+//! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 7 days after creation whatever their state, unlike the other jobs (owner decision 2026-12-08); a stuck queued or submitting job is ended first; ID retired, key not, so a reused key starts a new comment |
+//! | Moments posts (`moment_posts`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |
 //! | Downloads | always; they hold no payload | - | kept: the key comes from the attachment, so retiring it would block downloading it again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
@@ -104,6 +106,9 @@ pub(crate) const MEDIA_ID: &str = "media-job";
 pub(crate) const GROUP_KEY: &str = "group-key";
 pub(crate) const CONTACT_KEY: &str = "contact-key";
 pub(crate) const FORWARD_KEY: &str = "forward-key";
+pub(crate) const MOMENT_POST_KEY: &str = "moment-post-key";
+/// Moments comment jobs are removed this long after they were created.
+const MOMENT_COMMENT_DAYS: i64 = 7;
 pub(crate) const RECALL_KEY: &str = "recall-key";
 pub(crate) const OPERATION_ID: &str = "operation";
 /// Removed never-downloaded attachment rows.
@@ -707,6 +712,8 @@ impl Store {
                 count("group_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM group_mutations")?,
                 count("contact_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM contact_mutations")?,
                 count("message_forwards", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM message_forwards")?,
+                count("moment_comments", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(client_id)),0) FROM moment_comments")?,
+                count("moment_posts", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(client_id)),0) FROM moment_posts")?,
                 count("outgoing_recalls", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM outgoing_recalls")?,
                 count("message_recalls", "SELECT count(*),0 FROM message_recalls")?,
                 count("call_actions", "SELECT count(*),coalesce(sum(coalesce(length(encrypted_request),0)+coalesce(length(encrypted_reply),0)),0) FROM call_actions")?,
@@ -740,7 +747,9 @@ impl Store {
                 ("contactMutationsAwaitingSync", "SELECT count(*) FROM contact_mutations c JOIN operations o ON o.id=c.operation_id WHERE json_extract(o.result_json,'$.profileProjection')='awaiting_contact_sync'"),
                 ("messageForwardsNeedReview", "SELECT count(*) FROM message_forwards WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("messageForwardsAwaitingProfile", "SELECT count(*) FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE json_extract(o.result_json,'$.profileProjection') IN ('pending','partial')"),
+                ("momentCommentsNeedReview", "SELECT count(*) FROM moment_comments WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("recallsNeedReview", "SELECT count(*) FROM outgoing_recalls WHERE phase='needs_review' AND length(encrypted_request)>0"),
+                ("momentPostsNeedReview", "SELECT count(*) FROM moment_posts WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("callsUnresolved", "SELECT count(*) FROM call_sessions WHERE state!='ended'"),
             ] {
                 unresolved.insert(name.to_owned(), db.query_row(sql, [], |r| r.get(0))?);
@@ -811,17 +820,21 @@ impl Store {
 }
 
 #[cfg(test)]
+#[path = "retention_comment_tests.rs"]
+mod comment_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fixture() -> (tempfile::TempDir, Store) {
+    pub(super) fn fixture() -> (tempfile::TempDir, Store) {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(&temp.path().join("data")).unwrap();
         store.create_account("a").unwrap();
         (temp, store)
     }
     /// Run steps until none has work left, as maintenance does.
-    fn settle(store: &Store, now: i64) -> RetentionStep {
+    pub(super) fn settle(store: &Store, now: i64) -> RetentionStep {
         let mut total = RetentionStep::default();
         let mut after = 0;
         for _ in 0..1000 {
@@ -834,10 +847,16 @@ mod tests {
         }
         panic!("retention did not settle");
     }
-    fn sql<T>(store: &Store, f: impl FnOnce(&mut Connection) -> Result<T>) -> T {
+    pub(super) fn sql<T>(store: &Store, f: impl FnOnce(&mut Connection) -> Result<T>) -> T {
         store.control("a", f).unwrap()
     }
-    fn payload_length(store: &Store, table: &str, column: &str, key: &str, id: &str) -> i64 {
+    pub(super) fn payload_length(
+        store: &Store,
+        table: &str,
+        column: &str,
+        key: &str,
+        id: &str,
+    ) -> i64 {
         sql(store, |db| {
             Ok(db.query_row(
                 &format!("SELECT length({column}) FROM {table} WHERE {key}=?1"),
@@ -846,13 +865,13 @@ mod tests {
             )?)
         })
     }
-    fn error<T>(result: Result<T>) -> String {
+    pub(super) fn error<T>(result: Result<T>) -> String {
         match result {
             Ok(_) => panic!("expected an error"),
             Err(error) => error.to_string(),
         }
     }
-    fn operation(id: &str, kind: &str) -> Operation {
+    pub(super) fn operation(id: &str, kind: &str) -> Operation {
         let now = chrono::Utc::now().to_rfc3339();
         Operation {
             id: id.into(),
@@ -2389,7 +2408,7 @@ mod tests {
             store.put_runtime("a", "kept", b"value").unwrap();
             store
                 .control("a", |db| {
-                    db.execute_batch("DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=14;")?;
+                    db.execute_batch("DROP TABLE retired_keys;DROP TABLE message_forwards;DROP TABLE moment_comments;DROP TABLE moment_posts;PRAGMA user_version=14;")?;
                     Ok(())
                 })
                 .unwrap();

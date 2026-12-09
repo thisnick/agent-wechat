@@ -12,7 +12,6 @@
 use super::*;
 use wechat_profile::{KeyFile, ProfileLocation, WriteOptions};
 use wechat_protocol::contact_labels::{self as labels, ContactLabel};
-use wechat_protocol::ContactRecord;
 
 /// Runtime key of the sealed raw CGI 639 reply last applied.
 const RECEIPT_KEY: &str = "contact-labels-receipt";
@@ -228,67 +227,11 @@ impl Core {
         Ok(fetched)
     }
 
-    /// Save a received contact's label list (ModContact field 61) after its
-    /// other fields. A version-controlled list is left to the exact lookup
-    /// that controlled updates already queue (`allow_controlled` is true only
-    /// for that lookup's reply). A list naming a label the profile doesn't
-    /// have queues a label list refresh, as the official client does.
-    ///
-    /// The rest of the contact is already saved, so a label list this build
-    /// can't save never holds the command: it is recorded in an
-    /// `account.control_observed` event and skipped; the command's raw bytes
-    /// stay in its sync receipt.
-    pub(crate) fn save_contact_label_list(
-        &self,
-        account: &str,
-        target: (&ProfileLocation, &KeyFile, &WriteOptions),
-        contact: &ContactRecord,
-        allow_controlled: bool,
-        source: &str,
-    ) -> Result<()> {
-        if let Err(error) =
-            self.try_save_contact_label_list(account, target, contact, allow_controlled)
-        {
-            let code = wechat_error::ErrorCode::of(&error).map_or_else(
-                || "contact_label_list_unsaved".into(),
-                |code| code.to_string(),
-            );
-            self.store.append_event_once(
-                account,
-                &format!("contact-labels-unsaved:{source}:{}", contact.username),
-                "account.control_observed",
-                &json!({"classification":"contact_label_list_unsaved","contactId":contact.username,"reason":code}),
-            )?;
-        }
-        Ok(())
-    }
-
-    fn try_save_contact_label_list(
-        &self,
-        account: &str,
-        (location, keys, options): (&ProfileLocation, &KeyFile, &WriteOptions),
-        contact: &ContactRecord,
-        allow_controlled: bool,
-    ) -> Result<()> {
-        // The official converter copies field 61 unconditionally: a record
-        // without it means the contact has no labels (Linux 4.1.13.26,
-        // `0x786a2f0`), for sync pushes and exact lookups alike.
-        let list = labels::contact_label_list(contact)?.unwrap_or_default();
-        if !allow_controlled
-            && wechat_protocol::controlled_contact_fields(&contact.raw)?.contains(&61)
-        {
-            return Ok(());
-        }
-        wechat_profile::apply_contact_label_list(
-            location,
-            keys,
-            &contact.username,
-            &list,
-            options,
-        )?;
-        let Ok(ids) = labels::parse_label_ids(&list) else {
-            // Saved verbatim like the official client; an unreadable list
-            // can't name labels to look for.
+    /// Queue a label list refresh when a contact's saved label list (ModContact
+    /// field 61) names a label the profile doesn't have, as the official
+    /// client does. A list this build can't read names no labels.
+    pub(super) fn queue_unknown_contact_labels(&self, account: &str, list: &str) -> Result<()> {
+        let Ok(ids) = labels::parse_label_ids(list) else {
             return Ok(());
         };
         if ids.is_empty() {
@@ -322,7 +265,7 @@ impl Core {
     }
 
     /// Add what a contact read carries besides the catalog row: relationship
-    /// privacy and saved labels.
+    /// privacy, saved labels, gender and the other profile details.
     pub(crate) fn annotate_contacts(
         &self,
         account: &str,
@@ -331,17 +274,18 @@ impl Core {
         contacts: &mut [Value],
     ) -> Result<()> {
         self.add_contact_privacy(account, own, reader, contacts)?;
-        self.add_contact_labels(reader, contacts)
+        self.add_contact_details(reader, contacts)
     }
 
     /// Add each contact's saved labels as `labels: [{id, name}]`, in the
-    /// order the contact's list names them. Like the official client, an ID
-    /// the saved label list doesn't have is left out: a label deleted on
-    /// WeChat stays in the contact's stored list (WeChat may not send the contact again),
-    /// and a label new to this account appears once the queued list fetch
-    /// brings it. A contact without a saved list, or with one this build
-    /// can't read, gets an empty array.
-    fn add_contact_labels(
+    /// order the contact's list names them, and its profile details (see
+    /// `contact_profile`). Like the official client, an ID the saved label
+    /// list doesn't have is left out: a label deleted on WeChat stays in the
+    /// contact's stored list (WeChat may not send the contact again), and a
+    /// label new to this account appears once the queued list fetch brings
+    /// it. A contact without a saved list, or with one this build can't
+    /// read, gets an empty array.
+    fn add_contact_details(
         &self,
         reader: &wechat_profile::ProfileReader,
         contacts: &mut [Value],
@@ -351,12 +295,23 @@ impl Core {
         }
         let names = saved_label_names(reader);
         for item in contacts.iter_mut() {
-            let Some(id) = item["id"].as_str() else {
+            let Some(id) = item["id"].as_str().map(str::to_owned) else {
                 continue;
             };
-            let ids = match reader.contact(id) {
-                Ok(contact) => saved_label_ids(&contact),
-                Err(_) => Vec::new(),
+            let ids = match reader.contact(&id) {
+                Ok(contact) => {
+                    crate::contact_profile::add_profile_fields(item, Some(&contact));
+                    if crate::peer_classification::openim_peer(&id) {
+                        // A WeCom contact's gender is in its saved WeCom details.
+                        item["gender"] =
+                            json!(crate::peer_classification::saved_gender(reader, &id));
+                    }
+                    saved_label_ids(&contact)
+                }
+                Err(_) => {
+                    crate::contact_profile::add_profile_fields(item, None);
+                    Vec::new()
+                }
             };
             item["labels"] = Value::Array(
                 ids.into_iter()

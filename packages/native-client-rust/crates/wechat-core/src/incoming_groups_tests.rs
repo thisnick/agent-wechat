@@ -784,49 +784,6 @@ fn network_error_stops_pass_backs_off_failing_group_and_holds_after_three_failur
 }
 
 #[test]
-fn allow_fetch_false_never_calls_upstream_and_finishes_owned_jobs() {
-    use std::sync::atomic::AtomicUsize;
-
-    let (_temp, mut core) = super::super::groups::tests::fixture();
-    super::super::groups::tests::make_group(&core);
-    let calls = Arc::new(AtomicUsize::new(0));
-    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
-        .unwrap()
-        .upstream = Arc::new(BatchServer {
-        calls: calls.clone(),
-        looked_up: Arc::new(Mutex::new(Vec::new())),
-        fail_room: None,
-        on_roster: None,
-    });
-
-    let k0 = queue_room(&core, "synthetic-local-0@chatroom", "local-0");
-    let k1 = queue_room(&core, "synthetic-local-1@chatroom", "local-1");
-    let k2 = queue_room(&core, "synthetic-local-2@chatroom", "local-2");
-    let mut owned = load_pending_job(&core, &k1);
-    owned.contact_revision = core
-        .group_revision("one", "synthetic-local-1@chatroom")
-        .unwrap();
-    owned.contact_raw = Some(room_contact_reply(
-        "synthetic-local-1@chatroom",
-        "Owned title",
-    ));
-    owned.roster_raw = Some(room_roster_reply());
-    owned.detail_raw = Some(room_detail_reply("Owned notice"));
-    core.save_incoming_group("one", &k1, &owned).unwrap();
-
-    assert_eq!(core.refresh_incoming_groups("one", false).unwrap(), 1);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        core.group_info("one", "synthetic-local-1@chatroom")
-            .unwrap()["name"],
-        "Owned title"
-    );
-    assert_eq!(core.store.incoming_group_refreshes("one").unwrap().len(), 2);
-    assert_eq!(load_pending_job(&core, &k0).attempts, 0);
-    assert_eq!(load_pending_job(&core, &k2).attempts, 0);
-}
-
-#[test]
 fn supersede_handling_works_partway_through_a_batch() {
     use std::sync::atomic::AtomicUsize;
 

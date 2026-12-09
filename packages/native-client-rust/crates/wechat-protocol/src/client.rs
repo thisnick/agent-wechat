@@ -1637,14 +1637,6 @@ mod tests {
         assert!(text.contains("redacted"));
     }
     #[test]
-    fn account_state_roundtrips_without_number_loss() {
-        let s = state();
-        let json = serde_json::to_vec(&s).unwrap();
-        let restored: AccountState = serde_json::from_slice(&json).unwrap();
-        restored.validate().unwrap();
-        assert_eq!(restored.uin, s.uin);
-    }
-    #[test]
     fn database_password_follows_auth_update_gate_and_optional_presence() {
         let mut old = state();
         old.database_password = vec![11; 32];

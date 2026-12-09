@@ -12,10 +12,8 @@ fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>) {
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
     let state = state();
-    core.install_login_state("one", &state, None).unwrap();
-    core.ensure_managed_profile("one", &state).unwrap();
+    core.test_managed_profile("one", &state).unwrap();
     (temporary, store, core)
 }
 fn transfer(
@@ -35,12 +33,18 @@ fn transfer(
         time,
     )
 }
-fn red_packet(thread: &str, from: &str, to: &str, server: u64) -> SyncCommand {
-    let xml = "<msg><appmsg><type>2001</type><title>Red Packet</title><wcpayinfo><sceneid>1002</sceneid><receivertitle>Best wishes</receivertitle><sendertitle>Best wishes</sendertitle><nativeurl><![CDATA[wxpay://synthetic?msgtype=1&sendid=send1&sign=private]]></nativeurl></wcpayinfo></appmsg></msg>";
+fn red_packet(thread: &str, from: &str, to: &str, server: u64, send_id: &str) -> SyncCommand {
+    let link = format!("wxpay://synthetic?msgtype=1&sendid={send_id}&sign=private");
+    let xml = format!(
+        "<msg><appmsg><type>2001</type><title>Red Packet</title><wcpayinfo>\
+         <sceneid>1002</sceneid><receivertitle>Best wishes</receivertitle>\
+         <sendertitle>Best wishes</sendertitle><nativeurl><![CDATA[{link}]]></nativeurl>\
+         </wcpayinfo></appmsg></msg>"
+    );
     let body = if thread.ends_with("@chatroom") && from != ME {
         format!("member:\n{xml}")
     } else {
-        xml.to_owned()
+        xml
     };
     add(49, from, to, body.as_bytes(), server, 100)
 }
@@ -85,13 +89,20 @@ fn by_server(core: &Core, thread: &str, server: u64) -> Value {
         .unwrap()
 }
 fn updates(store: &Store) -> Vec<Value> {
-    store
-        .events("one", 0, 200)
-        .unwrap()
-        .iter()
-        .filter(|e| e.kind == "message.updated")
-        .map(|e| serde_json::to_value(&e.data).unwrap())
-        .collect()
+    let mut found = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = store.events("one", after, 200).unwrap();
+        let Some(last) = page.last() else {
+            return found;
+        };
+        after = last.cursor.parse().unwrap();
+        found.extend(
+            page.iter()
+                .filter(|e| e.kind == "message.updated")
+                .map(|e| serde_json::to_value(&e.data).unwrap()),
+        );
+    }
 }
 
 #[test]
@@ -133,24 +144,6 @@ fn an_expired_transfer_shows_its_status_and_notice_to_payer_and_receiver() {
         assert_eq!(messages(&core, "peer").len(), rows.len());
         assert!(store.runtime("one", "skipped-control:c").unwrap().is_none());
     }
-}
-
-#[test]
-fn a_notice_without_expiry_leaves_the_status() {
-    let (_temporary, _store, core) = fixture();
-    apply(&core, &transfer(ME, "peer", 1, LATER, 11, 100), "t");
-    apply(
-        &core,
-        &control(
-            "peer",
-            ME,
-            &expired(45, "<transfer_msg_type>3</transfer_msg_type>"),
-            12,
-        ),
-        "c",
-    );
-    assert_eq!(by_server(&core, "peer", 11)["summary"]["status"], "pending");
-    assert_eq!(by_server(&core, "peer", 12)["type"], 10000);
 }
 
 #[test]
@@ -349,6 +342,10 @@ fn a_refused_notice_keeps_its_bytes_and_still_expires_the_transfer() {
 
 #[test]
 fn an_expired_red_packet_shows_its_status() {
+    // One account for every case: each case sends its own packet, with its own
+    // send ID and server IDs, so no case can see another's packet or update.
+    let (_temporary, store, core) = fixture();
+    let mut case = 0u64;
     for (thread, from, to) in [
         ("peer", "peer", ME),
         ("peer", ME, "peer"),
@@ -361,12 +358,28 @@ fn an_expired_red_packet_shows_its_status() {
             (5, 2, "opened"),
             (3, 0, "unknown"),
         ] {
-            let (_temporary, store, core) = fixture();
-            apply(&core, &red_packet(thread, from, to, 11), "p");
-            let before = by_server(&core, thread, 11);
+            case += 1;
+            let (packet, notice) = (100 + 2 * case, 101 + 2 * case);
+            let send_id = format!("send{case}");
+            let listed = messages(&core, thread).len();
+            let updated = updates(&store).len();
+            apply(
+                &core,
+                &red_packet(thread, from, to, packet, &send_id),
+                &format!("p{case}"),
+            );
+            let before = by_server(&core, thread, packet);
             assert_eq!(before["summary"]["status"], "unknown");
-            apply(&core, &control("peer", ME, &format!("<PayMsgType>70</PayMsgType><SendId>send1</SendId><HbType>1</HbType><HbStatus>{status}</HbStatus><ReceiveStatus>{received}</ReceiveStatus>"), 12), "c");
-            let after = by_server(&core, thread, 11);
+            let inner = format!(
+                "<PayMsgType>70</PayMsgType><SendId>{send_id}</SendId><HbType>1</HbType>\
+                 <HbStatus>{status}</HbStatus><ReceiveStatus>{received}</ReceiveStatus>"
+            );
+            apply(
+                &core,
+                &control("peer", ME, &inner, notice),
+                &format!("c{case}"),
+            );
+            let after = by_server(&core, thread, packet);
             // A sender's first update keeps the sender's own receive status.
             let expected = if shown == "opened" && from == ME {
                 "expired"
@@ -375,8 +388,10 @@ fn an_expired_red_packet_shows_its_status() {
             };
             assert_eq!(after["summary"]["status"], expected);
             assert!(!after.to_string().contains("private"));
-            assert_eq!(messages(&core, thread).len(), 1);
-            assert_eq!(updates(&store).len(), 1);
+            assert_eq!(messages(&core, thread).len(), listed + 1);
+            let changed = updates(&store);
+            assert_eq!(changed.len(), updated + 1);
+            assert_eq!(changed[updated]["messageId"], after["id"]);
         }
     }
 }

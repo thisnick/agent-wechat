@@ -236,6 +236,7 @@ export function voiceFactory() {
   const prepared: PreparedCallVoice = {
     sampleRate: 16000,
     continuous: false,
+    callControl: true,
     resampler: () => ({ process: (value) => Buffer.from(value), flush: () => Buffer.alloc(0) }),
     async open(callbacks, context) {
       state.opens++;

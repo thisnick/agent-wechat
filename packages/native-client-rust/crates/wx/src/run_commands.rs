@@ -4,8 +4,8 @@
 use super::run_startup::Session;
 use super::*;
 
-#[path = "pat_send_cli.rs"]
-mod pat_send_cli;
+#[path = "request_send_cli.rs"]
+mod request_send_cli;
 use reqwest::Method;
 
 #[path = "group_note_cli.rs"]
@@ -62,9 +62,12 @@ async fn contacts(
             .await;
     };
     match command {
-        ContactCommand::Search { query } => {
-            r.post(&r.path("search/contacts")?, json!({"query":query}))
-                .await
+        ContactCommand::Search { query, group } => {
+            let mut body = json!({"query":query});
+            if let Some(group) = group {
+                body["groupId"] = json!(group);
+            }
+            r.post(&r.path("search/contacts")?, body).await
         }
         ContactCommand::Requests { command } => {
             contact_requests_cli::requests(r, settings, command).await
@@ -72,6 +75,7 @@ async fn contacts(
         ContactCommand::Labels { command } => contact_labels_cli::labels(r, command).await,
         ContactCommand::Set {
             id,
+            marks,
             privacy,
             remark,
             labels,
@@ -81,13 +85,13 @@ async fn contacts(
                 privacy,
                 remark,
                 labels,
+                marks,
             };
-            contact_requests_cli::set_contact(r, settings, id, change, options).await
+            contact_requests_cli::set_contact(r, id, change, options).await
         }
         ContactCommand::Remove { id, options } => {
-            client_actions::mutation(
+            client_actions::setting(
                 r,
-                settings,
                 Method::DELETE,
                 &format!("contacts/{}", encode(&id)),
                 json!({}),
@@ -285,77 +289,6 @@ async fn auth(
     })
 }
 
-async fn chats(r: &Remote, command: ChatCommand) -> Result<Value> {
-    Ok(match command {
-        ChatCommand::Pin { id, options } => {
-            client_actions::pin_thread(r, &id, true, options).await?
-        }
-        ChatCommand::Unpin { id, options } => {
-            client_actions::pin_thread(r, &id, false, options).await?
-        }
-        ChatCommand::Mute { id, options } => {
-            client_actions::setting(
-                r,
-                reqwest::Method::PUT,
-                &format!("threads/{}/notifications", encode(&id)),
-                json!({"muted":true}),
-                options,
-            )
-            .await?
-        }
-        ChatCommand::Unmute { id, options } => {
-            client_actions::setting(
-                r,
-                reqwest::Method::PUT,
-                &format!("threads/{}/notifications", encode(&id)),
-                json!({"muted":false}),
-                options,
-            )
-            .await?
-        }
-        ChatCommand::List {
-            limit,
-            cursor,
-            kind,
-        } => {
-            r.get(&query(
-                r.path("threads")?,
-                &[
-                    ("limit", limit.map(|v| v.to_string())),
-                    ("cursor", cursor),
-                    ("kind", kind),
-                ],
-            ))
-            .await?
-        }
-        ChatCommand::Get { id } => r.get(&r.path(&format!("threads/{}", encode(&id)))?).await?,
-        ChatCommand::Find {
-            query: search,
-            kind,
-        } => {
-            r.get(&query(
-                r.path("threads")?,
-                &[("query", Some(search)), ("kind", kind)],
-            ))
-            .await?
-        }
-        ChatCommand::Read {
-            id,
-            expected_version,
-        } => {
-            let body = json!({"expectedVersion":expected_version});
-            r.post(
-                &r.path(&format!("threads/{}/read-state", encode(&id)))?,
-                body,
-            )
-            .await?
-        }
-        ChatCommand::Open { id: _ } => {
-            bail!("unsupported_capability: native has no GUI; use chats get or explicit chats read")
-        }
-    })
-}
-
 async fn sends(r: &Remote, command: SendAction) -> Result<Value> {
     match command {
         SendAction::Get { id } => r.get(&r.path(&format!("sends/{}", encode(&id)))?).await,
@@ -388,6 +321,7 @@ async fn send(
         title,
         description,
         thumbnail_url,
+        music,
         contact_card,
         text,
         group_note_title,
@@ -428,7 +362,19 @@ async fn send(
             user_id,
             reference_message_id: pat_message,
         };
-        return pat_send_cli::send(r, settings, request, idempotency_key, detach, wait).await;
+        request.validate()?;
+        let (thread, body) = (
+            request.thread_id().to_owned(),
+            serde_json::to_value(&request)?,
+        );
+        let send = request_send_cli::JsonSend::new("pat", thread, body, idempotency_key);
+        return send.run(r, settings, detach, wait).await;
+    }
+    if let Some(request) = music.request(&thread, title.clone()) {
+        request.validate()?;
+        let body = serde_json::to_value(&request)?;
+        let send = request_send_cli::JsonSend::new("music", thread, body, idempotency_key);
+        return send.run(r, settings, detach, wait).await;
     }
     client_actions::send_with_replay_status(
         r,
@@ -525,6 +471,10 @@ async fn messages(
                 bail!("message does not belong to selected thread");
             }
             output.message(&message)?;
+            return Ok(None);
+        }
+        MessageCommand::Article { id } => {
+            article_cli::run(r, &id, output).await?;
             return Ok(None);
         }
         MessageCommand::Send(args) => {
@@ -657,7 +607,7 @@ pub(crate) async fn dispatch(
             status
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
-        Command::Moments { command } => moments_cli::run(r, command).await?,
+        Command::Moments { command } => moments_cli::run(r, settings, command).await?,
         Command::Favorites { command } => favorites_cli::run(r, command).await?,
         Command::Contacts {
             command,
@@ -696,7 +646,7 @@ pub(crate) async fn dispatch(
             let op = r.post(&r.path("sync")?, json!({})).await?;
             wait_operation(r, op, if detach { 0 } else { wait }).await?
         }
-        Command::Chats { command } => chats(r, command).await?,
+        Command::Chats { command } => chats_cli::chats(r, command).await?,
         Command::Transfers { command } => transfer_commands::transfers(r, command).await?,
         Command::MediaJobs { command } => job_commands::media_jobs(r, command).await?,
         Command::AccountOperations { command } => job_commands::operation(r, command).await?,

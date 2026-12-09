@@ -3,7 +3,7 @@
 //! refreshes and avatars. Most methods call the one `Core` operation that does
 //! the work, which keeps its own account guard and thread; `update` builds its
 //! mutation here and `mutation_by_key` reads the store directly.
-use crate::runtime::contact_requests::ContactMutation;
+use crate::runtime::contact_requests::{ContactFlag, ContactMutation};
 use crate::*;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
@@ -62,9 +62,11 @@ impl ContactAccount {
     pub async fn lookup(&self, ids: Vec<String>) -> Result<Value> {
         self.core.lookup_contacts(&self.account, ids).await
     }
-    /// Search WeChat once and return a session-bound recipient reference.
-    pub async fn search(&self, query: &str) -> Result<Value> {
-        self.core.search_contacts(&self.account, query).await
+    /// Search WeChat once and return a session-bound recipient reference. A
+    /// WeCom (`@openim`) query is looked up in `group`, an `@chatroom` it is a
+    /// member of, or with the ticket saved for that person.
+    pub async fn search(&self, query: &str, group: Option<&str>) -> Result<Value> {
+        self.core.search_contacts(&self.account, query, group).await
     }
     /// List saved request conversations.
     pub async fn requests(&self, query: ContactRequestQuery) -> Result<Value> {
@@ -126,8 +128,9 @@ impl ContactAccount {
         let action = ContactMutation::RemoveContact { username };
         self.core.mutate_contact(&self.account, action, key).await
     }
-    /// Change a contact's relationship privacy, remark or labels against its
-    /// version, one of them per request. The input is checked before the account.
+    /// Change a contact's relationship privacy, remark, labels, star or block
+    /// against its version, one of them per request. The input is checked
+    /// before the account.
     pub async fn update(
         &self,
         key: &str,
@@ -142,12 +145,14 @@ impl ContactAccount {
                 codes::INVALID_CONTACT_INPUT
             );
         }
-        // Privacy, remark and labels use different WeChat requests, and one
-        // keyed mutation submits exactly one request.
+        // Privacy, remark, labels, star and block use different WeChat
+        // requests, and one mutation submits exactly one request.
         let changes = [
             update.privacy.is_some(),
             update.remark.is_some(),
             update.label_ids.is_some(),
+            update.starred.is_some(),
+            update.blocked.is_some(),
         ];
         ensure!(
             changes.iter().filter(|change| **change).count() <= 1,
@@ -180,6 +185,17 @@ impl ContactAccount {
                 username,
                 label_ids,
                 expected_version,
+            }
+        } else if let Some((flag, on)) = update
+            .starred
+            .map(|on| (ContactFlag::Star, on))
+            .or(update.blocked.map(|on| (ContactFlag::Block, on)))
+        {
+            ContactMutation::SetContactFlag {
+                username,
+                flag,
+                on,
+                expected_version: Some(expected_version),
             }
         } else {
             bail!(codes::NO_CONTACT_CHANGE)

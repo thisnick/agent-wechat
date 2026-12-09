@@ -7,7 +7,7 @@ use crate::{initialize_profile, ProfileReader, ReadOptions, WriteOptions};
 /// URL path, MD5 and time replaced by synthetic values. The shape is the
 /// official client's; only the values are replaced.
 #[path = "sns_fixtures.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 
 #[test]
 fn official_rows_are_written_again_byte_for_byte() {

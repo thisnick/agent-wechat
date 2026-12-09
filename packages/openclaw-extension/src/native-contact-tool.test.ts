@@ -41,6 +41,14 @@ function fixture(extra: Record<string, unknown> = {}, deps: Record<string, unkno
             calls.push(["send", ...args]);
             return { id: "op", accountId: "a", kind: "contact_mutation" };
           },
+          removeContact: async (...args: unknown[]) => {
+            calls.push(["remove", ...args]);
+            return { id: "op", accountId: "a", kind: "contact_mutation" };
+          },
+          deleteContactRequest: async (...args: unknown[]) => {
+            calls.push(["delete", ...args]);
+            return { id: "op", accountId: "a", kind: "contact_mutation" };
+          },
           operation: async () => ({ id: "op", accountId: "other", kind: "group_mutation" }),
         },
       } as any
@@ -273,4 +281,15 @@ test("one send preserves the caller's original greeting, recipient reference and
     idempotencyKey: "same-key",
   });
   assert.deepEqual(f.calls[0], ["send", "a", { recipientRef: "opaque", message: "hello" }, "same-key", undefined]);
+});
+test("removing a contact and deleting request history take no idempotency key", async () => {
+  const f = fixture();
+  await f.tools[0].execute("test", { action: "remove", id: "peer" });
+  await f.run({ action: "delete", id: "request", expectedVersion: "v1" });
+  assert.deepEqual(f.calls, [
+    ["remove", "a", "peer", undefined],
+    ["delete", "a", "request", "v1", undefined],
+  ]);
+  await assert.rejects(f.tools[0].execute("test", { action: "remove", id: "peer", idempotencyKey: "k" }), /fields/);
+  await assert.rejects(f.run({ action: "delete", id: "request", expectedVersion: "v1", idempotencyKey: "k" }), /fields/);
 });

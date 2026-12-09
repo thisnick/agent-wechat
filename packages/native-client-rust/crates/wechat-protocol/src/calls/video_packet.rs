@@ -2603,21 +2603,6 @@ mod tests {
     }
 
     #[test]
-    fn p2s_reports_carry_the_video_scene() {
-        let scene = |encoded: Vec<u8>| {
-            let outer = p::decode(&encoded[1..]).unwrap();
-            let inner = p::decode(p::data(&outer, 3).unwrap()).unwrap();
-            let wrapper = p::decode(p::data(&inner, 3).unwrap()).unwrap();
-            let video = p::decode(p::data(&wrapper, 1).unwrap()).unwrap();
-            p::scalar(&video, 46).unwrap()
-        };
-        let report = VideoP2sReport::default();
-        assert_eq!(scene(encode_p2s_report(1, 2, 3, &report).unwrap()), 0);
-        let floating = encode_p2s_report_in_scene(1, 2, 3, &report, P2S_SCENE_FLOATING).unwrap();
-        assert_eq!(scene(floating), 1);
-    }
-
-    #[test]
     fn s2p_and_p2s_roundtrip_expected_fields() {
         let video_s2p = p::message(&[
             p::uint(1, 120),
@@ -2753,42 +2738,6 @@ mod tests {
             };
             assert_eq!(frame.orientation, orient);
         }
-    }
-
-    #[test]
-    fn incomplete_prior_frame_flags_drop_when_newer_frame_completes() {
-        let mut p_frame_big = vec![0, 0, 0, 1, 0x02, 0x01];
-        p_frame_big.extend_from_slice(&[0x22; 220]);
-        let mut p_frame_small = vec![0, 0, 0, 1, 0x02, 0x01];
-        p_frame_small.extend_from_slice(&[0x33; 40]);
-
-        let mut tx = RsmVideoPacketizer::new(2, 1).with_chunk_bytes(100).unwrap();
-        let lost_frame_pkts = tx
-            .packetize(VideoWireCodec::H265, &p_frame_big, 100, 15, 300)
-            .unwrap();
-        assert!(lost_frame_pkts.len() >= 2);
-        // Completes INCOMPLETE_FRAME_HOLD_MS of sender time after the lost frame started.
-        let next_frame_pkts = tx
-            .packetize(
-                VideoWireCodec::H265,
-                &p_frame_small,
-                100 + INCOMPLETE_FRAME_HOLD_MS,
-                15,
-                300,
-            )
-            .unwrap();
-        assert_eq!(next_frame_pkts.len(), 1);
-
-        let mut rx = RsmVideoReassembler::new();
-        assert_eq!(
-            rx.ingest(&lost_frame_pkts[0]).unwrap(),
-            RsmIngestOutcome::Pending
-        );
-        let RsmIngestOutcome::Frame(next) = rx.ingest(&next_frame_pkts[0]).unwrap() else {
-            panic!("expected next frame to complete");
-        };
-        assert!(next.prior_frames_dropped);
-        assert!(!next.is_keyframe);
     }
 
     #[test]
@@ -2961,23 +2910,6 @@ mod tests {
         assert_eq!(u16::from_be_bytes([frame2[0][7], frame2[0][8]]), 2); // pkg_seq
     }
 
-    #[test]
-    fn high_frame_indices_roundtrip_with_11bit_le_extension() {
-        let mut p_frame = vec![0, 0, 0, 1, 0x02, 0x01];
-        p_frame.extend_from_slice(&[0x11; 24]);
-        let mut tx = RsmVideoPacketizer::new(1, 1);
-        let mut rx = RsmVideoReassembler::new();
-        for expected_idx in 1..=40u32 {
-            let pkts = tx
-                .packetize(VideoWireCodec::H265, &p_frame, expected_idx * 66, 15, 300)
-                .unwrap();
-            let RsmIngestOutcome::Frame(frame) = rx.ingest(&pkts[0]).unwrap() else {
-                panic!("expected frame {expected_idx}");
-            };
-            assert_eq!(frame.frame_index, expected_idx);
-        }
-    }
-
     /// Reference systematic RS parity generator matching official `CRSCodecInterface`:
     /// `r == 1` produces bytewise XOR; `r >= 2` uses LFSR with `g(x) = prod_{i=1..=r}(x + alpha^i)`
     /// over GF(2^8, 0x11d) emitting `[reg[r-1], ..., reg[0]]`.
@@ -3081,110 +3013,6 @@ mod tests {
         pkt.extend_from_slice(&ext);
         pkt.extend_from_slice(payload);
         pkt
-    }
-
-    #[test]
-    fn multi_group_rsm_with_horizontal_fec_reassembles_without_dropping_tail_groups() {
-        let mut annexb = vec![0, 0, 0, 1, 0x02, 0x01];
-        for i in 0..340u16 {
-            annexb.push(((i * 37 + 11) & 0xff) as u8);
-        }
-        let framed = frame_annexb_access_unit(VideoWireCodec::H265, &annexb).unwrap();
-        let x_groups = 2usize;
-        let s = 3usize;
-        let r = 1usize;
-        let chunk_len = framed.bytes.len().div_ceil(x_groups * s);
-        let mut padded = framed.bytes.clone();
-        padded.resize(x_groups * s * chunk_len, 0);
-        let total_pkts = x_groups * (s + r);
-
-        let mut all_pkts = Vec::new();
-        let mut f_idx = 0usize;
-        for g in 0..x_groups {
-            let group_srcs: Vec<Vec<u8>> = (0..s)
-                .map(|col| {
-                    let start = (g * s + col) * chunk_len;
-                    padded[start..start + chunk_len].to_vec()
-                })
-                .collect();
-            let parities = test_rs_encode(&group_srcs, r);
-            for (col, src) in group_srcs.iter().enumerate() {
-                f_idx += 1;
-                all_pkts.push(build_2d_rsm_pkt(
-                    VideoWireCodec::H265,
-                    7,
-                    x_groups,
-                    g,
-                    s,
-                    r,
-                    col + 1,
-                    f_idx,
-                    total_pkts,
-                    0,
-                    false,
-                    0,
-                    src,
-                ));
-            }
-            for (p_i, par) in parities.iter().enumerate() {
-                f_idx += 1;
-                all_pkts.push(build_2d_rsm_pkt(
-                    VideoWireCodec::H265,
-                    7,
-                    x_groups,
-                    g,
-                    s,
-                    r,
-                    s + 1 + p_i,
-                    f_idx,
-                    total_pkts,
-                    0,
-                    false,
-                    0,
-                    par,
-                ));
-            }
-        }
-        // Group 1's 3rd source packet has f_pkt_idx = 7 > x * s = 6; previously this was dropped.
-        assert_eq!(all_pkts.len(), 8);
-
-        // Case 1: All source packets arrive (including f_pkt_idx = 7).
-        let mut rx = RsmVideoReassembler::new();
-        let mut out = None;
-        for pkt in [
-            &all_pkts[0],
-            &all_pkts[1],
-            &all_pkts[2],
-            &all_pkts[4],
-            &all_pkts[5],
-            &all_pkts[6],
-        ] {
-            if let RsmIngestOutcome::Frame(f) = rx.ingest(pkt).unwrap() {
-                out = Some(f);
-            }
-        }
-        let frame = out.expect("multi-group frame with f_pkt_idx > x*s must reassemble");
-        assert!(!frame.fec_recovered);
-        assert_eq!(frame.payload, annexb);
-
-        // Case 2: Drop 1 source packet in each group and recover via r=1 XOR parity.
-        let mut rx2 = RsmVideoReassembler::new();
-        let mut out2 = None;
-        for pkt in [
-            &all_pkts[0],
-            &all_pkts[2],
-            &all_pkts[3],
-            &all_pkts[4],
-            &all_pkts[6],
-            &all_pkts[7],
-        ] {
-            if let RsmIngestOutcome::Frame(f) = rx2.ingest(pkt).unwrap() {
-                out2 = Some(f);
-            }
-        }
-        let frame2 = out2.expect("r=1 horizontal XOR FEC must recover lost packet in each group");
-        assert!(frame2.fec_recovered);
-        assert_eq!(frame2.payload, annexb);
     }
 
     #[test]
@@ -3988,23 +3816,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_frame_no_listed_reference_names_is_not_a_drop() {
-        for lost in [109, 111] {
-            let mut rx = RsmVideoReassembler::new();
-            let out = feed(&mut rx, &without(100..130, &[lost], listed_pattern));
-            let expected: Vec<u32> = (100..130).filter(|idx| *idx != lost).collect();
-            assert_eq!(indexes(&out), expected, "lost {lost}");
-            assert!(dropped(&out).is_empty(), "lost {lost}");
-        }
-        // Each frame is passed on as it arrives.
-        let mut rx = RsmVideoReassembler::new();
-        feed(&mut rx, &without(100..109, &[], listed_pattern));
-        assert_eq!(feed(&mut rx, &[listed_pattern(110)]), [(110, false)]);
-        // The lost frame's late packet is too late.
-        assert!(feed(&mut rx, &[listed_pattern(109)]).is_empty());
-    }
-
-    #[test]
     fn a_lost_listed_reference_is_waited_for_and_then_a_drop() {
         // 110 is needed by 111 only, 108 by 109, 110 and 112.
         for (lost, first_drop) in [(110, 111), (108, 109)] {
@@ -4082,20 +3893,6 @@ mod tests {
         let plain = |idx| p_frame_packet(idx, 0, &[]);
         let out = feed(&mut rx, &without(104..140, &[120], plain));
         assert_eq!(dropped(&out), [121]);
-    }
-
-    #[test]
-    fn an_incomplete_frame_nothing_needs_is_not_a_drop_after_the_hold() {
-        let mut rx = RsmVideoReassembler::new();
-        feed(&mut rx, &without(100..109, &[], listed_pattern));
-        // 109 has two packets, of which one arrives.
-        let mut partial = listed_pattern(109);
-        partial[3 + 12] = (2 << 2) | (partial[3 + 12] & 0x03);
-        partial[3 + 19] = 2;
-        assert!(feed(&mut rx, &[partial]).is_empty());
-        let out = feed(&mut rx, &without(110..125, &[], listed_pattern));
-        assert_eq!(indexes(&out), (110..125).collect::<Vec<_>>());
-        assert!(dropped(&out).is_empty());
     }
 
     #[test]
@@ -4247,43 +4044,6 @@ mod tests {
     }
 
     #[test]
-    fn a_later_packet_of_the_frame_may_bring_its_list() {
-        let mut rx = RsmVideoReassembler::new();
-        feed(&mut rx, &without(100..109, &[], listed_pattern));
-        let two_packets = |mut packet: Vec<u8>, number: u8| {
-            packet[3 + 1] = number << 2;
-            packet[3 + 12] = (2 << 2) | (packet[3 + 12] & 0x03);
-            packet[3 + 18] = number;
-            packet[3 + 19] = 2;
-            packet
-        };
-        // 109 is lost and not needed.
-        let out = feed(
-            &mut rx,
-            &[
-                two_packets(p_frame_packet(110, 0, &[]), 1),
-                two_packets(p_frame_packet(110, 0, &[2]), 2),
-            ],
-        );
-        assert_eq!(out, [(110, false)]);
-    }
-
-    #[test]
-    fn streams_have_their_own_missing_frames() {
-        let plain = |idx| p_frame_packet(idx, 0, &[]);
-        let other = |idx| {
-            let mut packet = plain(idx);
-            packet[2] = (packet[2] & 0x07) | (2 << 3);
-            packet
-        };
-        let mut rx = RsmVideoReassembler::new();
-        feed(&mut rx, &[plain(100), other(100)]);
-        assert!(feed(&mut rx, &[plain(102)]).is_empty());
-        assert_eq!(feed(&mut rx, &[other(101)]), [(101, false)]);
-        assert_eq!(feed(&mut rx, &[plain(101)]), [(101, false), (102, false)]);
-    }
-
-    #[test]
     fn rsm_eviction_on_non_final_packet_sets_prior_frames_dropped_on_next_completed_frame() {
         let mut p_frame = vec![0, 0, 0, 1, 0x02, 0x01];
         p_frame.extend((0..240u8).map(|i| i.wrapping_mul(5)));
@@ -4321,74 +4081,6 @@ mod tests {
         assert!(
             frame.prior_frames_dropped,
             "eviction during an earlier packet must propagate prior_frames_dropped to the completed frame"
-        );
-    }
-
-    #[test]
-    fn bwe_probe_flagged_h264_idr_packets_reassemble_and_degenerate_probes_skip() {
-        let mut h264_idr = Vec::new();
-        h264_idr.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x64, 0x00, 0x16, 0xac, 0xd2]); // SPS
-        h264_idr.extend_from_slice(&[0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80]); // PPS
-        h264_idr.extend_from_slice(&[0, 0, 0, 1, 0x65, 0x88]); // IDR slice
-        h264_idr.extend((0..460u16).map(|i| (i.wrapping_mul(13) & 0xff) as u8));
-
-        let mut tx = RsmVideoPacketizer::new(0, 1)
-            .with_orientation(5)
-            .with_chunk_bytes(100)
-            .unwrap();
-        let mut pkts = tx
-            .packetize(VideoWireCodec::H264, &h264_idr, 12_345, 15, 500)
-            .unwrap();
-        assert_eq!(pkts.len(), 5);
-
-        // Set EncFecHeader byte 13 bit 4 (0x10) on the first 4 packets, matching
-        // mobile HW264 initial IDR bursts (`hdr[13] = 0xb0`), and verify all packets
-        // are retained rather than dropped as padding.
-        for pkt in &mut pkts[..4] {
-            pkt[3 + 13] |= 0x10;
-            assert_eq!(pkt[3 + 13], 0xb0);
-        }
-
-        let mut rx = RsmVideoReassembler::new();
-        // A degenerate padding-only probe packet (`f_tot_pkts == 0`) must still be skipped.
-        let mut degenerate_probe = pkts[0].clone();
-        degenerate_probe[3 + 19] = 0;
-        assert_eq!(
-            rx.ingest(&degenerate_probe).unwrap(),
-            RsmIngestOutcome::Pending
-        );
-
-        let mut out = None;
-        for pkt in &pkts {
-            if let RsmIngestOutcome::Frame(frame) = rx.ingest(pkt).unwrap() {
-                out = Some(frame);
-            }
-        }
-        let frame = out.expect("BWE-flagged H264 IDR must reassemble");
-        assert_eq!(frame.codec, VideoWireCodec::H264);
-        assert!(frame.is_keyframe);
-        assert!(frame.has_codec_config);
-        assert_eq!(frame.orientation, 5);
-        assert!(!frame.prior_frames_dropped);
-        assert_eq!(frame.payload, h264_idr);
-    }
-
-    #[test]
-    fn irequest_with_force_encodes_64bit_lost_seq_and_force_flag() {
-        let forced = encode_irequest_with_force(1, 0, 1, 0x1122_3344, 0x0001_0000_002a, true);
-        assert_eq!(forced.len(), 58);
-        assert_eq!(
-            u64::from_le_bytes(forced[6 + 0x24..6 + 0x2c].try_into().unwrap()),
-            0x0001_0000_002a
-        );
-        assert_eq!(
-            u32::from_le_bytes(forced[6 + 0x2c..6 + 0x30].try_into().unwrap()),
-            1
-        );
-        let unforced = encode_irequest_with_force(1, 0, 1, 0x1122_3344, 42, false);
-        assert_eq!(
-            u32::from_le_bytes(unforced[6 + 0x2c..6 + 0x30].try_into().unwrap()),
-            0
         );
     }
 

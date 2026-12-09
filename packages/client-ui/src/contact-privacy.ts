@@ -96,6 +96,8 @@ export const contactChangeActions = {
   privacy: "update_privacy",
   remark: "update_remark",
 } as const;
+/** Whether a change is sent with its key, so a lost reply can be looked up by it. The others are safe to send again. */
+export const keyedContactChange = (action: ContactChange["action"]) => action === "send" || action === "accept";
 /** The dialog keeps frozen inputs here so an inspected retry cannot change its intent. */
 export interface ContactDetailActions {
   submit(change: ContactChange): Promise<NativeOperation>;
@@ -110,13 +112,14 @@ export function contactDetailActions(connection: Connection, account: string): C
           return client.sendContactRequest(account, change.input, change.key);
         case "accept":
           return client.acceptContactRequest(account, change.requestId, { expectedVersion: change.version, privacy: change.privacy }, change.key);
+        // These set a value or delete local history, so they take no key.
         case "delete":
-          return client.deleteContactRequest(account, change.requestId, change.version, change.key);
+          return client.deleteContactRequest(account, change.requestId, change.version);
         case "remove":
-          return client.removeContact(account, change.contactId, change.key);
+          return client.removeContact(account, change.contactId);
         case "privacy":
         case "remark":
-          return client.updateContact(account, change.contactId, change.input, change.key);
+          return client.updateContact(account, change.contactId, change.input);
       }
     },
   };

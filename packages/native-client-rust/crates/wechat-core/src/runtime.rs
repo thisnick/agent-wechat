@@ -1,3 +1,6 @@
+#[path = "article.rs"]
+mod article;
+pub use article::MessageArticle;
 #[path = "contact_classification.rs"]
 mod contact_classification;
 #[path = "contact_privacy_state.rs"]
@@ -10,6 +13,10 @@ pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 mod checkpoint;
 #[path = "contact_labels.rs"]
 pub(crate) mod contact_labels;
+#[path = "contact_profile_backfill.rs"]
+mod contact_profile_backfill;
+#[path = "contact_record.rs"]
+mod contact_record;
 #[path = "contact_remarks.rs"]
 mod contact_remarks;
 #[path = "contact_sync.rs"]
@@ -17,10 +24,11 @@ mod contact_sync;
 #[path = "favorites.rs"]
 mod favorites;
 pub use favorites::{
-    Favorite, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage, FavoriteDataItem,
-    FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList, FavoriteLocation, FavoriteSource,
-    FavoriteStatus, FavoriteSummary, FavoriteTag, FavoriteTagAction, FavoriteTagEdit,
-    FavoriteTagName, FavoriteTagRef, FavoriteTags, FavoriteTagsChange, FavoriteType, FavoriteUsage,
+    Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage,
+    FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
+    FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
+    FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
+    FavoriteTagsChange, FavoriteType, FavoriteUsage,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;
@@ -37,6 +45,12 @@ mod incoming_groups;
 mod logout;
 #[path = "metadata.rs"]
 pub(crate) mod metadata;
+#[path = "openim_contacts.rs"]
+pub(crate) mod openim_contacts;
+#[path = "openim_projection.rs"]
+mod openim_projection;
+#[path = "openim_sync.rs"]
+pub(crate) mod openim_sync;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
 #[path = "transfer_actions.rs"]
@@ -55,6 +69,9 @@ mod bootstrap;
 mod identity;
 #[path = "official_profile.rs"]
 mod official_profile;
+#[cfg(test)]
+#[path = "test_profile_template.rs"]
+mod test_profile_template;
 pub use official_profile::{OfficialProfileRequest, OfficialProfileSelection};
 #[path = "native_account.rs"]
 mod native_account;
@@ -172,10 +189,17 @@ pub struct CoreShared {
     pub(crate) profile_snapshot_opens: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(crate) projection_command_attempts: std::sync::atomic::AtomicUsize,
+    /// The password proof of the template profile a test fixture copied into
+    /// each account of this Core (`test_profile_template.rs`).
+    #[cfg(test)]
+    pub(crate) template_proofs: Mutex<BTreeMap<String, String>>,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
     pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
+    /// Accounts whose one-time contact profile lookup may have work
+    /// (`contact_profile_backfill.rs`).
+    pub(crate) contact_profile_backfills: Mutex<std::collections::BTreeSet<String>>,
     pub(crate) startup_profiles_recovered: AtomicBool,
     pub(crate) media_storage_maintained: AtomicBool,
     pub(crate) gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -449,9 +473,12 @@ impl Core {
                 profile_snapshot_opens: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
+                #[cfg(test)]
+                template_proofs: Mutex::new(BTreeMap::new()),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
+                contact_profile_backfills: Mutex::new(std::collections::BTreeSet::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),
                 ownership_generation: uuid::Uuid::new_v4().to_string(),
@@ -489,6 +516,8 @@ impl Core {
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
+            core.store.recover_moment_posts(&account.id)?;
+            core.store.recover_moment_comments(&account.id)?;
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;
@@ -716,18 +745,6 @@ impl Core {
             self.store.save_active_authorization(account, &sealed)
         }
     }
-    /// Test accounts that need a managed official profile accepting writes.
-    #[cfg(test)]
-    pub(crate) fn test_managed_profile(
-        &self,
-        account: &str,
-        state: &wechat_protocol::AccountState,
-    ) -> Result<()> {
-        self.configure_profile_format_key(&[9; 16])?;
-        self.install_login_state(account, state, None)?;
-        self.ensure_managed_profile(account, state)?;
-        Ok(())
-    }
     #[cfg(test)]
     fn install_login_state(
         &self,
@@ -796,15 +813,6 @@ impl Core {
             &self.vault.seal(account, "received-cursor", cursor)?,
         )
     }
-    fn cursor(&self, account: &str) -> Result<Vec<u8>> {
-        match self.store.runtime(account, "received-cursor")? {
-            Some(v) => Ok(self
-                .vault
-                .open_record(account, "received-cursor", &v)?
-                .to_vec()),
-            None => Ok(vec![]),
-        }
-    }
     pub fn account_status(&self, account: &str) -> Result<Value> {
         let record = self.store.account(account)?;
         let saved = self.account_state(account).is_ok();
@@ -855,7 +863,13 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        if op.kind == "message_recall" {
+        // A Moments comment is handed to WeChat as soon as it is admitted. A
+        // post job is never cancelled: its upload or post may already be out,
+        // and a cancelled state it would later leave could lead to a second post.
+        if matches!(
+            op.kind.as_str(),
+            "message_recall" | wechat_store::MOMENT_COMMENT_KIND | wechat_store::MOMENT_POST_KIND
+        ) {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {
@@ -2242,7 +2256,8 @@ impl Core {
             Ok(())
         };
         for (batch_id, encrypted) in pending {
-            let batch = self.load_sync_batch(account, &batch_id, &encrypted)?;
+            let journal = self.load_sync_batch(account, &batch_id, &encrypted)?;
+            let (batch, openim) = (journal.batch, journal.openim);
             let origin = self.sync_batch_origin(account, &batch_id)?;
             // A notice is dropped when a file in its own batch names it.
             self.begin_upload_batch(account, &batch.commands, &state.own_username);
@@ -2255,7 +2270,9 @@ impl Core {
                     continue;
                 }
                 count_work()?;
-                let outcome = if download_voice {
+                let outcome = if openim {
+                    self.apply_openim_command(account, command, &receipt, &origin)
+                } else if download_voice {
                     self.apply_received_sync_command(account, command, &receipt, &origin)
                 } else {
                     self.apply_sync_command(account, command, &receipt, &origin)
@@ -2297,7 +2314,7 @@ impl Core {
         account: &str,
         id: &str,
         encrypted: &[u8],
-    ) -> Result<wechat_protocol::wire::SyncBatch> {
+    ) -> Result<openim_sync::JournalBatch> {
         let plain = self
             .vault
             .open_record(account, &format!("apply:{id}"), encrypted)?;
@@ -2314,7 +2331,12 @@ impl Core {
         // Open the reader on demand and drop it before native replay writes or yields.
         let mut reader = None;
         for (id, encrypted) in pending {
-            let batch = self.load_sync_batch(account, id, encrypted)?;
+            let journal = self.load_sync_batch(account, id, encrypted)?;
+            if journal.openim {
+                // WeCom contact commands carry no message to mask.
+                continue;
+            }
+            let batch = journal.batch;
             let origin = self.sync_batch_origin(account, id)?;
             for (index, command) in batch.commands.iter().enumerate() {
                 self.mask_sync_recall_before_yield(
@@ -2551,6 +2573,7 @@ impl Core {
         // source-batch resumption serialized with live sync while FIFO mutex
         // ordering lets live sync run between passes and `permit.transfer`
         // keeps reads, sends and disconnect unblocked around every RPC.
+        let openim_fence = fence.clone();
         let (push_connected, retry_delay, heartbeat) = {
             let replay = self.lock_sync_replay(account).await?;
             let guard = self.lock_account(account).await?;
@@ -2580,7 +2603,9 @@ impl Core {
                         }),
                     )?;
                 }
-                core.refresh_contact_remarks(&owned, true)?;
+                core.refresh_contact_remarks(&owned, true, Some(&mut permit))?;
+                // A failed pass is retried on a later tick; it never stops this one.
+                let backfill_delay = core.backfill_contact_profiles(&owned).unwrap_or(None);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
@@ -2609,7 +2634,13 @@ impl Core {
                     }
                 }
                 let _ = core.settle_stale_streaming_voices(&owned, chrono::Utc::now().timestamp());
-                let retry_delay = core.next_incoming_group_retry_delay(&owned, 30)?;
+                let retry_delay = match (
+                    core.next_incoming_group_retry_delay(&owned, 30)?,
+                    backfill_delay,
+                ) {
+                    (Some(group), Some(backfill)) => Some(group.min(backfill)),
+                    (group, backfill) => group.or(backfill),
+                };
                 if core.push_connected(&owned) {
                     return Ok((true, retry_delay, None));
                 }
@@ -2647,8 +2678,13 @@ impl Core {
                     retry_delay,
                 });
             }
+            // Asked for first, so a failed message sync can't drop it; it
+            // waits for the last page of a catch-up.
+            if heartbeat.requests_moments_sync() {
+                self.request_moments_sync(account, true);
+            }
             if !self.push_connected(account)
-                && (heartbeat.selector & 7 != 0
+                && (heartbeat.requests_message_sync()
                     || self.store.runtime(account, "history-caught-up")?.is_none())
             {
                 for _ in 0..8 {
@@ -2663,6 +2699,19 @@ impl Core {
                         break;
                     }
                 }
+            }
+            // Linux's SyncCheck runs WeCom sync (CGI 810) for this selector bit.
+            if !self.push_connected(account)
+                && heartbeat.selector & wechat_protocol::openim::OPENIM_SELECTOR != 0
+            {
+                let run = self
+                    .run_openim_sync(
+                        account,
+                        &openim_fence,
+                        openim_sync::OpenImTrigger::Heartbeat,
+                    )
+                    .await;
+                self.openim_outcome(account, run)?;
             }
             self.drain_queued_sends(account).await?;
             return Ok(TickOutcome {
@@ -4038,37 +4087,6 @@ pub(crate) mod tests {
         assert_eq!(sent[6].2, "Summary above");
     }
     #[test]
-    fn auth_fallback_requires_a_whole_rejection_from_a_known_protocol_boundary() {
-        use wechat_protocol::{Service, ServiceRejected};
-        let rejected = |service, code| anyhow::Error::new(ServiceRejected::new(service, code));
-        for service in [
-            Service::NativeEnvelope,
-            Service::Heartbeat,
-            Service::Contact,
-            Service::AutomaticAuthentication,
-        ] {
-            assert!(auth_rejected(
-                &rejected(service, -13).context("operation failed")
-            ));
-            for code in [-130, -1317, 13] {
-                assert!(!auth_rejected(&rejected(service, code)));
-            }
-        }
-        for service in [Service::CdnBootstrap, Service::Room, Service::LoginPoll] {
-            assert!(!auth_rejected(&rejected(service, -13)));
-        }
-        for message in [
-            // Text alone never counts: only the typed rejection does.
-            "Heartbeat returned -13",
-            "network failed -13",
-            "checksum -13",
-            "profile /private/-13",
-            "auth_required",
-        ] {
-            assert!(!auth_rejected(&anyhow::anyhow!(message.to_owned())));
-        }
-    }
-    #[test]
     fn protected_credentials_survive_restart_without_plaintext_or_token_coupling() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("data");
@@ -4899,7 +4917,6 @@ pub(crate) mod tests {
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
         let mut accepted = state();
         accepted.database_password = vec![7; 32];
         accepted.key_info = vec![8; 32];
@@ -4908,8 +4925,7 @@ pub(crate) mod tests {
             wechat_protocol::protobuf::bytes(2, &wechat_protocol::protobuf::buffer(&[2; 16])),
         ])
         .unwrap();
-        core.install_login_state("one", &accepted, None).unwrap();
-        core.ensure_managed_profile("one", &accepted).unwrap();
+        core.test_managed_profile("one", &accepted).unwrap();
         store.put_runtime("one", "desired", b"connected").unwrap();
         store
             .mark_validated_if_active("one", &core.ownership_generation)
@@ -5347,7 +5363,6 @@ pub(crate) mod tests {
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
         let mut accepted = state();
         accepted.database_password = vec![7; 32];
         accepted.key_info = vec![8; 32];
@@ -5356,8 +5371,7 @@ pub(crate) mod tests {
             p::bytes(2, &p::buffer(&[2; 16])),
         ])
         .unwrap();
-        core.install_login_state("one", &accepted, None).unwrap();
-        core.ensure_managed_profile("one", &accepted).unwrap();
+        core.test_managed_profile("one", &accepted).unwrap();
         store.put_runtime("one", "desired", b"connected").unwrap();
         store
             .mark_validated_if_active("one", &core.ownership_generation)

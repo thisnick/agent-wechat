@@ -135,6 +135,11 @@ test("thread pinning preserves target, desired state, stable key and operation i
   });
   await client.setThreadPinned("a", "peer/exact", true, "pin-key");
   await client.setThreadPinned("a", "room@chatroom", false, "unpin-key");
+  // A WeCom chat's pin comes back as a contact operation.
+  const wecomPin = { id: "wecom-pin", accountId: "a", kind: "contact_mutation", result: { action: "pin", targetId: "w@openim" } };
+  const wecom = new NativeWeChatClient({ ...options, fetch: async () => Response.json(wecomPin) });
+  assert.equal((await wecom.setThreadPinned("a", "w@openim", true)).id, "wecom-pin");
+  await assert.rejects(async () => wecom.renameGroup("a", "w@openim", "x", "key"), /identity/);
   assert.deepEqual(calls, [
     { path: "/v1/accounts/a/threads/peer%2Fexact/pin", method: "PUT", key: "pin-key", body: { pinned: true } },
     { path: "/v1/accounts/a/threads/room%40chatroom/pin", method: "PUT", key: "unpin-key", body: { pinned: false } },
@@ -1313,7 +1318,7 @@ test("contact privacy updates and request selections preserve initial request se
       return Response.json({ id: "op", accountId: "a", kind: "contact_mutation", state: "queued", result: { action } });
     },
   });
-  await client.updateContact("a", "peer/exact", { privacy, expectedVersion: "current" }, "privacy-key");
+  await client.updateContact("a", "peer/exact", { privacy, expectedVersion: "current" });
   await client.sendContactRequest("a", { recipientRef: "opaque", message: "Hello", privacy }, "send-key");
   await client.acceptContactRequest("a", "request", { expectedVersion: "request-version", privacy }, "accept-key");
   await client.acceptContactRequest("a", "request", "old-version", "old-key");
@@ -1328,7 +1333,7 @@ test("contact privacy updates and request selections preserve initial request se
   assert.deepEqual(calls[3].body, { expectedVersion: "old-version" });
   assert.deepEqual(
     calls.map((c) => c.key),
-    ["privacy-key", "send-key", "accept-key", "old-key"],
+    [null, "send-key", "accept-key", "old-key"],
   );
 });
 test("remark updates use the contact PATCH and expect a remark operation", async () => {
@@ -1340,20 +1345,21 @@ test("remark updates use the contact PATCH and expect a remark operation", async
       return Response.json({ id: "op", accountId: "a", kind: "contact_mutation", state: "queued", result: { action: "update_remark" } });
     },
   });
-  await client.updateContact("a", "peer", { remark: "Monster", expectedVersion: "v" }, "remark-key");
-  await client.updateContact("a", "peer", { remark: null, expectedVersion: "v" }, "clear-key");
+  await client.updateContact("a", "peer", { remark: "Monster", expectedVersion: "v" });
+  await client.updateContact("a", "peer", { remark: null, expectedVersion: "v" });
+  // A setter sends no Idempotency-Key.
   assert.deepEqual(
     calls.map((c) => [c.method, c.path, c.body, c.key]),
     [
-      ["PATCH", "/v1/accounts/a/contacts/peer", { remark: "Monster", expectedVersion: "v" }, "remark-key"],
-      ["PATCH", "/v1/accounts/a/contacts/peer", { remark: null, expectedVersion: "v" }, "clear-key"],
+      ["PATCH", "/v1/accounts/a/contacts/peer", { remark: "Monster", expectedVersion: "v" }, null],
+      ["PATCH", "/v1/accounts/a/contacts/peer", { remark: null, expectedVersion: "v" }, null],
     ],
   );
   // A label update expects a set_labels operation.
-  await assert.rejects(client.updateContact("a", "peer", { labelIds: [7], expectedVersion: "v" }, "labels-key"), /identity is invalid/);
+  await assert.rejects(client.updateContact("a", "peer", { labelIds: [7], expectedVersion: "v" }), /identity is invalid/);
   // A privacy update must not accept a remark operation.
   await assert.rejects(
-    client.updateContact("a", "peer", { privacy: { chatsOnly: false, hideMyPosts: false, hideTheirPosts: false }, expectedVersion: "v" }, "privacy-key"),
+    client.updateContact("a", "peer", { privacy: { chatsOnly: false, hideMyPosts: false, hideTheirPosts: false }, expectedVersion: "v" }),
     /identity is invalid/,
   );
 });
@@ -1368,7 +1374,7 @@ test("privacy mutations reject foreign operations and never retry a lost reply",
       ...options,
       fetch: async () => Response.json({ id: "op", state: "queued", ...response, result: { action: response.action } }),
     });
-    await assert.rejects(client.updateContact("a", "peer", input, "key"), /identity/);
+    await assert.rejects(client.updateContact("a", "peer", input), /identity/);
   }
   let attempts = 0;
   const client = new NativeWeChatClient({
@@ -1378,7 +1384,7 @@ test("privacy mutations reject foreign operations and never retry a lost reply",
       throw Error("lost");
     },
   });
-  await assert.rejects(client.updateContact("a", "peer", input, "same-key"), /lost/);
+  await assert.rejects(client.updateContact("a", "peer", input), /lost/);
   assert.equal(attempts, 1);
 });
 

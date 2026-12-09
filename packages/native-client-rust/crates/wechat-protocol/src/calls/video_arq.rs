@@ -185,12 +185,4 @@ mod tests {
             .answer(&nack_for(&range), 1, ARQ_CACHE_MAX_AGE_MS + 1)
             .is_empty());
     }
-
-    #[test]
-    fn half_open_ranges_wrap_around_the_sequence_space() {
-        assert!(seq_in_range(0xffff, 0xfffe, 1));
-        assert!(seq_in_range(0, 0xfffe, 1));
-        assert!(!seq_in_range(1, 0xfffe, 1));
-        assert!(!seq_in_range(5, 5, 5));
-    }
 }

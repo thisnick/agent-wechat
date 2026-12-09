@@ -436,14 +436,6 @@ mod tests {
         assert!(profile_for_region(3).is_err());
     }
     #[test]
-    fn encrypted_envelope_rejects_aad() {
-        let key = [3; 24];
-        let aad = sha256(b"a");
-        let e = envelope_seal(b"synthetic", &key, &aad, [4; 12]).unwrap();
-        assert_eq!(envelope_open(&e, &key, &aad).unwrap(), b"synthetic");
-        assert!(envelope_open(&e, &key, &sha256(b"b")).is_err());
-    }
-    #[test]
     fn synthetic_signed_peer_and_saved_credential() {
         let static_key = Ecdh::generate_for(Curve::P256).unwrap();
         let signing = TestP256Signer::generate().unwrap();

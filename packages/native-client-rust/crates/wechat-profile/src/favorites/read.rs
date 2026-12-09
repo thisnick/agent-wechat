@@ -1,5 +1,8 @@
 //! Typed reads of `favorite.db` through a [`ProfileReader`].
-use super::{FavoriteSyncKey, FavoriteSyncStatus, FavoriteUploadStatus, FAVORITE_DATABASE, TABLES};
+use super::{
+    FavoriteSyncKey, FavoriteSyncStatus, FavoriteTransferStatus, FavoriteUploadStatus,
+    FAVORITE_DATABASE, TABLES,
+};
 use crate::{snapshot::ReadConnection, DatabaseState, ProfileError, ProfileReader, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -11,6 +14,7 @@ const MAX_LIMIT: usize = 200;
 const MAX_CURSOR: usize = 1024;
 const MAX_PENDING: usize = 1_000;
 const MAX_TAGS: usize = 10_000;
+const MAX_SOURCE_ROWS: usize = 100;
 
 /// An item whose details need fetching, from
 /// [`ProfileReader::favorite_pending_ids`].
@@ -42,7 +46,7 @@ pub struct FavoriteItem {
     pub version: i64,
     /// The `<favitem>` XML, empty until its details are fetched.
     pub content: String,
-    /// `<source><sourceid>` of the item, or empty.
+    /// Source ID of the item (`<source sourceid>`), or empty.
     pub source_id: String,
     /// Account the item was saved from, or empty.
     pub from_user: String,
@@ -54,6 +58,31 @@ pub struct FavoriteItem {
     pub upload_status: Option<FavoriteUploadStatus>,
     /// Server IDs of the item's tags, in link order.
     pub tag_ids: Vec<u32>,
+}
+
+/// One `fav_db_item` row with a given source ID, from
+/// [`ProfileReader::favorite_source_rows`], including rows not on the server
+/// yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FavoriteSourceRow {
+    /// Row ID in `fav_db_item`.
+    pub local_id: i64,
+    /// Server ID of the item, 0 while it is not on the server.
+    pub id: u32,
+    /// Item type (`MM_FAV_ITEM_TYPE`).
+    pub item_type: i32,
+    /// Time the item last changed, in seconds. For a row not on the server
+    /// yet, it and [`Self::local_id`] form the add request's client ID.
+    pub update_time: u32,
+    /// The `<favitem>` XML.
+    pub content: String,
+    /// Stored upload status, or None for a value the official client does not write.
+    pub upload_status: Option<FavoriteUploadStatus>,
+    /// Whether the official client is still copying the item's media, or
+    /// failed to; None for a value it does not write.
+    pub trans_res_status: Option<FavoriteTransferStatus>,
+    /// The result of the last refused upload, or 0.
+    pub upload_error_code: i64,
 }
 
 /// One stored tag.
@@ -304,6 +333,46 @@ impl ProfileReader {
             )
             .optional()?;
         item.map(|item| with_tags(&db, item)).transpose()
+    }
+
+    /// Every row whose source ID is `source_id`, rows on the server first and
+    /// then by row ID. The official client looks a message up this way before
+    /// it adds it, to change the favorite it already has instead.
+    pub fn favorite_source_rows(&self, source_id: &str) -> Result<Vec<FavoriteSourceRow>> {
+        if source_id.is_empty() {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let Some(db) = self.favorite_database()? else {
+            return Ok(Vec::new());
+        };
+        let mut statement = db.prepare(
+            "SELECT local_id,server_id,type,update_time,content,upload_status,trans_res_status,\
+             upload_error_code \
+             FROM fav_db_item WHERE source_id=?1 \
+             ORDER BY COALESCE(server_id,0)=0, local_id LIMIT ?2",
+        )?;
+        let rows = statement
+            .query_map(params![source_id, MAX_SOURCE_ROWS as i64], |row| {
+                let number = |index| {
+                    Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(index)?.unwrap_or(0))
+                };
+                Ok(FavoriteSourceRow {
+                    local_id: row.get(0)?,
+                    id: number(1)? as u32,
+                    item_type: number(2)? as i32,
+                    update_time: number(3)? as u32,
+                    content: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    upload_status: row
+                        .get::<_, Option<i64>>(5)?
+                        .and_then(FavoriteUploadStatus::from_stored),
+                    trans_res_status: row
+                        .get::<_, Option<i64>>(6)?
+                        .and_then(FavoriteTransferStatus::from_stored),
+                    upload_error_code: number(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Stored tags in server sequence order, each with its number of items.

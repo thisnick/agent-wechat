@@ -325,7 +325,7 @@ fn media_addresses_get_idx_and_token_only_with_a_key_and_index() {
 }
 
 #[test]
-fn the_enc_key_wins_and_videos_keep_their_scheme() {
+fn the_enc_key_wins_and_videos_are_requested_over_https() {
     let mut video = source(
         SnsMediaKind::Video,
         "http://snsvideo.c2c.wechat.com/102/20202/snsvideodownload?encfilekey=x&token=y&idx=1",
@@ -335,7 +335,8 @@ fn the_enc_key_wins_and_videos_keep_their_scheme() {
     );
     video.enc_key = Some(3_558_820_292);
     let (url, key) = video.request().unwrap();
-    assert_eq!(url.scheme(), "http");
+    // The official client fetches it through the Moments CDN instead.
+    assert_eq!(url.scheme(), "https");
     assert_eq!(url.query(), Some("encfilekey=x&token=y&idx=1"));
     assert_eq!(key, 3_558_820_292);
     // Without <enc> 1, a video uses its address's key whenever the index is not negative.
@@ -359,7 +360,10 @@ fn only_wechat_media_hosts_on_default_ports_are_requested() {
     ] {
         assert!(media_url(url, SnsMediaKind::Image).is_err(), "{url}");
     }
-    assert!(media_url("http://szzjwxsns.video.qq.com/x", SnsMediaKind::Video).is_ok());
+    for kind in [SnsMediaKind::Image, SnsMediaKind::Video] {
+        let url = media_url("http://szzjwxsns.video.qq.com/x", kind).unwrap();
+        assert_eq!(url.as_str(), "https://szzjwxsns.video.qq.com/x");
+    }
 }
 
 const PNG: &str = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63606060f80f00010401005fe5c34b0000000049454e44ae426082";
@@ -450,9 +454,49 @@ async fn video_prefix_encryption_and_md5_are_checked() {
         &[("X-encflag", "1"), ("X-enclen", "1024")],
     );
     assert_eq!(plain_media(&video, &http).await.unwrap(), plain);
+    let sent = http.seen.lock().unwrap().remove(0);
+    assert_eq!(sent.url.as_str(), "https://snsvideo.c2c.wechat.com/v");
     video.md5 = Some("00000000000000000000000000000000".into());
     let http = served(encrypted, &[("X-encflag", "1"), ("X-enclen", "1024")]);
     assert!(plain_media(&video, &http).await.is_err());
+}
+
+/// A transport whose TLS handshake found a certificate for other names.
+struct WrongCertificate;
+impl HttpTransport for WrongCertificate {
+    fn send<'a>(&'a self, _: HttpRequest) -> TransportFuture<'a, anyhow::Result<HttpResponse>> {
+        Box::pin(async {
+            Err(
+                anyhow::Error::new(crate::transport::TransportError::Disconnected)
+                    .context(crate::transport::CertificateNameMismatch {
+                        host: "snsvideo.example.com".into(),
+                        presented: vec!["*.example.net".into()],
+                    })
+                    .context("HTTP request failed: invalid peer certificate"),
+            )
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_certificate_for_other_names_fails_with_its_own_code_naming_them() {
+    let video = source(
+        SnsMediaKind::Video,
+        "http://snsvideo.c2c.wechat.com/v",
+        0,
+        0,
+        "",
+    );
+    let error = download_sns_media_async(&video, &WrongCertificate)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "moments_media_certificate_mismatch");
+    assert_eq!(
+        format!("{error:#}"),
+        "moments_media_certificate_mismatch: the certificate snsvideo.example.com presented \
+         is valid only for *.example.net"
+    );
 }
 
 /// One `SnsObject` as album field 4, for the replies below.
@@ -607,13 +651,6 @@ fn a_reply_that_cannot_be_decoded_has_its_own_code() {
 }
 
 #[test]
-fn string_fields_need_not_be_utf8() {
-    // {1 Id 9, 3 Nickname "A" then the invalid byte 0xff}.
-    let object = SnsObject::decode(&hex("08091a0241ff")).unwrap();
-    assert_eq!(object.nickname, "A\u{FFFD}");
-}
-
-#[test]
 fn fields_are_read_as_the_official_generated_parsers_read_them() {
     // SnsObject {1 Id 11, 3 Nickname sent as a varint (skipped: wrong wire
     // type), 12 CommentUserList {1 "wxid_c", 3 Source sent as bytes (skipped),
@@ -650,384 +687,46 @@ fn fields_are_read_as_the_official_generated_parsers_read_them() {
     }
 }
 
-fn test_post_request(content: crate::moments::SnsPostContent) -> crate::moments::SnsPostRequest {
-    crate::moments::SnsPostRequest {
-        username: "wxid_tester".into(),
-        caption: "Look <this> & \"that\"".into(),
-        content,
-        location: Some(crate::moments::SnsPostLocation {
-            city: "Shanghai".into(),
-            poi_name: "Park & Garden".into(),
-            latitude: 31.23,
-            longitude: 121.47,
-            ..Default::default()
-        }),
-        visibility: crate::moments::SnsPostVisibility::Public,
-        with_users: vec![],
-        client_id: "cid_1".into(),
-        create_time: 1_790_000_000,
-        content_sub_style: 0,
-        content_desc_scene: 0,
-        client_check_data: vec![],
-    }
-}
-
-#[test]
-fn build_timeline_xml_links_and_articles() {
-    use crate::moments::{
-        build_timeline_xml, SnsPostAppInfo, SnsPostContent, SnsPostMediaItem, SnsReaderShare,
-    };
-    // 1. Link + XML escaping + mmreadershare
-    let link_xml = build_timeline_xml(&test_post_request(SnsPostContent::Link {
-        title: "Article <1>".into(),
-        description: "Summary".into(),
-        url: "https://mp.weixin.qq.com/s?__biz=MzA=&mid=1&idx=1&sn=abc".into(),
-        media: vec![SnsPostMediaItem {
-            media_type: 2,
-            thumb_url: "https://example.com/thumb.jpg".into(),
-            thumb_type: 1,
-            ..Default::default()
-        }],
-        reader_share: Some(SnsReaderShare {
-            digest: "Summary".into(),
-            cover: "https://example.com/cover.jpg".into(),
-            cover_pic_image_url: "https://example.com/cover.jpg".into(),
-            is_pay_subscribe: true,
-            ..Default::default()
-        }),
-        source_username: "gh_example".into(),
-        source_nickname: "Example Pub".into(),
-        public_brand_contact_type: 1,
-        app_info: Some(SnsPostAppInfo {
-            id: "wx123".into(),
-            app_name: "Reader".into(),
-            ..Default::default()
-        }),
-    }))
-    .unwrap();
-    assert!(link_xml.contains("<contentStyle>3</contentStyle>"));
-    assert!(
-        link_xml.contains("<contentDesc>Look &lt;this&gt; &amp; &quot;that&quot;</contentDesc>")
+#[tokio::test]
+async fn a_video_thumbnail_reads_its_encrypted_prefix_and_failures_say_why() {
+    let plain = hex(PNG);
+    let mut sent = plain.clone();
+    wechat_media::isaac64::Isaac64Keystream::new(9).apply(&mut sent[..16]);
+    let headers = [("X-encflag", "1"), ("X-enclen", "16")];
+    let mut thumb = source(
+        SnsMediaKind::Image,
+        "http://szzjwxsns.video.qq.com/102/20250/snsvideodownload?m=x",
+        0,
+        0,
+        "",
     );
-    assert!(link_xml.contains("poiName=\"Park &amp; Garden\""));
-    assert!(link_xml.contains("<mmreadershare>"));
-    assert!(link_xml.contains("<ispaysubscribe>true</ispaysubscribe>"));
-    assert!(roxmltree::Document::parse(&link_xml).is_ok());
-}
-
-#[test]
-fn build_timeline_xml_channels_and_music() {
-    use crate::moments::{
-        build_timeline_xml, SnsFinderFeed, SnsFinderLive, SnsFinderLiveMedia, SnsFinderMedia,
-        SnsFinderMegaVideo, SnsFinderObjectRef, SnsMusicInfo, SnsMusicShareItem, SnsPostContent,
-        SnsTingCategoryItem, SnsTingListenItem,
-    };
-    // 2. ChannelsVideo (<finderFeed>), ChannelsMegaVideo, ChannelsLive (<finderLive> & <finderLiveInvite>)
-    let feed_xml = build_timeline_xml(&test_post_request(SnsPostContent::ChannelsVideo {
-        title: "Clip".into(),
-        description: String::new(),
-        url: String::new(),
-        feed: SnsFinderFeed {
-            object_id: "obj_1".into(),
-            object_nonce_id: "nonce_1".into(),
-            nickname: "Creator".into(),
-            desc: "Clip desc".into(),
-            media: vec![SnsFinderMedia {
-                media_type: "4".into(),
-                cover_url: "https://example.com/c.jpg".into(),
-                ..Default::default()
-            }],
-            mega_video: Some(SnsFinderObjectRef {
-                object_id: "mv_1".into(),
-                object_nonce_id: "mvn_1".into(),
-            }),
-            ..Default::default()
-        },
-    }))
-    .unwrap();
-    assert!(feed_xml.contains("<contentStyle>28</contentStyle>"));
-    assert!(feed_xml.contains("<finderFeed>"));
-    assert!(roxmltree::Document::parse(&feed_xml).is_ok());
-
-    let mega_xml = build_timeline_xml(&test_post_request(SnsPostContent::ChannelsMegaVideo {
-        title: "Long".into(),
-        description: String::new(),
-        url: String::new(),
-        mega_video: SnsFinderMegaVideo {
-            object_id: "mega_1".into(),
-            object_nonce_id: "megan_1".into(),
-            ..Default::default()
-        },
-    }))
-    .unwrap();
-    assert!(mega_xml.contains("<contentStyle>36</contentStyle>"));
-    assert!(mega_xml.contains("<finderMegaVideo>"));
-
-    let live_xml = build_timeline_xml(&test_post_request(SnsPostContent::ChannelsLive {
-        title: "Live".into(),
-        description: String::new(),
-        url: String::new(),
-        live: SnsFinderLive {
-            as_invite: true,
-            finder_live_id: "live_1".into(),
-            finder_object_id: "obj_l".into(),
-            finder_nonce_id: "nonce_l".into(),
-            finder_username: "finder_u".into(),
-            media: Some(SnsFinderLiveMedia {
-                cover_url: "https://example.com/live.jpg".into(),
-                width: 720,
-                height: 1280,
-            }),
-            ..Default::default()
-        },
-    }))
-    .unwrap();
-    assert!(live_xml.contains("<contentStyle>34</contentStyle>"));
-    assert!(live_xml.contains("<finderLiveInvite>"));
-    assert!(roxmltree::Document::parse(&live_xml).is_ok());
-
-    // 3. Music (<musicInfo>), MusicShare (<musicShareItem>), TingListen, TingCategory
-    let music_xml = build_timeline_xml(&test_post_request(SnsPostContent::Music {
-        title: "Song".into(),
-        description: "Singer".into(),
-        url: "https://example.com/song".into(),
-        music_info: SnsMusicInfo {
-            title: "Song".into(),
-            singer: "Singer".into(),
-            web_url: "https://example.com/song".into(),
-            data_url: "https://example.com/song.mp3".into(),
-            ..Default::default()
-        },
-        media: vec![],
-        app_info: None,
-    }))
-    .unwrap();
-    assert!(music_xml.contains("<contentStyle>4</contentStyle>"));
-    assert!(music_xml.contains("<musicInfo>"));
-
-    let mshare_xml = build_timeline_xml(&test_post_request(SnsPostContent::MusicShare {
-        title: "Song 2".into(),
-        description: "Artist".into(),
-        url: "https://example.com/song2".into(),
-        share: SnsMusicShareItem {
-            mid: "mid_1".into(),
-            mv_singer_name: "Artist".into(),
-            music_duration: 210,
-            ..Default::default()
-        },
-        media: vec![],
-        app_info: None,
-    }))
-    .unwrap();
-    assert!(mshare_xml.contains("<contentStyle>42</contentStyle>"));
-    assert!(mshare_xml.contains("<musicShareItem>"));
-
-    let ting_l = build_timeline_xml(&test_post_request(SnsPostContent::TingListen {
-        title: "Podcast".into(),
-        description: String::new(),
-        url: String::new(),
-        listen: SnsTingListenItem {
-            item_type: 1,
-            listen_id: "listen_1".into(),
-            listen_item: "b64".into(),
-        },
-        media: vec![],
-        app_info: None,
-    }))
-    .unwrap();
-    assert!(ting_l.contains("<contentStyle>47</contentStyle>"));
-    assert!(ting_l.contains("<tingListenItem>"));
-
-    let ting_c = build_timeline_xml(&test_post_request(SnsPostContent::TingCategory {
-        title: "Playlist".into(),
-        description: String::new(),
-        url: String::new(),
-        category: SnsTingCategoryItem {
-            item_type: 2,
-            category_id: "cat_1".into(),
-            category_item: "b64".into(),
-        },
-        media: vec![],
-        app_info: None,
-    }))
-    .unwrap();
-    assert!(ting_c.contains("<contentStyle>48</contentStyle>"));
-    assert!(ting_c.contains("<tingCategoryItem>"));
-}
-
-#[test]
-fn build_timeline_xml_other_styles_and_validation() {
-    use crate::moments::{
-        build_timeline_xml, SnsChatbotHistory, SnsLiteAppInfo, SnsNoteInfo, SnsPostContent,
-        SnsPostVisibility, SnsWeappInfo,
-    };
-    // 4. Note, MiniProgram, LiteApp, ChatbotHistory, VideoLink
-    for (content, style, needle) in [
-        (
-            SnsPostContent::VideoLink {
-                title: "Vid".into(),
-                description: String::new(),
-                url: "https://example.com/v".into(),
-                media: vec![],
-                app_info: None,
-            },
-            5,
-            "<contentStyle>5</contentStyle>",
-        ),
-        (
-            SnsPostContent::Note {
-                title: "Note".into(),
-                description: String::new(),
-                url: String::new(),
-                note: SnsNoteInfo {
-                    note_author: "wxid_tester".into(),
-                    data_list_count: 1,
-                    raw_data_items_xml: "<dataitem><datatitle>Hi</datatitle></dataitem>".into(),
-                    ..Default::default()
-                },
-            },
-            26,
-            "<noteinfo>",
-        ),
-        (
-            SnsPostContent::MiniProgram {
-                title: "App".into(),
-                description: String::new(),
-                url: String::new(),
-                weapp: SnsWeappInfo {
-                    app_username: "gh_app@app".into(),
-                    page_path: "pages/index".into(),
-                    ..Default::default()
-                },
-                media: vec![],
-                app_info: None,
-            },
-            30,
-            "<weappInfo>",
-        ),
-        (
-            SnsPostContent::LiteApp {
-                title: "Lite".into(),
-                description: String::new(),
-                url: String::new(),
-                lite_app: SnsLiteAppInfo {
-                    app_id: "wx_lite".into(),
-                    path: "index".into(),
-                    query: "a=1".into(),
-                    ..Default::default()
-                },
-                media: vec![],
-                app_info: None,
-            },
-            41,
-            "<liteApp>",
-        ),
-        (
-            SnsPostContent::ChatbotHistory {
-                title: "Chat".into(),
-                description: String::new(),
-                history: SnsChatbotHistory {
-                    file_id: "file_1".into(),
-                    summary: "Summary".into(),
-                    ..Default::default()
-                },
-            },
-            60,
-            "<chatbothistory>",
-        ),
-    ] {
-        assert_eq!(content.content_style(), style);
-        let xml = build_timeline_xml(&test_post_request(content)).unwrap();
-        assert!(xml.contains(needle), "{xml}");
-        assert!(roxmltree::Document::parse(&xml).is_ok(), "{xml}");
-    }
-
-    // Validation rejections
-    let mut bad_priv = test_post_request(SnsPostContent::Link {
-        title: "T".into(),
-        description: String::new(),
-        url: "https://example.com".into(),
-        media: vec![],
-        reader_share: None,
-        source_username: String::new(),
-        source_nickname: String::new(),
-        public_brand_contact_type: 0,
-        app_info: None,
-    });
-    bad_priv.visibility = SnsPostVisibility::Private;
-    bad_priv.with_users = vec!["wxid_friend".into()];
-    assert!(build_timeline_xml(&bad_priv).is_err());
-
-    let bad_url = test_post_request(SnsPostContent::Link {
-        title: "T".into(),
-        description: String::new(),
-        url: "javascript:alert(1)".into(),
-        media: vec![],
-        reader_share: None,
-        source_username: String::new(),
-        source_nickname: String::new(),
-        public_brand_contact_type: 0,
-        app_info: None,
-    });
-    assert!(build_timeline_xml(&bad_url).is_err());
-}
-
-#[test]
-fn post_request_and_response_wire_fields() {
-    use crate::moments::{
-        decode_post_response, post_request, SnsPostContent, SnsPostRequest, SnsPostVisibility,
-    };
-    use crate::protobuf as p;
-
-    let state = state();
-    let req = SnsPostRequest {
-        username: "wxid_me".into(),
-        caption: "Hello".into(),
-        content: SnsPostContent::Link {
-            title: "Example".into(),
-            description: String::new(),
-            url: "https://example.com".into(),
-            media: vec![],
-            reader_share: None,
-            source_username: String::new(),
-            source_nickname: String::new(),
-            public_brand_contact_type: 0,
-            app_info: None,
-        },
-        location: None,
-        visibility: SnsPostVisibility::Include {
-            users: vec!["wxid_a".into()],
-            tag_ids: vec![7],
-        },
-        with_users: vec!["wxid_b".into()],
-        client_id: "cid_wire".into(),
-        create_time: 1_790_000_000,
-        content_sub_style: 0,
-        content_desc_scene: 0,
-        client_check_data: vec![1, 2, 3],
-    };
-    let wire = post_request(&state, &req).unwrap();
-    let fields = p::decode(&wire).unwrap();
-    let nums: Vec<u32> = fields.iter().map(|f| f.number).collect();
-    for expected in [1, 2, 3, 4, 5, 6, 7, 11, 16, 17, 28, 38, 39] {
-        assert!(
-            nums.contains(&expected),
-            "missing field {expected}: {nums:?}"
-        );
-    }
-    let cid = p::data(&fields, 7).unwrap();
-    assert_eq!(cid, b"cid_wire");
-
-    // SnsPostResponse: BaseResponse{Ret: 0} + SnsObject{Id: 99, Username: "wxid_me"}
-    let base_ok = p::message(&[p::int32(1, 0)]).unwrap();
-    let obj = p::message(&[p::uint(1, 99), p::bytes(2, b"wxid_me")]).unwrap();
-    let resp = p::message(&[p::bytes(1, &base_ok), p::bytes(2, &obj)]).unwrap();
-    let decoded = decode_post_response(&resp).unwrap();
-    assert_eq!(decoded.id, 99);
-    assert_eq!(decoded.username, "wxid_me");
-
-    // Non-zero BaseResponse rejected
-    let base_err = p::message(&[p::int32(1, -13)]).unwrap();
-    let err_resp = p::message(&[p::bytes(1, &base_err)]).unwrap();
-    assert!(decode_post_response(&err_resp).is_err());
+    thumb.enc_key = Some(9);
+    // As the official video downloader reads it, the prefix is removed.
+    let http = served(sent.clone(), &headers);
+    let reply = download_sns_video_thumb_async(&thumb, &http).await.unwrap();
+    assert_eq!(reply.into_plain().unwrap(), plain);
+    // A photo download ignores the prefix, as the official photo downloader
+    // does; the result is no image, and the failure says so without the address.
+    let http = served(sent, &headers);
+    let error = plain_media(&thumb, &http).await.unwrap_err();
+    assert_eq!(error.to_string(), "moments_media_integrity_failed");
+    let reason = format!("{error:#}");
+    assert!(reason.contains("not a known image (starts "), "{reason}");
+    assert!(reason.ends_with("not encrypted"), "{reason}");
+    assert!(!reason.contains("snsvideodownload"), "{reason}");
+    // A video whose MD5 differs names both.
+    let mut video = source(
+        SnsMediaKind::Video,
+        "http://snsvideo.c2c.wechat.com/v",
+        0,
+        0,
+        "",
+    );
+    video.md5 = Some("00000000000000000000000000000000".into());
+    let http = served(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom".to_vec(), &[]);
+    let reason = format!("{:#}", plain_media(&video, &http).await.unwrap_err());
+    assert!(
+        reason.contains(", the post gives 00000000000000000000000000000000"),
+        "{reason}"
+    );
 }

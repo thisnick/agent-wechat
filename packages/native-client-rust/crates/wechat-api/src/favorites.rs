@@ -1,19 +1,21 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
-//! official profile, and deleting favorites and changing tags on WeChat.
+//! official profile, and adding chat messages or text, deleting favorites
+//! and changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
-//! and never retried; see `wechat_core`'s `favorites_writes.rs`.
+//! and never retried; see `wechat_core`'s `favorites_writes.rs` and
+//! `favorites_add.rs`.
 use super::*;
 use axum::routing::patch;
 use wechat_core::{
-    FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
+    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
     FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route("/v1/accounts/{a}/favorites", get(list))
+        .api_route("/v1/accounts/{a}/favorites", get(list).post(add))
         .api_route(
             "/v1/accounts/{a}/favorites/{id}",
             get(item).patch(update_tags).delete(delete),
@@ -23,6 +25,23 @@ pub(super) fn routes() -> Router<App> {
             "/v1/accounts/{a}/favorite-tags/{id}",
             patch(rename_tag).delete(delete_tag),
         )
+}
+
+/// What to add to Favorites: a chat message, or a piece of text on its own.
+/// Give exactly one of the two.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FavoriteAddInput {
+    /// ID of a message, from the message list: a text, link, location,
+    /// picture or video. Adding a message that is already a favorite moves
+    /// that favorite to the top, as WeChat does.
+    #[serde(default)]
+    message_id: Option<String>,
+    /// Text to save as a text favorite of its own, from no chat, as the
+    /// official client saves such text (at most 512 KiB). Adding the same text
+    /// again moves its favorite to the top.
+    #[serde(default)]
+    text: Option<String>,
 }
 
 /// Tags to add to a favorite and to remove from it, sent to WeChat together.
@@ -93,6 +112,21 @@ async fn list(
     ))
 }
 
+async fn add(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Json(input): Json<FavoriteAddInput>,
+) -> ApiResult<Json<FavoriteAdd>> {
+    c.require(Some(&a), "admin")?;
+    let add = match (input.message_id, input.text) {
+        (Some(message_id), None) => app.core.add_favorite(&a, &message_id).await?,
+        (None, Some(text)) => app.core.add_favorite_text(&a, &text).await?,
+        _ => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
+    };
+    Ok(Json(add))
+}
+
 async fn item(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
@@ -161,3 +195,7 @@ async fn delete_tag(
     let id = path_id(&id, codes::FAVORITE_TAG_NOT_FOUND)?;
     Ok(Json(app.core.delete_favorite_tag(&a, id).await?))
 }
+
+#[cfg(test)]
+#[path = "favorites_tests.rs"]
+mod tests;

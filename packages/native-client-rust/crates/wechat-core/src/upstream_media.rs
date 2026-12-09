@@ -105,6 +105,13 @@ pub trait MediaTransport {
     ) -> Result<UploadedMedia> {
         self.upload_video_original(&block_on(prepared.to_memory())?, task_id, progress)
     }
+    /// Upload one file to the Favorites CDN storage.
+    fn upload_favorite(
+        &self,
+        _prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+    ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+    }
 }
 
 /// The account's CDN on the native async transport: the shared pooled HTTP
@@ -287,6 +294,15 @@ impl MediaTransport for NativeMediaTransport {
             &*self.clock,
             progress,
         ))
+    }
+    fn upload_favorite(
+        &self,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+    ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
+        block_on(
+            self.cdn
+                .upload_favorite_async(prepared, &*self.http, &*self.clock),
+        )
     }
     fn upload_video_original_file(
         &self,

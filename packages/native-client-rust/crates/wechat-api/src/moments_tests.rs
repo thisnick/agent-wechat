@@ -21,7 +21,10 @@ fn setup() -> (tempfile::TempDir, Arc<Core>, Router) {
 }
 
 /// Give account `one` an empty official profile holding a stored feed page.
-fn attach_profile_with_posts(core: &Core, tids: &[u64]) {
+fn attach_profile_with_posts(
+    core: &Core,
+    tids: &[u64],
+) -> (wechat_profile::ProfileLocation, wechat_profile::KeyFile) {
     let account = core.store.account("one").unwrap();
     let (location, keys, _) =
         wechat_profile::initialize_profile(&account.profile_path, &[42; 32]).unwrap();
@@ -61,6 +64,7 @@ fn attach_profile_with_posts(core: &Core, tids: &[u64]) {
         &options,
     )
     .unwrap();
+    (location, keys)
 }
 
 async fn get(app: &Router, path: &str) -> (u16, Value) {
@@ -146,91 +150,192 @@ async fn stored_posts_are_served_from_the_profile() {
     assert_eq!((status, code(&body)), (404, "moment_media_unavailable"));
 }
 
+async fn send(
+    app: &Router,
+    method: &str,
+    path: &str,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(format!("/v1/accounts/{path}"))
+        .header("authorization", format!("Bearer {OWNER}"));
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
+    let body = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn reaction_and_notice_input_is_checked_before_the_account() {
+    let (_temp, _core, app) = setup();
+    for path in [
+        "nobody/moment-notices?limit=0",
+        "nobody/moment-notices?limit=101",
+        "nobody/moment-notices?before=x",
+    ] {
+        let (status, body) = get(&app, path).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "invalid_moments_request"),
+            "{path}"
+        );
+    }
+    for (method, path) in [
+        ("PUT", "nobody/moments/abc/like"),
+        ("DELETE", "nobody/moments/0/like"),
+        ("DELETE", "nobody/moments/12/comments/x"),
+    ] {
+        let (status, body) = send(&app, method, path, None, None).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "invalid_moments_request"),
+            "{path}"
+        );
+    }
+    // A comment's key is optional, but one that is given must be valid.
+    let comment = Some(json!({"text": "hi"}));
+    let (status, body) = send(&app, "POST", "nobody/moments/12/comments", None, comment).await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+    let comment = Some(json!({"text": "hi"}));
+    let (status, body) = send(
+        &app,
+        "POST",
+        "nobody/moments/12/comments",
+        Some(""),
+        comment,
+    )
+    .await;
+    assert_eq!((status, code(&body)), (400, "invalid_idempotency_key"));
+    // Its text and target are checked before the account.
+    for body in [json!({"text": " "}), json!({"text": "hi", "replyTo": "x"})] {
+        let (status, body) = send(
+            &app,
+            "POST",
+            "nobody/moments/12/comments",
+            Some("k"),
+            Some(body),
+        )
+        .await;
+        assert_eq!((status, code(&body)), (400, "invalid_moments_request"));
+    }
+    let (status, _) = send(
+        &app,
+        "POST",
+        "nobody/moments/12/comments",
+        Some("k"),
+        Some(json!({"text": "hi", "other": 1})),
+    )
+    .await;
+    assert_eq!(status, 422);
+}
+
+#[tokio::test]
+async fn reactions_on_unknown_accounts_are_reported() {
+    let (_temp, _core, app) = setup();
+    let (status, body) = get(&app, "nobody/moment-notices").await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+    for (method, path) in [
+        ("PUT", "nobody/moments/12/like"),
+        ("DELETE", "nobody/moments/12/like"),
+        ("DELETE", "nobody/moments/12/comments/3"),
+    ] {
+        let (status, body) = send(&app, method, path, None, None).await;
+        assert_eq!((status, code(&body)), (404, "account_not_found"), "{path}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn post_moment_requires_send_scope_and_validates_payload() {
+async fn notices_are_served_from_the_profile_newest_first() {
     let (_temp, core, app) = setup();
-    let read_token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    core.store
-        .issue_token(
-            "read-only",
-            &format!("{:x}", sha2::Sha256::digest(read_token.as_bytes())),
-            &["one".into()],
-            &["read".into()],
-            None,
-        )
-        .unwrap();
+    let (location, keys) = attach_profile_with_posts(&core, &[BIG + 1]);
+    let notice = |client: &str, kind: u32, time: u32| {
+        let mut notice = wechat_profile::stage_moment_notice(
+            &wechat_profile::MomentActionGroupInput {
+                id: BIG + 1,
+                client_id: client.into(),
+                current: wechat_profile::MomentActionInput {
+                    from_username: "wxid_friend".into(),
+                    from_nickname: "Friend".into(),
+                    kind,
+                    content: "nice".into(),
+                    comment_id: 12,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            "synthetic_self",
+        );
+        notice.create_time = time;
+        wechat_profile::MomentSyncWrite::Notice(notice)
+    };
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "moments-fixture".into(),
+    };
+    wechat_profile::apply_moments_sync(
+        &location,
+        &keys,
+        &[notice("a", 1, 10), notice("b", 2, 20), notice("c", 4, 30)],
+        &options,
+    )
+    .unwrap();
+    let (status, page) = get(&app, "one/moment-notices?limit=2").await;
+    assert_eq!(status, 200, "{page}");
+    let parsed: wechat_core::MomentNoticePage = serde_json::from_value(page.clone()).unwrap();
+    let kinds: Vec<_> = parsed.items.iter().map(|n| n.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            wechat_core::MomentNoticeKind::Mention,
+            wechat_core::MomentNoticeKind::Comment
+        ]
+    );
+    assert_eq!(page["items"][1]["momentId"], (BIG + 1).to_string());
+    assert_eq!(page["items"][1]["commentId"], "12");
+    // A plain comment answers nothing.
+    assert_eq!(page["items"][1]["replyTo"], Value::Null);
+    let next = parsed.next.unwrap();
+    let (status, page) = get(&app, &format!("one/moment-notices?before={next}")).await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"][0]["kind"], "like");
+    assert_eq!(page["items"][0]["commentId"], Value::Null);
+    assert_eq!(page["next"], Value::Null);
+}
 
-    // Read-only token returns 403
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/accounts/one/moments")
-                .header("authorization", format!("Bearer {read_token}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({
-                        "content": {
-                            "kind": "link",
-                            "title": "Test",
-                            "url": "https://example.com"
-                        }
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 403);
-    // Invalid payload returns 400
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/accounts/one/moments")
-                .header("authorization", format!("Bearer {OWNER}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({
-                        "content": {
-                            "kind": "link",
-                            "title": "Test",
-                            "url": "not-a-url"
-                        }
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 400);
-
-    // Unknown account returns 404
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/v1/accounts/missing/moments")
-                .header("authorization", format!("Bearer {OWNER}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({
-                        "content": {
-                            "kind": "link",
-                            "title": "Test",
-                            "url": "https://example.com"
-                        }
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 404);
+#[tokio::test]
+async fn a_post_key_is_optional_but_one_given_must_be_valid() {
+    let (_temp, _core, app) = setup();
+    let post = || Some(json!({"content": {"kind": "text", "text": "hi"}}));
+    // No key passes the key check and reaches the account.
+    let (status, body) = send(&app, "POST", "nobody/moments", None, post()).await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+    let long = "k".repeat(201);
+    for key in ["", long.as_str()] {
+        let (status, body) = send(&app, "POST", "nobody/moments", Some(key), post()).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "invalid_idempotency_key"),
+            "{key:?}"
+        );
+    }
 }

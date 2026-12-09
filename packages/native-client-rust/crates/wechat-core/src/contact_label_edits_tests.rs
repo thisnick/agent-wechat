@@ -158,16 +158,26 @@ async fn execute(core: &Arc<Core>, op: &Operation) -> Result<()> {
     .unwrap()
 }
 
-/// Save `list` as the peer's labels, as contact sync does when WeChat sends
-/// the contact back.
+/// Save `list` as the peer's labels by applying the contact record WeChat
+/// sends back: a friend (mask 0xffffffff, flags 3) with field 61.
 fn sync_peer_labels(core: &Core, list: &str) {
-    let (location, keys) = core.profile_location_keys("one").unwrap();
-    wechat_profile::apply_contact_label_list(
-        &location,
-        &keys,
-        "peer",
-        list,
-        &core.write_options("one", "label-test").unwrap(),
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let payload = p::message(&[
+        p::bytes(1, &p::bytes(1, b"peer")),
+        p::uint(7, u64::from(u32::MAX)),
+        p::uint(8, 3),
+        p::bytes(61, list.as_bytes()),
+    ])
+    .unwrap();
+    let receipt = format!(
+        "label-sync-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    core.apply_sync_command(
+        "one",
+        &wechat_protocol::wire::SyncCommand { id: 2, payload },
+        &receipt,
+        "live",
     )
     .unwrap();
 }
@@ -612,39 +622,4 @@ async fn a_failed_list_fetch_after_an_edit_is_queued() {
     assert_eq!(*server.calls.lock().unwrap(), [637, 639]);
     assert_eq!(saved(&core), [(1, "Work".into())]);
     assert!(core.contact_label_refresh("one").is_some());
-}
-
-#[tokio::test]
-async fn contact_updates_take_labels_alone() {
-    let (_temp, core) = super::super::super::groups::tests::fixture();
-    let update = |privacy, remark, label_ids| ContactUpdate {
-        privacy,
-        remark,
-        label_ids,
-        expected_version: "v".into(),
-    };
-    let cases = [
-        (
-            update(None, Some(Some("x".into())), Some(vec![1])),
-            "one_contact_change_per_request",
-        ),
-        (
-            update(Some(ContactPrivacySettings::default()), None, Some(vec![])),
-            "one_contact_change_per_request",
-        ),
-        (
-            update(None, None, Some(vec![3, 3])),
-            "contact_label_id_repeated",
-        ),
-    ];
-    for (case, code) in cases {
-        assert_eq!(
-            core.contact_account("one")
-                .update("k", "peer", case)
-                .await
-                .unwrap_err()
-                .to_string(),
-            code
-        );
-    }
 }

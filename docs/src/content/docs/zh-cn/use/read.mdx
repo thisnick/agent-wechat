@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
-sourceHash: "4d880364fd1e"
+description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
+sourceHash: "9b8700938991"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -26,7 +26,7 @@ import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
    如果还有下一页，输出中会显示游标。使用 `--cursor CURSOR` 传入。
 
-2. 阅读一个聊天，包括它的免打扰和置顶设置：
+2. 阅读一个聊天，包括它的免打扰、置顶和折叠设置：
 
    ```bash
    wx chats get CHAT_ID
@@ -43,7 +43,7 @@ import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 </TabItem>
 <TabItem label="HTTP API">
 
-1. 列出聊天。每一项都包含 `muted`、`pinned` 和 `lastMessage` 预览：
+1. 列出聊天。每一项都包含 `muted`、`pinned`、`folded` 和 `lastMessage` 预览：
 
    ```bash
    curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?limit=20"
@@ -89,6 +89,49 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 
 搜索不区分大小写，且每个词都必须匹配。因此搜索 `invoice march` 会找到同时包含这两个词的消息。
 
+## 阅读分享的文章 \{#read-a-shared-article}
+
+当消息中包含公众号文章（`mp.weixin.qq.com`）的链接时，你可以以 Markdown 格式阅读文章本身。使用 `wx messages list --json` 输出中的消息 ID。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages article MESSAGE_ID
+```
+
+```text
+# Weekend opening hours
+
+Book Club News · 2026-01-01T00:00:00+00:00
+
+We are open on **Saturday** from 10:00.
+
+![](https://mmbiz.qpic.cn/…)
+```
+
+添加 `--json` 后，标题、作者、公众号名称、发布时间和 Markdown 会分别作为独立字段输出。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+```
+
+响应包含 `url`（消息中携带的链接）、`title` 和 `markdown`；页面提供时，还会包含 `author`、`accountName` 和 `publishedAt`。令牌需要 `read` 权限范围。
+
+</TabItem>
+</Tabs>
+
+守护进程会以你的账号身份打开页面，与微信打开文章的方式相同，并且不运行页面中的任何脚本。文字、标题、列表、引用、代码、简单表格和链接会被保留；图片显示为图片链接；视频、音频和小程序卡片会被省略。内容不会被保存，因此每次请求都会重新获取页面。
+
+<Aside title="使用提示">
+- **只读取文章链接。** 不含链接的消息，或指向其他网站的链接，会返回 `article_link_required`（HTTP 409）。
+- **页面不是文章时返回 `article_unavailable`（HTTP 502）：** 文章已被删除、页面要求验证，或网站无法访问。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。
+- **每次读取都会向微信请求每个页面一次**，与你在应用中点击链接时发出的请求相同。
+</Aside>
+
 ## 置顶聊天 \{#pin-chats}
 
 <Tabs syncKey="client">
@@ -115,7 +158,43 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
 </TabItem>
 </Tabs>
 
-置顶适用于已在聊天列表中的普通单聊和群聊。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
+置顶适用于单聊（包括企业微信（`@openim`）聊天）以及已在聊天列表中的群聊。企业微信聊天的置顶或静音会在微信将该联系人信息同步回来后完成。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
+
+## 折叠聊天 \{#fold-chats}
+
+折叠会将已静音的聊天移入“折叠的群聊”，与官方客户端的“折叠”选项相同。适用于单聊、群聊和企业微信（`@openim`）聊天。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats mute CHAT_ID
+wx chats fold CHAT_ID
+wx chats unfold CHAT_ID
+wx chats list --folded true
+```
+
+折叠只是设置一个值，因此不接受幂等键。如果响应丢失，请再次运行该命令。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"folded": true}' "$WX/accounts/$ACCOUNT/threads/CHAT_ID/fold"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?folded=true"
+```
+
+折叠需要令牌具有 `admin` 权限范围。响应是一个操作。`folded=false` 会列出其他聊天；`folded` 为 `null` 的聊天视为未折叠。
+
+</TabItem>
+</Tabs>
+
+- **只有已静音的聊天才能折叠。** 折叠未静音的聊天会返回 `fold_requires_mute`（HTTP 409）。取消折叠始终可行。取消静音已折叠的单聊或群聊时，也会同时取消折叠；企业微信聊天则保持折叠状态。企业微信聊天的静音被接受后即可折叠，无需等待其同步回来。
+- **折叠置顶的聊天会同时取消置顶，** 与官方客户端相同。对于企业微信聊天，取消置顶是另一个请求，仅在微信接受折叠后才会发送。
+- **新设置在微信接受后才会保存。** 官方客户端会在微信回复之前保存。企业微信聊天的折叠会在微信将该联系人信息同步回来后完成。
+- **企业微信群聊（`@im.chatroom`）无法折叠，** 与官方客户端相同。
+- **个人资料中的“折叠的群聊”一行会保持最新。** 每条保存到折叠聊天中的消息都会更新它，与官方客户端相同；但聊天列表不会显示这些聊天。
 
 ## 关注新消息 \{#follow-new-messages}
 
@@ -215,12 +294,14 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 
 账号连接后、微信报告变更时，以及每次列出第一页时，守护进程都会在后台从微信读取收藏，因此列表可能比你的手机稍慢一步。收藏在详情到达前会显示 `status: "pending"`。附件会显示描述信息（名称、格式、大小），但暂时无法下载。
 
-### 删除收藏和修改标签 \{#remove-favorites-and-change-tags}
+### 添加、删除收藏并设置标签 \{#add-remove-and-tag-favorites}
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
 ```bash
+wx favorites add MESSAGE_ID
+wx favorites add --text "Buy oat milk"
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
 wx favorites tags rename TAG_ID Office
@@ -231,6 +312,10 @@ wx favorites tags remove TAG_ID
 <TabItem label="HTTP API">
 
 ```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"messageId":"MESSAGE_ID"}' "$WX/accounts/$ACCOUNT/favorites"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Buy oat milk"}' "$WX/accounts/$ACCOUNT/favorites"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
@@ -240,11 +325,16 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 </TabItem>
 </Tabs>
 
+添加时需要提供消息列表中的消息 ID，支持文字、链接、位置、图片和视频。图片或视频会先上传到收藏；如果尚未保存到本地，会先从聊天中下载。结果中包含新建的收藏。若添加的消息已经是收藏，该收藏会被移到最前面，而不会重复保存。
+
+你也可以保存一段不在任何聊天中的文字：使用 `text` 代替 `messageId`（CLI 中为 `--text`）。它会以你自己账号的文字收藏保存，与微信保存不来自聊天的文字的方式相同。再次添加完全相同的文字，会将其收藏移到最前面。
+
 令牌需要 `admin` 权限范围。每个结果会说明微信是否 `applied`（已应用）该修改、是否 `refused`（已拒绝，并附带微信的错误码），或因回复中未提及该收藏或标签而为 `unconfirmed`（未确认）。守护进程会在修改后立即重新读取收藏，该次同步即可显示修改是否生效。为收藏添加一个尚不存在的标签名称会创建该标签（最多 28 个字符）；从最后一个使用该标签的收藏中移除它，标签就会被删除。收藏的标签列表会在稍后更新，即守护进程从微信读回修改之后。
 
 <Aside title="使用提示">
 - 修改只发送一次，不会自动重试。如果回复丢失，结果为 `favorite_change_uncertain`，下一次同步会显示微信中的实际状态。再次发送相同的修改是安全的：已删除的收藏会被判为不存在；重复添加或移除已有标签不会产生任何变化；创建标签前，守护进程会先检查微信的标签列表，因此先前丢失回复的请求所创建的标签会被复用，而不会重复创建。
-- 只能修改已从微信读取到的收藏和标签。无法在此添加或编辑收藏。
+- 如果添加的回复丢失，守护进程会在回复前读取一次收藏：若该收藏已到达，结果为 `applied`；否则为 `unconfirmed`。再次添加同一消息不会重复保存：若此时收藏已到达，该收藏会移到最前面；否则守护进程会再次发送相同的请求。
+- 只能修改已从微信读取到的收藏和标签。文件、语音消息及其他类型的消息暂时无法添加，收藏也无法编辑。
 </Aside>
 
 ## 阅读朋友圈 \{#read-moments}
@@ -281,5 +371,30 @@ curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
 </TabItem>
 </Tabs>
 
-第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞、评论和发布动态暂不支持。
+第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞和评论的方法请参见[朋友圈点赞与评论](/use/send/#react-to-moments)；发表或删除你自己的动态，请参见[发表朋友圈](/use/send/#post-to-moments)。
+
+照片和视频只通过加密连接下载，并会检查服务器的证书。与官方客户端一样，位于微信视频服务器上的视频通过朋友圈 CDN 获取；其他内容则从其自身服务器通过 HTTPS 获取。官方客户端会回退到未加密连接的情况，agent-wechat 会改用 HTTPS 或拒绝下载。如果服务器出示的证书与其名称不匹配，下载会失败并返回 `moments_media_certificate_mismatch`，守护进程日志会列出主机名以及证书涵盖的名称。
+
+### 朋友圈通知 \{#moments-notices}
+
+当有人赞了或评论你的动态、回复你的评论，或 @ 你时，微信会通知 Daemon，Daemon 会像官方客户端一样将该通知保存在 Profile 中。按从新到旧的顺序列出：
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments notices --unread
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unread=true"
+```
+
+</TabItem>
+</Tabs>
+
+每条通知会说明它是 `like`（赞）、`comment`（评论）、`reply`（回复）还是 `mention`（@ 提醒），显示发送者、动态 ID 以及是否未读。若要查看更早的通知，请将 `next` 作为 `--before` 传入（HTTP API 中为 `before=`）。已静音的动态所产生的通知会直接以已读状态到达；已删除评论的通知会消失。
 

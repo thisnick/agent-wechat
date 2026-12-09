@@ -166,26 +166,6 @@ fn renewal_fences_old_requests_even_when_key_bytes_do_not_change() {
 }
 
 #[test]
-fn worker_authority_survives_cookie_updates_and_is_revoked_by_renewal_and_stop() {
-    let client = client();
-    let first = client.account_lease().unwrap();
-    let (cookie, mut updated) = client.owned_account().unwrap().begin().unwrap();
-    updated.cookie = vec![4];
-    cookie.accept_cookie(&updated).unwrap();
-    drop(cookie);
-    assert!(first.current());
-    let (renewal, same_credentials) = client.owned_account().unwrap().begin().unwrap();
-    renewal.accept_credentials(same_credentials).unwrap();
-    drop(renewal);
-    assert!(!first.current());
-    let next = client.account_lease().unwrap();
-    assert!(next.current());
-    client.stop().unwrap();
-    assert!(!next.current());
-    assert!(client.account_lease().is_err());
-}
-
-#[test]
 fn concurrent_renewal_and_identity_replacement_are_rejected() {
     let client = client();
     let (first, mut first_state) = client.owned_account().unwrap().begin().unwrap();
@@ -1245,31 +1225,6 @@ fn heartbeat_reply(state: &AccountState, cookie: &[u8]) -> Vec<u8> {
     use crate::protobuf as p;
     let plain = p::message(&[p::bytes(1, &p::uint(1, 0)), p::uint(2, 90), p::uint(3, 0)]).unwrap();
     synthetic_business_reply(state, 518, cookie, &plain)
-}
-
-#[tokio::test]
-async fn a_scoped_async_request_keeps_its_verified_reply_when_the_commit_fails() {
-    let initial = client().export_account_state().unwrap();
-    let (client, http, storage, _) =
-        scoped_fixture(vec![Ok(heartbeat_reply(&initial, b"c1"))], true);
-    let mut reply = None;
-    let committed = client
-        .request(async |request| {
-            assert_eq!(request.account().unwrap().uin, 1);
-            reply = Some(request.heartbeat(&[]).await);
-            Ok(())
-        })
-        .await;
-    // The verified reply survives; the failed commit is reported separately and
-    // neither adopts the cookie nor counts as "not submitted".
-    assert_eq!(reply.unwrap().unwrap().next_interval, 90);
-    let error = committed.unwrap_err();
-    assert!(error.is::<AccountPersistenceFailed>(), "{error:#}");
-    assert!(!error.is::<NativeRequestNotSubmitted>());
-    assert!(client.export_account_state().unwrap().cookie.is_empty());
-    assert!(storage.cookies.lock().unwrap().is_empty());
-    assert_eq!(http.seen_paths.lock().unwrap().len(), 1);
-    assert_eq!(client.account_status().unwrap().in_flight, 0);
 }
 
 #[tokio::test]

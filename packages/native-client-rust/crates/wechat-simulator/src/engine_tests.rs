@@ -7,7 +7,7 @@ fn device() -> DeviceProfile {
         client_version: -227271398,
     }
 }
-fn login(engine: &Engine, account: &str) -> Session {
+pub(super) fn login(engine: &Engine, account: &str) -> Session {
     let challenge = engine
         .request(Request::StartLogin {
             account: account.into(),

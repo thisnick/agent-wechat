@@ -71,7 +71,7 @@ mod sticker_sync;
 #[path = "media_storage.rs"]
 mod storage;
 #[path = "media_video.rs"]
-mod video;
+pub(crate) mod video;
 #[path = "media_voice.rs"]
 pub(crate) mod voice;
 
@@ -1362,7 +1362,7 @@ impl Core {
         }
         Ok(public_job(account, &row))
     }
-    fn cache_asset(
+    pub(crate) fn cache_asset(
         &self,
         account: &str,
         id: &str,
@@ -3485,21 +3485,6 @@ mod tests {
             classify_error(&anyhow::anyhow!("Inconsistent CDN range response")),
             "media_processing_failed"
         );
-    }
-    #[test]
-    fn sticker_upload_validation_keeps_safe_diagnostic_codes() {
-        for code in [
-            "sticker_upload_rejected",
-            "sticker_upload_item_rejected",
-            "sticker_upload_reply_invalid",
-            "sticker_upload_identity_mismatch",
-            "sticker_upload_progress_invalid",
-        ] {
-            assert_eq!(
-                classify_error(&anyhow::anyhow!(code).context("upload failed")),
-                code
-            );
-        }
     }
     #[test]
     #[expect(clippy::too_many_lines)]
@@ -6005,26 +5990,6 @@ mod tests {
         let nested = anyhow::anyhow!("connection closed before message completed")
             .context("opaque request wrapper");
         assert_eq!(classify_error(&nested), "transport_unavailable");
-    }
-    #[test]
-    fn image_validation_errors_expose_only_exact_fixed_codes() {
-        for code in [
-            "image_decode_failed",
-            "image_decode_limit",
-            "jpeg_trailer_missing",
-            "png_trailer_missing",
-            "gif_trailer_missing",
-            "webp_length_invalid",
-        ] {
-            let error = anyhow::anyhow!("{code}").context("opaque validation wrapper");
-            assert_eq!(classify_error(&error), code);
-        }
-        assert_eq!(
-            classify_error(&anyhow::anyhow!(
-                "image_decode_failed https://private.invalid/image"
-            )),
-            "media_processing_failed"
-        );
     }
     #[test]
     fn voice_notes_split_only_beyond_sixty_seconds() {

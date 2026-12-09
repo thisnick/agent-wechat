@@ -542,6 +542,26 @@ pub fn apply_contact_request_deletion(
     tx.commit()?;
     Ok(())
 }
+/// Delete every `FMessageTable` row of `username` without a version check, as
+/// the official client does when the server removes a contact (WeCom command
+/// 402: `DELETE FROM FMessageTable WHERE user_name_ = ?`). A profile without
+/// `general.db` has no rows to delete. Returns the number of rows deleted.
+pub(crate) fn delete_contact_requests_of(
+    location: &crate::ProfileLocation,
+    keys: &crate::KeyFile,
+    username: &str,
+    allow_plaintext: bool,
+) -> Result<usize> {
+    let Some(relative) = crate::writer::find_database_if_present(location, "general.db")? else {
+        return Ok(0);
+    };
+    let mut db = crate::writer::open_write(location, &relative, keys, allow_plaintext)?;
+    schema(&db, &relative)?;
+    let tx = db.transaction()?;
+    let removed = tx.execute("DELETE FROM FMessageTable WHERE user_name_=?1", [username])?;
+    tx.commit()?;
+    Ok(removed)
+}
 
 /// Create only a missing general.db with the supported friend-request table.
 /// Existing files are never replaced. The caller publishes the returned key in

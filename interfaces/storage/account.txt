@@ -4,6 +4,7 @@ index apply_intents_stream | CREATE INDEX apply_intents_stream ON apply_intents(
 index media_assets_message | CREATE INDEX media_assets_message ON media_assets(message_id,variant) | -
 index media_jobs_queue | CREATE INDEX media_jobs_queue ON media_jobs(state,created_at,id) | -
 index message_recalls_source | CREATE INDEX message_recalls_source ON message_recalls(message_id,source_created_at) | -
+index moment_posts_client_id | CREATE UNIQUE INDEX moment_posts_client_id ON moment_posts(client_id) | -
 index one_unresolved_call | CREATE UNIQUE INDEX one_unresolved_call ON call_sessions((1)) WHERE state!='ended' | -
 index pagination_expiry | CREATE INDEX pagination_expiry ON pagination_views(expires_at,created_at) | -
 migration account/V002__operations.sql | sha256 83ad2c71947963f4 | -
@@ -21,7 +22,9 @@ migration account/V013__media_files.sql | sha256 c70edfdce0f3e860 | -
 migration account/V014__contact_mutations.sql | sha256 41d06bbf1a02261f | -
 migration account/V015__retired_keys.sql | sha256 5bf7d1b04f3c4308 | -
 migration account/V016__message_forwards.sql | sha256 7358592a102ad58d | -
-schema version | 16 | -
+migration account/V017__moment_comments.sql | sha256 1b356eb34881bb9b | -
+migration account/V018__moment_posts.sql | sha256 c5904c8776787fbc | -
+schema version | 18 | -
 table apply_intents | CREATE TABLE apply_intents(id TEXT PRIMARY KEY,payload BLOB NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL, stream TEXT NOT NULL DEFAULT 'message') | -
 table apply_intents.created_at | TEXT, not null | -
 table apply_intents.id | TEXT, primary key 1 | -
@@ -127,6 +130,24 @@ table message_recalls.recalled_at | INTEGER | -
 table message_recalls.server_id | TEXT, not null, primary key 2 | -
 table message_recalls.source_created_at | INTEGER | -
 table message_recalls.thread_id | TEXT, not null, primary key 1 | -
+table moment_comments | CREATE TABLE moment_comments( operation_id TEXT PRIMARY KEY REFERENCES operations(id), key_hash TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('queued','submitting','succeeded','failed','needs_review')), client_id TEXT NOT NULL, encrypted_request BLOB NOT NULL ) | -
+table moment_comments.client_id | TEXT, not null | -
+table moment_comments.encrypted_request | BLOB, not null | -
+table moment_comments.key_hash | TEXT, not null | -
+table moment_comments.operation_id | TEXT, primary key 1 | -
+table moment_comments.operation_id foreign key #0 | references operations(id), on delete NO ACTION | -
+table moment_comments.phase | TEXT, not null | -
+table moment_comments.request_hash | TEXT, not null | -
+table moment_posts | CREATE TABLE moment_posts( operation_id TEXT PRIMARY KEY REFERENCES operations(id), key_hash TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('pending','uploading','posting','done','failed','needs_review')), in_flight INTEGER NOT NULL DEFAULT 0 CHECK(in_flight IN (0,1)), client_id TEXT NOT NULL, -- The uploads the post names, as a JSON array of source IDs, so a -- finished job releases them after its sealed plan is compacted. source_ids TEXT NOT NULL DEFAULT '[]', encrypted_request BLOB NOT NULL ) | -
+table moment_posts.client_id | TEXT, not null | -
+table moment_posts.encrypted_request | BLOB, not null | -
+table moment_posts.in_flight | INTEGER, not null, default 0 | -
+table moment_posts.key_hash | TEXT, not null | -
+table moment_posts.operation_id | TEXT, primary key 1 | -
+table moment_posts.operation_id foreign key #0 | references operations(id), on delete NO ACTION | -
+table moment_posts.phase | TEXT, not null | -
+table moment_posts.request_hash | TEXT, not null | -
+table moment_posts.source_ids | TEXT, not null, default '[]' | -
 table operations | CREATE TABLE operations(id TEXT PRIMARY KEY,kind TEXT NOT NULL,state TEXT NOT NULL,result_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL) | -
 table operations.created_at | TEXT, not null | -
 table operations.id | TEXT, primary key 1 | -

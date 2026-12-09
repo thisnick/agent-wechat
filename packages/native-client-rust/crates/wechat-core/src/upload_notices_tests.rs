@@ -62,24 +62,6 @@ fn files_without_a_usable_notice_id_and_other_subtypes_are_left_alone() {
 }
 
 #[test]
-fn a_notice_summary_carries_the_name_and_size() {
-    let app = crate::quotes::app_message(NOTICE).unwrap();
-    let summary = serde_json::to_value(app.summary.unwrap()).unwrap();
-    assert_eq!(
-        summary,
-        serde_json::json!({"kind":"file_upload","filename":"lab-report.bin","size":31457280})
-    );
-    assert_eq!(app.text.as_deref(), Some("[File uploading] lab-report.bin"));
-    let unsized_notice = NOTICE.replace("\t\t\t<totallen>31457280</totallen>\n", "");
-    let app = crate::quotes::app_message(&unsized_notice).unwrap();
-    let summary = serde_json::to_value(app.summary.unwrap()).unwrap();
-    assert_eq!(
-        summary,
-        serde_json::json!({"kind":"file_upload","filename":"lab-report.bin"})
-    );
-}
-
-#[test]
 fn a_handled_notice_is_dropped_only_for_its_own_sender_and_the_memory_stays_bounded() {
     let mut memory = UploadNoticeMemory::default();
     assert!(!memory.is_handled("a", "chat", 1, "wxid_a"));

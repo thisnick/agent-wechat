@@ -5,6 +5,8 @@
 /// The message type of every application message (49).
 pub const MESSAGE_TYPE: i64 = 49;
 
+/// A shared link or article (49/5).
+pub const LINK: i32 = 5;
 /// A file (49/6).
 pub const FILE: i32 = 6;
 /// A shared sticker (49/8).

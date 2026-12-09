@@ -2,7 +2,7 @@ use super::*;
 use wechat_profile::{ContactProjection, SqlValue};
 use wechat_protocol::protobuf as p;
 
-fn set_fields(core: &Core, username: &str, fields: &[(&str, &str)]) {
+pub(super) fn set_fields(core: &Core, username: &str, fields: &[(&str, &str)]) {
     let (location, keys) = core.profile_location_keys("one").unwrap();
     wechat_profile::apply_contact_patch(
         &location,
@@ -53,7 +53,7 @@ fn receive_and_finish(core: &Core, op: &Operation) {
     receive_reply_and_finish(core, op, None)
 }
 
-fn receive_reply_and_finish(core: &Core, op: &Operation, reply: Option<Vec<u8>>) {
+pub(super) fn receive_reply_and_finish(core: &Core, op: &Operation, reply: Option<Vec<u8>>) {
     let record = core.store.contact_mutation("one", &op.id).unwrap();
     let (attempt, _) = core.load_contact_attempt(&record).unwrap();
     let cipher = core.store.runtime("one", "account-state").unwrap().unwrap();
@@ -139,56 +139,6 @@ fn contact_details_and_pages_share_the_point_privacy_version() {
         .unwrap()
         .get("privacy")
         .is_some());
-}
-
-#[test]
-fn contact_privacy_version_binds_account_peer_full_flags_and_membership() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let first = core.contact_privacy("one", "peer").unwrap();
-    assert_eq!(first["privacy"], json!(ContactPrivacySettings::default()));
-    let peer = core
-        .profile_reader_owned("one")
-        .unwrap()
-        .contact("peer")
-        .unwrap();
-    let one = canonical_privacy("one", "peer", &peer).unwrap();
-    assert_ne!(
-        one.version,
-        canonical_privacy("two", "peer", &peer).unwrap().version
-    );
-    let other = core
-        .profile_reader_owned("one")
-        .unwrap()
-        .contact("other")
-        .unwrap();
-    assert_ne!(
-        one.version,
-        canonical_privacy("one", "other", &other).unwrap().version
-    );
-    set_fields(&core, "peer", &[("flag", "513")]);
-    let unrelated_change = core.contact_privacy("one", "peer").unwrap();
-    assert_eq!(first["privacy"], unrelated_change["privacy"]);
-    assert_ne!(first["version"], unrelated_change["version"]);
-    assert_eq!(
-        core.current_contact_privacy("one", "peer", Some(&one.version))
-            .unwrap_err()
-            .to_string(),
-        "stale_contact_privacy"
-    );
-    set_fields(&core, "peer", &[("delete_flag", "1")]);
-    let removed = core
-        .profile_reader_owned("one")
-        .unwrap()
-        .contact("peer")
-        .unwrap();
-    assert_ne!(
-        canonical_privacy("one", "peer", &removed).unwrap().version,
-        unrelated_change["version"].as_str().unwrap()
-    );
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap_err().to_string(),
-        "ordinary_contact_required"
-    );
 }
 
 #[test]
@@ -500,8 +450,8 @@ fn contact_privacy_unresolved_receipts_block_reads_writes_and_stale_repair() {
         .admit_contact("one", action.clone(), "privacy-controlled")
         .unwrap();
     receive_and_finish(&core, &op);
-    let controlled = privacy_record(u32::MAX, 257, true);
-    core.invalidate_contact_privacy("one", &controlled, "privacy-controlled-source")
+    let full = privacy_record(u32::MAX, 257, false);
+    core.invalidate_contact_privacy("one", &full, "privacy-exact-source")
         .unwrap();
     assert_eq!(
         core.contact_privacy("one", "peer").unwrap_err().to_string(),
@@ -513,25 +463,9 @@ fn contact_privacy_unresolved_receipts_block_reads_writes_and_stale_repair() {
             .to_string(),
         "contact_privacy_unresolved"
     );
-    let withheld = core.upstream.contact_patch(&controlled).unwrap();
-    assert!(!withheld.fields.contains_key("flag"));
-    core.settle_contact_privacy_projection(
-        "one",
-        &controlled,
-        &withheld,
-        "privacy-controlled-source",
-    )
-    .unwrap();
-    assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
-    let full = privacy_record(u32::MAX, 257, false);
-    core.invalidate_contact_privacy("one", &full, "privacy-exact-source")
-        .unwrap();
-    let patch = core.upstream.contact_patch(&full).unwrap();
-    core.settle_contact_privacy_projection("one", &full, &patch, "privacy-exact-source")
-        .unwrap();
-    assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
+    // The record's row is written, then its receipt settles privacy.
     set_fields(&core, "peer", &[("flag", "257")]);
-    core.settle_contact_privacy_projection("one", &full, &patch, "privacy-exact-source")
+    core.settle_contact_privacy_projection("one", &full, "privacy-exact-source")
         .unwrap();
     assert_eq!(
         core.contact_privacy("one", "peer").unwrap()["privacy"],
@@ -545,81 +479,35 @@ fn contact_privacy_unresolved_receipts_block_reads_writes_and_stale_repair() {
             .result["profileProjection"],
         "complete"
     );
-    let partial = privacy_record(0x800000, 0x800000, false);
-    core.invalidate_contact_privacy("one", &partial, "privacy-newer-partial")
+    // An older receipt can't settle what a newer one marked.
+    let newer = privacy_record(0x800000, 0x800000, false);
+    core.invalidate_contact_privacy("one", &newer, "privacy-newer-partial")
         .unwrap();
     core.invalidate_contact_privacy("one", &full, "privacy-exact-source")
         .unwrap();
-    core.settle_contact_privacy_projection("one", &full, &patch, "privacy-exact-source")
+    core.settle_contact_privacy_projection("one", &full, "privacy-exact-source")
         .unwrap();
     assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
 }
-
 #[test]
-fn contact_privacy_unrelated_partial_masks_do_not_invalidate_privacy() {
+fn every_friend_record_marks_privacy_until_its_row_is_written() {
     let (_temp, core) = super::super::groups::tests::fixture();
+    // A mute-only mask still replaces the whole flag, privacy bits included.
     let mute = privacy_record(0x200, 0x200, false);
     core.invalidate_contact_privacy("one", &mute, "mute-only")
         .unwrap();
+    assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
+    core.settle_contact_privacy_projection("one", &mute, "mute-only")
+        .unwrap();
     assert!(core.contact_privacy_resolved("one", "peer").unwrap());
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap()["privacy"],
-        json!(ContactPrivacySettings::default())
-    );
-}
-
-#[test]
-fn contact_privacy_read_uses_profile_identity_without_network_authorization() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    core.store.put_runtime("one", "logged-out", b"1").unwrap();
-    assert!(core.account_state("one").is_err());
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap()["privacy"],
-        json!(ContactPrivacySettings::default())
-    );
-}
-
-#[test]
-fn contact_privacy_queued_and_accepted_intents_block_new_keys_but_not_key_replay() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let privacy = ContactPrivacySettings {
-        chats_only: true,
-        ..Default::default()
-    };
-    let action = update(&core, privacy);
-    let (first, _) = core
-        .admit_contact("one", action.clone(), "privacy-first")
+    // Groups and other namespaces have no privacy to mark.
+    let mut group = mute.clone();
+    group.username = "room@chatroom".into();
+    core.invalidate_contact_privacy("one", &group, "group")
         .unwrap();
-    assert_eq!(
-        core.admit_contact("one", action.clone(), "privacy-queued")
-            .unwrap_err()
-            .to_string(),
-        "contact_privacy_pending"
-    );
-    core.ensure_no_active_contact_privacy("one", "peer", Some(&first.id))
-        .unwrap();
-    assert_eq!(
-        core.ensure_no_active_contact_privacy("one", "peer", None)
-            .unwrap_err()
-            .to_string(),
-        "contact_privacy_pending"
-    );
-    receive_and_finish(&core, &first);
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap_err().to_string(),
-        "contact_privacy_pending"
-    );
-    let (replayed, created) = core
-        .admit_contact("one", action.clone(), "privacy-first")
-        .unwrap();
-    assert!(!created);
-    assert_eq!(replayed.id, first.id);
-    assert_eq!(
-        core.admit_contact("one", action, "privacy-new-key")
-            .unwrap_err()
-            .to_string(),
-        "contact_privacy_pending"
-    );
+    assert!(core
+        .contact_privacy_resolved("one", "room@chatroom")
+        .unwrap());
 }
 
 #[test]
@@ -705,8 +593,7 @@ fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_des
     let before = privacy_record(u32::MAX, 1, false);
     core.invalidate_contact_privacy("one", &before, "before-partial")
         .unwrap();
-    let before_patch = core.upstream.contact_patch(&before).unwrap();
-    core.settle_contact_privacy_projection("one", &before, &before_patch, "before-partial")
+    core.settle_contact_privacy_projection("one", &before, "before-partial")
         .unwrap();
     let desired = ContactPrivacySettings {
         chats_only: true,
@@ -749,15 +636,14 @@ fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_des
     );
     core.invalidate_contact_privacy("one", &before, "before-partial")
         .unwrap();
-    core.settle_contact_privacy_projection("one", &before, &before_patch, "before-partial")
+    core.settle_contact_privacy_projection("one", &before, "before-partial")
         .unwrap();
     assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
     let actual = privacy_record(u32::MAX, 8388609, false);
     core.invalidate_contact_privacy("one", &actual, "after-partial")
         .unwrap();
-    let patch = core.upstream.contact_patch(&actual).unwrap();
     set_fields(&core, "peer", &[("flag", "8388609")]);
-    core.settle_contact_privacy_projection("one", &actual, &patch, "after-partial")
+    core.settle_contact_privacy_projection("one", &actual, "after-partial")
         .unwrap();
     let settled = core.store.contact_mutation("one", &op.id).unwrap();
     assert_eq!(settled.phase, "failed");
@@ -1104,7 +990,7 @@ impl crate::upstream::Upstream for PeerLookup {
         ])
     }
 }
-fn with_lookup(core: &mut Arc<Core>, current: &'static str) {
+pub(super) fn with_lookup(core: &mut Arc<Core>, current: &'static str) {
     Arc::get_mut(&mut Arc::get_mut(core).unwrap().shared)
         .unwrap()
         .upstream = Arc::new(PeerLookup(current));
@@ -1120,7 +1006,7 @@ fn remark_update(core: &Core, remark: Option<&str>) -> ContactMutation {
     }
 }
 /// An accepted operation-log reply for one command.
-fn accepted_oplog() -> Vec<u8> {
+pub(super) fn accepted_oplog() -> Vec<u8> {
     p::message(&[
         p::uint(1, 0),
         p::bytes(2, &p::message(&[p::uint(1, 1), p::uint(2, 0)]).unwrap()),
@@ -1156,7 +1042,10 @@ fn remark_write_copies_a_fresh_record_and_saves_wechats_value_after_acceptance()
     assert_eq!(done.result["remark"], "新名字");
     assert_eq!(done.result["changed"], true);
     // The saved remark comes from WeChat via a queued exact lookup, not optimistically.
-    assert_eq!(core.store.contact_remark_refreshes("one").unwrap().len(), 1);
+    assert_eq!(
+        crate::runtime::contact_remarks::remark_lookups(&core.store),
+        1
+    );
     assert!(core.remark_refresh_pending("one", "peer").unwrap());
     // The pending lookup doesn't hold up other edits; privacy stays readable
     // with the same version.
@@ -1203,7 +1092,7 @@ fn remark_write_is_a_noop_when_wechat_already_has_that_remark() {
         assert_eq!(done.result["remoteOutcome"], "not_applicable");
         assert_eq!(done.result["changed"], false);
         // A saved row that is behind WeChat still gets the exact lookup.
-        let queued = core.store.contact_remark_refreshes("one").unwrap().len();
+        let queued = crate::runtime::contact_remarks::remark_lookups(&core.store);
         assert_eq!(queued, usize::from(!saved_is_current));
         assert_eq!(
             done.result["profileProjection"],
@@ -1255,73 +1144,76 @@ fn queued_remark_and_privacy_edits_block_each_other_on_one_contact() {
     );
 }
 
+// These changes take no idempotency key, so sending one again after it
+// worked must succeed without sending anything.
 #[test]
-fn contact_version_ignores_the_saved_remark() {
-    // A remark lookup landing must not make a queued privacy edit stale.
+fn a_privacy_change_already_in_place_succeeds_against_an_older_version() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    let before = core.contact_privacy("one", "peer").unwrap()["version"].clone();
-    save_remark(&core, "Saved");
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap()["version"],
-        before
-    );
+    let desired = ContactPrivacySettings {
+        chats_only: true,
+        ..Default::default()
+    };
+    let action = update(&core, desired);
+    // The first request worked: the flags, and so the version, moved on.
+    set_fields(&core, "peer", &[("flag", "8388609")]);
+    let (op, _) = core.admit_contact("one", action, "privacy-repeat").unwrap();
+    let record = core.store.contact_mutation("one", &op.id).unwrap();
+    assert!(core.load_contact_attempt(&record).unwrap().0.rpc.is_none());
+    receive_and_finish(&core, &op);
+    let done = core.store.contact_mutation("one", &op.id).unwrap();
+    assert_eq!(done.operation.state, "succeeded");
+    assert_eq!(done.operation.result["changed"], false);
+    // A different change against the older version is still refused.
+    let other = update(&core, ContactPrivacySettings::default());
+    set_fields(&core, "peer", &[("flag", "257")]);
+    assert!(codes::STALE_CONTACT_PRIVACY.is_in(
+        &core
+            .admit_contact("one", other, "privacy-stale")
+            .unwrap_err()
+    ));
 }
 
-#[tokio::test]
-async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
+#[test]
+fn removing_someone_already_removed_succeeds_without_sending() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    let version = core.contact_privacy("one", "peer").unwrap()["version"]
-        .as_str()
+    set_fields(&core, "peer", &[("flag", "0")]);
+    let remove = ContactMutation::RemoveContact {
+        username: "peer".into(),
+    };
+    let (op, _) = core.admit_contact("one", remove, "remove-repeat").unwrap();
+    let record = core.store.contact_mutation("one", &op.id).unwrap();
+    assert!(core.load_contact_attempt(&record).unwrap().0.rpc.is_none());
+    receive_and_finish(&core, &op);
+    let done = core
+        .store
+        .contact_mutation("one", &op.id)
         .unwrap()
-        .to_owned();
-    let cases = [
-        (
-            ContactUpdate {
-                privacy: Some(ContactPrivacySettings::default()),
-                remark: Some(Some("x".into())),
-                label_ids: None,
-                expected_version: version.clone(),
-            },
-            "one_contact_change_per_request",
-        ),
-        (
-            ContactUpdate {
-                privacy: None,
-                remark: None,
-                label_ids: None,
-                expected_version: version.clone(),
-            },
-            "no_contact_change",
-        ),
-        (
-            ContactUpdate {
-                privacy: None,
-                remark: Some(Some(
-                    "x".repeat(wechat_protocol::MAX_CONTACT_REMARK_BYTES + 1),
-                )),
-                label_ids: None,
-                expected_version: version.clone(),
-            },
-            "invalid_contact_input",
-        ),
-        (
-            ContactUpdate {
-                privacy: None,
-                remark: Some(Some("line\nbreak".into())),
-                label_ids: None,
-                expected_version: version,
-            },
-            "invalid_contact_input",
-        ),
-    ];
-    for (update, code) in cases {
-        assert_eq!(
-            core.contact_account("one")
-                .update("k", "peer", update)
-                .await
-                .unwrap_err()
-                .to_string(),
-            code
-        );
-    }
+        .operation;
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["relationship"], "removed");
+    assert_eq!(done.result["profileProjection"], "complete");
+    assert_eq!(done.result["changed"], false);
+    // Groups and the account itself are still refused.
+    let own = ContactMutation::RemoveContact {
+        username: "filehelper".into(),
+    };
+    assert!(core.admit_contact("one", own, "remove-filehelper").is_err());
+}
+
+#[test]
+fn deleting_request_history_that_is_already_gone_succeeds() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    let delete = ContactMutation::DeleteRequest {
+        id: request_id("missing_peer"),
+        expected_version: "older".into(),
+    };
+    let (op, _) = core.admit_contact("one", delete, "delete-repeat").unwrap();
+    receive_and_finish(&core, &op);
+    let done = core
+        .store
+        .contact_mutation("one", &op.id)
+        .unwrap()
+        .operation;
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["requestId"], request_id("missing_peer"));
 }

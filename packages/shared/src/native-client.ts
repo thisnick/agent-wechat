@@ -5,6 +5,7 @@ export * from "./native-calls.ts";
 /** Native v1 HTTP transport. This does not start a daemon or use the legacy API. */
 import type {
   NativeContactSearch,
+  NativeContactSearchRequest,
   NativeContactRequestPage,
   NativeContactRequest,
   NativeContactRequestSend,
@@ -62,7 +63,9 @@ export { NativeApiError, validateNativeBaseUrl } from "./native-transport.ts";
 export type { NativeClientOptions, NativeListOptions } from "./native-transport.ts";
 export type { NativeBinaryContent, NativeImageQuality } from "./native-images.ts";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */
-export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all" };
+export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all"; blocked?: boolean };
+/** Chat lists can keep only folded chats (in "Minimized Groups") or only the others. */
+export type NativeThreadListOptions = NativeListOptions & { folded?: boolean };
 import type { NativeListOptions } from "./native-transport.ts";
 export function isNativeTombstone(value: unknown): value is NativeTombstone {
   const item = value as Partial<NativeTombstone> | null;
@@ -240,7 +243,7 @@ export class NativeWeChatClient extends NativeSocialMethods {
       body: JSON.stringify({ confirm: true }),
     });
   }
-  threads(accountId: string, options?: string | NativeListOptions): Promise<NativePage<NativeThread>> {
+  threads(accountId: string, options?: string | NativeThreadListOptions): Promise<NativePage<NativeThread>> {
     return this.request(`v1/accounts/${id(accountId)}/threads${listQuery(options)}`);
   }
   contacts(accountId: string, options?: string | NativeContactListOptions, signal?: AbortSignal): Promise<NativePage<NativeContact>> {
@@ -260,9 +263,13 @@ export class NativeWeChatClient extends NativeSocialMethods {
   ): Promise<{ items: Array<{ id: string; username: string; displayName: string }>; results: number[] }> {
     return this.request(`v1/accounts/${id(accountId)}/contacts/lookup`, { method: "POST", body: JSON.stringify({ ids }), signal });
   }
-  /** Search WeChat once. Returned recipient references are private and account/session bound. */
-  searchContacts(accountId: string, query: string, signal?: AbortSignal): Promise<NativeContactSearch> {
-    return this.request(`v1/accounts/${id(accountId)}/search/contacts`, { method: "POST", body: JSON.stringify({ query }), signal });
+  /**
+   * Search WeChat once. Returned recipient references are private and account/session bound.
+   * Pass `{ query, groupId }` to find a WeCom (`@openim`) person in an `@chatroom` group they are in.
+   */
+  searchContacts(accountId: string, query: string | NativeContactSearchRequest, signal?: AbortSignal): Promise<NativeContactSearch> {
+    const body: NativeContactSearchRequest = typeof query === "string" ? { query } : query;
+    return this.request(`v1/accounts/${id(accountId)}/search/contacts`, { method: "POST", body: JSON.stringify(body), signal });
   }
   /** Read incoming and outgoing request history from the official profile. */
   contactRequests(
@@ -291,6 +298,13 @@ export class NativeWeChatClient extends NativeSocialMethods {
   /** List the saved Favorites tags with how many favorites carry each. */
   favoriteTags(accountId: string, signal?: AbortSignal): Promise<import("./native.generated.js").FavoriteTags> {
     return this.request(`v1/accounts/${id(accountId)}/favorite-tags`, { signal });
+  }
+  /**
+   * Add a chat message (a text, link, location, picture or video), or a piece of text on its own, to Favorites on WeChat.
+   * Adding the same message or text again moves its favorite to the top, so a repeat is safe.
+   */
+  addFavorite(accountId: string, input: { messageId: string } | { text: string }): Promise<import("./native.generated.js").FavoriteAdd> {
+    return this.favoriteChange("favorites", accountId, "POST", input);
   }
   /** Delete a favorite on WeChat. The change is sent once; after an uncertain result, read the favorite before sending it again. */
   deleteFavorite(accountId: string, favoriteId: number): Promise<import("./native.generated.js").FavoriteChange> {
@@ -324,15 +338,16 @@ export class NativeWeChatClient extends NativeSocialMethods {
     path: string,
     method: string,
     input: unknown,
-    key: string,
+    key: string | null,
     action: string,
     signal?: AbortSignal,
   ): Promise<NativeOperation> {
-    if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw Error("A stable contact idempotency key is required");
+    // `null` for a change that sets a value, which takes no key.
+    if (key !== null && (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))) throw Error("A stable contact idempotency key is required");
     const op = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/${path}`, {
       method,
       body: input == null ? undefined : JSON.stringify(input),
-      headers: { "Idempotency-Key": key },
+      ...(key === null ? {} : { headers: { "Idempotency-Key": key } }),
       signal,
     });
     if (op.accountId !== accountId || op.kind !== "contact_mutation" || !op.id || (op.result as Record<string, unknown>)?.action !== action)
@@ -361,18 +376,27 @@ export class NativeWeChatClient extends NativeSocialMethods {
       signal,
     );
   }
-  /** Save privacy, the remark or the labels once against the inspected version; retain the original key after uncertainty. */
-  updateContact(accountId: string, username: string, input: NativeContactUpdate, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    const action = input.labelIds !== undefined ? "set_labels" : input.remark !== undefined ? "update_remark" : "update_privacy";
-    return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, key, action, signal);
+  /** Save privacy, the remark, the labels, a star or a block against the inspected version. It sets values, so after an uncertain result, send it again. */
+  updateContact(accountId: string, username: string, input: NativeContactUpdate, signal?: AbortSignal): Promise<NativeOperation> {
+    const action =
+      input.labelIds !== undefined
+        ? "set_labels"
+        : input.remark !== undefined
+          ? "update_remark"
+          : input.starred !== undefined
+            ? "star"
+            : input.blocked !== undefined
+              ? "block"
+              : "update_privacy";
+    return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, null, action, signal);
   }
-  /** Delete this account's local request history; no server rejection or cancellation. */
-  deleteContactRequest(accountId: string, requestId: string, expectedVersion: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.contactMutation(accountId, `contact-requests/${id(requestId)}`, "DELETE", { expectedVersion }, key, "delete_request", signal);
+  /** Delete this account's local request history; no server rejection or cancellation. Repeating it is harmless. */
+  deleteContactRequest(accountId: string, requestId: string, expectedVersion: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.contactMutation(accountId, `contact-requests/${id(requestId)}`, "DELETE", { expectedVersion }, null, "delete_request", signal);
   }
-  /** Remove this account's contact relationship while preserving chat history. */
-  removeContact(accountId: string, username: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.contactMutation(accountId, `contacts/${id(username)}`, "DELETE", null, key, "remove_contact", signal);
+  /** Remove this account's contact relationship while preserving chat history. Repeating it is harmless. */
+  removeContact(accountId: string, username: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.contactMutation(accountId, `contacts/${id(username)}`, "DELETE", null, null, "remove_contact", signal);
   }
   /** Recover the original operation after losing its response; never resend with a new key. */
   contactMutationByKey(accountId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {

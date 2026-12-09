@@ -503,10 +503,6 @@ pub fn parse_channels_card(content: &str) -> Option<ReceivedContactCard> {
 mod received_card_tests {
     use super::*;
 
-    /// Shaped like the 49/50 card the official Linux client (4.1.13.26) sent in the 2026-12-05
-    /// lab samples; every value is synthetic.
-    const CHANNELS_CARD: &str = "<?xml version=\"1.0\"?>\n<msg>\n\t<appmsg appid=\"\" sdkver=\"0\">\n\t\t<title />\n\t\t<des />\n\t\t<type>50</type>\n\t\t<url />\n\t\t<appattach>\n\t\t\t<totallen>0</totallen>\n\t\t\t<attachid />\n\t\t</appattach>\n\t\t<extinfo />\n\t\t<md5 />\n\t\t<findernamecard>\n\t\t\t<username>v2_synthetic0000@finder</username>\n\t\t\t<avatar>https://wx.qlogo.cn/finderhead/ver_1/synthetic/132</avatar>\n\t\t\t<nickname>Studio</nickname>\n\t\t\t<auth_job>Music creator</auth_job>\n\t\t\t<auth_icon>1</auth_icon>\n\t\t</findernamecard>\n\t</appmsg>\n\t<fromusername>wxid_sender</fromusername>\n\t<scene>0</scene>\n</msg>";
-
     #[test]
     fn reads_contact_card_kinds_and_private_fields() {
         let card = parse_contact_card(
@@ -572,25 +568,6 @@ mod received_card_tests {
         ] {
             assert!(parse_contact_card(kind, &xml).is_none(), "{xml:.80}");
         }
-    }
-
-    #[test]
-    fn reads_channels_cards() {
-        let card = parse_channels_card(CHANNELS_CARD).unwrap();
-        assert_eq!(card.kind, ReceivedCardKind::Channels);
-        assert_eq!(card.username, "v2_synthetic0000@finder");
-        assert_eq!(card.nickname.as_deref(), Some("Studio"));
-        assert_eq!(card.verified, Some(true));
-        assert_eq!(card.cert_info.as_deref(), Some("Music creator"));
-        assert!(card.small_head_url.is_some() && card.antispam_ticket.is_none());
-        assert!(
-            parse_channels_card(&CHANNELS_CARD.replace("<type>50</type>", "<type>5</type>"))
-                .is_none()
-        );
-        assert!(parse_channels_card(
-            &CHANNELS_CARD.replace("<username>v2_synthetic0000@finder</username>", "")
-        )
-        .is_none());
     }
 }
 

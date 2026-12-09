@@ -14,7 +14,7 @@
 //! | Receive a sync page | [`NativeClient::sync`], [`wire::decode_add_message`] |
 //! | Send text | [`NativeClient::send_text`], [`TextSendResult`] |
 //! | Contacts and rooms | [`NativeClient::lookup_contacts`], [`NativeClient::lookup_room`] |
-//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`NativeClient::favorites_delete`], [`favorites`] |
+//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`NativeClient::favorites_delete`], [`NativeClient::favorites_add`], [`favorites`] |
 //! | Attachments | [`media`], [`media_send`], [`NativeClient::send_file`] |
 //! | Logout and shutdown | [`NativeClient::logout`], [`NativeClient::shutdown`] |
 //! | Classify a failure | [`ServiceRejected`], [`is_session_rejected`], [`AccountInterrupted`], [`NativeRequestNotSubmitted`] |
@@ -83,7 +83,9 @@ pub mod channels_card;
 pub mod chat_history;
 mod client;
 mod errors;
-pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};
+pub use errors::{
+    is_session_rejected, AccountInterrupted, CdnHttpStatus, Service, ServiceRejected,
+};
 mod lan_login;
 pub use lan_login::login_lan_error_reason;
 pub mod contact_card;
@@ -98,6 +100,7 @@ pub mod media;
 pub mod media_send;
 pub mod mmtls;
 pub mod moments;
+pub mod music_card;
 mod notice;
 pub mod openim;
 pub mod pat;
@@ -109,6 +112,7 @@ pub mod quote_send;
 pub mod read_control;
 pub mod silk;
 pub mod transport;
+pub mod webview_a8key;
 pub mod wire;
 pub(crate) mod xml;
 pub(crate) mod xml_read;

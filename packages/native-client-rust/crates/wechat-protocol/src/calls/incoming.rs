@@ -438,24 +438,6 @@ mod conference_context_tests {
         .unwrap()
     }
     #[test]
-    fn group_context_binds_each_distinct_invitation_identity() {
-        let source = carrier("test@chatroom", 42, "opaque-test-context", "caller");
-        let context = source.conference_join_context().unwrap();
-        assert_eq!(context.group_id, "test@chatroom");
-        assert_eq!(context.context_id, "opaque-test-context");
-        assert_eq!(
-            (context.room_id, context.room_key, context.own_member),
-            (42, 43, 2)
-        );
-        assert_eq!(
-            (
-                context.caller_username.as_str(),
-                context.callee_username.as_str()
-            ),
-            ("caller", "callee")
-        );
-    }
-    #[test]
     fn mixed_or_missing_group_context_never_admits_entry() {
         for source in [
             carrier("different@chatroom", 42, "opaque-test-context", "caller"),

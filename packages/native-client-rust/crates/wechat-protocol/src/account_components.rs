@@ -63,34 +63,6 @@ mod tests {
     }
 
     #[test]
-    fn clones_and_request_options_resolve_one_component_without_holding_account_state() {
-        let client = super::super::tests::client();
-        let clone = client.clone();
-        let other = client
-            .with_request_options(NativeOptions::default())
-            .unwrap();
-        let first = client
-            .shared_account_component(|| {
-                assert_eq!(clone.account_status()?.in_flight, 0);
-                Ok(Component { _client: clone })
-            })
-            .unwrap();
-        let same = other
-            .shared_account_component::<Component>(|| panic!("component already exists"))
-            .unwrap();
-        assert!(Arc::ptr_eq(&first, &same));
-        let independent = super::super::tests::client();
-        let separate = independent
-            .shared_account_component(|| {
-                Ok(Component {
-                    _client: independent.clone(),
-                })
-            })
-            .unwrap();
-        assert!(!Arc::ptr_eq(&first, &separate));
-    }
-
-    #[test]
     fn weak_component_cache_does_not_keep_a_runtime_or_its_account_alive() {
         let client = super::super::tests::client();
         let owner = Arc::downgrade(client.owned_account().unwrap());

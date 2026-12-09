@@ -296,10 +296,15 @@ wx chats | - | Find chats and change their read state and settings
 wx chats find | - | Find chats matching a name or ID
 wx chats find --kind | takes <KIND> | Only find chats of this kind: direct, group or system
 wx chats find <QUERY> | position 1, required | Name or ID text to search for
+wx chats fold | - | Fold a muted chat into "Minimized Groups"; a pinned chat is also unpinned
+wx chats fold --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx chats fold --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx chats fold <ID> | position 1, required | Chat ID from wx chats list
 wx chats get | - | Show one chat and its current read-state version
 wx chats get <ID> | position 1, required | Chat ID from wx chats list
 wx chats list | - | List chats with optional pagination and kind filtering
 wx chats list --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
+wx chats list --folded | takes <FOLDED>, values true|false | Only list folded chats (true) or only the others (false)
 wx chats list --kind | takes <KIND> | Only list chats of this kind: direct, group or system
 wx chats list --limit | takes <LIMIT> | Return at most this many items
 wx chats mute | - | Mute a direct chat or group
@@ -315,6 +320,10 @@ wx chats pin <ID> | position 1, required | Chat ID from wx chats list
 wx chats read | - | Mark the whole chat read using its current read-state version
 wx chats read --expected-version | required, takes <EXPECTED_VERSION> | Read-state version from wx chats get; refused if the chat changed since
 wx chats read <ID> | position 1, required | Chat ID from wx chats list
+wx chats unfold | - | Take a chat out of "Minimized Groups"
+wx chats unfold --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx chats unfold --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx chats unfold <ID> | position 1, required | Chat ID from wx chats list
 wx chats unmute | - | Unmute a direct chat or group
 wx chats unmute --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx chats unmute --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
@@ -408,9 +417,8 @@ wx contacts refresh --wait | takes <WAIT>, default 30 | Seconds to wait for comp
 wx contacts refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx contacts remove | - | Remove this account's contact relationship while preserving chat history
 wx contacts remove --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx contacts remove --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts remove --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx contacts remove <ID> | position 1, required | Exact existing ordinary contact ID
+wx contacts remove <ID> | position 1, required | Exact existing contact ID, ordinary or WeCom
 wx contacts requests | - | Inspect, send, accept or locally delete friend-request conversations
 wx contacts requests accept | - | Accept the exact inspected version of an incoming request. When any privacy flag is supplied, omitted privacy flags default to false
 wx contacts requests accept --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
@@ -424,7 +432,6 @@ wx contacts requests accept <ID> | position 1, required | Request ID from list/g
 wx contacts requests delete | - | Delete local request conversation/history. Does not reject or cancel on WeChat
 wx contacts requests delete --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts requests delete --expected-version | required, takes <EXPECTED_VERSION> | Current version returned by list/get
-wx contacts requests delete --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts requests delete --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests delete <ID> | position 1, required | Request ID from list/get
 wx contacts requests get | - | Inspect one request, its verification history and current version
@@ -445,17 +452,19 @@ wx contacts requests send --message | required, takes <MESSAGE> | Owner-supplied
 wx contacts requests send --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipientRef from discovery on this account
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
-wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find
-wx contacts set | - | Change a contact's privacy settings, remark or labels; keep omitted settings
+wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
+wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
+wx contacts set | - | Change a contact's privacy settings, remark, labels, star or block; keep omitted settings
+wx contacts set --blocked | takes <BLOCKED>, values true|false | Block (true) or unblock (false) this contact; it stays in `wx contacts list`. Change other settings in a separate command
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
 wx contacts set --clear-labels | switch | Remove all labels from this contact
 wx contacts set --clear-remark | switch | Clear your private name for this contact
 wx contacts set --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whether to hide your posts from this contact (true or false)
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
-wx contacts set --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
+wx contacts set --starred | takes <STARRED>, values true|false | Star (true) or unstar (false) this contact. Change other settings in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts set <ID> | position 1, required | Exact existing contact ID
 wx contacts sync | - | Refresh the catalog from WeChat
@@ -489,7 +498,10 @@ wx events list --limit | takes <LIMIT>, default 100 | Return at most this many e
 wx events watch | - | Stream new events, optionally saving a resume cursor
 wx events watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx events watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx favorites | - | Read saved Favorites and their tags; remove favorites and change tags
+wx favorites | - | Read saved Favorites and their tags; add chat messages, remove favorites and change tags
+wx favorites add | - | Add a chat message (a text, link, location, picture or video), or a piece of text with --text, to Favorites on WeChat. Adding the same again moves its favorite to the top
+wx favorites add --text | takes <TEXT> | Save this text as a favorite of its own, from no chat
+wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text
 wx favorites get | - | Get one favorite with the fields of its type
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
 wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
@@ -633,6 +645,8 @@ wx media-jobs retry --reuse-completed-upload | switch | Reuse a completed file u
 wx media-jobs retry <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
 wx media-jobs status | hidden alias | Alias of wx media-jobs get
 wx messages | - | Read or send messages and retrieve their attachments
+wx messages article | - | Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
+wx messages article <ID> | position 1, required | Message ID from wx messages list (the id field)
 wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
 wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
 wx messages download --detach | switch | Return as soon as the download bundle is created instead of waiting or saving
@@ -687,8 +701,12 @@ wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key 
 wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
-wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
+wx messages send | - | Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
+wx messages send --album | takes <ALBUM> | Album name carried on the music card
+wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and name WeChat shows below the music card
+wx messages send --audio-url | takes <URL> | Audio stream URL the music card plays
 wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
+wx messages send --cover-url | takes <URL> | Cover image URL of the music card, without a port or fragment
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages send --file | takes <FILE> | Send this file as an attachment
@@ -699,17 +717,23 @@ wx messages send --group-note-title | takes <TITLE> | Start a new Group Note wit
 wx messages send --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx messages send --image | takes <IMAGE> | Send this image file
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original
+wx messages send --lyric | takes <LYRIC> | Lyrics carried on the music card
 wx messages send --mention | takes <MENTION>, repeatable | Mention a group member by account ID; repeat for multiple members
 wx messages send --mention-all | switch | Mention all group members (WeChat enforces the account's permissions)
+wx messages send --music | takes <URL> | Send a music card that opens this URL; --title is required
+wx messages send --music-video | switch | Send a music-video card instead of a song card; needs --video-object-id and --video-nonce-id
 wx messages send --pat | takes <USER_ID> | Pat this member of the chat
 wx messages send --pat-message | takes <MESSAGE_ID> | Message whose sender you pat; defaults to their latest message
 wx messages send --quote-message-id | takes <QUOTE_MESSAGE_ID> | Quote a stored message in this chat; also supply its exact server ID
 wx messages send --quote-server-id | takes <QUOTE_SERVER_ID> | Exact server ID of the quoted message; use it with --quote-message-id
 wx messages send --share | takes <SHARE> | Send this URL as a shared link card; --title is required
+wx messages send --singer | takes <SINGER> | Singer shown on the music card
 wx messages send --text | takes <TEXT> | Send this text message
 wx messages send --thumbnail-url | takes <THUMBNAIL_URL> | Thumbnail image URL shown on the shared link card
-wx messages send --title | takes <TITLE> | Title shown on the shared link card
+wx messages send --title | takes <TITLE> | Title shown on the shared link card or music card
 wx messages send --video | takes <VIDEO> | Send this MP4 video file
+wx messages send --video-nonce-id | takes <ID> | Channels nonce ID of the music video
+wx messages send --video-object-id | takes <ID> | Channels object ID of the music video
 wx messages send --video-quality | takes <VIDEO_QUALITY>, values normal|original | Prepare normal playback, or include the unchanged original video too
 wx messages send --voice | takes <VOICE> | Send this audio file as a voice message
 wx messages send --wait | takes <WAIT>, default 30 | Seconds to wait for the send to finish (up to 3600 for attachments, 900 otherwise)
@@ -741,10 +765,21 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx moments | - | Read the Moments feed, albums and posts, and save their photos and videos
+wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, like or comment on posts, and post and delete your own posts
+wx moments comment | - | Comment on a post, or reply to one of its comments. It is sent once: retry with the printed idempotency key, never without it
+wx moments comment --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx moments comment --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
+wx moments comment --reply-to | takes <REPLY_TO> | Reply to this comment ID, from the post's comments
+wx moments comment --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx moments comment <ID> | position 1, required | Post ID from wx moments list
+wx moments comment <TEXT> | position 2, required | Comment text
+wx moments delete | - | Delete one of your own posts. Deleting it again leaves it deleted
+wx moments delete <ID> | position 1, required | Post ID from wx moments list
 wx moments get | - | Show one Moments post with its likes and comments
 wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
 wx moments get <ID> | position 1, required | Post ID from wx moments list
+wx moments like | - | Like a post. Liking a post you already like changes nothing
+wx moments like <ID> | position 1, required | Post ID from wx moments list
 wx moments list | - | List the Moments feed, or one person's album, newest first
 wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
 wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
@@ -755,160 +790,28 @@ wx moments media --output | required, takes <OUTPUT>, short -o | File to create;
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
 wx moments media <ID> | position 1, required | Post ID from wx moments list
 wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
-wx moments post | - | Publish a Moments post (links, articles, Channels, music, and more)
-wx moments post article | - | Publish a shared Official Account article
-wx moments post article --caption | takes <CAPTION> | Post caption text
-wx moments post article --city | takes <CITY> | Location city name
-wx moments post article --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post article --cover-url | takes <COVER_URL> | Optional cover image URL
-wx moments post article --digest | takes <DIGEST> | Optional article digest
-wx moments post article --latitude | takes <LATITUDE> | Location latitude
-wx moments post article --longitude | takes <LONGITUDE> | Location longitude
-wx moments post article --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post article --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post article --poi-name | takes <POI_NAME> | Location place name
-wx moments post article --source-name | takes <SOURCE_NAME> | Optional Official Account display name
-wx moments post article --source-username | takes <SOURCE_USERNAME> | Optional Official Account username
-wx moments post article --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post article --title | required, takes <TITLE> | Article title
-wx moments post article --url | required, takes <URL> | Article URL (http or https)
-wx moments post article --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post article --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post channels-live | - | Publish a Channels (视频号) live stream card
-wx moments post channels-live --caption | takes <CAPTION> | Post caption text
-wx moments post channels-live --city | takes <CITY> | Location city name
-wx moments post channels-live --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post channels-live --cover-url | takes <COVER_URL> | Cover image URL
-wx moments post channels-live --desc | takes <DESC> | Live description
-wx moments post channels-live --finder-username | required, takes <FINDER_USERNAME> | Channels host username
-wx moments post channels-live --invite | switch | Emit finderLiveInvite instead of finderLive
-wx moments post channels-live --latitude | takes <LATITUDE> | Location latitude
-wx moments post channels-live --live-id | required, takes <LIVE_ID> | Channels live ID
-wx moments post channels-live --longitude | takes <LONGITUDE> | Location longitude
-wx moments post channels-live --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post channels-live --nickname | takes <NICKNAME> | Host nickname
-wx moments post channels-live --nonce-id | required, takes <NONCE_ID> | Channels object nonce ID
-wx moments post channels-live --object-id | required, takes <OBJECT_ID> | Channels object ID
-wx moments post channels-live --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post channels-live --poi-name | takes <POI_NAME> | Location place name
-wx moments post channels-live --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post channels-live --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post channels-live --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post channels-video | - | Publish a Channels (视频号) video card
-wx moments post channels-video --avatar | takes <AVATAR> | Channels author avatar URL
-wx moments post channels-video --caption | takes <CAPTION> | Post caption text
-wx moments post channels-video --city | takes <CITY> | Location city name
-wx moments post channels-video --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post channels-video --cover-url | takes <COVER_URL> | Cover image URL
-wx moments post channels-video --desc | takes <DESC> | Channels post description
-wx moments post channels-video --latitude | takes <LATITUDE> | Location latitude
-wx moments post channels-video --longitude | takes <LONGITUDE> | Location longitude
-wx moments post channels-video --media-url | takes <MEDIA_URL> | Media URL
-wx moments post channels-video --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post channels-video --nickname | takes <NICKNAME> | Channels author nickname
-wx moments post channels-video --object-id | required, takes <OBJECT_ID> | Channels object ID
-wx moments post channels-video --object-nonce-id | required, takes <OBJECT_NONCE_ID> | Channels object nonce ID
-wx moments post channels-video --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post channels-video --poi-name | takes <POI_NAME> | Location place name
-wx moments post channels-video --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post channels-video --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post channels-video --username | takes <USERNAME> | Channels author username
-wx moments post channels-video --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post link | - | Publish a shared web page link
-wx moments post link --caption | takes <CAPTION> | Post caption text
-wx moments post link --city | takes <CITY> | Location city name
-wx moments post link --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post link --description | takes <DESCRIPTION> | Optional description
-wx moments post link --latitude | takes <LATITUDE> | Location latitude
-wx moments post link --longitude | takes <LONGITUDE> | Location longitude
-wx moments post link --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post link --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post link --poi-name | takes <POI_NAME> | Location place name
-wx moments post link --source-name | takes <SOURCE_NAME> | Optional source display name
-wx moments post link --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post link --thumb-url | takes <THUMB_URL> | Optional thumbnail URL
-wx moments post link --title | required, takes <TITLE> | Link title
-wx moments post link --url | required, takes <URL> | Link URL (http or https)
-wx moments post link --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post link --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post music | - | Publish a classic music card
-wx moments post music --app-id | takes <APP_ID> | Source app ID
-wx moments post music --caption | takes <CAPTION> | Post caption text
-wx moments post music --city | takes <CITY> | Location city name
-wx moments post music --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post music --cover-url | takes <COVER_URL> | Cover image URL
-wx moments post music --data-url | takes <DATA_URL> | Audio stream URL
-wx moments post music --latitude | takes <LATITUDE> | Location latitude
-wx moments post music --longitude | takes <LONGITUDE> | Location longitude
-wx moments post music --low-band-url | takes <LOW_BAND_URL> | Low-bandwidth audio stream URL
-wx moments post music --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post music --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post music --poi-name | takes <POI_NAME> | Location place name
-wx moments post music --singer | takes <SINGER> | Singer name
-wx moments post music --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post music --title | required, takes <TITLE> | Song title
-wx moments post music --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post music --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post music --web-url | takes <WEB_URL> | Web page URL
-wx moments post music-share | - | Publish a music share card (`musicShareItem`)
-wx moments post music-share --album | takes <ALBUM> | Album name
-wx moments post music-share --app-id | takes <APP_ID> | App ID for source display
-wx moments post music-share --caption | takes <CAPTION> | Post caption text
-wx moments post music-share --city | takes <CITY> | Location city name
-wx moments post music-share --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post music-share --cover-url | takes <COVER_URL> | Cover image URL
-wx moments post music-share --data-url | takes <DATA_URL> | Audio stream URL
-wx moments post music-share --duration | takes <DURATION> | Song duration
-wx moments post music-share --latitude | takes <LATITUDE> | Location latitude
-wx moments post music-share --longitude | takes <LONGITUDE> | Location longitude
-wx moments post music-share --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post music-share --mid | takes <MID> | Music ID (`mid`)
-wx moments post music-share --mv-nonce-id | takes <MV_NONCE_ID> | MV Channels nonce ID
-wx moments post music-share --mv-object-id | takes <MV_OBJECT_ID> | MV Channels object ID
-wx moments post music-share --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post music-share --poi-name | takes <POI_NAME> | Location place name
-wx moments post music-share --singer | takes <SINGER> | Singer name
-wx moments post music-share --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post music-share --title | required, takes <TITLE> | Song title
-wx moments post music-share --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post music-share --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post music-share --web-url | takes <WEB_URL> | Web page URL
-wx moments post raw | - | Publish any Moments post JSON payload from a file
-wx moments post raw --file | required, takes <FILE>, short -f | Path to a JSON file matching POST /moments request schema
-wx moments post ting-category | - | Publish a Ting category/playlist card (`tingCategoryItem`)
-wx moments post ting-category --caption | takes <CAPTION> | Post caption text
-wx moments post ting-category --category-id | required, takes <CATEGORY_ID> | Category ID
-wx moments post ting-category --category-item | takes <CATEGORY_ITEM> | Serialized `categoryItem` payload
-wx moments post ting-category --city | takes <CITY> | Location city name
-wx moments post ting-category --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post ting-category --item-type | takes <ITEM_TYPE> | Ting category type
-wx moments post ting-category --latitude | takes <LATITUDE> | Location latitude
-wx moments post ting-category --longitude | takes <LONGITUDE> | Location longitude
-wx moments post ting-category --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post ting-category --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post ting-category --poi-name | takes <POI_NAME> | Location place name
-wx moments post ting-category --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post ting-category --title | takes <TITLE> | Optional display title
-wx moments post ting-category --url | takes <URL> | Optional web URL
-wx moments post ting-category --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post ting-category --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
-wx moments post ting-listen | - | Publish a Ting audio card (`tingListenItem`)
-wx moments post ting-listen --caption | takes <CAPTION> | Post caption text
-wx moments post ting-listen --city | takes <CITY> | Location city name
-wx moments post ting-listen --client-id | takes <CLIENT_ID> | Client deduplication ID; generated automatically when omitted
-wx moments post ting-listen --item-type | takes <ITEM_TYPE> | Ting item type
-wx moments post ting-listen --latitude | takes <LATITUDE> | Location latitude
-wx moments post ting-listen --listen-id | required, takes <LISTEN_ID> | Listen ID
-wx moments post ting-listen --listen-item | takes <LISTEN_ITEM> | Serialized `listenItem` payload
-wx moments post ting-listen --longitude | takes <LONGITUDE> | Location longitude
-wx moments post ting-listen --mention | takes <MENTIONS>, repeatable | Friend WeChat IDs to mention
-wx moments post ting-listen --poi-address | takes <POI_ADDRESS> | Location street address
-wx moments post ting-listen --poi-name | takes <POI_NAME> | Location place name
-wx moments post ting-listen --tag-id | takes <TAG_IDS>, repeatable | Contact tag IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post ting-listen --title | takes <TITLE> | Optional display title
-wx moments post ting-listen --url | takes <URL> | Optional web URL
-wx moments post ting-listen --user | takes <USERS>, repeatable | Friend WeChat IDs to allow (with --visibility include) or block (with --visibility exclude)
-wx moments post ting-listen --visibility | takes <VISIBILITY>, default public, values public|private|include|exclude | Post visibility
+wx moments notices | - | List the likes, comments, replies and mentions on your posts and comments that the Moments sync stored, newest first
+wx moments notices --before | takes <BEFORE> | Continue below this notice ID: the previous page's `next`
+wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
+wx moments notices --unread | switch | Only unread notices
+wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
+wx moments post --detach | switch | Return as soon as the post job is queued instead of waiting for it
+wx moments post --hidden-from | takes <WXID>, repeatable | Hide the post from this WeChat ID; repeat for more people
+wx moments post --hidden-from-label | takes <ID>, repeatable | Hide the post from contacts with this label ID (from wx labels); repeat for more labels
+wx moments post --idempotency-key | takes <KEY> | Reuse this key when retrying so the daemon publishes the post only once
+wx moments post --image | takes <FILE>, repeatable | Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order
+wx moments post --mention | takes <WXID>, repeatable | Mention this WeChat ID; repeat for up to 10 people
+wx moments post --only-me | switch | Show the post only to you
+wx moments post --text | takes <TEXT> | The post text; optional with photos or a video
+wx moments post --video | takes <FILE> | Post this video (MP4, MOV or 3GP, more than 1 and at most 30 seconds)
+wx moments post --visible-to | takes <WXID>, repeatable | Show the post only to this WeChat ID; repeat for more people
+wx moments post --visible-to-label | takes <ID>, repeatable | Show the post only to contacts with this label ID (from wx labels); repeat for more labels
+wx moments post --wait | takes <SECONDS>, default 60 | Seconds to wait for the post job; it keeps running after the wait ends
+wx moments uncomment | - | Delete one of your comments on a post
+wx moments uncomment <COMMENT> | position 2, required | Comment ID, from the post's comments
+wx moments uncomment <ID> | position 1, required | Post ID from wx moments list
+wx moments unlike | - | Take your like of a post back
+wx moments unlike <ID> | position 1, required | Post ID from wx moments list
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

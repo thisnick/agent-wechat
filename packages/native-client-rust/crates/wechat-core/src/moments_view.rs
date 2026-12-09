@@ -2,8 +2,9 @@
 //! into the profile's input.
 use crate::moments_types::*;
 use wechat_profile::{
-    MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost, MOMENT_CONTENT_LINK,
-    MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO,
+    MomentCard, MomentCardKind, MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost,
+    ProfileReader, MOMENT_CONTENT_LINK, MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT,
+    MOMENT_CONTENT_VIDEO,
 };
 use wechat_protocol::moments::{SnsCommentInfo, SnsObject};
 
@@ -133,52 +134,140 @@ fn web_address(value: &str) -> Option<String> {
     matches!(url.scheme(), "http" | "https").then(|| value.to_owned())
 }
 
-fn share(post: &MomentPost) -> Option<MomentShare> {
+impl MomentShare {
+    fn new(
+        kind: MomentShareKind,
+        title: String,
+        source: Option<String>,
+        url: Option<String>,
+    ) -> Self {
+        Self {
+            kind,
+            title,
+            source,
+            url,
+            subtitle: None,
+            album: None,
+            audio_url: None,
+            low_audio_url: None,
+            cover_url: None,
+            app_id: None,
+            item_id: None,
+        }
+    }
+}
+
+/// The share kind of a card.
+fn card_kind(kind: MomentCardKind) -> Option<MomentShareKind> {
+    Some(match kind {
+        MomentCardKind::Music => MomentShareKind::Music,
+        MomentCardKind::TingListen => MomentShareKind::TingListen,
+        MomentCardKind::TingCategory => MomentShareKind::TingCategory,
+        MomentCardKind::ChannelsLive => MomentShareKind::ChannelsLive,
+        MomentCardKind::MiniProgram => MomentShareKind::MiniProgram,
+        MomentCardKind::LiteApp => MomentShareKind::LiteApp,
+        MomentCardKind::Note => MomentShareKind::Note,
+        // A card kind this build does not show.
+        _ => return None,
+    })
+}
+
+fn card_share(post: &MomentPost, card: &MomentCard) -> Option<MomentShare> {
+    let kind = card_kind(card.kind)?;
+    let title = if card.title.is_empty() {
+        post.title.clone()
+    } else {
+        card.title.clone()
+    };
+    let url = web_address(&card.url);
+    let mut share = MomentShare::new(kind, title, non_empty(&card.source), url);
+    share.subtitle = non_empty(&card.subtitle);
+    share.album = non_empty(&card.album);
+    share.audio_url = web_address(&card.audio_url);
+    share.low_audio_url = web_address(&card.low_audio_url);
+    share.cover_url = web_address(&card.cover_url);
+    share.app_id = non_empty(&card.app_id);
+    share.item_id = non_empty(&card.item_id);
+    Some(share)
+}
+
+fn share(post: &MomentPost, card: Option<&MomentCard>) -> Option<MomentShare> {
+    if let Some(share) = card.and_then(|card| card_share(post, card)) {
+        return Some(share);
+    }
     if let Some(feed) = &post.finder_feed {
-        return Some(MomentShare {
-            kind: MomentShareKind::Channels,
-            title: Some(feed.desc.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| post.title.clone()),
-            source: non_empty(&feed.nickname),
-            url: None,
-        });
+        let title = Some(feed.desc.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| post.title.clone());
+        return Some(MomentShare::new(
+            MomentShareKind::Channels,
+            title,
+            non_empty(&feed.nickname),
+            None,
+        ));
     }
     if let Some(url) = public_article(&post.content_url) {
-        return Some(MomentShare {
-            kind: MomentShareKind::Article,
-            title: post.title.clone(),
-            source: non_empty(&post.source_nickname),
-            url: Some(url),
-        });
+        return Some(MomentShare::new(
+            MomentShareKind::Article,
+            post.title.clone(),
+            non_empty(&post.source_nickname),
+            Some(url),
+        ));
     }
-    (post.content_type == MOMENT_CONTENT_LINK).then(|| MomentShare {
-        kind: MomentShareKind::Link,
-        title: post.title.clone(),
-        source: non_empty(&post.source_nickname),
-        url: web_address(&post.content_url),
+    (post.content_type == MOMENT_CONTENT_LINK).then(|| {
+        MomentShare::new(
+            MomentShareKind::Link,
+            post.title.clone(),
+            non_empty(&post.source_nickname),
+            web_address(&post.content_url),
+        )
     })
 }
 
 fn kind(post: &MomentPost, share: Option<&MomentShare>) -> MomentKind {
-    match (share.map(|s| s.kind), post.content_type) {
-        (Some(MomentShareKind::Channels), _) => MomentKind::Channels,
-        (Some(MomentShareKind::Article), _) => MomentKind::Article,
-        (Some(MomentShareKind::Link), _) => MomentKind::Link,
-        (None, MOMENT_CONTENT_PHOTOS) => MomentKind::Images,
-        (None, MOMENT_CONTENT_VIDEO) => MomentKind::Video,
-        (None, MOMENT_CONTENT_TEXT) => MomentKind::Text,
-        _ => MomentKind::Other,
+    let Some(share) = share else {
+        return match post.content_type {
+            MOMENT_CONTENT_PHOTOS => MomentKind::Images,
+            MOMENT_CONTENT_VIDEO => MomentKind::Video,
+            MOMENT_CONTENT_TEXT => MomentKind::Text,
+            _ => MomentKind::Other,
+        };
+    };
+    match share.kind {
+        MomentShareKind::Channels => MomentKind::Channels,
+        MomentShareKind::Article => MomentKind::Article,
+        MomentShareKind::Link => MomentKind::Link,
+        MomentShareKind::Music => MomentKind::Music,
+        MomentShareKind::TingListen => MomentKind::TingListen,
+        MomentShareKind::TingCategory => MomentKind::TingCategory,
+        MomentShareKind::ChannelsLive => MomentKind::ChannelsLive,
+        MomentShareKind::MiniProgram => MomentKind::MiniProgram,
+        MomentShareKind::LiteApp => MomentKind::LiteApp,
+        MomentShareKind::Note => MomentKind::Note,
     }
+}
+
+/// The share cards of the posts that carry one, by post ID.
+pub(crate) fn cards<'a>(
+    reader: &ProfileReader,
+    posts: impl IntoIterator<Item = (u64, &'a MomentPost)>,
+) -> wechat_profile::Result<std::collections::HashMap<u64, MomentCard>> {
+    let tids: Vec<u64> = posts
+        .into_iter()
+        .filter(|(_, post)| MomentCardKind::of_content_type(post.content_type).is_some())
+        .map(|(tid, _)| tid)
+        .collect();
+    Ok(reader.moment_cards(&tids)?.into_iter().collect())
 }
 
 fn positive(value: u32) -> Option<u32> {
     (value > 0).then_some(value)
 }
 
-/// Build the API payload of a stored post. `own` is this account's WeChat ID.
-pub(crate) fn moment(post: &MomentPost, own: Option<&str>) -> Moment {
-    let share = share(post);
+/// Build the API payload of a stored post and its share card, if it has one.
+/// `own` is this account's WeChat ID.
+pub(crate) fn moment(post: &MomentPost, card: Option<&MomentCard>, own: Option<&str>) -> Moment {
+    let share = share(post, card);
     let kind = kind(post, share.as_ref());
     let extra = &post.extra;
     let media = post
@@ -260,6 +349,7 @@ pub(crate) fn moment(post: &MomentPost, own: Option<&str>) -> Moment {
         share,
         location,
         liked_by_me: own.is_some_and(|own| extra.likes.iter().any(|l| l.username == own)),
+        deleted: false,
         likes,
         comments,
     }
@@ -306,6 +396,7 @@ mod tests {
     fn posts_become_payloads_with_likes_from_the_like_list() {
         let m = moment(
             &post(1, "<mediaList><media><id>1</id><type>2</type><size width=\"10\" height=\"20\"/></media></mediaList>"),
+            None,
             Some("wxid_self"),
         );
         assert_eq!(m.id, "18446744073709551615");
@@ -315,13 +406,14 @@ mod tests {
         assert_eq!(m.comments.len(), 1);
         let reply = m.comments[0].reply_to.as_ref().unwrap();
         assert_eq!((reply.id.as_str(), reply.user.as_str()), ("3", "wxid_c"));
-        assert!(!moment(&post(2, ""), Some("wxid_other")).liked_by_me);
-        assert_eq!(moment(&post(2, ""), None).kind, MomentKind::Text);
+        assert!(!moment(&post(2, ""), None, Some("wxid_other")).liked_by_me);
+        assert_eq!(moment(&post(2, ""), None, None).kind, MomentKind::Text);
         let channels = moment(
             &post(
                 28,
                 "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>",
             ),
+            None,
             None,
         );
         assert_eq!(channels.kind, MomentKind::Channels);
@@ -332,11 +424,140 @@ mod tests {
                 "<title>T</title><contentUrl>https://example.invalid/p</contentUrl>",
             ),
             None,
+            None,
         );
         assert_eq!(link.kind, MomentKind::Link);
         assert_eq!(
             link.share.unwrap().url.as_deref(),
             Some("https://example.invalid/p")
+        );
+    }
+
+    /// The payload of a server post written by the store first, so the post
+    /// and its card are read from the stored form.
+    fn staged(content: &str, timeline: &str) -> Moment {
+        let xml = format!(
+            "<TimelineObject><id>1</id><username>wxid_a</username><createTime>5</createTime>\
+             <ContentObject>{content}</ContentObject>{timeline}</TimelineObject>"
+        );
+        let object = wechat_profile::MomentObject {
+            id: 7,
+            create_time: 5,
+            object_desc: xml.into_bytes(),
+            ..Default::default()
+        };
+        let row = wechat_profile::stage_moment(&object, true)
+            .unwrap()
+            .content
+            .unwrap();
+        let card = MomentCard::parse(&row).unwrap();
+        moment(&MomentPost::parse(&row).unwrap(), card.as_ref(), None)
+    }
+
+    #[test]
+    fn cards_become_shares_with_only_web_addresses() {
+        let m = staged(
+            "<contentStyle>4</contentStyle><title>Song</title>\
+             <contentUrl>javascript:alert(1)</contentUrl>",
+            "<appInfo><appName>Player</appName></appInfo><musicInfo><singer>Singer</singer>\
+             <dataUrl>https://music.invalid/a.mp3</dataUrl><lowBandUrl>ftp://music.invalid/l</lowBandUrl>\
+             <nsCoverImg>https://music.invalid/c.jpg</nsCoverImg></musicInfo>",
+        );
+        assert_eq!(m.kind, MomentKind::Music);
+        let share = m.share.unwrap();
+        assert_eq!(share.kind, MomentShareKind::Music);
+        assert_eq!(share.title, "Song");
+        assert_eq!(share.subtitle.as_deref(), Some("Singer"));
+        assert_eq!(share.source.as_deref(), Some("Player"));
+        assert!(share.url.is_none() && share.low_audio_url.is_none());
+        assert_eq!(
+            share.audio_url.as_deref(),
+            Some("https://music.invalid/a.mp3")
+        );
+        assert_eq!(
+            share.cover_url.as_deref(),
+            Some("https://music.invalid/c.jpg")
+        );
+
+        let live = staged(
+            "<contentStyle>34</contentStyle><finderLiveInvite><finderLiveID>42</finderLiveID>\
+             <nickname>Host</nickname><desc>Live</desc></finderLiveInvite>",
+            "",
+        );
+        assert_eq!(live.kind, MomentKind::ChannelsLive);
+        let share = live.share.unwrap();
+        assert_eq!(
+            (share.title.as_str(), share.item_id.as_deref()),
+            ("Live", Some("42"))
+        );
+        assert!(share.url.is_none());
+
+        let mini = staged(
+            "<contentStyle>30</contentStyle><title>Shop</title>",
+            "<weappInfo><appUserName>gh_sample@app</appUserName></weappInfo>",
+        );
+        assert_eq!(mini.kind, MomentKind::MiniProgram);
+        assert_eq!(mini.share.unwrap().app_id.as_deref(), Some("gh_sample@app"));
+    }
+
+    #[test]
+    fn channels_posts_come_from_the_type_alone() {
+        let feed = "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>";
+        let m = staged(&format!("<contentStyle>28</contentStyle>{feed}"), "");
+        assert_eq!(m.kind, MomentKind::Channels);
+        let share = m.share.unwrap();
+        assert_eq!(
+            (share.kind, share.title.as_str(), share.source.as_deref()),
+            (MomentShareKind::Channels, "D", Some("N"))
+        );
+        assert!(share.url.is_none());
+        // A Channels post without the element is still one.
+        let m = staged("<contentStyle>28</contentStyle><title>T</title>", "");
+        assert_eq!(
+            (m.kind, m.share.unwrap().title.as_str()),
+            (MomentKind::Channels, "T")
+        );
+        // Other types stay what their type says, whatever elements they hold.
+        for (content_type, kind) in [
+            (1, MomentKind::Images),
+            (2, MomentKind::Text),
+            (3, MomentKind::Link),
+            (15, MomentKind::Video),
+        ] {
+            let m = staged(
+                &format!(
+                    "<contentStyle>{content_type}</contentStyle><title>T</title>\
+                     <contentUrl>https://example.invalid/p</contentUrl>{feed}"
+                ),
+                "",
+            );
+            assert_eq!(m.kind, kind, "{content_type}");
+        }
+    }
+
+    #[test]
+    fn channels_and_live_sources_prefer_the_finder_feed_author() {
+        let live =
+            "<finderLive><finderLiveID>42</finderLiveID><nickname>Host</nickname></finderLive>";
+        let feed = "<finderFeed><nickname>Author</nickname></finderFeed>";
+        let source = |content: &str| staged(content, "").share.unwrap().source;
+        // Types 28 and 34 name `<finderFeed>`'s author when there is one,
+        // else the live stream's.
+        assert_eq!(
+            source(&format!("<contentStyle>28</contentStyle>{live}")).as_deref(),
+            Some("Host")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>28</contentStyle>{live}{feed}")).as_deref(),
+            Some("Author")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>34</contentStyle>{live}{feed}")).as_deref(),
+            Some("Author")
+        );
+        assert_eq!(
+            source(&format!("<contentStyle>34</contentStyle>{live}")).as_deref(),
+            Some("Host")
         );
     }
 }

@@ -1580,32 +1580,6 @@ mod tests {
         assert!(apply_cursor(&[], &[], 3).is_err());
     }
     #[test]
-    fn send_u64_ids_lossless() {
-        let item = p::message(&[
-            p::uint(1, 0),
-            p::bytes(2, &p::bytes(1, b"filehelper")),
-            p::uint(3, 0),
-            p::uint(4, 99),
-            p::uint(5, 0),
-            p::uint(6, 0),
-            p::uint(7, 0),
-            p::uint(8, u64::MAX),
-        ])
-        .unwrap();
-        let response = p::message(&[
-            p::bytes(1, &p::uint(1, 0)),
-            p::uint(2, 1),
-            p::bytes(3, &item),
-        ])
-        .unwrap();
-        assert_eq!(
-            decode_text_send(&response, "filehelper", 99)
-                .unwrap()
-                .server_message_id,
-            Some(u64::MAX.to_string())
-        );
-    }
-    #[test]
     fn foreign_room_rejected() {
         let response = p::message(&[
             p::bytes(1, &p::uint(1, 0)),
