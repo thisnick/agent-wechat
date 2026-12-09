@@ -54,6 +54,10 @@ enum Answer {
 struct DetailEntry {
     xml: String,
     seq: u32,
+    /// Server 402 edit counter (`FavoriteObject::edit_count`), which rises on
+    /// content edits, tag changes and touches and therefore diverges from the
+    /// note's XML `<version>`.
+    edit_count: u32,
 }
 
 struct Server {
@@ -63,7 +67,7 @@ struct Server {
     items: Mutex<Vec<FavoriteItemChange>>,
     /// Tag changes served on the next tag page.
     tags: Mutex<Vec<FavoriteTagChange>>,
-    /// Each item's XML and sequence for detail reads.
+    /// Each item's XML, sequence and edit count for detail reads.
     details: Mutex<BTreeMap<u32, DetailEntry>>,
     /// When set, 8756 reports a hit with this `(file_id, aes_key)`.
     fast_upload_hit: Mutex<Option<(String, String)>>,
@@ -72,6 +76,9 @@ struct Server {
     /// Optional hook run during `favorites_upload`, while the account lock is
     /// released.
     on_upload: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// Optional hook run during a tag-stream `favorites_sync_page`, while the
+    /// account lock is released.
+    on_tag_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     next_seq: Mutex<u32>,
 }
 
@@ -86,6 +93,7 @@ impl Default for Server {
             fast_upload_hit: Mutex::default(),
             omit_details: Mutex::default(),
             on_upload: Mutex::default(),
+            on_tag_sync: Mutex::default(),
             next_seq: Mutex::new(60),
         }
     }
@@ -114,10 +122,30 @@ impl Server {
     }
 
     fn set_detail(&self, id: u32, xml: String, seq: u32) {
-        self.details
-            .lock()
-            .unwrap()
-            .insert(id, DetailEntry { xml, seq });
+        let mut details = self.details.lock().unwrap();
+        let (xml_version, tag_count) = parse_favorite_note(&xml)
+            .map_or((1, 0), |note| (note.version, note.tag_ids.len() as u32));
+        let prev = details.get(&id).map_or(0, |entry| entry.edit_count);
+        let edit_count = (prev + 1).max(xml_version + tag_count);
+        details.insert(
+            id,
+            DetailEntry {
+                xml,
+                seq,
+                edit_count,
+            },
+        );
+    }
+
+    fn set_detail_with_edit_count(&self, id: u32, xml: String, seq: u32, edit_count: u32) {
+        self.details.lock().unwrap().insert(
+            id,
+            DetailEntry {
+                xml,
+                seq,
+                edit_count,
+            },
+        );
     }
 
     /// Serve `xml` as the note's new detail on the next sync.
@@ -278,7 +306,12 @@ impl crate::upstream::Upstream for Server {
             FavoriteSyncSelector::Items => {
                 (std::mem::take(&mut *self.items.lock().unwrap()), vec![])
             }
-            FavoriteSyncSelector::Tags => (vec![], std::mem::take(&mut *self.tags.lock().unwrap())),
+            FavoriteSyncSelector::Tags => {
+                if let Some(hook) = self.on_tag_sync.lock().unwrap().take() {
+                    hook();
+                }
+                (vec![], std::mem::take(&mut *self.tags.lock().unwrap()))
+            }
             _ => (vec![], vec![]),
         };
         Ok(FavoriteSyncPage {
@@ -306,7 +339,6 @@ impl crate::upstream::Upstream for Server {
                 .iter()
                 .filter_map(|id| {
                     let entry = details.get(id)?;
-                    let version = parse_favorite_note(&entry.xml).map_or(1, |note| note.version);
                     Some(FavoriteObject {
                         id: *id,
                         status: 0,
@@ -314,7 +346,7 @@ impl crate::upstream::Upstream for Server {
                         flag: 0,
                         update_time: 1_800_000_000 + entry.seq,
                         update_seq: entry.seq,
-                        edit_count: version,
+                        edit_count: entry.edit_count,
                     })
                 })
                 .collect(),
@@ -407,6 +439,116 @@ fn own_device() -> String {
     favorite_note_device_id(&state().device.device_id).unwrap()
 }
 
+/// Mark the account push-connected with a sync already running, so a requested
+/// background sync is deterministically queued instead of silently skipped.
+fn hold_sync(core: &Core) {
+    core.push_health
+        .lock()
+        .unwrap()
+        .insert("one".into(), Arc::new(AtomicBool::new(true)));
+    let mut memory = core.favorite_runs.lock().unwrap();
+    memory.accounts.entry("one".into()).or_default().running = true;
+}
+
+/// Take the background sync queued since [`hold_sync`], if any.
+fn queued_sync(core: &Core) -> Option<FavoriteSyncScene> {
+    core.favorite_runs
+        .lock()
+        .unwrap()
+        .accounts
+        .get_mut("one")?
+        .queued
+        .take()
+}
+
+const FTS_SALT: [u8; 16] = [4; 16];
+
+fn fts_raw_key() -> [u8; 32] {
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    *KEY.get_or_init(|| {
+        let mut raw = [0u8; 32];
+        openssl::pkcs5::pbkdf2_hmac(
+            &[7u8; 32],
+            &FTS_SALT,
+            256_000,
+            openssl::hash::MessageDigest::sha512(),
+            &mut raw,
+        )
+        .unwrap();
+        raw
+    })
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Create an encrypted `favorite_fts.db` with a non-zero indexed range and
+/// register its key in the account's key file so `reindex_favorite_search`
+/// updates it.
+fn install_search_index(core: &Core) -> std::path::PathBuf {
+    let raw = fts_raw_key();
+    let (location, mut keys) = core.profile_location_keys("one").unwrap();
+    let path = location
+        .root()
+        .join("db_storage")
+        .join(wechat_profile::FAVORITE_SEARCH_DATABASE);
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let key_hex = format!("{}{}", hex_bytes(&raw), hex_bytes(&FTS_SALT));
+        db.execute_batch(&format!(
+            "PRAGMA key = \"x'{key_hex}'\";\
+             PRAGMA cipher_compatibility=4;\
+             PRAGMA cipher_page_size=4096;\
+             CREATE TABLE table_info(Key TEXT PRIMARY KEY, ValueInt64 INTEGER, \
+               ValueDouble REAL, ValueStdStr TEXT, ValueBlob BLOB);\
+             INSERT INTO table_info(Key,ValueInt64,ValueDouble,ValueStdStr,ValueBlob) VALUES \
+               ('fav_fts_table_version',1,0.0,'',x''),\
+               ('fav_fts_is_ready',1,0.0,'',x''),\
+               ('fav_fts_start_id',1,0.0,'',x''),\
+               ('fav_fts_end_id',12,0.0,'',x'');"
+        ))
+        .unwrap();
+    }
+    let key = wechat_profile::DatabaseKey::new(
+        wechat_profile::FAVORITE_SEARCH_DATABASE.into(),
+        FTS_SALT,
+        raw,
+    )
+    .unwrap();
+    keys.databases
+        .insert(wechat_profile::FAVORITE_SEARCH_DATABASE.into(), key);
+    let target = core
+        .store
+        .root
+        .join("accounts/one/agent")
+        .join(format!("profile-keys-test-{}.json", uuid::Uuid::new_v4()));
+    keys.write_new(&target).unwrap();
+    core.store.set_keys_file("one", &target).unwrap();
+    path
+}
+
+fn search_index_range(path: &std::path::Path) -> (i64, i64) {
+    let raw = fts_raw_key();
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(&format!(
+        "PRAGMA key = \"x'{}'\";\
+         PRAGMA cipher_compatibility=4;\
+         PRAGMA cipher_page_size=4096;",
+        hex_bytes(&raw)
+    ))
+    .unwrap();
+    let value = |key: &str| -> i64 {
+        db.query_row(
+            "SELECT ValueInt64 FROM table_info WHERE Key=?1",
+            [key],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    (value("fav_fts_start_id"), value("fav_fts_end_id"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_edit_uploads_a_new_body_and_replaces_the_whole_note() {
     let (_temporary, core, server) = fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![]).await;
@@ -455,12 +597,14 @@ async fn an_edit_uploads_a_new_body_and_replaces_the_whole_note() {
             Sent::Edit(NOTE_ID, xml.clone()),
         ]
     );
-    // The row holds the server's copy, its sequence and the sent version.
+    // The row holds the server's copy and raised sequence/time; `version`
+    // (the 402 edit count) is left for the next 402.
     let after = stored(&core);
     assert_eq!(after.content, server_copy(&xml));
+    assert_eq!(parse_favorite_note(&after.content).unwrap().version, 2);
     assert_eq!(
         (after.update_seq, after.update_time, after.version),
-        (60, 1_800_000_060, 2)
+        (60, 1_800_000_060, 1)
     );
 
     // A second edit is made from the first one's result.
@@ -515,6 +659,9 @@ async fn a_conflict_with_our_own_edit_stores_the_xml_and_allows_a_follow_up_edit
         vec![Answer::OwnConflict],
     )
     .await;
+    // Simulate prior tag changes/touches so the 402 edit_count (4) is already
+    // higher than the XML `<version>` we will send (2).
+    server.set_detail_with_edit_count(NOTE_ID, stored_note(1, OTHER_DEVICE, ""), 25, 4);
     let change = core
         .edit_favorite_note("one", NOTE_ID, "mine")
         .await
@@ -524,11 +671,13 @@ async fn a_conflict_with_our_own_edit_stores_the_xml_and_allows_a_follow_up_edit
         (FavoriteChangeOutcome::Applied, None, None)
     );
     let sent_xml = server.edits().remove(0);
-    // The server copy from the -435 reply was stored immediately, even with
-    // update_seq = 0.
+    // The server copy from the -435 reply was stored immediately (even with
+    // update_seq = 0 and edit_count 4 > sent XML version 2), while `version`
+    // stays at 4 until the next 402.
     let after = stored(&core);
     assert_eq!(after.content, server_copy(&sent_xml));
-    assert_eq!(after.version, 2);
+    assert_eq!(parse_favorite_note(&after.content).unwrap().version, 2);
+    assert_eq!(after.version, 4);
 
     // A follow-up edit immediately builds version 3 and succeeds.
     let second = core
@@ -538,7 +687,12 @@ async fn a_conflict_with_our_own_edit_stores_the_xml_and_allows_a_follow_up_edit
     assert_eq!(second.outcome, FavoriteChangeOutcome::Applied);
     let second_xml = server.edits()[1].clone();
     assert_eq!(parse_favorite_note(&second_xml).unwrap().version, 3);
-    assert_eq!(stored(&core).version, 3);
+    let after_second = stored(&core);
+    assert_eq!(
+        parse_favorite_note(&after_second.content).unwrap().version,
+        3
+    );
+    assert_eq!(after_second.version, 5);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -625,19 +779,34 @@ async fn a_lost_reply_where_another_edit_saved_the_same_version_is_unconfirmed()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tagged_note_keeps_its_tags_across_an_edit_and_sync() {
-    let tagged = with_tag(&stored_note(1, OTHER_DEVICE, ""), 5, "Work");
+    let tagged = stored_note(1, OTHER_DEVICE, "").replace(
+        "<taglist></taglist><tagidlist></tagidlist>",
+        "<taglist><tag>Work</tag><tag>Pinned</tag></taglist>\
+         <tagidlist><tagid>5</tagid><tagid>6</tagid></tagidlist>",
+    );
     let (_temporary, core, server) = fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![]).await;
-    server.tags.lock().unwrap().push(FavoriteTagChange {
-        id: 5,
-        name: "Work".into(),
-        deleted: false,
-        seq: 1,
-    });
+    server.tags.lock().unwrap().extend([
+        FavoriteTagChange {
+            id: 5,
+            name: "Work".into(),
+            deleted: false,
+            seq: 1,
+        },
+        FavoriteTagChange {
+            id: 6,
+            name: "Pinned".into(),
+            deleted: false,
+            seq: 2,
+        },
+    ]);
+    // Two tag changes raise the server's 402 edit_count to 3 while XML
+    // `<version>` stays at 1 (so edit_count 3 > the next XML `<version>` 2).
     server.change_note(tagged, 30);
     let fence = core.session_fence("one").unwrap();
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
+    assert_eq!(stored(&core).version, 3);
     server.sent.lock().unwrap().clear();
 
     let change = core
@@ -647,13 +816,21 @@ async fn a_tagged_note_keeps_its_tags_across_an_edit_and_sync() {
     assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
     let sent_xml = server.edits().remove(0);
     assert!(sent_xml.ends_with(
-        "</datalist><taglist><tag>Work</tag></taglist>\
-         <tagidlist><tagid>5</tagid></tagidlist></favitem>"
+        "</datalist><taglist><tag>Work</tag><tag>Pinned</tag></taglist>\
+         <tagidlist><tagid>5</tagid><tagid>6</tagid></tagidlist></favitem>"
     ));
+    // Even though `fav_db_item.version` (3) is above the sent XML `<version>`
+    // (2), the edit was written to `content` and `version` stayed 3 until 402.
+    let after = stored(&core);
+    assert_eq!(after.content, server_copy(&sent_xml));
+    assert_eq!(parse_favorite_note(&after.content).unwrap().version, 2);
+    assert_eq!(after.version, 3);
     let immediate = core.favorite("one", NOTE_ID).await.unwrap();
-    assert_eq!(immediate.summary.tags.len(), 1);
+    assert_eq!(immediate.summary.tags.len(), 2);
     assert_eq!(immediate.summary.tags[0].id, 5);
     assert_eq!(immediate.summary.tags[0].name.as_deref(), Some("Work"));
+    assert_eq!(immediate.summary.tags[1].id, 6);
+    assert_eq!(immediate.summary.tags[1].name.as_deref(), Some("Pinned"));
 
     // Simulate the follow-up sync delivering the edited note's item change + 402.
     server.change_note(server_copy(&sent_xml), 70);
@@ -661,10 +838,13 @@ async fn a_tagged_note_keeps_its_tags_across_an_edit_and_sync() {
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
+    assert_eq!(stored(&core).version, 5);
     let synced = core.favorite("one", NOTE_ID).await.unwrap();
-    assert_eq!(synced.summary.tags.len(), 1);
+    assert_eq!(synced.summary.tags.len(), 2);
     assert_eq!(synced.summary.tags[0].id, 5);
     assert_eq!(synced.summary.tags[0].name.as_deref(), Some("Work"));
+    assert_eq!(synced.summary.tags[1].id, 6);
+    assert_eq!(synced.summary.tags[1].name.as_deref(), Some("Pinned"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -718,12 +898,15 @@ async fn a_note_with_a_body_item_and_no_text_item_can_be_edited() {
 async fn a_not_sent_error_runs_no_confirm_or_sync() {
     let (_temporary, core, server) =
         fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![Answer::NotSent]).await;
+    // Mark the account push-connected with a held sync so any background sync
+    // request deterministically queues instead of being skipped.
+    hold_sync(&core);
     let error = core
         .edit_favorite_note("one", NOTE_ID, "never sent")
         .await
         .unwrap_err();
     assert!(error.is::<wechat_protocol::NativeRequestNotSubmitted>());
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(queued_sync(&core), None);
     let sent = server.sent();
     assert!(!sent.iter().any(|s| matches!(s, Sent::Info | Sent::Sync(_))));
     assert_eq!(
@@ -732,6 +915,15 @@ async fn a_not_sent_error_runs_no_confirm_or_sync() {
             .count(),
         1
     );
+
+    // Positive control: a sent edit on the same push-connected account does
+    // queue the follow-up background sync.
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "actually sent")
+        .await
+        .unwrap();
+    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -753,7 +945,112 @@ async fn an_empty_reply_xml_falls_back_to_the_sent_xml() {
     let sent_xml = server.edits().remove(0);
     let after = stored(&core);
     assert_eq!(after.content, sent_xml);
-    assert_eq!(after.version, 2);
+    assert_eq!(parse_favorite_note(&after.content).unwrap().version, 2);
+    assert_eq!(after.version, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unknown_tag_refresh_runs_a_fresh_detail_read_and_does_not_roll_back() {
+    let (_temporary, core, server) = fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![]).await;
+    let v2_tagged = with_tag(&stored_note(2, OTHER_DEVICE, ""), 9, "Recipes");
+    let v3_tagged = with_tag(&stored_note(3, OTHER_DEVICE, ""), 9, "Recipes");
+    server.set_detail_with_edit_count(NOTE_ID, v2_tagged, 35, 3);
+    server.tags.lock().unwrap().push(FavoriteTagChange {
+        id: 9,
+        name: "Recipes".into(),
+        deleted: false,
+        seq: 2,
+    });
+    // While the tag stream runs (lock released), the note advances to v3 both
+    // on the server and in favorite.db. Replaying the earlier v2 detail would
+    // roll the row back to v2; a fresh 402 keeps v3 and links tag 9.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "test").unwrap();
+    let server_hook = server.clone();
+    let v3_for_hook = v3_tagged.clone();
+    *server.on_tag_sync.lock().unwrap() = Some(Box::new(move || {
+        server_hook.set_detail_with_edit_count(NOTE_ID, v3_for_hook.clone(), 45, 5);
+        wechat_profile::apply_favorite_details(
+            &location,
+            &keys,
+            &[wechat_profile::FavoriteDetail {
+                id: NOTE_ID,
+                flag: 0,
+                update_time: 1_800_000_045,
+                update_seq: 45,
+                edit_count: 5,
+                xml: v3_for_hook,
+            }],
+            &options,
+        )
+        .unwrap();
+    }));
+
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "on top of v3")
+        .await
+        .unwrap();
+    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(
+        server.sent()[..3],
+        [
+            Sent::Details(vec![NOTE_ID]),
+            Sent::Sync(FavoriteSyncSelector::Tags),
+            Sent::Details(vec![NOTE_ID]),
+        ]
+    );
+    let sent_xml = server.edits().remove(0);
+    let parsed = parse_favorite_note(&sent_xml).unwrap();
+    assert_eq!(parsed.version, 4);
+    assert_eq!(parsed.tags, ["Recipes"]);
+    assert_eq!(parsed.tag_ids, [9]);
+    let after = stored(&core);
+    assert_eq!(parse_favorite_note(&after.content).unwrap().version, 4);
+    assert_eq!(after.version, 5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unknown_tag_refresh_propagates_tag_stream_errors_and_reindexes_replaced_content() {
+    // Case 1: Session superseded (logout-epoch rotated) during the tag stream.
+    // The error keeps PUSH_SESSION_SUPERSEDED instead of becoming
+    // FAVORITE_DETAILS_INCOMPLETE, and the search index was already reset
+    // because the first 402 replaced content.
+    let (_temp1, core, server) = fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![]).await;
+    let fts = install_search_index(&core);
+    assert_eq!(search_index_range(&fts), (1, 12));
+    let v2_tagged = with_tag(&stored_note(2, OTHER_DEVICE, ""), 9, "Recipes");
+    server.set_detail_with_edit_count(NOTE_ID, v2_tagged.clone(), 35, 3);
+    let store = core.store.clone();
+    *server.on_tag_sync.lock().unwrap() = Some(Box::new(move || {
+        store
+            .put_runtime("one", "logout-epoch", b"newer-epoch")
+            .unwrap();
+    }));
+    let error = core
+        .edit_favorite_note("one", NOTE_ID, "blocked by logout")
+        .await
+        .unwrap_err();
+    assert!(codes::PUSH_SESSION_SUPERSEDED.is(&error), "{error:#}");
+    assert_eq!(search_index_range(&fts), (0, 0));
+
+    // Case 2: Authorization changed (session credentials rotated) during the
+    // tag stream. The error keeps PUSH_SESSION_SUPERSEDED and search is reset.
+    let (_temp2, core, server) = fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![]).await;
+    let fts = install_search_index(&core);
+    assert_eq!(search_index_range(&fts), (1, 12));
+    server.set_detail_with_edit_count(NOTE_ID, v2_tagged, 35, 3);
+    let core_hook = core.clone();
+    *server.on_tag_sync.lock().unwrap() = Some(Box::new(move || {
+        let mut rotated = core_hook.account_state("one").unwrap();
+        rotated.session_key = vec![99; 16];
+        core_hook.save_state("one", &rotated).unwrap();
+    }));
+    let error = core
+        .edit_favorite_note("one", NOTE_ID, "blocked by auth change")
+        .await
+        .unwrap_err();
+    assert!(codes::PUSH_SESSION_SUPERSEDED.is(&error), "{error:#}");
+    assert_eq!(search_index_range(&fts), (0, 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -870,7 +1167,7 @@ async fn a_row_changed_during_upload_is_rebuilt_or_refused_before_sending_edit()
                 flag: 0,
                 update_time: 1_800_000_050,
                 update_seq: 50,
-                edit_count: 2,
+                edit_count: 5,
                 xml: fresh,
             }],
             &options,
@@ -896,6 +1193,9 @@ async fn a_row_changed_during_upload_is_rebuilt_or_refused_before_sending_edit()
     assert_eq!(parsed.tags, ["Work"]);
     assert_eq!(parsed.tag_ids, [5]);
     assert!(sent_xml.contains("<cdn_dataurl>uploaded-data</cdn_dataurl>"));
+    let after = stored(&core);
+    assert_eq!(after.content, server_copy(&sent_xml));
+    assert_eq!(after.version, 5);
 
     // Case 2: While the upload runs, an item page marks the row NeedsUpdate.
     // Refuse with FAVORITE_DETAILS_INCOMPLETE and do not send 426.

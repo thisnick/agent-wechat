@@ -427,47 +427,68 @@ fn new_items_need_ids_and_ownership() {
     assert!(apply_favorite_upload_result(&location, &keys, 1, &added, &options()).is_err());
 }
 
+fn xml_with_version(source: &str, version: u32, desc: &str) -> String {
+    format!(
+        "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>{version}</version><desc>{desc}</desc>\
+         <source sourcetype=\"21\" sourceid=\"{source}\"><fromusr>wxid_peer</fromusr>\
+         <tousr>wxid_peer</tousr><realchatname>wxid_self</realchatname>\
+         <msgid>4000000000000000001</msgid><createtime>1800000000</createtime></source></favitem>"
+    )
+}
+
 #[test]
 fn a_confirmed_edit_replaces_the_content_once() {
     let (_d, location, keys) = fixture();
     let o = options();
     let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    // Simulate a row whose 402 edit_count (`version` column = 5, e.g. from tag
+    // changes) is already higher than the XML `<version>` (1).
     let added = FavoriteUploadResult::Added {
         id: BIG_ID,
         update_seq: 200_059,
-        version: 1,
+        version: 5,
         update_time: 1_800_000_005,
     };
     apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap();
     let db = raw(&location);
-    let edited = xml(SOURCE).replace("synthetic", "edited");
+    db.execute(
+        "UPDATE fav_db_item SET content=?1 WHERE local_id=?2",
+        rusqlite::params![xml_with_version(SOURCE, 1, "synthetic"), local],
+    )
+    .unwrap();
+    let edited = xml_with_version(SOURCE, 2, "edited");
     let edit = FavoriteEdited {
         id: BIG_ID,
         xml: edited.clone(),
         update_seq: 200_070,
         update_time: 1_800_000_009,
-        version: 2,
     };
     assert!(apply_favorite_edited(&location, &keys, &edit, &o).unwrap());
+    // Content, sequence and time advance; `version` (edit_count = 5) and
+    // `sync_status` stay unchanged for the next 402.
     assert_eq!(
         row(&db, local),
-        (i64::from(BIG_ID as i32), 200_070, 2, 1_800_000_009, 3, 2, 0)
+        (i64::from(BIG_ID as i32), 200_070, 5, 1_800_000_009, 3, 2, 0)
     );
     let content: String = db
         .query_row("SELECT content FROM fav_db_item", [], |r| r.get(0))
         .unwrap();
     assert_eq!(content, edited);
-    // Storing the same edit again, or after a sync stored a later change,
-    // counts nothing twice.
+    // Storing the same edit again changes nothing.
     assert!(!apply_favorite_edited(&location, &keys, &edit, &o).unwrap());
-    assert_eq!(row(&db, local).2, 2);
-    // An edit with version 0, no row, or XML that does not parse fails or
-    // changes nothing.
+    assert_eq!(row(&db, local).2, 5);
+    // An edit with XML `<version>0</version>`, missing `<version>`, no row, or
+    // XML that does not parse fails or changes nothing.
     let zero_version = FavoriteEdited {
-        version: 0,
+        xml: xml_with_version(SOURCE, 0, "zero"),
         ..edit.clone()
     };
     assert!(apply_favorite_edited(&location, &keys, &zero_version, &o).is_err());
+    let missing_version = FavoriteEdited {
+        xml: "<favitem type=\"18\"/>".into(),
+        ..edit.clone()
+    };
+    assert!(apply_favorite_edited(&location, &keys, &missing_version, &o).is_err());
     let missing = FavoriteEdited {
         id: 9,
         ..edit.clone()
@@ -483,53 +504,58 @@ fn a_confirmed_edit_replaces_the_content_once() {
 }
 
 #[test]
-fn apply_favorite_edited_guards_zero_seq_replays_and_needs_update_rows() {
+fn apply_favorite_edited_gates_on_xml_version_and_preserves_column_and_sync_status() {
     let (_d, location, keys) = fixture();
     let o = options();
     let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    // 402 edit_count (`version` column = 5) differs from XML `<version>` (1).
     let added = FavoriteUploadResult::Added {
         id: BIG_ID,
         update_seq: 200_059,
-        version: 1,
+        version: 5,
         update_time: 1_800_000_005,
     };
     apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap();
     let db = raw(&location);
+    db.execute(
+        "UPDATE fav_db_item SET content=?1 WHERE local_id=?2",
+        rusqlite::params![xml_with_version(SOURCE, 1, "v1"), local],
+    )
+    .unwrap();
     let content_of = |db: &Connection| -> String {
         db.query_row("SELECT content FROM fav_db_item", [], |r| r.get(0))
             .unwrap()
     };
 
-    // With update_seq == 0: writes only when the stored version is lower than
-    // the edit's, and replaying it does not write or double-count.
-    let v2_xml = xml(SOURCE).replace("synthetic", "v2");
+    // With update_seq == 0: writes when the stored XML `<version>` is lower
+    // than the edit's (even though the `version` column is already 5), keeps
+    // `update_seq`, `update_time`, `version` and `sync_status`, and a replay
+    // does nothing.
+    let v2_xml = xml_with_version(SOURCE, 2, "v2");
     let v2_zero_seq = FavoriteEdited {
         id: BIG_ID,
         xml: v2_xml.clone(),
         update_seq: 0,
         update_time: 0,
-        version: 2,
     };
     assert!(apply_favorite_edited(&location, &keys, &v2_zero_seq, &o).unwrap());
     assert_eq!(
         row(&db, local),
-        (i64::from(BIG_ID as i32), 200_059, 2, 1_800_000_005, 3, 2, 0)
+        (i64::from(BIG_ID as i32), 200_059, 5, 1_800_000_005, 3, 2, 0)
     );
     assert_eq!(content_of(&db), v2_xml);
-    // Replaying update_seq == 0 does nothing and keeps version at 2.
     assert!(!apply_favorite_edited(&location, &keys, &v2_zero_seq, &o).unwrap());
-    assert_eq!(row(&db, local).2, 2);
-    // An older version with update_seq == 0 does not overwrite.
+    assert_eq!(row(&db, local).2, 5);
+    // An older XML version with update_seq == 0 does not overwrite.
     let v1_zero_seq = FavoriteEdited {
-        xml: xml(SOURCE).replace("synthetic", "v1"),
-        version: 1,
+        xml: xml_with_version(SOURCE, 1, "v1"),
         ..v2_zero_seq.clone()
     };
     assert!(!apply_favorite_edited(&location, &keys, &v1_zero_seq, &o).unwrap());
     assert_eq!(content_of(&db), v2_xml);
 
     // An item page moves update_seq to the edit's seq (200_070) and leaves
-    // the row NeedsUpdate (sync_status = 2) with stale content and version 2.
+    // the row NeedsUpdate (sync_status = 2) with stale XML `<version>2</version>`.
     let page = FavoriteItemChange {
         id: BIG_ID,
         item_type: 1,
@@ -541,27 +567,26 @@ fn apply_favorite_edited_guards_zero_seq_replays_and_needs_update_rows() {
     assert_eq!(row(&db, local).4, FavoriteSyncStatus::NeedsUpdate.stored());
     assert_eq!(content_of(&db), v2_xml);
 
-    // The edit for that same seq writes its XML, sets version to 3 and moves
-    // sync_status to Complete; a replay does nothing.
-    let v3_xml = xml(SOURCE).replace("synthetic", "v3");
+    // The edit for `<version>3</version>` writes its XML while keeping
+    // `version` = 5 and keeping `sync_status` = NeedsUpdate (2) so the pending
+    // 402 still runs. Replaying it does nothing.
+    let v3_xml = xml_with_version(SOURCE, 3, "v3");
     let v3 = FavoriteEdited {
         id: BIG_ID,
         xml: v3_xml.clone(),
         update_seq: 200_070,
         update_time: 1_800_000_010,
-        version: 3,
     };
     assert!(apply_favorite_edited(&location, &keys, &v3, &o).unwrap());
     assert_eq!(
         row(&db, local),
-        (i64::from(BIG_ID as i32), 200_070, 3, 1_800_000_010, 3, 2, 0)
+        (i64::from(BIG_ID as i32), 200_070, 5, 1_800_000_010, 2, 2, 0)
     );
     assert_eq!(content_of(&db), v3_xml);
     assert!(!apply_favorite_edited(&location, &keys, &v3, &o).unwrap());
-    assert_eq!(row(&db, local).2, 3);
 
-    // Never overwrite a row whose stored version is already higher, even if
-    // update_seq is higher or the row is NeedsUpdate.
+    // Never overwrite a row whose stored XML `<version>` is already higher,
+    // even when update_seq is higher and the row is NeedsUpdate.
     let page2 = FavoriteItemChange {
         id: BIG_ID,
         item_type: 1,
@@ -572,26 +597,48 @@ fn apply_favorite_edited_guards_zero_seq_replays_and_needs_update_rows() {
     apply_favorite_item_page(&location, &keys, &[page2], b"i2", &o).unwrap();
     let stale_v2 = FavoriteEdited {
         id: BIG_ID,
-        xml: xml(SOURCE).replace("synthetic", "stale"),
-        update_seq: 200_080,
-        update_time: 1_800_000_015,
-        version: 2,
+        xml: xml_with_version(SOURCE, 2, "stale"),
+        update_seq: 200_090,
+        update_time: 1_800_000_020,
     };
     assert!(!apply_favorite_edited(&location, &keys, &stale_v2, &o).unwrap());
     assert_eq!(content_of(&db), v3_xml);
-    assert_eq!(row(&db, local).2, 3);
-    assert_eq!(row(&db, local).4, FavoriteSyncStatus::NeedsUpdate.stored());
+    assert_eq!(
+        row(&db, local),
+        (i64::from(BIG_ID as i32), 200_080, 5, 1_800_000_015, 2, 2, 0)
+    );
 
-    // A row an item page moved to a strictly newer seq (200_080) with
-    // NeedsUpdate is not marked Complete by an earlier seq (200_075).
+    // When a row is NeedsUpdate at a strictly higher seq (200_080) with stale
+    // `<version>3</version>` content, an edit with `<version>4</version>` and
+    // an earlier seq (200_075) writes the newer content without lowering
+    // `update_seq` or `update_time` and without clearing NeedsUpdate.
+    let v4_xml = xml_with_version(SOURCE, 4, "v4-earlier-seq");
     let earlier_seq = FavoriteEdited {
         id: BIG_ID,
-        xml: xml(SOURCE).replace("synthetic", "v4-earlier"),
+        xml: v4_xml.clone(),
         update_seq: 200_075,
         update_time: 1_800_000_012,
-        version: 4,
     };
-    assert!(!apply_favorite_edited(&location, &keys, &earlier_seq, &o).unwrap());
-    assert_eq!(content_of(&db), v3_xml);
-    assert_eq!(row(&db, local).4, FavoriteSyncStatus::NeedsUpdate.stored());
+    assert!(apply_favorite_edited(&location, &keys, &earlier_seq, &o).unwrap());
+    assert_eq!(content_of(&db), v4_xml);
+    assert_eq!(
+        row(&db, local),
+        (i64::from(BIG_ID as i32), 200_080, 5, 1_800_000_015, 2, 2, 0)
+    );
+
+    // A stored row with an unparseable XML `<version>` is left alone.
+    let bad_stored = "<favitem type=\"18\"><version>bad</version></favitem>";
+    db.execute(
+        "UPDATE fav_db_item SET content=?1 WHERE local_id=?2",
+        rusqlite::params![bad_stored, local],
+    )
+    .unwrap();
+    let v5 = FavoriteEdited {
+        id: BIG_ID,
+        xml: xml_with_version(SOURCE, 5, "v5"),
+        update_seq: 200_095,
+        update_time: 1_800_000_025,
+    };
+    assert!(!apply_favorite_edited(&location, &keys, &v5, &o).unwrap());
+    assert_eq!(content_of(&db), bad_stored);
 }

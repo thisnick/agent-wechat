@@ -2,12 +2,12 @@
 //! saves an edit.
 //!
 //! Before building an edit, the item's details are refreshed from WeChat
-//! (CGI 402, plus the tag stream if the server copy names a tag not stored
-//! yet) so tags and `<version>` are current and a row left pending by an item
-//! sync page is completed first. Only a complete stored note of plain text can
-//! be edited: a note favorite (type 18) whose stored XML has one body file, at
-//! most one text data item, no picture, video or file, and nothing else an
-//! edit of plain text would drop
+//! (CGI 402, plus the tag stream and a fresh CGI 402 if the server copy names
+//! a tag not stored yet) so tags and `<version>` are current and a row left
+//! pending by an item sync page is completed first. Only a complete stored
+//! note of plain text can be edited: a note favorite (type 18) whose stored
+//! XML has one body file, at most one text data item, no picture, video or
+//! file, and nothing else an edit of plain text would drop
 //! (`wechat_protocol::favorites::FavoriteStoredNote::is_plain_text`). Any
 //! other favorite is refused as `favorite_not_a_note`, an incomplete row as
 //! `favorite_details_incomplete`, and any other note as
@@ -26,9 +26,11 @@
 //! account lock and the session fence. One edit runs at a time per account, so
 //! a second edit is built from the first one's result.
 //!
-//! - Applied: the server's copy from the reply is stored on the row, with its
-//!   sequence, time and sent version, and the search index is told to index
-//!   again; the sync that follows stores the server's details.
+//! - Applied: the server's copy from the reply is stored on the row when its
+//!   XML `<version>` is newer, raising its sequence and time when higher
+//!   without changing its `version` column or `sync_status`, and the search
+//!   index is told to index again; the sync that follows stores the server's
+//!   details.
 //! - Refused with `-435` (the note changed elsewhere since it was read): when
 //!   the server's copy was saved by this device with the version and body file
 //!   this edit sent, it is this edit, sent before with its reply lost: the
@@ -147,10 +149,10 @@ impl Core {
         result
     }
 
-    /// Refresh favorite `id` from WeChat (CGI 402, plus the tag stream when
-    /// the server copy names an unknown tag) so tags and `<version>` are
-    /// current before building an edit.
-    fn refresh_favorite_for_edit(
+    /// Fetch favorite `id` with CGI 402 and store its details, reindexing
+    /// search immediately when stored content was replaced. Returns whether
+    /// any tags listed by the item are still unknown (not stored yet).
+    fn fetch_favorite_detail_for_edit(
         &self,
         account: &str,
         call: &mut FavoritesCall,
@@ -158,7 +160,7 @@ impl Core {
         location: &wechat_profile::ProfileLocation,
         keys: &wechat_profile::KeyFile,
         options: &wechat_profile::WriteOptions,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let batch = match call.fetch(self, account, |state| {
             self.account_upstream(account)?
                 .favorites_batch_get(state, &[id])
@@ -201,41 +203,33 @@ impl Core {
             edit_count: object.edit_count,
             xml: object.xml,
         };
-        let applied = wechat_profile::apply_favorite_details(
-            location,
-            keys,
-            std::slice::from_ref(&detail),
-            options,
-        )?;
+        let applied = wechat_profile::apply_favorite_details(location, keys, &[detail], options)?;
+        if !applied.replaced.is_empty() {
+            self.reindex_favorite_search(account)?;
+        }
         ensure!(applied.missing.is_empty(), codes::FAVORITE_NOT_FOUND);
         ensure!(
             applied.rejected.is_empty(),
             codes::FAVORITE_DETAILS_INCOMPLETE
         );
-        let mut replaced = !applied.replaced.is_empty();
-        if !applied.unknown_tags.is_empty() {
-            match self.read_favorite_tag_stream(account, call) {
-                Ok(()) => {}
-                Err(error) if not_sent(&error) || authentication_required(&error) => {
-                    return Err(error);
-                }
-                Err(error) => return Err(error.context(codes::FAVORITE_DETAILS_INCOMPLETE)),
-            }
-            let applied = wechat_profile::apply_favorite_details(
-                location,
-                keys,
-                std::slice::from_ref(&detail),
-                options,
-            )?;
-            ensure!(applied.missing.is_empty(), codes::FAVORITE_NOT_FOUND);
-            ensure!(
-                applied.rejected.is_empty(),
-                codes::FAVORITE_DETAILS_INCOMPLETE
-            );
-            replaced |= !applied.replaced.is_empty();
-        }
-        if replaced {
-            self.reindex_favorite_search(account)?;
+        Ok(!applied.unknown_tags.is_empty())
+    }
+
+    /// Refresh favorite `id` from WeChat (CGI 402, plus the tag stream and a
+    /// fresh CGI 402 when the server copy names an unknown tag) so tags and
+    /// `<version>` are current before building an edit.
+    fn refresh_favorite_for_edit(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        id: u32,
+        location: &wechat_profile::ProfileLocation,
+        keys: &wechat_profile::KeyFile,
+        options: &wechat_profile::WriteOptions,
+    ) -> Result<()> {
+        if self.fetch_favorite_detail_for_edit(account, call, id, location, keys, options)? {
+            self.read_favorite_tag_stream(account, call)?;
+            self.fetch_favorite_detail_for_edit(account, call, id, location, keys, options)?;
         }
         Ok(())
     }
@@ -355,7 +349,6 @@ impl Core {
             xml: if reply.xml.is_empty() { xml } else { reply.xml },
             update_seq: reply.update_seq,
             update_time: reply.update_time,
-            version: identity.version,
         };
         change.profile_error = profile_error(
             wechat_profile::apply_favorite_edited(&location, &keys, &edited, &options)
