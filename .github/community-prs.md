@@ -13,10 +13,10 @@ Fork pull requests run with a read-only `GITHUB_TOKEN`, which prevents the **Int
 
 GitHub builds the repository's **Contributors** graph from commit authors merged into `main` and links `Co-authored-by:` trailers in commit history to contributors' accounts. Follow these steps when rebuilding a fork PR (`#<N>`) on a same-repo branch:
 
-1. **Start from the contributor's PR head** so their original commits remain in the branch's Git history:
+1. **Refresh `origin/main` and start from the contributor's PR head** so their original commits remain in the branch's Git history:
 
    ```bash
-   git fetch origin pull/<N>/head:<branch>
+   git fetch origin main pull/<N>/head:<branch>
    git checkout <branch>
    ```
 
