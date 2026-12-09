@@ -1,7 +1,11 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { awaitRecord, decide, diffJsonValues, interfaceDiff, mayMarkUnapproved, normalizeDiff, parseRecordedApproval, unrecorded } from "./approval.mjs";
 import { compareListing, parseChangesets, parseListing, renderComment, surface } from "./review.mjs";
-import { awaitRecord, decide, mayMarkUnapproved, unrecorded } from "./approval.mjs";
 
 const listing = (rows) => parseListing(`# header\n${rows.join("\n")}\n`);
 const compare = (kind, before, after) => compareListing(kind, before && listing(before), listing(after));
@@ -225,18 +229,25 @@ test("changesets report the highest bump per package", () => {
 
 test("approval follows the label and resets when the listings change afterwards", () => {
   assert.equal(decide({ changed: false, labeled: false }).pass, true);
-  assert.deepEqual(decide({ changed: true, labeled: false, currentTree: "aaa" }), {
+  assert.deepEqual(decide({ changed: true, labeled: false, currentDiff: "aaa" }), {
     pass: false,
     action: "none",
     message: "Interface listings changed. Waiting for the interfaces-approved label.",
   });
-  assert.equal(decide({ changed: true, labeled: true, labelAdded: true, currentTree: "aaa" }).action, "record");
-  assert.equal(decide({ changed: true, labeled: true, approvedTree: "aaa", currentTree: "aaa" }).pass, true);
-  const reset = decide({ changed: true, labeled: true, approvedTree: "aaa", currentTree: "bbb" });
+  assert.equal(decide({ changed: true, labeled: true, labelAdded: true, currentDiff: "aaa" }).action, "record");
+  assert.equal(decide({ changed: true, labeled: true, approvedDiff: "aaa", currentDiff: "aaa" }).pass, true);
+  const reset = decide({ changed: true, labeled: true, approvedDiff: "aaa", currentDiff: "bbb" });
   assert.equal(reset.pass, false);
   assert.equal(reset.action, "reset");
+  // Legacy tree=<sha> comments do not falsely approve a push and reset immediately without waiting.
+  const legacyApproved = parseRecordedApproval("<!-- agent-wechat-interfaces-approval tree=0123456789abcdef0123456789abcdef01234567 -->");
+  assert.equal(legacyApproved, "tree:0123456789abcdef0123456789abcdef01234567");
+  const legacyReset = decide({ changed: true, labeled: true, approvedDiff: legacyApproved, currentDiff: "bbb" });
+  assert.equal(legacyReset.pass, false);
+  assert.equal(legacyReset.action, "reset");
+  assert.match(legacyReset.message, /legacy tree 0123456789ab/);
   // The label is on the PR but its approval isn't recorded yet (#1122): wait, never reset.
-  assert.deepEqual(decide({ changed: true, labeled: true, currentTree: "bbb" }), {
+  assert.deepEqual(decide({ changed: true, labeled: true, currentDiff: "bbb" }), {
     pass: false,
     action: "wait",
     message: "The interfaces-approved label has no recorded approval yet.",
@@ -244,23 +255,37 @@ test("approval follows the label and resets when the listings change afterwards"
   assert.equal(unrecorded().pass, false);
   assert.equal(unrecorded().action, "none");
   // A fork's PR can't write the record, so it fails at once as before.
-  assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb", canRecord: false }).action, "reset");
+  assert.equal(decide({ changed: true, labeled: true, currentDiff: "bbb", canRecord: false }).action, "reset");
   // A label added long ago that was never recorded isn't waiting for a record run.
-  assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb", recentLabel: false }).action, "reset");
+  assert.equal(decide({ changed: true, labeled: true, currentDiff: "bbb", recentLabel: false }).action, "reset");
   // An added label is recorded even before any listing changes, so a later change resets it.
-  assert.equal(decide({ changed: false, labeled: true, labelAdded: true, currentTree: "aaa" }).action, "record");
+  assert.equal(decide({ changed: false, labeled: true, labelAdded: true, currentDiff: "aaa" }).action, "record");
+});
+
+test("parseRecordedApproval reads diff digests, legacy tree hashes and unapproved markers", () => {
+  const sha = "a".repeat(64);
+  assert.equal(parseRecordedApproval(`<!-- agent-wechat-interfaces-approval diff=${sha} -->\nbody`), sha);
+  assert.equal(parseRecordedApproval("<!-- agent-wechat-interfaces-approval diff=none -->\nbody"), undefined);
+  assert.equal(parseRecordedApproval("<!-- agent-wechat-interfaces-approval tree=deadbeef -->\nbody"), "tree:deadbeef");
+  assert.equal(parseRecordedApproval("<!-- agent-wechat-interfaces-approval tree=none -->\nbody"), undefined);
+  assert.equal(parseRecordedApproval(undefined), undefined);
+  // Ignores diff= outside the approval marker comment.
+  assert.equal(parseRecordedApproval(`<!-- agent-wechat-interfaces-approval diff=none -->\ndiff=${sha}`), undefined);
 });
 
 test("a run that found the label gone never overwrites a fresher approval", () => {
   const started = Date.parse("2026-12-09T18:00:00Z");
-  const record = (tree, at) => ({ body: `<!-- agent-wechat-interfaces-approval tree=${tree} -->`, updated_at: at });
+  const record = (diff, at) => ({ body: `<!-- agent-wechat-interfaces-approval diff=${diff} -->`, updated_at: at });
+  const legacy = (tree, at) => ({ body: `<!-- agent-wechat-interfaces-approval tree=${tree} -->`, updated_at: at });
   const older = record("aaa", "2026-12-09T17:59:00Z");
   assert.equal(mayMarkUnapproved({ labelBack: false, latest: older, started }), true);
+  assert.equal(mayMarkUnapproved({ labelBack: false, latest: legacy("aaa", "2026-12-09T17:59:00Z"), started }), true);
   // The label was added again since this run read the labels.
   assert.equal(mayMarkUnapproved({ labelBack: true, latest: older, started }), false);
   // The re-added label's record was written after this run started.
   assert.equal(mayMarkUnapproved({ labelBack: false, latest: record("aaa", "2026-12-09T18:00:05Z"), started }), false);
   assert.equal(mayMarkUnapproved({ labelBack: false, latest: record("none", "2026-12-09T17:59:00Z"), started }), false);
+  assert.equal(mayMarkUnapproved({ labelBack: false, latest: legacy("none", "2026-12-09T17:59:00Z"), started }), false);
   assert.equal(mayMarkUnapproved({ labelBack: false, latest: undefined, started }), false);
 });
 
@@ -269,8 +294,8 @@ test("a check that finds the label without a record waits for it, then fails wit
     let t = 0;
     return { now: () => t, sleep: async (ms) => (t += ms) };
   };
-  const waiting = { outcome: decide({ changed: true, labeled: true, currentTree: "aaa" }) };
-  const recorded = { outcome: decide({ changed: true, labeled: true, approvedTree: "aaa", currentTree: "aaa" }) };
+  const waiting = { outcome: decide({ changed: true, labeled: true, currentDiff: "aaa" }) };
+  const recorded = { outcome: decide({ changed: true, labeled: true, approvedDiff: "aaa", currentDiff: "aaa" }) };
 
   // The record appears on the third read.
   let reads = 0;
@@ -290,6 +315,504 @@ test("a check that finds the label without a record waits for it, then fails wit
   assert.equal(unreadable.pass, false);
   assert.equal(unreadable.action, "none");
   assert.match(unreadable.message, /Could not read the recorded approval: HTTP 502/);
+});
+
+test("normalizeDiff strips blob hashes and hunk offsets while keeping content and boundaries", () => {
+  const a = [
+    "diff --git a/interfaces/http/routes.txt b/interfaces/http/routes.txt",
+    "index 1111111..2222222 100644",
+    "--- a/interfaces/http/routes.txt",
+    "+++ b/interfaces/http/routes.txt",
+    "@@ -10,0 +11,3 @@ route GET /v1/earlier",
+    "+route GET /v1/foo | scope read | Foo",
+    "+index 1111111..2222222 100644",
+    "+@@ -1,2 +1,2 @@ literal content",
+    "+diff --git a/fake b/fake",
+    "",
+  ].join("\n");
+  const b = [
+    "diff --git a/interfaces/http/routes.txt b/interfaces/http/routes.txt",
+    "index 9999999..aaaaaaa 100644",
+    "--- a/interfaces/http/routes.txt",
+    "+++ b/interfaces/http/routes.txt",
+    "@@ -42,0 +43,3 @@ route GET /v1/different-context",
+    "+route GET /v1/foo | scope read | Foo",
+    "+index 1111111..2222222 100644",
+    "+@@ -1,2 +1,2 @@ literal content",
+    "+diff --git a/fake b/fake",
+    "",
+  ].join("\n");
+  assert.equal(normalizeDiff(a), normalizeDiff(b));
+  assert.match(normalizeDiff(a), /\+index 1111111\.\.2222222 100644/);
+  assert.match(normalizeDiff(a), /\+@@ -1,2 \+1,2 @@ literal content/);
+  assert.match(normalizeDiff(a), /\+diff --git a\/fake b\/fake/);
+  assert.doesNotMatch(normalizeDiff(a), /^index /m);
+
+  // Separate hunks stay distinct from a single combined hunk with the same added lines.
+  const twoHunks = [
+    "diff --git a/interfaces/http/routes.txt b/interfaces/http/routes.txt",
+    "index 1111111..2222222 100644",
+    "--- a/interfaces/http/routes.txt",
+    "+++ b/interfaces/http/routes.txt",
+    "@@ -1,0 +2 @@",
+    "+a",
+    "@@ -10,0 +12 @@",
+    "+b",
+    "",
+  ].join("\n");
+  const oneHunk = [
+    "diff --git a/interfaces/http/routes.txt b/interfaces/http/routes.txt",
+    "index 1111111..2222222 100644",
+    "--- a/interfaces/http/routes.txt",
+    "+++ b/interfaces/http/routes.txt",
+    "@@ -1,0 +2,2 @@",
+    "+a",
+    "+b",
+    "",
+  ].join("\n");
+  assert.notEqual(normalizeDiff(twoHunks), normalizeDiff(oneHunk));
+});
+
+function makeGitRepo(t) {
+  const dir = mkdtempSync(join(tmpdir(), "interfaces-approval-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git("init", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
+  const write = (rel, content) => {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  };
+  const commit = (message) => {
+    git("add", "-A");
+    git("commit", "-m", message);
+  };
+  const prDiff = () => interfaceDiff({ base: git("merge-base", "main", "HEAD"), cwd: dir });
+  return { dir, git, write, commit, prDiff };
+}
+
+test("clean merge of unrelated main interface changes keeps the approval digest", (t) => {
+  const { git, write, commit, prDiff } = makeGitRepo(t);
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | M", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  write("interfaces/cli/wx.txt", "wx chats | - | Find chats\n");
+  commit("base");
+
+  // PR branch adds a route near the bottom of routes.txt.
+  git("checkout", "-b", "pr");
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | M", "route GET /v1/x | scope read | X", "route GET /v1/z | scope read | Z", ""].join(
+      "\n",
+    ),
+  );
+  commit("pr interface change");
+  const approved = prDiff();
+  assert.equal(approved.changed, true);
+  assert.match(approved.digest, /^[0-9a-f]{64}$/);
+
+  // 1) Unrelated main commit touches a DIFFERENT interfaces/ file.
+  git("checkout", "main");
+  write("interfaces/cli/wx.txt", "wx chats | - | Find chats\nwx status | - | Show status\n");
+  commit("main changes cli");
+
+  git("checkout", "pr");
+  git("merge", "--no-edit", "main");
+  const afterOtherFile = prDiff();
+  assert.equal(afterOtherFile.changed, true);
+  assert.equal(afterOtherFile.digest, approved.digest);
+  assert.equal(decide({ changed: afterOtherFile.changed, labeled: true, approvedDiff: approved.digest, currentDiff: afterOtherFile.digest }).pass, true);
+
+  // 2) Unrelated main commit adds lines ABOVE this PR's hunk in the SAME interfaces/ file.
+  git("checkout", "main");
+  write(
+    "interfaces/http/routes.txt",
+    [
+      "route GET /v1/a | scope read | A",
+      "route GET /v1/b | scope read | B",
+      "route GET /v1/c | scope read | C",
+      "route GET /v1/m | scope read | M",
+      "route GET /v1/z | scope read | Z",
+      "",
+    ].join("\n"),
+  );
+  commit("main adds earlier routes");
+
+  git("checkout", "pr");
+  git("merge", "--no-edit", "main");
+  const afterSameFile = prDiff();
+  assert.equal(afterSameFile.changed, true);
+  assert.equal(afterSameFile.digest, approved.digest);
+  assert.equal(decide({ changed: afterSameFile.changed, labeled: true, approvedDiff: approved.digest, currentDiff: afterSameFile.digest }).pass, true);
+});
+
+test("any real edit, bad merge resolution, mode change or binary edit resets approval", (t) => {
+  const { dir, git, write, commit, prDiff } = makeGitRepo(t);
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | M", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  commit("base");
+
+  git("checkout", "-b", "pr");
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/x | scope read | X", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  commit("pr edits routes");
+  const approved = prDiff();
+
+  // 1-char edit to the PR's added line doc comment resets approval.
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/x | scope read | X.", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  commit("1-char doc edit");
+  const edited = prDiff();
+  assert.notEqual(edited.digest, approved.digest);
+  assert.equal(decide({ changed: edited.changed, labeled: true, approvedDiff: approved.digest, currentDiff: edited.digest }).action, "reset");
+
+  // Restore to approved content, then test a 1-char edit to a new file under interfaces/.
+  git("checkout", "HEAD~1", "--", "interfaces/http/routes.txt");
+  write("interfaces/extra.txt", "item | - | Doc\n");
+  commit("add new file");
+  const withNewFile = prDiff();
+  assert.notEqual(withNewFile.digest, approved.digest);
+
+  write("interfaces/extra.txt", "item | - | Doc!\n");
+  commit("edit new file");
+  assert.notEqual(prDiff().digest, withNewFile.digest);
+
+  // Mode change on a file under interfaces/ changes the digest.
+  const beforeMode = prDiff();
+  chmodSync(join(dir, "interfaces/extra.txt"), 0o755);
+  commit("chmod extra");
+  assert.notEqual(prDiff().digest, beforeMode.digest);
+
+  // Binary file edit changes the digest, while an unrelated main merge preserves it.
+  write("interfaces/blob.bin", Buffer.from([0, 1, 2, 3, 4]));
+  commit("add binary");
+  const withBin = prDiff();
+  write("interfaces/blob.bin", Buffer.from([0, 1, 2, 3, 5]));
+  commit("edit binary");
+  const editedBin = prDiff();
+  assert.notEqual(editedBin.digest, withBin.digest);
+
+  // Adding a new empty file under interfaces/ changes the digest.
+  write("interfaces/empty.txt", "");
+  commit("add empty file");
+  const withEmpty = prDiff();
+  assert.notEqual(withEmpty.digest, editedBin.digest);
+
+  // Unrelated main commit on another file still preserves the digest (including binary + mode + empty file).
+  git("checkout", "main");
+  write("interfaces/other.txt", "other | - | Other\n");
+  commit("main adds other file");
+  git("checkout", "pr");
+  git("merge", "--no-edit", "main");
+  assert.equal(prDiff().digest, withEmpty.digest);
+
+  // Bad conflict resolution on main merge that alters or drops a line from this PR's diff resets approval.
+  git("checkout", "main");
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | Main M", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  commit("main edits m");
+
+  git("checkout", "pr");
+  assert.throws(() => git("merge", "--no-edit", "main"));
+  // Resolve conflict by dropping the PR's /v1/x line and keeping main's line.
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | Main M", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  commit("bad conflict resolution");
+  const badMerge = prDiff();
+  assert.notEqual(badMerge.digest, withEmpty.digest);
+  assert.equal(decide({ changed: badMerge.changed, labeled: true, approvedDiff: withEmpty.digest, currentDiff: badMerge.digest }).action, "reset");
+});
+
+test("reverting all PR interface changes back to merge-base needs no approval", (t) => {
+  const { git, write, commit, prDiff } = makeGitRepo(t);
+  write("README.md", "hello\n");
+  commit("no interfaces yet");
+  assert.equal(prDiff().changed, false);
+
+  write("interfaces/http/routes.txt", "route GET /v1/a | scope read | A\n");
+  commit("base");
+
+  git("checkout", "-b", "pr");
+  write("interfaces/http/routes.txt", "route GET /v1/a | scope read | A\nroute GET /v1/b | scope read | B\n");
+  commit("add route");
+  assert.equal(prDiff().changed, true);
+
+  write("interfaces/http/routes.txt", "route GET /v1/a | scope read | A\n");
+  commit("revert route");
+  const reverted = prDiff();
+  assert.equal(reverted.changed, false);
+  assert.equal(decide({ changed: reverted.changed, labeled: false, currentDiff: reverted.digest }).pass, true);
+});
+
+test("merging an overlapping identical line from main shrinks the PR diff and conservatively resets approval", (t) => {
+  const { git, write, commit, prDiff } = makeGitRepo(t);
+  write("interfaces/http/routes.txt", "route GET /v1/a | scope read | A\nroute GET /v1/m | scope read | M\nroute GET /v1/z | scope read | Z\n");
+  commit("base");
+
+  git("checkout", "-b", "pr");
+  write(
+    "interfaces/http/routes.txt",
+    "route GET /v1/a | scope read | A\nroute GET /v1/b | scope read | B\nroute GET /v1/m | scope read | M\nroute GET /v1/y | scope read | Y\nroute GET /v1/z | scope read | Z\n",
+  );
+  commit("pr adds b and y");
+  const approved = prDiff();
+
+  git("checkout", "main");
+  write(
+    "interfaces/http/routes.txt",
+    "route GET /v1/a | scope read | A\nroute GET /v1/b | scope read | B\nroute GET /v1/m | scope read | M\nroute GET /v1/z | scope read | Z\n",
+  );
+  commit("main also adds b");
+
+  git("checkout", "pr");
+  git("merge", "--no-edit", "main");
+  const shrunk = prDiff();
+  assert.equal(shrunk.changed, true);
+  assert.notEqual(shrunk.digest, approved.digest);
+  assert.equal(decide({ changed: shrunk.changed, labeled: true, approvedDiff: approved.digest, currentDiff: shrunk.digest }).action, "reset");
+});
+
+test("relocating a hunk in openapi.json or text listings resets approval, while unrelated main JSON merges keep it", (t) => {
+  const { git, write, commit, prDiff } = makeGitRepo(t);
+  const makeOpenApi = ({ safeReq = false, dangerReq = false, extraMainRoute = false, prRoute = false } = {}) => {
+    const paths = {
+      "/v1/accounts/{a}/safe": { post: { requestBody: { required: safeReq } } },
+    };
+    if (extraMainRoute) paths["/v1/accounts/{a}/main-only"] = { get: { summary: "Main" } };
+    if (prRoute) paths["/v1/accounts/{a}/pr-only"] = { get: { summary: "PR" } };
+    paths["/v1/accounts/{a}/dangerous"] = { post: { requestBody: { required: dangerReq } } };
+    return `${JSON.stringify({ openapi: "3.1.0", paths }, null, 2)}\n`;
+  };
+  write("interfaces/http/openapi.json", makeOpenApi());
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | M", "route GET /v1/z | scope read | Z", ""].join("\n"),
+  );
+  commit("base");
+
+  // 1) Relocating the identical single-line change in openapi.json from /safe to /dangerous MUST reset.
+  git("checkout", "-b", "pr-safe");
+  write("interfaces/http/openapi.json", makeOpenApi({ safeReq: true }));
+  commit("edit safe route");
+  const safeDigest = prDiff().digest;
+
+  git("checkout", "main");
+  git("checkout", "-b", "pr-danger");
+  write("interfaces/http/openapi.json", makeOpenApi({ dangerReq: true }));
+  commit("edit dangerous route");
+  const dangerDigest = prDiff().digest;
+  assert.notEqual(safeDigest, dangerDigest);
+
+  // 2) Relocating an identical single-line addition in routes.txt MUST reset because --unified=1 anchors context.
+  git("checkout", "main");
+  git("checkout", "-b", "pr-txt-top");
+  write(
+    "interfaces/http/routes.txt",
+    [
+      "route GET /v1/a | scope read | A",
+      "route GET /v1/new | scope read | New",
+      "route GET /v1/m | scope read | M",
+      "route GET /v1/z | scope read | Z",
+      "",
+    ].join("\n"),
+  );
+  commit("add near top");
+  const topDigest = prDiff().digest;
+
+  git("checkout", "main");
+  git("checkout", "-b", "pr-txt-bottom");
+  write(
+    "interfaces/http/routes.txt",
+    [
+      "route GET /v1/a | scope read | A",
+      "route GET /v1/m | scope read | M",
+      "route GET /v1/new | scope read | New",
+      "route GET /v1/z | scope read | Z",
+      "",
+    ].join("\n"),
+  );
+  commit("add near bottom");
+  assert.notEqual(topDigest, prDiff().digest);
+
+  // 3) Clean main merge adding an adjacent route in openapi.json (including trailing comma) keeps approval.
+  git("checkout", "pr-safe");
+  write("interfaces/http/openapi.json", makeOpenApi({ safeReq: true, prRoute: true }));
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/m | scope read | M", "route GET /v1/pr | scope read | PR", "route GET /v1/z | scope read | Z", ""].join(
+      "\n",
+    ),
+  );
+  commit("pr updates openapi and routes");
+  const beforeMain = prDiff();
+
+  git("checkout", "main");
+  write("interfaces/http/openapi.json", makeOpenApi({ extraMainRoute: true }));
+  write(
+    "interfaces/http/routes.txt",
+    ["route GET /v1/a | scope read | A", "route GET /v1/b | scope read | B", "route GET /v1/m | scope read | M", "route GET /v1/z | scope read | Z", ""].join(
+      "\n",
+    ),
+  );
+  commit("main adds unrelated route");
+
+  git("checkout", "pr-safe");
+  // Resolve openapi.json by keeping both main's route and PR's edits cleanly.
+  try {
+    git("merge", "--no-edit", "main");
+  } catch {
+    write("interfaces/http/openapi.json", makeOpenApi({ safeReq: true, extraMainRoute: true, prRoute: true }));
+    commit("merge main");
+  }
+  const afterMain = prDiff();
+  assert.equal(afterMain.changed, true);
+  assert.equal(afterMain.digest, beforeMain.digest);
+
+  // 4) Non-canonical JSON (missing trailing newline or duplicate keys) falls back to raw diff and resets.
+  const withoutNewline = makeOpenApi({ safeReq: true, extraMainRoute: true, prRoute: true }).slice(0, -1);
+  write("interfaces/http/openapi.json", withoutNewline);
+  commit("drop trailing newline");
+  assert.notEqual(prDiff().digest, afterMain.digest);
+
+  write(
+    "interfaces/http/openapi.json",
+    `${makeOpenApi({ safeReq: true, extraMainRoute: true, prRoute: true }).replace('"required": true', '"required": false,\n          "required": true')}`,
+  );
+  commit("duplicate key");
+  assert.notEqual(prDiff().digest, afterMain.digest);
+});
+
+test("non-UTF-8 bytes, trailing-newline edits and top-level interfaces symlink replacements reset approval", (t) => {
+  const { dir, git, write, commit, prDiff } = makeGitRepo(t);
+  write("interfaces/raw.txt", Buffer.from([0x61, 0x0a]));
+  commit("base");
+
+  // Distinct invalid UTF-8 bytes (0x80 vs 0x81, no NUL bytes) must produce distinct digests.
+  git("checkout", "-b", "pr-bytes");
+  write("interfaces/raw.txt", Buffer.from([0x61, 0x0a, 0x80, 0x0a]));
+  commit("byte 0x80");
+  const digest80 = prDiff().digest;
+
+  write("interfaces/raw.txt", Buffer.from([0x61, 0x0a, 0x81, 0x0a]));
+  commit("byte 0x81");
+  const digest81 = prDiff().digest;
+  assert.notEqual(digest80, digest81);
+
+  // Trailing-newline-only change resets approval.
+  write("interfaces/raw.txt", Buffer.from([0x61, 0x0a, 0x81]));
+  commit("drop newline");
+  assert.notEqual(prDiff().digest, digest81);
+
+  // Replacing the interfaces/ directory with a top-level symlink named `interfaces` is detected and tracked.
+  git("checkout", "main");
+  git("checkout", "-b", "pr-symlink");
+  rmSync(join(dir, "interfaces"), { recursive: true, force: true });
+  symlinkSync("target-a", join(dir, "interfaces"));
+  commit("replace interfaces with symlink");
+  const linkA = prDiff();
+  assert.equal(linkA.changed, true);
+
+  rmSync(join(dir, "interfaces"));
+  symlinkSync("target-b", join(dir, "interfaces"));
+  commit("retarget symlink");
+  const linkB = prDiff();
+  assert.equal(linkB.changed, true);
+  assert.notEqual(linkA.digest, linkB.digest);
+});
+
+test("relocating hunks in chmod-changed JSON, non-canonical JSON fallback, and duplicate-line markdown still resets approval", (t) => {
+  const { dir, git, write, commit, prDiff } = makeGitRepo(t);
+  const dupSchema = ({ safeType = "integer", dangerType = "integer", floatVal = null } = {}) => {
+    const base = {
+      components: {
+        schemas: {
+          SafeSchema: { properties: { field: { minimum: 0, type: safeType } } },
+          DangerSchema: { properties: { field: { minimum: 0, type: dangerType } } },
+        },
+      },
+    };
+    let text = `${JSON.stringify(base, null, 2)}\n`;
+    if (floatVal !== null) text = text.replace('"minimum": 0', `"minimum": ${floatVal}`);
+    return text;
+  };
+  const readmeBase = ["# Interfaces", "", "```", "first", "```", "", "middle", "", "```", "second", "```", "", "end", ""].join("\n");
+  write("interfaces/http/openapi.json", dupSchema());
+  write("interfaces/README.md", readmeBase);
+  commit("base");
+
+  // 1) Repro 1: chmod 0755 on openapi.json stays on structural JSON diff, so relocating between identical 3-line windows resets.
+  git("checkout", "-b", "chmod-safe");
+  write("interfaces/http/openapi.json", dupSchema({ safeType: "string" }));
+  chmodSync(join(dir, "interfaces/http/openapi.json"), 0o755);
+  commit("chmod safe");
+  const chmodSafe = prDiff().digest;
+
+  git("checkout", "main");
+  git("checkout", "-b", "chmod-danger");
+  write("interfaces/http/openapi.json", dupSchema({ dangerType: "string" }));
+  chmodSync(join(dir, "interfaces/http/openapi.json"), 0o755);
+  commit("chmod danger");
+  assert.notEqual(chmodSafe, prDiff().digest);
+
+  // 2) Repro 2: whole-number float `0.0` triggers fallback off structural JSON, yet duplicate-line base keeps `@@` offsets so relocation resets.
+  git("checkout", "main");
+  write("interfaces/http/openapi.json", dupSchema({ floatVal: "0.0" }));
+  commit("base with 0.0 float");
+
+  git("checkout", "-b", "float-safe");
+  write("interfaces/http/openapi.json", dupSchema({ safeType: "string", floatVal: "0.0" }));
+  commit("float safe");
+  const floatSafe = prDiff().digest;
+
+  git("checkout", "main");
+  git("checkout", "-b", "float-danger");
+  write("interfaces/http/openapi.json", dupSchema({ dangerType: "string", floatVal: "0.0" }));
+  commit("float danger");
+  assert.notEqual(floatSafe, prDiff().digest);
+
+  // 3) Repro 3: duplicate 2-line insert windows in README.md keep `@@` offsets so relocating an insertion resets.
+  git("checkout", "main");
+  git("checkout", "-b", "md-first");
+  write("interfaces/README.md", readmeBase.replace("first\n```\n\nmiddle", "first\n```\nNEW NOTE\n\nmiddle"));
+  commit("insert at first block");
+  const mdFirst = prDiff().digest;
+
+  git("checkout", "main");
+  git("checkout", "-b", "md-second");
+  write("interfaces/README.md", readmeBase.replace("second\n```\n\nend", "second\n```\nNEW NOTE\n\nend"));
+  commit("insert at second block");
+  assert.notEqual(mdFirst, prDiff().digest);
+});
+
+test("diffJsonValues handles RFC 6901 escaping, prototype property names, and array changes safely", () => {
+  const oldDoc = JSON.parse('{"a~b/c": 1, "__proto__": {"x": 1}, "constructor": "a", "toString": "b", "items": ["x", "y"]}');
+  const newDoc = JSON.parse('{"a~b/c": 2, "__proto__": {"x": 2}, "constructor": "a", "toString": "c", "items": ["y", "x", "z"]}');
+  const ops = diffJsonValues(oldDoc, newDoc);
+  assert.ok(ops.some((op) => op.includes('"/a~0b~1c"')));
+  assert.ok(ops.some((op) => op.includes('"/__proto__/x"')));
+  assert.ok(ops.some((op) => op.includes('"/toString"')));
+  assert.ok(ops.some((op) => op.includes('"/items/0"')));
+  assert.ok(ops.some((op) => op.includes('"/items/2"')));
+  assert.ok(!ops.some((op) => op.includes('"/constructor"')));
 });
 
 test("SQL schema listings flag migrations, version bumps and risky column changes", () => {
