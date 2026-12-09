@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "3d45f4a23577"
+sourceHash: "833458d50401"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -326,7 +326,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `lite_app` | 轻应用页面 | 可选 |
 | `note` | 收藏中的笔记及其条目 | 可选 |
 
-封面可以是上传的图片，也可以是 `https://` 图片地址。守护进程会自行下载地址中的图片，仅通过 HTTPS，且仅访问公网主机，然后将其作为照片上传。
+封面可以是上传的图片，也可以是 `https://` 图片地址，格式为 JPEG、PNG 或 BMP（与发布照片时相同）。守护进程会自行下载地址中的图片，仅通过 HTTPS，且仅访问公网主机，然后将其作为照片上传。其他格式（如 WebP 或 GIF）的封面会在发送任何内容之前，使任务以 `moment_post_media_unsupported` 失败。
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
