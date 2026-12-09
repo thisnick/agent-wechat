@@ -275,6 +275,22 @@ export function interfaceDiff({ base, head = "HEAD", cwd = root }) {
 }
 
 /**
+ * Returns the git tree object ID of `interfaces` at `ref`, or `undefined` when missing.
+ * Used only to honor legacy `tree=<sha>` approvals written before diff digests existed.
+ */
+export function interfaceTree({ ref = "HEAD", cwd = root }) {
+  try {
+    return execFileSync("git", ["rev-parse", "--verify", `${ref}:interfaces`], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Reads the recorded approval digest from the bot comment's marker.
  * Returns the recorded `diff=<hex>` digest, `"tree:<hex>"` for a legacy tree-hash record
  * (which never matches a diff digest), or `undefined` when no approval is recorded.
@@ -303,15 +319,18 @@ function formatDigest(digest) {
 /**
  * `canRecord` is false when this run's token can't write the record (a fork's PR). Such a PR
  * never gets a record, so waiting for one would only delay the failure. `recentLabel` is false
- * when the label was added more than RECENT_LABEL_MINUTES ago.
+ * when the label was added more than RECENT_LABEL_MINUTES ago. `currentTree` is optional and
+ * preserves legacy `tree=<sha>` approvals while `HEAD:interfaces` is unchanged.
  */
-export function decide({ changed, labeled, approvedDiff, currentDiff, labelAdded, canRecord = true, recentLabel = true }) {
+export function decide({ changed, labeled, approvedDiff, currentDiff, currentTree, labelAdded, canRecord = true, recentLabel = true }) {
   // An added label is recorded even when no listing changed yet, so a later push that
   // changes them resets it at once.
   if (labelAdded) return { pass: true, action: ACTION.record, message: `Approved interface diff ${currentDiff.slice(0, 12)}.` };
   if (!changed) return { pass: true, action: ACTION.none, message: "No interface listing changed; no approval needed." };
   if (labeled && approvedDiff === currentDiff)
     return { pass: true, action: ACTION.none, message: `Approval covers the current interface diff ${currentDiff.slice(0, 12)}.` };
+  if (labeled && currentTree && approvedDiff === `tree:${currentTree}`)
+    return { pass: true, action: ACTION.none, message: `Legacy approval covers the current interfaces tree ${currentTree.slice(0, 12)}.` };
   // The label is on the PR but no approval is recorded: the run for the label event
   // hasn't written it yet. Wait for it rather than removing the owner's label (#1122).
   // Recording the current diff here instead could approve a push that landed
@@ -408,8 +427,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (error && labeled && !labelAdded)
       return { outcome: { pass: false, action: ACTION.wait, message: `Could not read the recorded approval: ${error.message}` }, error };
     const approvedDiff = parseRecordedApproval(existing?.body);
+    const currentTree = approvedDiff?.startsWith("tree:") ? interfaceTree({}) : undefined;
     const recent = labeled && !labelAdded && approvedDiff === undefined ? await labelIsRecent() : true;
-    return { outcome: decide({ changed, labeled, approvedDiff, currentDiff, labelAdded, canRecord, recentLabel: recent }), error };
+    return { outcome: decide({ changed, labeled, approvedDiff, currentDiff, currentTree, labelAdded, canRecord, recentLabel: recent }), error };
   };
   let outcome = await awaitRecord({
     first: await evaluate(),

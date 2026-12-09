@@ -4,7 +4,17 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { awaitRecord, decide, diffJsonValues, interfaceDiff, mayMarkUnapproved, normalizeDiff, parseRecordedApproval, unrecorded } from "./approval.mjs";
+import {
+  awaitRecord,
+  decide,
+  diffJsonValues,
+  interfaceDiff,
+  interfaceTree,
+  mayMarkUnapproved,
+  normalizeDiff,
+  parseRecordedApproval,
+  unrecorded,
+} from "./approval.mjs";
 import { compareListing, parseChangesets, parseListing, renderComment, surface } from "./review.mjs";
 
 const listing = (rows) => parseListing(`# header\n${rows.join("\n")}\n`);
@@ -239,10 +249,25 @@ test("approval follows the label and resets when the listings change afterwards"
   const reset = decide({ changed: true, labeled: true, approvedDiff: "aaa", currentDiff: "bbb" });
   assert.equal(reset.pass, false);
   assert.equal(reset.action, "reset");
-  // Legacy tree=<sha> comments do not falsely approve a push and reset immediately without waiting.
+  // Legacy tree=<sha> comments stay covered while HEAD:interfaces matches, and reset immediately once it changes.
   const legacyApproved = parseRecordedApproval("<!-- agent-wechat-interfaces-approval tree=0123456789abcdef0123456789abcdef01234567 -->");
   assert.equal(legacyApproved, "tree:0123456789abcdef0123456789abcdef01234567");
-  const legacyReset = decide({ changed: true, labeled: true, approvedDiff: legacyApproved, currentDiff: "bbb" });
+  const legacyCovered = decide({
+    changed: true,
+    labeled: true,
+    approvedDiff: legacyApproved,
+    currentDiff: "bbb",
+    currentTree: "0123456789abcdef0123456789abcdef01234567",
+  });
+  assert.equal(legacyCovered.pass, true);
+  assert.equal(legacyCovered.action, "none");
+  const legacyReset = decide({
+    changed: true,
+    labeled: true,
+    approvedDiff: legacyApproved,
+    currentDiff: "bbb",
+    currentTree: "fedcba9876543210fedcba9876543210fedcba98",
+  });
   assert.equal(legacyReset.pass, false);
   assert.equal(legacyReset.action, "reset");
   assert.match(legacyReset.message, /legacy tree 0123456789ab/);
@@ -419,6 +444,7 @@ test("clean merge of unrelated main interface changes keeps the approval digest"
   const approved = prDiff();
   assert.equal(approved.changed, true);
   assert.match(approved.digest, /^[0-9a-f]{64}$/);
+  assert.match(interfaceTree({ cwd: git("rev-parse", "--show-toplevel") }), /^[0-9a-f]{40}$/);
 
   // 1) Unrelated main commit touches a DIFFERENT interfaces/ file.
   git("checkout", "main");
