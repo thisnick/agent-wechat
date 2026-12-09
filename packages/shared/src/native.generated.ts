@@ -4960,7 +4960,7 @@ usageError: string | null,
  * Error code from fetching details, when that failed. Null otherwise.
  */
 detailsError: string | null, };
-export type StickerCollection = "saved" | "packs";
+export type StickerCollectionId = "saved" | "packs";
 export type MetadataKind = "contacts" | "group_catalog" | "contact_catalog" | "members" | "group_detail" | "avatar";
 export type MessageCommittedEvent = {
 /**
@@ -5389,7 +5389,7 @@ export type StickerCollectionsChangedEvent = {
 /**
  * Which collection changed.
  */
-collectionId: StickerCollection,
+collectionId: StickerCollectionId,
 /**
  * The collection's new revision.
  */
