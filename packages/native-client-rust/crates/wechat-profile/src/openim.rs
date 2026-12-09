@@ -224,6 +224,34 @@ pub fn apply_openim_contact(
     )
 }
 
+/// Move a WeCom chat in the chat list after a synced pin or unpin, as Linux's
+/// command 400 and CGI 881 paths do: `SessionTable.sort_timestamp` becomes
+/// `sort_timestamp` when the chat exists and sorts earlier. The pin itself is
+/// the contact row's flag bit `0x800`. Returns whether the session changed.
+pub fn apply_openim_pin_transition(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    username: &str,
+    sort_timestamp: u32,
+    options: &WriteOptions,
+) -> Result<bool> {
+    ownership(location, keys, options)?;
+    identity(username)?;
+    if sort_timestamp == 0 {
+        return Err(ProfileError::InvalidQuery);
+    }
+    let db = find_database(location, "session.db")?;
+    let mut session = open_write(location, &db, keys, options.allow_plaintext)?;
+    check_known_table(&session, "SessionTable")?;
+    let tx = session.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE SessionTable SET sort_timestamp=?2 WHERE username=?1 AND COALESCE(sort_timestamp,0)<?2",
+        params![username, sort_timestamp],
+    )? == 1;
+    tx.commit()?;
+    Ok(changed)
+}
+
 /// Remove one WeCom contact as command 402 does:
 ///
 /// 1. `contact.db`: `DELETE FROM contact WHERE id = ?`, with `id` looked up in

@@ -2445,7 +2445,8 @@ relation: string, classification?: PeerClassification,
 privacy?: NativeContactPrivacySettings,
 /**
  * Version to send as `expectedVersion` when changing this contact's privacy
- * or remark. It changes when the privacy or the relationship changes.
+ * or remark. It changes when the privacy or the relationship changes. A
+ * WeCom contact has one too, for its remark, alongside `privacyUnavailable`.
  */
 privacyVersion?: string,
 /**
@@ -2461,7 +2462,8 @@ remarkPending?: boolean,
 /**
  * Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:
  * `contact_privacy_unresolved` (refresh the contact),
- * `ordinary_contact_required` (not supported for this contact),
+ * `ordinary_contact_required` (no privacy settings for this contact; a
+ * WeCom contact still has a `privacyVersion` for its remark),
  * `profile_identity_unavailable` or `contact_flags_unresolved`.
  */
 privacyUnavailable?: string,
@@ -2713,13 +2715,15 @@ export type NativeContactUpdate = {
 privacy?: NativeContactPrivacySettings,
 /**
  * New personal remark: a string sets it, `null` clears it, and omitting
- * it keeps the current remark. Outer whitespace is removed.
+ * it keeps the current remark. Outer whitespace is removed. For a WeCom
+ * contact, the operation finishes when contact sync brings the remark.
  */
 remark?: string | null,
 /**
  * The contact's complete new set of labels, as IDs from
  * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
- * change when WeChat sends the contact back through contact sync.
+ * change when WeChat sends the contact back through contact sync. WeCom
+ * contacts take no labels (`wecom_labels_unsupported`).
  */
 labelIds?: Array<number>,
 /**

@@ -15,10 +15,13 @@ mod label_edits;
 mod mutation;
 #[path = "contact_wecom.rs"]
 mod wecom;
+#[path = "contact_wecom_edits.rs"]
+mod wecom_edits;
 pub use mutation::ContactMutation;
 pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
 pub(crate) use wecom::is_wecom;
+pub(super) use wecom_edits::wecom_chat_setting;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -136,6 +139,13 @@ impl Core {
             let contact = reader.contact(id)?;
             if ordinary_privacy_contact(&contact, own).is_err() {
                 item["privacyUnavailable"] = json!("ordinary_contact_required");
+                // A WeCom contact has no privacy settings, but its remark can
+                // be edited against this version of its flags.
+                if wecom::is_wecom(id) {
+                    if let Ok(snapshot) = canonical_privacy(account, id, &contact) {
+                        item["privacyVersion"] = json!(snapshot.version);
+                    }
+                }
                 continue;
             }
             if !self.contact_privacy_resolved(account, id)? {

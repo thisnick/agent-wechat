@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
-sourceHash: "7689c39784d0"
+sourceHash: "08dd0db0e1ff"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -158,7 +158,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
 </TabItem>
 </Tabs>
 
-置顶适用于已在聊天列表中的普通单聊和群聊。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
+置顶适用于单聊（包括企业微信（`@openim`）聊天）以及已在聊天列表中的群聊。企业微信聊天的置顶或静音会在微信将该联系人信息同步回来后完成。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
 
 ## 关注新消息 \{#follow-new-messages}
 

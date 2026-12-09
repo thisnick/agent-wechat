@@ -134,10 +134,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ),
     ("upload_in_use", StatusCode::CONFLICT),
     // WeCom (`@openim`) contacts: a group is given for someone who isn't a
-    // WeCom person, no group or saved ticket says where to find them, or a
-    // privacy option WeCom requests don't offer was chosen.
+    // WeCom person, no group or saved ticket says where to find them, a
+    // privacy option WeCom requests don't offer was chosen, or labels were
+    // set on a WeCom contact (the official client offers none).
     ("wecom_contact_required", StatusCode::BAD_REQUEST),
     ("wecom_context_required", StatusCode::BAD_REQUEST),
+    ("wecom_labels_unsupported", StatusCode::BAD_REQUEST),
     ("wecom_privacy_unsupported", StatusCode::BAD_REQUEST),
     ("mention_all_forbidden", StatusCode::FORBIDDEN),
     (

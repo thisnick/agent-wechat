@@ -27,8 +27,8 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/contact-requests",id:"sendContactRequest",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::Type("NativeContactRequestSend"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Send one friend request with an account-bound discovery reference."},
     Route {method:"POST",path:"/v1/accounts/{a}/contact-requests/{id}/accept",id:"acceptContactRequest",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::Type("NativeContactRequestAccept"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Accept the exact inspected incoming request."},
     Route {method:"DELETE",path:"/v1/accounts/{a}/contact-requests/{id}",id:"deleteContactRequest",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::Type("NativeContactRequestVersion"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Delete local request history; does not reject or cancel on the server."},
-    Route {method:"DELETE",path:"/v1/accounts/{a}/contacts/{id}",id:"removeContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::None,query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Remove this account contact relationship, preserving chat history."},
-    Route {method:"PATCH",path:"/v1/accounts/{a}/contacts/{id}",id:"updateContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Required,request:Body::Type("NativeContactUpdate"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Change relationship privacy, the remark or the labels against the inspected version."},
+    Route {method:"DELETE",path:"/v1/accounts/{a}/contacts/{id}",id:"removeContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Optional,request:Body::None,query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Remove this contact, ordinary or WeCom, keeping chat history. With an Idempotency-Key, a repeat returns the original operation."},
+    Route {method:"PATCH",path:"/v1/accounts/{a}/contacts/{id}",id:"updateContact",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::Optional,request:Body::Type("NativeContactUpdate"),query:Body::None,response:Body::Type("NativeOperation"),status:202,sdk:&[("response","NativeOperation")],summary:"Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. With an Idempotency-Key, a repeat returns the original operation."},
     Route {method:"GET",path:"/v1/accounts/{a}/contact-mutations/by-idempotency-key",id:"contactMutationByKey",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("ContactMutationKeyQuery"),response:Body::Type("NativeOperation"),status:200,sdk:&[("response","NativeOperation")],summary:"Inspect a contact operation using its original idempotency key."},
 
     Route {method:"GET",path:"/v1/accounts/{a}/moments",id:"listMoments",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentsQuery"),response:Body::Type("MomentPage"),status:200,sdk:&[("response","MomentPage")],summary:"List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile."},
@@ -956,7 +956,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
+        summary: "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
     },
     Route {
         method: "PUT",
@@ -970,7 +970,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Pin or unpin a chat.",
+        summary: "Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
     },
     Route {
         method: "GET",
