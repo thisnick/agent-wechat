@@ -22,6 +22,9 @@ use crate::transport::{AsyncByteStream, ReadOutcome, StreamTransport, TransportE
 /// The name the official client presents (SNI) when it uploads Moments media
 /// over TLS.
 const TLS_SERVER_NAME: &str = "sni.wxapp.tc.qq.com";
+/// The name it presents when it downloads a Moments video over TLS
+/// (`clicfg_cdn_c2c_sni_hostname`).
+const DOWNLOAD_SERVER_NAME: &str = "wxapp.tc.qq.com";
 /// TLS goes to port 443, whatever TCP ports the route lists.
 const TLS_PORT: u16 = 443;
 /// Longest a connection may take, within the request's own timeout.
@@ -39,6 +42,7 @@ pub(super) struct Link<'a> {
     streams: &'a dyn StreamTransport,
     route: &'a SnsCdnRoute,
     timeout: Duration,
+    server_name: &'static str,
     /// Whether any byte of this upload was written to a connection.
     sent: bool,
 }
@@ -53,7 +57,20 @@ impl<'a> Link<'a> {
             streams,
             route,
             timeout,
+            server_name: TLS_SERVER_NAME,
             sent: false,
+        }
+    }
+
+    /// A link for a video download: the download SNI.
+    pub(super) fn download(
+        streams: &'a dyn StreamTransport,
+        route: &'a SnsCdnRoute,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            server_name: DOWNLOAD_SERVER_NAME,
+            ..Self::new(streams, route, timeout)
         }
     }
 
@@ -70,15 +87,33 @@ impl<'a> Link<'a> {
                 ))
                 .context(crate::NativeRequestNotSubmitted));
         }
+        let (stream, index) = self
+            .open(&self.route.config.server_ips)
+            .await
+            .map_err(|error| {
+                if self.sent || error.downcast_ref::<SnsCarrierUnsupported>().is_some() {
+                    error
+                } else {
+                    error.context(crate::NativeRequestNotSubmitted)
+                }
+            })?;
+        Ok((stream, index, TLS_PORT))
+    }
+
+    /// A TLS connection to port 443 of the first of `ips` that accepts one,
+    /// with this link's server name, and the index of its address. A
+    /// transport that opens no TLS fails at once with
+    /// [`SnsCarrierUnsupported::Tls`].
+    pub(super) async fn open(&self, ips: &[Ipv4Addr]) -> Result<(Box<dyn AsyncByteStream>, usize)> {
         let mut last = None;
         let timeout = CONNECT_TIMEOUT.min(self.timeout);
-        for (index, ip) in self.route.config.server_ips.iter().enumerate() {
+        for (index, ip) in ips.iter().enumerate() {
             let opened = self
                 .streams
-                .connect_tls(&ip.to_string(), TLS_PORT, TLS_SERVER_NAME, timeout)
+                .connect_tls(&ip.to_string(), TLS_PORT, self.server_name, timeout)
                 .await;
             match opened {
-                Ok(stream) => return Ok((stream, index, TLS_PORT)),
+                Ok(stream) => return Ok((stream, index)),
                 Err(error) if tls_unsupported(&error) => {
                     return Err(error
                         .context(SnsCarrierUnsupported::Tls)
@@ -87,17 +122,12 @@ impl<'a> Link<'a> {
                 Err(error) => last = Some(error),
             }
         }
-        let error = last
+        Err(last
             .unwrap_or_else(|| anyhow::anyhow!("Moments CDN route has no address"))
             .context(format!(
                 "No Moments CDN address accepted a TLS connection ({})",
                 self.route
-            ));
-        Err(if self.sent {
-            error
-        } else {
-            error.context(crate::NativeRequestNotSubmitted)
-        })
+            )))
     }
 
     /// Send a photo's frame (`head`, then the file in 256 KiB pieces) and
@@ -174,7 +204,7 @@ async fn photo_on(
             }
         }
         let before = buffer.len();
-        let more = read_more(stream, &mut buffer, timeout)
+        let more = read_more(stream, &mut buffer, timeout, MAX_REPLY_BYTES)
             .await
             .with_context(|| reply_note(received, &first))?;
         ensure!(
@@ -206,7 +236,7 @@ async fn step_on(
     stream.write_all(request, timeout).await?;
     let mut buffer = Vec::new();
     loop {
-        let closed = !read_more(stream, &mut buffer, timeout).await?;
+        let closed = !read_more(stream, &mut buffer, timeout, MAX_REPLY_BYTES).await?;
         if let Some((status, body)) = http_response(&buffer, closed)? {
             if status != 200 {
                 return Err(anyhow::Error::new(crate::CdnHttpStatus { status }));
@@ -223,16 +253,15 @@ fn tls_unsupported(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Read more of a reply into `buffer`; false when the peer closed.
-async fn read_more(
+/// Read more of a reply into `buffer`, which may hold up to twice `max`
+/// bytes; false when the peer closed.
+pub(super) async fn read_more(
     stream: &mut dyn AsyncByteStream,
     buffer: &mut Vec<u8>,
     timeout: Duration,
+    max: usize,
 ) -> Result<bool> {
-    ensure!(
-        buffer.len() <= 2 * MAX_REPLY_BYTES,
-        "Moments upload reply too large"
-    );
+    ensure!(buffer.len() <= 2 * max, "Moments CDN reply too large");
     let mut piece = [0u8; READ_BYTES];
     match stream.read(&mut piece, timeout).await? {
         ReadOutcome::Bytes(read) => {
@@ -241,8 +270,7 @@ async fn read_more(
         }
         ReadOutcome::Eof => Ok(false),
         ReadOutcome::TimedOut => {
-            Err(anyhow::Error::new(TransportError::Timeout)
-                .context("Moments upload reply timed out"))
+            Err(anyhow::Error::new(TransportError::Timeout).context("Moments CDN reply timed out"))
         }
     }
 }

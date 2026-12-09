@@ -345,7 +345,7 @@ Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`
 <Aside title="Good to know">
 - **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. Deleting a post again is harmless.
 - **Photos and videos upload only over an encrypted connection.** If WeChat offers none for your account, or the host can't open one, the post fails before anything is sent (`moment_upload_unsupported`). The official client would fall back to an unencrypted connection; agent-wechat doesn't.
-- **A deleted post drops out of your feed and album.** Read by its ID, it can still come back marked `deleted: true` (its photos and video aren't served), or as not found once the profile no longer holds it.
+- **A deleted post drops out of your feed and album.** Read by its ID within 30 days, it comes back marked `deleted: true`, with only its ID, author and time once the profile no longer holds it; its photos and video aren't served.
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
 </Aside>

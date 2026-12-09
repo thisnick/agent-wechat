@@ -336,7 +336,7 @@ Add `author=WXID` for an album and `before=NEXT` for older posts.
 
 The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
 
-Photos and videos are downloaded only over HTTPS, with the server's certificate checked. If a video's server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers. Some video servers do this today, so their videos can't be downloaded yet.
+Photos and videos are downloaded only over encrypted connections, with the server's certificate checked. As in the official client, a video on one of WeChat's video servers comes through the Moments CDN; anything else comes from its own server over HTTPS. Where the official client would fall back to an unencrypted connection, agent-wechat uses HTTPS or refuses. If a server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers.
 
 ### Moments notices
 

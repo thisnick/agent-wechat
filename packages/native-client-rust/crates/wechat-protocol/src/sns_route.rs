@@ -111,12 +111,25 @@ impl SnsCdnRoute {
 pub struct SnsCdnRoutes {
     pub(super) photo: SnsCdnRoute,
     pub(super) video: SnsCdnRoute,
+    /// The download routes of a video and of a video post's thumbnail
+    /// (operation 2), when `getcdndns` has one.
+    pub(super) video_download: Option<SnsCdnRoute>,
+    pub(super) thumb_download: Option<SnsCdnRoute>,
 }
 
 impl std::fmt::Debug for SnsCdnRoutes {
     /// Each route's source and addresses; credentials are left out.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "photo: {}; video: {}", self.photo, self.video)
+        write!(f, "photo: {}; video: {}", self.photo, self.video)?;
+        for (name, route) in [
+            ("video download", &self.video_download),
+            ("thumbnail download", &self.thumb_download),
+        ] {
+            if let Some(route) = route {
+                write!(f, "; {name}: {route}")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -125,6 +138,14 @@ impl SnsCdnRoutes {
         match kind {
             SnsUploadKind::Photo => &self.photo,
             SnsUploadKind::Video => &self.video,
+        }
+    }
+
+    /// The download route for `target`, when there is one.
+    pub(super) fn download(&self, target: SnsDownloadTarget) -> Option<&SnsCdnRoute> {
+        match target {
+            SnsDownloadTarget::Video => self.video_download.as_ref(),
+            SnsDownloadTarget::VideoThumb => self.thumb_download.as_ref(),
         }
     }
 }
@@ -162,12 +183,12 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
         group(3)?.context("No Moments CDN route")
     };
     let identity = (normal.version, u32::try_from(normal.uin)?);
-    let route = |app: u32, file_type: u32| -> Result<SnsCdnRoute> {
+    let route = |app: u32, file_type: u32, op: u32| -> Result<SnsCdnRoute> {
         let query = RouteQuery {
             biz: SNS_BIZ,
             app,
             file_type,
-            op: UPLOAD_OP,
+            op,
         };
         if p::optional(&response, 5)?.is_some() {
             if let Some(entry) = route_table(&response, 5, identity, account, query)? {
@@ -188,9 +209,15 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
         }
         fallback()
     };
+    // Downloads look up the same table with operation 2; without a route
+    // the official client downloads from the address's own host.
+    let download =
+        |target: SnsDownloadTarget| route(target.app(), target.file_type(), DOWNLOAD_OP).ok();
     Ok(SnsCdnRoutes {
-        photo: route(SNS_PHOTO_APP_TYPE, SNS_PHOTO_FILE_TYPE)?,
-        video: route(SNS_VIDEO_APP_TYPE, SNS_VIDEO_FILE_TYPE)?,
+        photo: route(SNS_PHOTO_APP_TYPE, SNS_PHOTO_FILE_TYPE, UPLOAD_OP)?,
+        video: route(SNS_VIDEO_APP_TYPE, SNS_VIDEO_FILE_TYPE, UPLOAD_OP)?,
+        video_download: download(SnsDownloadTarget::Video),
+        thumb_download: download(SnsDownloadTarget::VideoThumb),
     })
 }
 

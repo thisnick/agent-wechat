@@ -41,13 +41,22 @@ pub(super) fn put_field(out: &mut Vec<u8>, key: &str, value: &[u8]) {
 /// command (big-endian), the UIN (little-endian, as the official client
 /// writes it), ten zero bytes and the body length (big-endian).
 pub(super) fn frame_header(body_len: u32, uin: u32) -> Result<[u8; FRAME_HEADER_BYTES]> {
+    frame_header_for(SNS_UPLOAD_CMD, body_len, uin)
+}
+
+/// [`frame_header`] for another stream command, such as a download's.
+pub(super) fn frame_header_for(
+    command: u16,
+    body_len: u32,
+    uin: u32,
+) -> Result<[u8; FRAME_HEADER_BYTES]> {
     let total = body_len
         .checked_add(FRAME_HEADER_BYTES as u32)
         .context("Moments upload frame too large")?;
     let mut header = [0u8; FRAME_HEADER_BYTES];
     header[0] = FRAME_MAGIC;
     header[1..5].copy_from_slice(&total.to_be_bytes());
-    header[5..7].copy_from_slice(&SNS_UPLOAD_CMD.to_be_bytes());
+    header[5..7].copy_from_slice(&command.to_be_bytes());
     header[7..11].copy_from_slice(&uin.to_le_bytes());
     header[21..25].copy_from_slice(&body_len.to_be_bytes());
     Ok(header)

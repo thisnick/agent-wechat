@@ -10,15 +10,17 @@
 //! Every download is requested over HTTPS, with the server's certificate
 //! verified by the caller's transport, so nothing is fetched in the clear.
 //! For photos this is the official client's own fallback, which rewrites
-//! `http://` to `https://` by default. The official client fetches a video on
-//! one of its approved video hosts through the Moments CDN instead (a Mars
-//! stream request over TLS), which this crate does not implement yet; it
-//! requests the video's address over HTTPS. A host whose certificate is not
-//! valid for its name fails with `moments_media_certificate_mismatch`.
+//! `http://` to `https://` by default. A video, or a video post's thumbnail,
+//! on one of the official client's approved video hosts goes through the
+//! Moments CDN instead when `getcdndns` has a route offering TLS
+//! ([`download_sns_video_cdn`](crate::moments::download_sns_video_cdn)), as
+//! the official client sends it; this module fetches everything else. A host
+//! whose certificate is not valid for its name fails with
+//! `moments_media_certificate_mismatch`.
 use crate::transport::{
     CertificateNameMismatch, HttpMethod, HttpRequest, HttpTransport, TransportError,
 };
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Result};
 use std::time::Duration;
 use wechat_media::isaac64::Isaac64Keystream;
 
@@ -60,7 +62,23 @@ impl SnsMediaSource {
     /// The address to request and the decryption key. The key is zero when the
     /// address gives none and `<enc>` is not 1.
     pub fn request(&self) -> Result<(url::Url, u64)> {
-        let mut url = media_url(&self.url, self.kind)?;
+        let url = media_url(&self.url, self.kind)?;
+        self.with_key(url)
+    }
+
+    /// The address a Moments CDN download request carries: as
+    /// [`Self::request`] builds it, with `idx` and `token`, but the scheme
+    /// left as the post gives it, and unchanged byte for byte when nothing
+    /// is added.
+    pub(crate) fn cdn_url(&self) -> Result<String> {
+        let url = checked_url(&self.url)?;
+        if self.enc_idx == 0 || self.key == 0 {
+            return Ok(self.url.clone());
+        }
+        Ok(self.with_key(url)?.0.to_string())
+    }
+
+    fn with_key(&self, mut url: url::Url) -> Result<(url::Url, u64)> {
         let mut url_key = 0;
         if self.enc_idx != 0 && self.key != 0 {
             set_query(&mut url, "idx", &self.enc_idx.to_string());
@@ -101,13 +119,21 @@ fn set_query(url: &mut url::Url, name: &str, value: &str) {
 /// longer changes the result.
 pub fn media_url(value: &str, kind: SnsMediaKind) -> Result<url::Url> {
     let _ = kind;
+    let mut url = checked_url(value)?;
+    url.set_scheme("https")
+        .map_err(|_| anyhow::anyhow!("moments_media_source_invalid"))?;
+    Ok(url)
+}
+
+/// [`media_url`]'s checks, the scheme left as written.
+fn checked_url(value: &str) -> Result<url::Url> {
     ensure!(
         !value.is_empty()
             && value.len() <= 16 * 1024
             && !value.bytes().any(|b| b.is_ascii_control()),
         "moments_media_source_invalid"
     );
-    let mut url =
+    let url =
         url::Url::parse(value).map_err(|_| anyhow::anyhow!("moments_media_source_invalid"))?;
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let allowed = ["qpic.cn", "qq.com", "wechat.com"]
@@ -122,8 +148,6 @@ pub fn media_url(value: &str, kind: SnsMediaKind) -> Result<url::Url> {
             && allowed,
         "moments_media_source_not_allowed"
     );
-    url.set_scheme("https")
-        .map_err(|_| anyhow::anyhow!("moments_media_source_invalid"))?;
     Ok(url)
 }
 
@@ -141,6 +165,13 @@ pub enum SnsEncryption {
 impl SnsEncryption {
     /// Read the encryption headers of a reply.
     pub fn from_headers(kind: SnsMediaKind, header: impl Fn(&str) -> Option<String>) -> Self {
+        Self::read(kind == SnsMediaKind::Video, header)
+    }
+
+    /// The headers, with the encrypted prefix read only when `prefix`: the
+    /// official client's video downloaders read it, its photo downloader
+    /// does not.
+    fn read(prefix: bool, header: impl Fn(&str) -> Option<String>) -> Self {
         let number = |name: &str| {
             header(name)
                 .and_then(|v| v.trim().parse::<i64>().ok())
@@ -150,10 +181,19 @@ impl SnsEncryption {
             return Self::Whole;
         }
         let length = number("X-enclen");
-        if kind == SnsMediaKind::Video && number("X-encflag") != 0 && length > 0 {
+        if prefix && number("X-encflag") != 0 && length > 0 {
             return Self::Prefix(usize::try_from(length).unwrap_or(usize::MAX));
         }
         Self::None
+    }
+
+    /// What was removed, for a failure's reason.
+    fn describe(self) -> String {
+        match self {
+            Self::None => "not encrypted".into(),
+            Self::Whole => "whole file decrypted".into(),
+            Self::Prefix(length) => format!("first {length} bytes decrypted"),
+        }
     }
 
     /// Decrypt `data` in place with `key`. Encrypted bytes need a nonzero key.
@@ -180,6 +220,23 @@ pub struct SnsMediaReply {
 }
 
 impl SnsMediaReply {
+    /// A reply from another download path.
+    pub(crate) fn new(
+        body: Vec<u8>,
+        encryption: SnsEncryption,
+        key: u64,
+        kind: SnsMediaKind,
+        md5: Option<String>,
+    ) -> Self {
+        Self {
+            body,
+            encryption,
+            key,
+            kind,
+            md5,
+        }
+    }
+
     /// Decrypt what the reply's headers say is encrypted, and check the
     /// advertised MD5 and that the result is an image or an MP4. This is CPU
     /// work over up to [`MAX_SNS_VIDEO_BYTES`]: run it off async workers.
@@ -192,7 +249,10 @@ impl SnsMediaReply {
             md5,
         } = self;
         encryption.decrypt(&mut body, key)?;
-        check_plain(kind, md5.as_deref(), &body)?;
+        check_plain(kind, md5.as_deref(), &body).map_err(|reason| {
+            anyhow::anyhow!("{reason}, {}", encryption.describe())
+                .context("moments_media_integrity_failed")
+        })?;
         Ok(body)
     }
 }
@@ -209,6 +269,24 @@ impl SnsMediaReply {
 pub async fn download_sns_media_async(
     source: &SnsMediaSource,
     http: &dyn HttpTransport,
+) -> Result<SnsMediaReply> {
+    download(source, http, source.kind == SnsMediaKind::Video).await
+}
+
+/// [`download_sns_media_async`] for a video post's thumbnail (an image),
+/// which the official client fetches with its video downloader: the reply's
+/// encrypted prefix (`X-encflag`/`X-enclen`) is read as for a video.
+pub async fn download_sns_video_thumb_async(
+    source: &SnsMediaSource,
+    http: &dyn HttpTransport,
+) -> Result<SnsMediaReply> {
+    download(source, http, true).await
+}
+
+async fn download(
+    source: &SnsMediaSource,
+    http: &dyn HttpTransport,
+    prefix: bool,
 ) -> Result<SnsMediaReply> {
     let (url, key) = source.request()?;
     let max = match source.kind {
@@ -248,7 +326,16 @@ pub async fn download_sns_media_async(
         })?;
     let failed = |reason: String| anyhow::anyhow!(reason).context("moments_media_download_failed");
     if response.status != 200 {
-        return Err(failed(format!("HTTP status {}", response.status)));
+        // The start of the server's error text, printable characters only.
+        let text: String = String::from_utf8_lossy(&response.body)
+            .chars()
+            .filter(|c| c.is_ascii_graphic() || *c == ' ')
+            .take(80)
+            .collect();
+        return Err(failed(format!(
+            "HTTP status {}, body \"{text}\"",
+            response.status
+        )));
     }
     let length = response
         .content_length()
@@ -269,8 +356,7 @@ pub async fn download_sns_media_async(
             response.body.len()
         )));
     }
-    let encryption =
-        SnsEncryption::from_headers(source.kind, |name| response.header(name).map(str::to_owned));
+    let encryption = SnsEncryption::read(prefix, |name| response.header(name).map(str::to_owned));
     Ok(SnsMediaReply {
         body: response.body,
         encryption,
@@ -281,26 +367,29 @@ pub async fn download_sns_media_async(
 }
 
 /// The plain file must match its advertised MD5 and be an image or an MP4.
-fn check_plain(kind: SnsMediaKind, md5: Option<&str>, bytes: &[u8]) -> Result<()> {
+/// A failure is what failed: the MD5s, or the size and the first bytes (the
+/// file's signature).
+fn check_plain(
+    kind: SnsMediaKind,
+    md5: Option<&str>,
+    bytes: &[u8],
+) -> std::result::Result<(), String> {
     if let Some(expected) = md5.filter(|v| !v.is_empty()) {
         let actual = hex::encode(crate::crypto::md5(bytes));
-        ensure!(
-            actual.eq_ignore_ascii_case(expected),
-            "moments_media_integrity_failed"
-        );
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(format!("MD5 {actual}, the post gives {expected}"));
+        }
     }
+    let start = hex::encode(&bytes[..bytes.len().min(8)]);
     match kind {
-        SnsMediaKind::Image => {
-            if wechat_media::inspect_image(bytes).is_err() {
-                bail!("moments_media_integrity_failed");
-            }
-        }
-        SnsMediaKind::Video => {
-            ensure!(
-                bytes.len() >= 12 && &bytes[4..8] == b"ftyp",
-                "moments_media_integrity_failed"
-            );
-        }
+        SnsMediaKind::Image if wechat_media::inspect_image(bytes).is_err() => Err(format!(
+            "{} bytes, not a known image (starts {start})",
+            bytes.len()
+        )),
+        SnsMediaKind::Video if bytes.len() < 12 || &bytes[4..8] != b"ftyp" => Err(format!(
+            "{} bytes, no MP4 ftyp box (starts {start})",
+            bytes.len()
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }

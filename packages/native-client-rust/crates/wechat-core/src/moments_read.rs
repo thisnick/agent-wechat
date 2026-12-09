@@ -13,8 +13,10 @@
 //! 1. The `moment-deleted:<id>` receipt, written when WeChat accepted this
 //!    account's deletion and removed by retention after 30 days. While it is
 //!    kept, the post reads as deleted without asking WeChat, which refuses a
-//!    lookup of a deleted post. With no stored row the read answers
-//!    `moment_not_found`.
+//!    lookup of a deleted post: the stored post, or, once a page window
+//!    dropped its row (as the album refresh right after the deletion does for
+//!    a post the album lists), its ID, author and creation time, which the
+//!    receipt keeps. Its text and media are not kept.
 //! 2. After the receipt expires, a plain read of this account's own stored
 //!    post that neither the feed nor an album lists asks WeChat once
 //!    (CGI 210), as a refresh does. A post WeChat returns is stored as the
@@ -39,6 +41,17 @@ use super::*;
 /// comment (an own stored post neither list holds) and is reported as
 /// `moments_rejected` everywhere else.
 const DELETED_OWN_POST_CODE: i32 = -2;
+
+/// What the deletion receipt keeps, as JSON: when the deletion was
+/// recorded and the post's creation time, so a read can still answer once
+/// the profile drops the post. An older receipt held only the time.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DeletionReceipt {
+    pub(super) deleted_at: i64,
+    #[serde(default)]
+    pub(super) create_time: u32,
+}
 
 /// The receipt kept once WeChat accepts the deletion of this account's own
 /// post. Retention removes it after 30 days.
@@ -71,6 +84,15 @@ impl Core {
     /// the last 30 days. For callers already on a read.
     pub(super) fn has_deletion_receipt(&self, account: &str, id: u64) -> Result<bool> {
         Ok(self.store.runtime(account, &deleted_key(id))?.is_some())
+    }
+
+    /// The post's creation time the deletion receipt keeps, 0 when the
+    /// receipt doesn't say.
+    fn receipt_create_time(&self, account: &str, id: u64) -> Result<u32> {
+        let raw = self.store.runtime(account, &deleted_key(id))?;
+        Ok(raw
+            .and_then(|raw| serde_json::from_slice::<DeletionReceipt>(&raw).ok())
+            .map_or(0, |receipt| receipt.create_time))
     }
 
     /// Whether WeChat accepted this account's deletion of the post within
@@ -139,10 +161,21 @@ impl Core {
         refresh: bool,
     ) -> Result<ReadMoment> {
         if self.moment_deleted(account, id).await? {
+            let a = account.to_owned();
             let post = self
-                .stored_moment(account, id)
-                .await?
-                .context(codes::MOMENT_NOT_FOUND)?;
+                .read(account, move |core| {
+                    if let Some(post) = core.profile_reader_owned(&a)?.moment(id)? {
+                        return Ok(post);
+                    }
+                    // A page window dropped the row: what the receipt keeps.
+                    Ok(MomentPost {
+                        id,
+                        username: core.account_state(&a)?.own_username.clone(),
+                        create_time: core.receipt_create_time(&a, id)?,
+                        ..MomentPost::default()
+                    })
+                })
+                .await?;
             return Ok(ReadMoment {
                 post,
                 deleted: true,

@@ -674,10 +674,13 @@ impl Core {
         ensure!(read.post.username == own, codes::MOMENT_NOT_OWN);
         // WeChat already reports it deleted: nothing is sent, and it is
         // recorded as an accepted deletion would be, so lists drop it.
+        let created = read.post.create_time;
         if read.deleted {
             let (core, owned) = (self.clone(), account.to_owned());
             let fence = work(move || core.session_fence(&owned)).await?;
-            let profile_error = self.record_moment_deletion(account, &fence, tid, own).await;
+            let profile_error = self
+                .record_moment_deletion(account, &fence, (tid, created), own)
+                .await;
             return Ok(MomentDeletion {
                 id: tid.to_string(),
                 profile_error,
@@ -747,7 +750,9 @@ impl Core {
                 return Err(error.context(codes::MOMENT_DELETE_UNCERTAIN));
             }
         };
-        let profile_error = self.record_moment_deletion(account, &fence, tid, own).await;
+        let profile_error = self
+            .record_moment_deletion(account, &fence, (tid, created), own)
+            .await;
         Ok(MomentDeletion {
             id: tid.to_string(),
             profile_error,
@@ -761,18 +766,20 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         fence: &SessionFence,
-        tid: u64,
+        (tid, create_time): (u64, u32),
         own: String,
     ) -> Option<String> {
         let profile_error = self
             .moment_fenced_write(account, fence, move |core, account| {
-                // The receipt first: the profile write below may fail.
-                let stamp = chrono::Utc::now().timestamp().to_string();
-                let kept = core.store.put_runtime(
-                    account,
-                    &super::read::deleted_key(tid),
-                    stamp.as_bytes(),
-                );
+                // The receipt first: the profile write below may fail. It
+                // keeps the creation time for a read after the row is gone.
+                let receipt = serde_json::to_vec(&super::read::DeletionReceipt {
+                    deleted_at: chrono::Utc::now().timestamp(),
+                    create_time,
+                })?;
+                let kept =
+                    core.store
+                        .put_runtime(account, &super::read::deleted_key(tid), &receipt);
                 let written = (|| {
                     let (location, keys) = core.profile_location_keys(account)?;
                     let options = core.write_options(account, POST_INTENT)?;

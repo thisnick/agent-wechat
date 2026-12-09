@@ -164,8 +164,12 @@ impl Core {
         Ok(prepared)
     }
 
-    /// The Moments upload routes, read from WeChat (`getcdndns`) for this job.
-    async fn moments_cdn_routes(self: &Arc<Self>, account: &str) -> Result<SnsCdnRoutes> {
+    /// The Moments CDN routes, read from WeChat (`getcdndns`): for a post's
+    /// uploads, or for a video download.
+    pub(crate) async fn moments_cdn_routes(
+        self: &Arc<Self>,
+        account: &str,
+    ) -> Result<SnsCdnRoutes> {
         self.session_request(account, "moments", |fence| {
             let (core, account) = (self.clone(), account.to_owned());
             async move {

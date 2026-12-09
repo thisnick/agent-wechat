@@ -29,12 +29,19 @@ use super::*;
 use anyhow::Context;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[path = "sns_download.rs"]
+mod download;
 #[path = "sns_link.rs"]
 mod link;
 #[path = "sns_route.rs"]
 mod route;
 #[path = "sns_wire.rs"]
 mod wire;
+use download::DOWNLOAD_OP;
+pub use download::{
+    download_sns_video_cdn, sns_download_carrier, SnsCdnDownloadNotes, SnsDownloadCarrier,
+    SnsDownloadTarget, SnsRouteStale, SNS_APPROVED_VIDEO_HOSTS,
+};
 pub use route::{decode_sns_cdn_routes, SnsCdnRoutes};
 use route::{SnsCdnRoute, SNS_BIZ, UPLOAD_OP};
 use wire::Fields;

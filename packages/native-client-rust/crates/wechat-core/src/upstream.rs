@@ -309,6 +309,19 @@ pub trait Upstream: Send + Sync {
     ) -> Result<MomentsReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Download a Moments video or a video post's thumbnail through the
+    /// Moments CDN on `routes` (command 10005, over TLS).
+    fn moments_cdn_download(
+        &self,
+        _routes: &wechat_protocol::moments::SnsCdnRoutes,
+        _source: &wechat_protocol::moments::SnsMediaSource,
+        _target: wechat_protocol::moments::SnsDownloadTarget,
+    ) -> Result<(
+        wechat_protocol::moments::SnsMediaReply,
+        wechat_protocol::moments::SnsCdnDownloadNotes,
+    )> {
+        bail!(unavailable(self.kind()))
+    }
     /// Upload one Moments photo or video to the Moments CDN on `routes`,
     /// sending each request once.
     fn moments_upload(

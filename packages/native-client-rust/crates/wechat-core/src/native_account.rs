@@ -358,6 +358,24 @@ impl crate::upstream::Upstream for BoundUpstream {
             request.send(scoped).await
         })
     }
+    fn moments_cdn_download(
+        &self,
+        routes: &wechat_protocol::moments::SnsCdnRoutes,
+        source: &wechat_protocol::moments::SnsMediaSource,
+        target: wechat_protocol::moments::SnsDownloadTarget,
+    ) -> Result<(
+        wechat_protocol::moments::SnsMediaReply,
+        wechat_protocol::moments::SnsCdnDownloadNotes,
+    )> {
+        block_on(wechat_protocol::moments::download_sns_video_cdn(
+            routes,
+            source,
+            target,
+            &*self.transport.streams,
+            &*self.public_http,
+            &*self.transport.clock,
+        ))
+    }
     fn moments_upload(
         &self,
         routes: &wechat_protocol::moments::SnsCdnRoutes,

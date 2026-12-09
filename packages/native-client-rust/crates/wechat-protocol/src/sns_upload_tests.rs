@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 
 const UIN: u32 = 0x0a0b_0c0d;
 
+#[path = "sns_download_tests.rs"]
+mod download;
+
 /// An independent field encoder for expected bodies: big-endian lengths.
 fn kv(pairs: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -311,7 +314,10 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     // The logged form names each route's source and addresses, no credentials.
     assert_eq!(
         format!("{sns:?}"),
-        "photo: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; video: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0"
+        "photo: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; \
+         video: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; \
+         video download: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; \
+         thumbnail download: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0"
     );
     assert_eq!(
         sns.photo.config.server_ips,
@@ -355,7 +361,10 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     assert_eq!(routed.video.config.auth_key, b"sns");
     assert_eq!(
         format!("{routed:?}"),
-        "photo: rule 5 5.5.5.5 ports 8080 tls 0 quic 0; video: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0"
+        "photo: rule 5 5.5.5.5 ports 8080 tls 0 quic 0; \
+         video: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; \
+         video download: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; \
+         thumbnail download: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0"
     );
     // A table naming another UIN is refused.
     let foreign = table(99, &rule_list, &entries);

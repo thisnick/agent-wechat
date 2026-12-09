@@ -520,6 +520,55 @@ fn store_unlisted(core: &Core, tid: u64, author: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_post_the_album_refresh_dropped_still_reads_as_deleted() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    core.moments_page("one", MomentQuery::new(None, None, None).unwrap())
+        .await
+        .unwrap();
+    // The newest own post, listed in the feed and in the own album, as an
+    // album read leaves it.
+    store_own_post(&core, BIG + 1, SELF);
+    store_page(
+        &core,
+        &MomentTimeline::Album(SELF.into()),
+        &[(BIG + 1, SELF)],
+    );
+    core.delete_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    // The album's first page, read again without the post, dropped its row,
+    // as the official client's page window drops it.
+    assert!(core
+        .profile_reader_owned("one")
+        .unwrap()
+        .moment(BIG + 1)
+        .unwrap()
+        .is_none());
+    // Within the receipt's 30 days it still reads as deleted, from what the
+    // receipt keeps, without asking WeChat; its text and media are gone.
+    let before = server.asked.lock().unwrap().len();
+    for refresh in [false, true] {
+        let read = core
+            .moment("one", &(BIG + 1).to_string(), refresh)
+            .await
+            .unwrap();
+        assert!(read.deleted);
+        assert_eq!(read.id, (BIG + 1).to_string());
+        assert_eq!(read.author, SELF);
+        assert_eq!(read.created_at, 1_790_000_000);
+        assert!(read.text.is_empty() && read.media.is_empty());
+    }
+    assert_eq!(server.asked.lock().unwrap().len(), before);
+    let error = core
+        .moment_media("one", &(BIG + 1).to_string(), 0, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_NOT_FOUND.is(&error), "{error:#}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleting_an_own_post_removes_it_and_others_are_refused() {
     let server = Arc::new(Server::default());
     let (_temporary, core) = fixture(server.clone());

@@ -693,3 +693,47 @@ fn fields_are_read_as_the_official_generated_parsers_read_them() {
         assert_eq!(format!("{error:#}"), message, "{raw}");
     }
 }
+
+#[tokio::test]
+async fn a_video_thumbnail_reads_its_encrypted_prefix_and_failures_say_why() {
+    let plain = hex(PNG);
+    let mut sent = plain.clone();
+    wechat_media::isaac64::Isaac64Keystream::new(9).apply(&mut sent[..16]);
+    let headers = [("X-encflag", "1"), ("X-enclen", "16")];
+    let mut thumb = source(
+        SnsMediaKind::Image,
+        "http://szzjwxsns.video.qq.com/102/20250/snsvideodownload?m=x",
+        0,
+        0,
+        "",
+    );
+    thumb.enc_key = Some(9);
+    // As the official video downloader reads it, the prefix is removed.
+    let http = served(sent.clone(), &headers);
+    let reply = download_sns_video_thumb_async(&thumb, &http).await.unwrap();
+    assert_eq!(reply.into_plain().unwrap(), plain);
+    // A photo download ignores the prefix, as the official photo downloader
+    // does; the result is no image, and the failure says so without the address.
+    let http = served(sent, &headers);
+    let error = plain_media(&thumb, &http).await.unwrap_err();
+    assert_eq!(error.to_string(), "moments_media_integrity_failed");
+    let reason = format!("{error:#}");
+    assert!(reason.contains("not a known image (starts "), "{reason}");
+    assert!(reason.ends_with("not encrypted"), "{reason}");
+    assert!(!reason.contains("snsvideodownload"), "{reason}");
+    // A video whose MD5 differs names both.
+    let mut video = source(
+        SnsMediaKind::Video,
+        "http://snsvideo.c2c.wechat.com/v",
+        0,
+        0,
+        "",
+    );
+    video.md5 = Some("00000000000000000000000000000000".into());
+    let http = served(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom".to_vec(), &[]);
+    let reason = format!("{:#}", plain_media(&video, &http).await.unwrap_err());
+    assert!(
+        reason.contains(", the post gives 00000000000000000000000000000000"),
+        "{reason}"
+    );
+}
