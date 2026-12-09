@@ -661,6 +661,21 @@ pub trait Upstream: Send + Sync {
     ) -> Result<Vec<u8>> {
         bail!(codes::UNSUPPORTED_OPENIM_CONTACT_LOOKUP)
     }
+    /// Download a shared Moments post's cover from an `https://` address on
+    /// a public host: at most 8 MiB, an image, no redirect followed.
+    fn download_moment_cover(&self, address: &str) -> Result<Vec<u8>> {
+        require_native(self.kind())?;
+        ensure!(
+            address.starts_with("https://"),
+            codes::INVALID_MOMENT_COVER_URL
+        );
+        let http = public_media_http(self)?;
+        block_on(wechat_protocol::media::fetch_link_thumbnail_async(
+            address,
+            &*http,
+            |_, _| Ok(()),
+        ))
+    }
     fn download_avatar(&self, _state: &mut AccountState, source: &str) -> Result<Vec<u8>> {
         require_native(self.kind())?;
         let http = public_media_http(self)?;

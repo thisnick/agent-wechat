@@ -19,6 +19,11 @@
 //! to `SnsErrorMessage`: that row's fields for a failed post are not fully
 //! known.
 //!
+//! A shared post (a link, article, Channels post or live stream, LiteApp page
+//! or note, see `moments_post_cards.rs`) runs the same job. Its covers are
+//! uploaded as photos first. No `<publish_data>` row is kept for it: the
+//! official client's record of a shared post is not mapped.
+//!
 //! Deleting a post (CGI 218, operation 1) is sent once and needs no key: a
 //! repeat leaves the post deleted. It removes the post's feed row and stored
 //! post, then reads the account's album again from its first page.
@@ -119,8 +124,9 @@ fn validate(request: &MomentPostRequest) -> Result<()> {
             codes::INVALID_MOMENT_POST
         ),
         MomentContent::Video { .. } => {}
+        _ => cards::validate(request)?,
     }
-    for source in request.content.sources() {
+    for source in &request.content.sources() {
         ensure!(
             !source.is_empty() && source.len() <= 128 && !source.chars().any(char::is_control),
             codes::INVALID_MOMENT_POST
@@ -150,21 +156,25 @@ fn validate(request: &MomentPostRequest) -> Result<()> {
 
 /// The post's content with the uploads finished so far.
 fn post_content(request: &MomentPostRequest, uploads: &[UploadedItem]) -> PostContent {
-    let media = |item: &UploadedItem| {
-        PostMedia::new(
-            item.url.clone(),
-            item.thumb_url.clone(),
-            item.md5.clone(),
-            (item.width, item.height),
-            item.total_size,
-        )
-    };
     match &request.content {
         MomentContent::Text { .. } => PostContent::Text,
-        MomentContent::Images { .. } => PostContent::Photos(uploads.iter().map(media).collect()),
-        MomentContent::Video { .. } => {
-            PostContent::Video(uploads.first().map(media).unwrap_or_default())
+        MomentContent::Images { .. } => {
+            PostContent::Photos(uploads.iter().map(UploadedItem::media).collect())
         }
+        MomentContent::Video { .. } => {
+            PostContent::Video(uploads.first().map(UploadedItem::media).unwrap_or_default())
+        }
+        _ => cards::content(request, uploads).unwrap_or(PostContent::Text),
+    }
+}
+
+/// How many photos, videos or covers a post uploads.
+fn media_count(request: &MomentPostRequest) -> usize {
+    match &request.content {
+        MomentContent::Text { .. } | MomentContent::Images { .. } | MomentContent::Video { .. } => {
+            request.content.sources().len()
+        }
+        _ => request.content.covers().len(),
     }
 }
 
@@ -195,6 +205,32 @@ fn profile_privacy(visibility: Option<&MomentVisibility>) -> MomentPrivacy {
             users: users.clone(),
             tags: label_ids.clone(),
         },
+    }
+}
+
+impl UploadedItem {
+    /// An upload's addresses and sizes as the post XML names them.
+    fn media(&self) -> PostMedia {
+        PostMedia::new(
+            self.url.clone(),
+            self.thumb_url.clone(),
+            self.md5.clone(),
+            (self.width, self.height),
+            self.total_size,
+        )
+    }
+
+    /// A finished upload with `media`'s addresses and sizes.
+    fn from_media(media: &PostMedia) -> Self {
+        Self {
+            client_id: String::new(),
+            url: media.url.clone(),
+            thumb_url: media.thumb_url.clone(),
+            md5: media.md5.clone(),
+            total_size: media.total_size,
+            width: media.width,
+            height: media.height,
+        }
     }
 }
 
@@ -422,8 +458,8 @@ impl Core {
             self.free_client_id(account, u32::try_from(now_ms / 1000)?, &request)?;
         // The upload file keys follow the post's time.
         let created_ms = u64::from(create_time) * 1000 + now_ms % 1000;
-        let media = u32::try_from(request.content.sources().len())?;
-        let sources = request.content.sources().to_vec();
+        let media = u32::try_from(media_count(&request))?;
+        let sources = request.content.sources();
         let plan = PostPlan {
             request,
             own,
@@ -661,6 +697,9 @@ impl Core {
             eprintln!("[wechat-moments] feed not read after a post: {error:#}");
             failure.get_or_insert(code_of(&error, codes::MOMENTS_REQUEST_FAILED));
         }
+        if cards::content(&plan.request, &[]).is_some() {
+            return failure;
+        }
         let published = plan.published(object.id);
         let kept = self
             .moment_fenced_write(account, fence, move |core, account| {
@@ -678,6 +717,8 @@ impl Core {
     }
 }
 
+#[path = "moments_post_cards.rs"]
+mod cards;
 #[path = "moments_post_delete.rs"]
 mod delete;
 #[path = "moments_post_upload.rs"]

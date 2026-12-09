@@ -5119,6 +5119,85 @@
         ],
         "type": "object"
       },
+      "MomentChannelsMedia": {
+        "additionalProperties": false,
+        "description": "One video or photo of a shared Channels post, as the Channels player\ndescribes it. Addresses are kept as given.",
+        "properties": {
+          "coverUrl": {
+            "default": null,
+            "description": "Cover address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "default": null,
+            "description": "Play length in seconds (`videoPlayDuration`).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fullCoverUrl": {
+            "default": null,
+            "description": "Full-size cover address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "height": {
+            "default": null,
+            "description": "Height in pixels.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mediaType": {
+            "default": null,
+            "description": "Channels media type (`mediaType`), such as 4 for a video.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thumbUrl": {
+            "default": null,
+            "description": "Thumbnail address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "default": null,
+            "description": "Media address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "width": {
+            "default": null,
+            "description": "Width in pixels.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MomentComment": {
         "description": "A comment.",
         "properties": {
@@ -5398,8 +5477,563 @@
               "source"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A web page, shared as the official client shares one from its web\nview: a card with the page's title and an optional cover.",
+            "properties": {
+              "appId": {
+                "default": null,
+                "description": "The WeChat app ID of the app sharing the page, shown as the card's\nsource; usually absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentCover"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The card's cover; none shows the card without an image."
+              },
+              "kind": {
+                "const": "link",
+                "type": "string"
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The card's title; not empty.",
+                "type": "string"
+              },
+              "url": {
+                "description": "The page's `https://` or `http://` address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An Official Account article, shared as the official client shares one\nfrom its article view. With `photoSet` it is a photo-set article.",
+            "properties": {
+              "account": {
+                "description": "The Official Account's WeChat ID (`gh_…`).",
+                "type": "string"
+              },
+              "accountName": {
+                "description": "The Official Account's name.",
+                "type": "string"
+              },
+              "appId": {
+                "default": null,
+                "description": "The WeChat app ID of the app sharing the article; usually absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "brandType": {
+                "default": null,
+                "description": "The account's brand type (`publicBrandContactType`) as the article\nview reports it; 6 is a public photo account.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentCover"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The article's cover."
+              },
+              "kind": {
+                "const": "article",
+                "type": "string"
+              },
+              "photoSet": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentPhotoSet"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "For a photo-set article, its photo count and photo-set cover."
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The article's title; not empty.",
+                "type": "string"
+              },
+              "url": {
+                "description": "The article's `https://` or `http://` address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "url",
+              "account",
+              "accountName"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A Channels post, shared as the official Channels player shares one.\nIts addresses are kept as given; nothing is uploaded.",
+            "properties": {
+              "authIconType": {
+                "default": null,
+                "description": "The author's verification icon type.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "authIconUrl": {
+                "default": null,
+                "description": "The author's verification icon address.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "avatar": {
+                "default": null,
+                "description": "The author's avatar address.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "bizUsername": {
+                "default": null,
+                "description": "The author's linked Official Account.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "default": null,
+                "description": "The Channels post's description.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "feedType": {
+                "default": null,
+                "description": "Channels feed type.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "channels_video",
+                "type": "string"
+              },
+              "liveId": {
+                "default": null,
+                "description": "The author's live stream ID, when live.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "media": {
+                "default": [],
+                "description": "The Channels post's videos or photos.",
+                "items": {
+                  "$ref": "#/components/schemas/MomentChannelsMedia"
+                },
+                "type": "array"
+              },
+              "mediaCount": {
+                "default": null,
+                "description": "How many photos or videos the Channels post has.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "nickname": {
+                "default": null,
+                "description": "The author's Channels name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "objectId": {
+                "description": "The Channels post's object ID.",
+                "type": "string"
+              },
+              "objectNonceId": {
+                "description": "The Channels post's object nonce ID.",
+                "type": "string"
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              },
+              "username": {
+                "default": null,
+                "description": "The author's Channels ID (`…@finder`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "objectNonceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A Channels live stream, shared as the official Channels player shares\none. Its addresses are kept as given; nothing is uploaded.",
+            "properties": {
+              "authIconUrl": {
+                "default": null,
+                "description": "The host's verification icon address.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "default": null,
+                "description": "The live stream's cover address.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "default": null,
+                "description": "The live stream's title.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "headUrl": {
+                "default": null,
+                "description": "The host's avatar address.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "height": {
+                "default": null,
+                "description": "The cover's height in pixels.",
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "channels_live",
+                "type": "string"
+              },
+              "liveId": {
+                "description": "The live stream's ID (`finderLiveID`).",
+                "type": "string"
+              },
+              "liveStatus": {
+                "default": null,
+                "description": "The live status as the player reports it.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "nickname": {
+                "default": null,
+                "description": "The host's Channels name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nonceId": {
+                "description": "The live stream's nonce ID (`finderNonceID`).",
+                "type": "string"
+              },
+              "objectId": {
+                "description": "The live stream's object ID (`finderObjectID`).",
+                "type": "string"
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              },
+              "username": {
+                "description": "The host's Channels ID (`finderUsername`).",
+                "type": "string"
+              },
+              "width": {
+                "default": null,
+                "description": "The cover's width in pixels.",
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "liveId",
+              "username",
+              "objectId",
+              "nonceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A LiteApp page, shared as the official client shares one from its web\nview.",
+            "properties": {
+              "appId": {
+                "default": null,
+                "description": "The WeChat app ID shown as the card's source.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentCover"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The card's cover."
+              },
+              "kind": {
+                "const": "lite_app",
+                "type": "string"
+              },
+              "liteAppId": {
+                "description": "The LiteApp's ID.",
+                "type": "string"
+              },
+              "minVersion": {
+                "default": null,
+                "description": "The lowest LiteApp version that opens the page.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "default": null,
+                "description": "The page path inside the LiteApp.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "query": {
+                "default": null,
+                "description": "The page's query string.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "default": null,
+                "description": "The LiteApp source value.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The card's title; not empty.",
+                "type": "string"
+              },
+              "url": {
+                "default": null,
+                "description": "The page's `https://` or `http://` web address.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "liteAppId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A note from Favorites, shared as the official Favorites viewer shares\none. Its items keep their Favorites addresses; only the cover is\nuploaded.",
+            "properties": {
+              "author": {
+                "default": null,
+                "description": "The note's author.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentCover"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The card's cover."
+              },
+              "editTime": {
+                "default": null,
+                "description": "When the note was last edited, in Unix seconds.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "editUser": {
+                "default": null,
+                "description": "The WeChat ID that last edited the note.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "editor": {
+                "default": null,
+                "description": "Who last edited the note.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "favoriteId": {
+                "description": "The note's Favorites ID (`favlocalid`).",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "items": {
+                "description": "The note's items, at most 200.",
+                "items": {
+                  "$ref": "#/components/schemas/MomentNoteItem"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "note",
+                "type": "string"
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The note's title; not empty.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "favoriteId",
+              "items"
+            ],
+            "type": "object"
           }
         ]
+      },
+      "MomentCover": {
+        "additionalProperties": false,
+        "description": "A shared post's cover image: an upload, or an image address the daemon\ndownloads. Give exactly one. It is uploaded to WeChat as a photo, as the\nofficial client uploads the cover it downloads.",
+        "properties": {
+          "source": {
+            "default": null,
+            "description": "ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "default": null,
+            "description": "An `https://` image address (JPEG, PNG or BMP) on a public host, of at\nmost 20 MiB. An `http://` address is fetched as `https://`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "MomentDeletion": {
         "description": "The outcome of deleting this account's own post.",
@@ -5671,6 +6305,53 @@
           }
         ]
       },
+      "MomentNoteItem": {
+        "additionalProperties": false,
+        "description": "One item of a shared Favorites note (`<dataitem>`), with its Favorites\nCDN addresses kept as given.",
+        "properties": {
+          "dataId": {
+            "default": null,
+            "description": "Item ID (`dataid`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataSourceId": {
+            "default": null,
+            "description": "Source item ID (`datasourceid`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataType": {
+            "description": "Favorites item type (`datatype`), such as 1 for text and 2 for an image.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The item's values by Favorites field name, such as `datadesc`,\n`datafmt`, `cdndataurl`, `cdndatakey`, `cdnthumburl`, `cdnthumbkey`,\n`fullmd5` and `datasize`. Only the official note serializer's plain\nfields are accepted; nested records are not.",
+            "type": "object"
+          },
+          "htmlId": {
+            "default": null,
+            "description": "The note's HTML element ID (`htmlid`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "dataType"
+        ],
+        "type": "object"
+      },
       "MomentNotice": {
         "description": "A like, comment, reply or mention on this account's posts or comments, as\nthe profile's interaction notices hold it.",
         "properties": {
@@ -5885,6 +6566,27 @@
           "items",
           "next",
           "notice"
+        ],
+        "type": "object"
+      },
+      "MomentPhotoSet": {
+        "additionalProperties": false,
+        "description": "A photo-set article's photos: their number and the set's cover.",
+        "properties": {
+          "count": {
+            "description": "How many photos the article has; at least 1.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/MomentCover",
+            "description": "The photo set's cover."
+          }
+        },
+        "required": [
+          "count",
+          "cover"
         ],
         "type": "object"
       },

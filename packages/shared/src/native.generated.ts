@@ -4335,7 +4335,325 @@ text?: string,
 /**
  * ID of the video uploaded with `POST /uploads`.
  */
-source: string, };
+source: string, } | { "kind": "link",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * The card's title; not empty.
+ */
+title: string,
+/**
+ * The page's `https://` or `http://` address.
+ */
+url: string,
+/**
+ * The card's cover; none shows the card without an image.
+ */
+cover?: MomentCover,
+/**
+ * The WeChat app ID of the app sharing the page, shown as the card's
+ * source; usually absent.
+ */
+appId?: string, } | { "kind": "article",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * The article's title; not empty.
+ */
+title: string,
+/**
+ * The article's `https://` or `http://` address.
+ */
+url: string,
+/**
+ * The Official Account's WeChat ID (`gh_…`).
+ */
+account: string,
+/**
+ * The Official Account's name.
+ */
+accountName: string,
+/**
+ * The account's brand type (`publicBrandContactType`) as the article
+ * view reports it; 6 is a public photo account.
+ */
+brandType?: number,
+/**
+ * The article's cover.
+ */
+cover?: MomentCover,
+/**
+ * For a photo-set article, its photo count and photo-set cover.
+ */
+photoSet?: MomentPhotoSet,
+/**
+ * The WeChat app ID of the app sharing the article; usually absent.
+ */
+appId?: string, } | { "kind": "channels_video",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * The Channels post's object ID.
+ */
+objectId: string,
+/**
+ * The Channels post's object nonce ID.
+ */
+objectNonceId: string,
+/**
+ * Channels feed type.
+ */
+feedType?: number,
+/**
+ * The author's Channels name.
+ */
+nickname?: string,
+/**
+ * The author's avatar address.
+ */
+avatar?: string,
+/**
+ * The Channels post's description.
+ */
+description?: string,
+/**
+ * How many photos or videos the Channels post has.
+ */
+mediaCount?: number,
+/**
+ * The author's live stream ID, when live.
+ */
+liveId?: string,
+/**
+ * The author's Channels ID (`…@finder`).
+ */
+username?: string,
+/**
+ * The author's linked Official Account.
+ */
+bizUsername?: string,
+/**
+ * The author's verification icon type.
+ */
+authIconType?: bigint,
+/**
+ * The author's verification icon address.
+ */
+authIconUrl?: string,
+/**
+ * The Channels post's videos or photos.
+ */
+media?: Array<MomentChannelsMedia>, } | { "kind": "channels_live",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * The live stream's ID (`finderLiveID`).
+ */
+liveId: string,
+/**
+ * The host's Channels ID (`finderUsername`).
+ */
+username: string,
+/**
+ * The live stream's object ID (`finderObjectID`).
+ */
+objectId: string,
+/**
+ * The live stream's nonce ID (`finderNonceID`).
+ */
+nonceId: string,
+/**
+ * The live stream's cover address.
+ */
+coverUrl?: string,
+/**
+ * The host's Channels name.
+ */
+nickname?: string,
+/**
+ * The host's avatar address.
+ */
+headUrl?: string,
+/**
+ * The live stream's title.
+ */
+description?: string,
+/**
+ * The live status as the player reports it.
+ */
+liveStatus?: number,
+/**
+ * The host's verification icon address.
+ */
+authIconUrl?: string,
+/**
+ * The cover's width in pixels.
+ */
+width?: number,
+/**
+ * The cover's height in pixels.
+ */
+height?: number, } | { "kind": "lite_app",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * The card's title; not empty.
+ */
+title: string,
+/**
+ * The page's `https://` or `http://` web address.
+ */
+url?: string,
+/**
+ * The LiteApp's ID.
+ */
+liteAppId: string,
+/**
+ * The page path inside the LiteApp.
+ */
+path?: string,
+/**
+ * The page's query string.
+ */
+query?: string,
+/**
+ * The LiteApp source value.
+ */
+source?: string,
+/**
+ * The lowest LiteApp version that opens the page.
+ */
+minVersion?: string,
+/**
+ * The WeChat app ID shown as the card's source.
+ */
+appId?: string,
+/**
+ * The card's cover.
+ */
+cover?: MomentCover, } | { "kind": "note",
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * The note's title; not empty.
+ */
+title: string,
+/**
+ * The note's Favorites ID (`favlocalid`).
+ */
+favoriteId: number,
+/**
+ * The note's items, at most 200.
+ */
+items: Array<MomentNoteItem>,
+/**
+ * The note's author.
+ */
+author?: string,
+/**
+ * Who last edited the note.
+ */
+editor?: string,
+/**
+ * When the note was last edited, in Unix seconds.
+ */
+editTime?: bigint,
+/**
+ * The WeChat ID that last edited the note.
+ */
+editUser?: string,
+/**
+ * The card's cover.
+ */
+cover?: MomentCover, };
+export type MomentCover = {
+/**
+ * ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
+ */
+source?: string,
+/**
+ * An `https://` image address (JPEG, PNG or BMP) on a public host, of at
+ * most 20 MiB. An `http://` address is fetched as `https://`.
+ */
+url?: string, };
+export type MomentPhotoSet = {
+/**
+ * How many photos the article has; at least 1.
+ */
+count: number,
+/**
+ * The photo set's cover.
+ */
+cover: MomentCover, };
+export type MomentChannelsMedia = {
+/**
+ * Channels media type (`mediaType`), such as 4 for a video.
+ */
+mediaType?: number,
+/**
+ * Media address.
+ */
+url?: string,
+/**
+ * Thumbnail address.
+ */
+thumbUrl?: string,
+/**
+ * Width in pixels.
+ */
+width?: number,
+/**
+ * Height in pixels.
+ */
+height?: number,
+/**
+ * Cover address.
+ */
+coverUrl?: string,
+/**
+ * Full-size cover address.
+ */
+fullCoverUrl?: string,
+/**
+ * Play length in seconds (`videoPlayDuration`).
+ */
+duration?: number, };
+export type MomentNoteItem = {
+/**
+ * Favorites item type (`datatype`), such as 1 for text and 2 for an image.
+ */
+dataType: number,
+/**
+ * Item ID (`dataid`).
+ */
+dataId?: string,
+/**
+ * Source item ID (`datasourceid`).
+ */
+dataSourceId?: string,
+/**
+ * The note's HTML element ID (`htmlid`).
+ */
+htmlId?: string,
+/**
+ * The item's values by Favorites field name, such as `datadesc`,
+ * `datafmt`, `cdndataurl`, `cdndatakey`, `cdnthumburl`, `cdnthumbkey`,
+ * `fullmd5` and `datasize`. Only the official note serializer's plain
+ * fields are accepted; nested records are not.
+ */
+fields?: { [key in string]?: string }, };
 export type MomentVisibility = { "kind": "everyone" } | { "kind": "only_me" } | { "kind": "visible_to",
 /**
  * WeChat IDs.
