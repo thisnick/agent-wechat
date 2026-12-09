@@ -53,9 +53,32 @@ fn op(id: &str) -> Operation {
 
 fn create(store: &Store, id: &str, key: &str) -> StoredMomentPost {
     store
-        .create_moment_post(&op(id), key, &"a".repeat(64), "client", b"sealed plan")
+        .create_moment_post(
+            &op(id),
+            key,
+            &"a".repeat(64),
+            &format!("client-{id}"),
+            b"sealed plan",
+        )
         .unwrap()
         .0
+}
+
+#[test]
+fn a_client_id_is_used_by_one_job_only() {
+    let (_temporary, store) = store();
+    create(&store, "p1", "key-1");
+    assert!(store
+        .moment_post_client_id_used("one", "client-p1")
+        .unwrap());
+    assert!(!store
+        .moment_post_client_id_used("one", "client-p2")
+        .unwrap());
+    // WeChat would answer a second job under it with the first post.
+    let error = store
+        .create_moment_post(&op("p2"), "key-2", &"a".repeat(64), "client-p1", b"plan")
+        .err();
+    assert!(error.is_some());
 }
 
 #[test]

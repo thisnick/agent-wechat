@@ -3,6 +3,7 @@
 //! comment of a post, and publish a post and delete your own post.
 use super::*;
 use sha2::{Digest, Sha256};
+use wechat_store::MomentPostJob;
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
@@ -363,18 +364,24 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
         .idempotency_key
         .clone()
         .unwrap_or_else(|| format!("moment-{}", uuid::Uuid::new_v4()));
-    let (path, mut saved) =
-        client_actions::receipt(settings, r, "moments", "moment_post", &hash, &key, None)?;
+    let (path, saved) = client_actions::receipt(
+        settings,
+        r,
+        "moments",
+        wechat_store::MOMENT_POST_KIND,
+        &hash,
+        &key,
+        None,
+    )?;
+    let mut saved: PostReceipt =
+        serde_json::from_value(saved).context("invalid Moments post receipt")?;
     eprintln!("Moments post receipt: {}", path.display());
-    let job = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
+    let job = if let Some(id) = saved.operation_id.clone() {
+        r.get(&r.path(&format!("account-operations/{}", encode(&id)))?)
             .await?
     } else {
-        let sources = match saved["sourceIds"].as_array() {
-            Some(ids) => ids
-                .iter()
-                .map(|id| id.as_str().map(str::to_owned).context("invalid receipt"))
-                .collect::<Result<Vec<_>>>()?,
+        let sources = match saved.source_ids.clone() {
+            Some(ids) => ids,
             None => {
                 let mut ids = Vec::new();
                 for (file, bytes) in files.iter().zip(contents) {
@@ -382,22 +389,19 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
                         .file_name()
                         .and_then(|n| n.to_str())
                         .context("invalid file name")?;
-                    let source = r.upload(bytes, name).await?;
-                    ids.push(
-                        source["id"]
-                            .as_str()
-                            .context("upload identity missing")?
-                            .to_owned(),
-                    );
+                    let source: wechat_store::OwnedMediaSource =
+                        serde_json::from_value(r.upload(bytes, name).await?)
+                            .context("upload identity missing")?;
+                    ids.push(source.id);
                 }
-                saved["sourceIds"] = json!(ids);
-                client_actions::write_replace(&path, &saved)?;
+                saved.source_ids = Some(ids.clone());
+                saved.write(&path)?;
                 ids
             }
         };
         let body = args.body(&sources);
-        saved["state"] = json!("submitting");
-        client_actions::write_replace(&path, &saved)?;
+        saved.set_state(ReceiptState::Submitting);
+        saved.write(&path)?;
         let job = r
             .request(
                 reqwest::Method::POST,
@@ -412,33 +416,77 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
                     path.display()
                 )
             })?;
-        check_job(r, &job, None)?;
-        saved["operationId"] = job["id"].clone();
-        saved["state"] = json!("accepted_by_daemon");
-        client_actions::write_replace(&path, &saved)?;
+        saved.operation_id = Some(check_job(r, &job, None)?.id);
+        saved.set_state(ReceiptState::AcceptedByDaemon);
+        saved.write(&path)?;
         job
     };
-    let id = saved["operationId"]
-        .as_str()
-        .context("invalid Moments post receipt")?
-        .to_owned();
+    let id = saved
+        .operation_id
+        .clone()
+        .context("invalid Moments post receipt")?;
     let wait = if args.detach { 0 } else { args.wait };
-    let mut result =
-        wait_operation_checked(r, job, wait, |value| check_job(r, value, Some(&id))).await?;
+    let mut result = wait_operation_checked(r, job, wait, |value| {
+        check_job(r, value, Some(&id)).map(|_| ())
+    })
+    .await?;
     result["receiptPath"] = json!(path);
     Ok(result)
 }
 
 /// The daemon returned this account's post job, the one expected.
-fn check_job(r: &Remote, job: &Value, expected: Option<&str>) -> Result<()> {
-    if job["accountId"].as_str() != Some(r.account()?)
-        || job["kind"] != "moment_post"
-        || job["id"].as_str().is_none_or(str::is_empty)
-        || expected.is_some_and(|id| job["id"].as_str() != Some(id))
+fn check_job(r: &Remote, job: &Value, expected: Option<&str>) -> Result<MomentPostJob> {
+    let job: MomentPostJob = serde_json::from_value(job.clone())
+        .context("daemon returned an unexpected Moments post job")?;
+    if job.account_id != r.account()?
+        || job.kind != wechat_store::MOMENT_POST_KIND
+        || job.id.is_empty()
+        || expected.is_some_and(|id| job.id != id)
     {
         bail!("daemon returned an unexpected Moments post job");
     }
-    Ok(())
+    Ok(job)
+}
+
+/// The Moments post receipt beside the client config, as `client_actions`
+/// keeps receipts: the uploads' IDs once uploaded, the job's ID once the
+/// daemon accepted it, and the other fields kept as they are.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PostReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_ids: Option<Vec<String>>,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
+}
+
+impl PostReceipt {
+    fn set_state(&mut self, state: ReceiptState) {
+        self.rest
+            .insert("state".into(), Value::String(state.name().into()));
+    }
+
+    fn write(&self, path: &std::path::Path) -> Result<()> {
+        client_actions::write_replace(path, &serde_json::to_value(self)?)
+    }
+}
+
+/// Where a receipt's request stands, as the other send receipts name it.
+#[derive(Clone, Copy)]
+enum ReceiptState {
+    Submitting,
+    AcceptedByDaemon,
+}
+
+impl ReceiptState {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Submitting => "submitting",
+            Self::AcceptedByDaemon => "accepted_by_daemon",
+        }
+    }
 }
 
 #[cfg(test)]

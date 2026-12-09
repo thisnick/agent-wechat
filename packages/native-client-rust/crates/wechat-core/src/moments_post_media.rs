@@ -208,15 +208,20 @@ pub(super) fn hevc_encoder_available() -> bool {
     if FOUND.load(std::sync::atomic::Ordering::Relaxed) {
         return true;
     }
-    let found = Command::new("ffmpeg")
-        .args(["-hide_banner", "-encoders"])
-        .output()
-        .is_ok_and(|out| {
-            out.status.success()
-                && String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .any(|line| line.split_whitespace().nth(1) == Some("libx265"))
-        });
+    let mut command = Command::new("ffmpeg");
+    command.args(["-hide_banner", "-encoders"]);
+    // Bounded like any other FFmpeg run here.
+    let found = execute(
+        command,
+        None,
+        Instant::now() + Duration::from_secs(10),
+        &mut || Ok(()),
+    )
+    .is_ok_and(|out| {
+        String::from_utf8_lossy(&out)
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some("libx265"))
+    });
     FOUND.store(found, std::sync::atomic::Ordering::Relaxed);
     found
 }

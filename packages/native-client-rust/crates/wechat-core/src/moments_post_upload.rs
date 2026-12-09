@@ -56,6 +56,22 @@ impl PreparedMedia {
     }
 }
 
+/// Refuse a video before the job starts, and before the account lock, when
+/// FFmpeg here has no HEVC encoder to prepare it.
+pub(super) async fn check_video_encoder(request: &MomentPostRequest) -> Result<()> {
+    if !matches!(request.content, MomentContent::Video { .. }) {
+        return Ok(());
+    }
+    let found = tokio::task::spawn_blocking(super::media::hevc_encoder_available)
+        .await
+        .context("media worker stopped")?;
+    if !found {
+        let missing = anyhow::anyhow!("FFmpeg here has no libx265 (HEVC) encoder");
+        return Err(missing.context(codes::MOMENT_UPLOAD_UNSUPPORTED));
+    }
+    Ok(())
+}
+
 impl Core {
     /// Check at admission that each named upload exists and is within the
     /// size this daemon reads for its kind.
@@ -68,13 +84,6 @@ impl Core {
             MomentContent::Video { .. } => wechat_media::MAX_VIDEO_SOURCE_BYTES as u64,
             _ => MAX_PHOTO_SOURCE_BYTES,
         };
-        // Refused before the job starts: the video can't be encoded here.
-        if matches!(request.content, MomentContent::Video { .. })
-            && !super::media::hevc_encoder_available()
-        {
-            let missing = anyhow::anyhow!("FFmpeg here has no libx265 (HEVC) encoder");
-            return Err(missing.context(codes::MOMENT_UPLOAD_UNSUPPORTED));
-        }
         for source in request.content.sources() {
             let meta = self.store.media_source_metadata(account, source)?;
             ensure!(

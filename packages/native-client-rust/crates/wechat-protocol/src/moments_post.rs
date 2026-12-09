@@ -83,6 +83,7 @@ impl PostContent {
 
 /// One uploaded photo or video as the post XML names it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PostMedia {
     /// The upload's file address (`fileurl`), the `<url>` text.
     pub url: String,
@@ -103,6 +104,7 @@ pub struct PostMedia {
 
 /// The post as its XML describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PostObject {
     /// This account's WeChat ID (`<username>`).
     pub username: String,
@@ -116,6 +118,7 @@ pub struct PostObject {
 
 /// Who may see a post: the official composer's four choices.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PostVisibility {
     /// Everyone who may see this account's Moments (mode 1, the default).
     #[default]
@@ -139,6 +142,58 @@ pub enum PostVisibility {
     },
 }
 
+impl PostMedia {
+    /// An uploaded photo or video: its file and thumbnail addresses, the
+    /// file's MD5, its width and height in pixels and its size in bytes.
+    pub fn new(
+        url: String,
+        thumb_url: String,
+        md5: String,
+        (width, height): (u32, u32),
+        total_size: u64,
+    ) -> Self {
+        Self {
+            url,
+            thumb_url,
+            md5,
+            width,
+            height,
+            total_size,
+        }
+    }
+}
+
+impl PostObject {
+    /// A post by `username`, created at `create_time`, with its text and
+    /// content.
+    pub fn new(username: String, create_time: u32, text: String, content: PostContent) -> Self {
+        Self {
+            username,
+            create_time,
+            text,
+            content,
+        }
+    }
+}
+
+impl PostRequest {
+    /// A request for `object` under `client_id`, with who may see it and who
+    /// it mentions.
+    pub fn new(
+        object: PostObject,
+        client_id: String,
+        visibility: PostVisibility,
+        mentions: Vec<String>,
+    ) -> Self {
+        Self {
+            object,
+            client_id,
+            visibility,
+            mentions,
+        }
+    }
+}
+
 impl PostVisibility {
     fn private(&self) -> bool {
         matches!(self, Self::OnlyMe)
@@ -147,6 +202,7 @@ impl PostVisibility {
 
 /// One post request (`SnsPostRequest`, CGI 209).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PostRequest {
     /// The post.
     pub object: PostObject,

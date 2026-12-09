@@ -470,7 +470,17 @@ impl Download<'_> {
             enc_key: (key != 0).then_some(key),
             md5: original.md5.clone(),
         };
-        match crate::moments::download_sns_media_async(&source, http).await {
+        // A video's thumbnail keeps its encrypted prefix read, as the
+        // official video downloader reads it.
+        let fetched = match self.target {
+            SnsDownloadTarget::VideoThumb => {
+                crate::moments::download_sns_video_thumb_async(&source, http).await
+            }
+            SnsDownloadTarget::Video => {
+                crate::moments::download_sns_media_async(&source, http).await
+            }
+        };
+        match fetched {
             Ok(reply) => {
                 self.notes.https_redirect = Some(host);
                 Ok(Some(reply))
@@ -697,7 +707,8 @@ async fn exchange_on(
     stream.write_all(frame, IO_TIMEOUT).await?;
     let mut buffer = Vec::new();
     loop {
-        if let Some((used, fields, data)) = download_reply_frame(&buffer)? {
+        let parsed = download_reply_frame(&buffer).with_context(|| reply_note(&buffer))?;
+        if let Some((used, fields, data)) = parsed {
             ensure!(used == buffer.len(), "Moments CDN sent more than one reply");
             ensure!(
                 u64::try_from(integer(&fields, "seq")?)? == u64::from(sequence),
@@ -705,11 +716,40 @@ async fn exchange_on(
             );
             return Ok((fields, data));
         }
+        let more = read_more(stream, &mut buffer, IO_TIMEOUT, MAX_FRAME_BYTES)
+            .await
+            .with_context(|| reply_note(&buffer))?;
         ensure!(
-            read_more(stream, &mut buffer, IO_TIMEOUT, MAX_FRAME_BYTES).await?,
-            "Moments CDN closed the connection before its reply"
+            more,
+            "Moments CDN closed the connection before its reply, {}",
+            reply_note(&buffer)
         );
     }
+}
+
+/// How much of a reply arrived and how it starts: the first 32 bytes in hex,
+/// and as text when they read as text (an HTTP status line, say). Bytes the
+/// server sent, for the daemon log.
+fn reply_note(buffer: &[u8]) -> String {
+    let first = &buffer[..buffer.len().min(32)];
+    let text = if !first.is_empty()
+        && first
+            .iter()
+            .all(|b| b.is_ascii_graphic() || b" \r\n\t".contains(b))
+    {
+        format!(
+            " (text \"{}\")",
+            String::from_utf8_lossy(first).escape_debug()
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{} reply bytes read, first {}: {}{text}",
+        buffer.len(),
+        first.len(),
+        hex::encode(first)
+    )
 }
 
 /// One command 10005 reply frame from the front of `buffer`: the bytes it
@@ -719,15 +759,15 @@ pub(super) fn download_reply_frame(buffer: &[u8]) -> Result<Option<(usize, CdnFi
     if buffer.len() < FRAME_HEADER_BYTES {
         return Ok(None);
     }
-    ensure!(buffer[0] == 0xab, "Invalid Moments CDN reply frame");
+    ensure!(buffer[0] == 0xab, "Moments CDN reply is no 0xAB frame");
     let total = u32::from_be_bytes(buffer[1..5].try_into()?) as usize;
+    // The official reader keeps the command without comparing it.
     let command = u16::from_be_bytes(buffer[5..7].try_into()?);
     let body_len = u32::from_be_bytes(buffer[21..25].try_into()?) as usize;
     ensure!(
         (FRAME_HEADER_BYTES..=MAX_FRAME_BYTES).contains(&total)
-            && body_len == total - FRAME_HEADER_BYTES
-            && command == SNS_DOWNLOAD_CMD,
-        "Invalid Moments CDN reply frame header"
+            && body_len == total - FRAME_HEADER_BYTES,
+        "Invalid Moments CDN reply frame header (command {command}, total {total}, body {body_len})"
     );
     if buffer.len() < total {
         return Ok(None);

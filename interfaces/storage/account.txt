@@ -4,6 +4,7 @@ index apply_intents_stream | CREATE INDEX apply_intents_stream ON apply_intents(
 index media_assets_message | CREATE INDEX media_assets_message ON media_assets(message_id,variant) | -
 index media_jobs_queue | CREATE INDEX media_jobs_queue ON media_jobs(state,created_at,id) | -
 index message_recalls_source | CREATE INDEX message_recalls_source ON message_recalls(message_id,source_created_at) | -
+index moment_posts_client_id | CREATE UNIQUE INDEX moment_posts_client_id ON moment_posts(client_id) | -
 index one_unresolved_call | CREATE UNIQUE INDEX one_unresolved_call ON call_sessions((1)) WHERE state!='ended' | -
 index pagination_expiry | CREATE INDEX pagination_expiry ON pagination_views(expires_at,created_at) | -
 migration account/V002__operations.sql | sha256 83ad2c71947963f4 | -
@@ -22,7 +23,7 @@ migration account/V014__contact_mutations.sql | sha256 41d06bbf1a02261f | -
 migration account/V015__retired_keys.sql | sha256 5bf7d1b04f3c4308 | -
 migration account/V016__message_forwards.sql | sha256 7358592a102ad58d | -
 migration account/V017__moment_comments.sql | sha256 1b356eb34881bb9b | -
-migration account/V018__moment_posts.sql | sha256 94c59945ccfa0df3 | -
+migration account/V018__moment_posts.sql | sha256 8c92f7aa5d0b14d3 | -
 schema version | 18 | -
 table apply_intents | CREATE TABLE apply_intents(id TEXT PRIMARY KEY,payload BLOB NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL, stream TEXT NOT NULL DEFAULT 'message') | -
 table apply_intents.created_at | TEXT, not null | -

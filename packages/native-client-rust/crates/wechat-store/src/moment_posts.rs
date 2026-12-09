@@ -391,6 +391,17 @@ impl Store {
     /// The job stored under `key`, or `None`. The same key with another
     /// request hash is `idempotency_conflict`; a retired key is
     /// `idempotency_key_expired`.
+    /// Whether a stored job already uses this CGI 209 client ID.
+    pub fn moment_post_client_id_used(&self, account: &str, client_id: &str) -> Result<bool> {
+        self.control(account, |db| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM moment_posts WHERE client_id=?1)",
+                [client_id],
+                |r| r.get(0),
+            )?)
+        })
+    }
+
     pub fn moment_post_by_key(
         &self,
         account: &str,

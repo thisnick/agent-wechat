@@ -182,7 +182,7 @@ enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::CommentKind | enum | What a [`CommentRequest`] does.
 enum wechat_protocol::moments::ObjectOp | enum | One post operation the official client sends with CGI 218.
 enum wechat_protocol::moments::PostContent | #[non_exhaustive] enum | What a post holds, and its photos or video as uploaded.
-enum wechat_protocol::moments::PostVisibility | enum | Who may see a post: the official composer's four choices.
+enum wechat_protocol::moments::PostVisibility | #[non_exhaustive] enum | Who may see a post: the official composer's four choices.
 enum wechat_protocol::moments::SnsActionKind | enum | What an action does (`SnsAction.Type`), as the official client names the values it handles.
 enum wechat_protocol::moments::SnsCarrierUnsupported | #[non_exhaustive] enum | Why a Moments upload was refused before anything was sent. Uploads go only over TLS, deliberately unlike the official client, which keeps plain TCP as a last resort.
 enum wechat_protocol::moments::SnsDownloadCarrier | #[non_exhaustive] enum | How a Moments file is fetched, from where the official client would fetch it: see [`sns_download_carrier`].
@@ -2396,6 +2396,9 @@ fn wechat_protocol::mmtls::unpack_longlink | fn(input: &[u8]) -> anyhow::Result<
 fn wechat_protocol::mmtls::validate_host | fn(name: &str) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::moments::PostContent::content_style | fn(&self) -> u32 | The post XML's `<contentStyle>`.
 fn wechat_protocol::moments::PostContent::ui_type | fn(&self) -> u32 | The official composer's type: 1 for the text composer, 0 for the photo and video composer. It is part of the client ID.
+fn wechat_protocol::moments::PostMedia::new | fn(url: alloc::string::String, thumb_url: alloc::string::String, md5: alloc::string::String, (width, height): (u32, u32), total_size: u64) -> Self | An uploaded photo or video: its file and thumbnail addresses, the file's MD5, its width and height in pixels and its size in bytes.
+fn wechat_protocol::moments::PostObject::new | fn(username: alloc::string::String, create_time: u32, text: alloc::string::String, content: wechat_protocol::moments::post::PostContent) -> Self | A post by `username`, created at `create_time`, with its text and content.
+fn wechat_protocol::moments::PostRequest::new | fn(object: wechat_protocol::moments::post::PostObject, client_id: alloc::string::String, visibility: wechat_protocol::moments::post::PostVisibility, mentions: alloc::vec::Vec<alloc::string::String>) -> Self | A request for `object` under `client_id`, with who may see it and who it mentions.
 fn wechat_protocol::moments::SnsAction::action_kind | fn(&self) -> core::option::Option<wechat_protocol::moments::sync::SnsActionKind> | The action's kind, or `None` for a value the official client does not handle.
 fn wechat_protocol::moments::SnsAction::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | Decode one `SnsAction`.
 fn wechat_protocol::moments::SnsActionGroup::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | Decode one `SnsActionGroup`. A zero post ID is refused.
@@ -4447,9 +4450,9 @@ struct wechat_protocol::mmtls::Record | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::ShortSession | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::Ticket | struct { public fields } | MISSING DOC
 struct wechat_protocol::moments::CommentRequest | struct { public fields } | One like or comment (`SnsCommentRequest`, CGI 213).
-struct wechat_protocol::moments::PostMedia | struct { public fields } | One uploaded photo or video as the post XML names it.
-struct wechat_protocol::moments::PostObject | struct { public fields } | The post as its XML describes it.
-struct wechat_protocol::moments::PostRequest | struct { public fields } | One post request (`SnsPostRequest`, CGI 209).
+struct wechat_protocol::moments::PostMedia | #[non_exhaustive] struct { public fields } | One uploaded photo or video as the post XML names it.
+struct wechat_protocol::moments::PostObject | #[non_exhaustive] struct { public fields } | The post as its XML describes it.
+struct wechat_protocol::moments::PostRequest | #[non_exhaustive] struct { public fields } | One post request (`SnsPostRequest`, CGI 209).
 struct wechat_protocol::moments::ReplyTarget | struct { public fields } | The comment a reply answers, as the post stores it.
 struct wechat_protocol::moments::SkippedObject | struct { public fields } | A post in a page reply that could not be decoded. The rest of the page is still read.
 struct wechat_protocol::moments::SnsAction | struct { public fields } | One action (`micromsg.SnsAction`).

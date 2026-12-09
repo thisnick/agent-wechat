@@ -48,6 +48,21 @@ impl Core {
         thumb: bool,
     ) -> Result<wechat_profile::CachedBytes> {
         let id = parse_id(id)?;
+        // A post this account deleted serves no media: its receipt says so
+        // without asking WeChat.
+        ensure!(
+            !self.moment_deleted(account, id).await?,
+            codes::MOMENT_NOT_FOUND
+        );
+        // Cached verified bytes come first, without asking WeChat.
+        if let Some(post) = self.stored_moment(account, id).await? {
+            if let Some(cached) = self
+                .cached_moment_media(account, post, index, thumb)
+                .await?
+            {
+                return Ok(cached);
+            }
+        }
         let read = self.moment_post(account, id, false).await?;
         // A deleted post's media are not served.
         ensure!(!read.deleted, codes::MOMENT_NOT_FOUND);
@@ -57,27 +72,11 @@ impl Core {
             .get(index)
             .cloned()
             .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let video = media.is_video();
-        let variant = match (thumb, video) {
-            (true, _) => MomentMediaVariant::Thumb,
-            (false, true) => MomentMediaVariant::Video,
-            (false, false) => MomentMediaVariant::Full,
-        };
-        let a = account.to_owned();
-        let cached_post = post.clone();
-        let cached = self
-            .read(account, move |core| {
-                match core
-                    .profile_reader_owned(&a)?
-                    .moment_media(&cached_post, index, variant)
-                {
-                    Ok(bytes) => Ok(Some(bytes)),
-                    Err(ProfileError::NotCached | ProfileError::ImageKeyUnavailable) => Ok(None),
-                    Err(error) => Err(error.into()),
-                }
-            })
-            .await?;
-        if let Some(cached) = cached {
+        let variant = variant_of(&media, thumb);
+        if let Some(cached) = self
+            .cached_moment_media(account, post.clone(), index, thumb)
+            .await?
+        {
             return Ok(cached);
         }
         let address = if thumb {
@@ -112,6 +111,32 @@ impl Core {
         }
         self.session_request(account, "moments", |fence| {
             self.download_moment_media(account, fence, &source, post, index, variant)
+        })
+        .await
+    }
+
+    /// The cached file of a stored post's photo, video or thumbnail, when the
+    /// profile holds it.
+    async fn cached_moment_media(
+        self: &Arc<Self>,
+        account: &str,
+        post: MomentPost,
+        index: usize,
+        thumb: bool,
+    ) -> Result<Option<wechat_profile::CachedBytes>> {
+        let Some(variant) = post.media.get(index).map(|media| variant_of(media, thumb)) else {
+            return Ok(None);
+        };
+        let a = account.to_owned();
+        self.read(account, move |core| {
+            match core
+                .profile_reader_owned(&a)?
+                .moment_media(&post, index, variant)
+            {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(ProfileError::NotCached | ProfileError::ImageKeyUnavailable) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
         })
         .await
     }
@@ -178,6 +203,15 @@ impl Core {
 
 /// Download one media file and turn it into the plain file, its media type
 /// and its SHA-256.
+/// Which file of a media item a request is for.
+fn variant_of(media: &wechat_profile::MomentMedia, thumb: bool) -> MomentMediaVariant {
+    match (thumb, media.is_video()) {
+        (true, _) => MomentMediaVariant::Thumb,
+        (false, true) => MomentMediaVariant::Video,
+        (false, false) => MomentMediaVariant::Full,
+    }
+}
+
 /// How a Moments file came, for the download log.
 #[derive(Default)]
 struct Carried {
@@ -193,7 +227,8 @@ impl Core {
     /// Download one file as the official client would: a video, or a video
     /// post's thumbnail, on an approved video host through the Moments CDN
     /// when the route offers TLS; anything else from the address's own host
-    /// over HTTPS. A stale route is read again once.
+    /// over HTTPS. Routes are kept per session; a stale route is read again
+    /// once.
     async fn download_reply(
         self: &Arc<Self>,
         account: &str,
@@ -202,26 +237,42 @@ impl Core {
         carried: &mut Carried,
     ) -> Result<SnsMediaReply> {
         if let Some(target) = target {
-            // Without routes (not native, or `getcdndns` failed) the official
-            // client downloads from the address's host.
-            if let Ok(routes) = self.moments_cdn_routes(account).await {
+            // Read the routes again once after a stale route, and choose
+            // again: routes that no longer give the CDN fall back to the host.
+            let mut fresh = false;
+            loop {
+                // Without routes (not native, or `getcdndns` failed) the
+                // official client downloads from the address's host.
+                let Ok(routes) = self.download_routes(account, fresh).await else {
+                    break;
+                };
                 match sns_download_carrier(&routes, source, target) {
                     SnsDownloadCarrier::Cdn => {
                         carried.cdn = true;
                         carried.route_tls = Some(true);
-                        let (reply, notes) =
-                            match self.cdn_download(account, routes, source, target).await {
-                                Err(error) if error.downcast_ref::<SnsRouteStale>().is_some() => {
-                                    let routes = self.moments_cdn_routes(account).await?;
-                                    self.cdn_download(account, routes, source, target).await?
-                                }
-                                other => other?,
-                            };
-                        carried.notes = notes;
-                        return Ok(reply);
+                        match self.cdn_download(account, routes, source, target).await {
+                            Err(error)
+                                if !fresh && error.downcast_ref::<SnsRouteStale>().is_some() =>
+                            {
+                                fresh = true;
+                            }
+                            result => {
+                                let (reply, notes) = result?;
+                                carried.notes = notes;
+                                return Ok(reply);
+                            }
+                        }
                     }
-                    SnsDownloadCarrier::CdnWithoutTls => carried.route_tls = Some(false),
-                    _ => {}
+                    SnsDownloadCarrier::CdnWithoutTls => {
+                        carried.cdn = false;
+                        carried.route_tls = Some(false);
+                        break;
+                    }
+                    _ => {
+                        carried.cdn = false;
+                        carried.route_tls = None;
+                        break;
+                    }
                 }
             }
         }

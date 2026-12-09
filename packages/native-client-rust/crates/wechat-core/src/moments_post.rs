@@ -150,13 +150,14 @@ fn validate(request: &MomentPostRequest) -> Result<()> {
 
 /// The post's content with the uploads finished so far.
 fn post_content(request: &MomentPostRequest, uploads: &[UploadedItem]) -> PostContent {
-    let media = |item: &UploadedItem| PostMedia {
-        url: item.url.clone(),
-        thumb_url: item.thumb_url.clone(),
-        md5: item.md5.clone(),
-        width: item.width,
-        height: item.height,
-        total_size: item.total_size,
+    let media = |item: &UploadedItem| {
+        PostMedia::new(
+            item.url.clone(),
+            item.thumb_url.clone(),
+            item.md5.clone(),
+            (item.width, item.height),
+            item.total_size,
+        )
     };
     match &request.content {
         MomentContent::Text { .. } => PostContent::Text,
@@ -183,27 +184,33 @@ fn post_visibility(visibility: Option<&MomentVisibility>) -> PostVisibility {
 }
 
 fn profile_privacy(visibility: Option<&MomentVisibility>) -> MomentPrivacy {
-    match post_visibility(visibility) {
-        PostVisibility::Everyone => MomentPrivacy::Everyone,
-        PostVisibility::OnlyMe => MomentPrivacy::OnlyMe,
-        PostVisibility::VisibleTo { users, tags } => MomentPrivacy::VisibleTo { users, tags },
-        PostVisibility::HiddenFrom { users, tags } => MomentPrivacy::HiddenFrom { users, tags },
+    match visibility {
+        None | Some(MomentVisibility::Everyone) => MomentPrivacy::Everyone,
+        Some(MomentVisibility::OnlyMe) => MomentPrivacy::OnlyMe,
+        Some(MomentVisibility::VisibleTo { users, label_ids }) => MomentPrivacy::VisibleTo {
+            users: users.clone(),
+            tags: label_ids.clone(),
+        },
+        Some(MomentVisibility::HiddenFrom { users, label_ids }) => MomentPrivacy::HiddenFrom {
+            users: users.clone(),
+            tags: label_ids.clone(),
+        },
     }
 }
 
 impl PostPlan {
     fn request(&self) -> PostRequest {
-        PostRequest {
-            object: PostObject {
-                username: self.own.clone(),
-                create_time: self.create_time,
-                text: self.request.content.text().to_owned(),
-                content: post_content(&self.request, &self.uploads),
-            },
-            client_id: self.client_id.clone(),
-            visibility: post_visibility(self.request.visibility.as_ref()),
-            mentions: self.request.mentions.clone(),
-        }
+        PostRequest::new(
+            PostObject::new(
+                self.own.clone(),
+                self.create_time,
+                self.request.content.text().to_owned(),
+                post_content(&self.request, &self.uploads),
+            ),
+            self.client_id.clone(),
+            post_visibility(self.request.visibility.as_ref()),
+            self.request.mentions.clone(),
+        )
     }
 
     fn published(&self, tid: u64) -> MomentPublished {
@@ -343,6 +350,7 @@ impl Core {
         // An unknown account keeps the store's own error.
         self.store.account(account)?;
         validate(&request)?;
+        upload::check_video_encoder(&request).await?;
         let guard = self.lock_account(account).await?;
         // Without a key the job gets one of its own, which no request repeats.
         let key = key.map_or_else(
@@ -371,6 +379,31 @@ impl Core {
         stored.job()
     }
 
+    /// The post's creation time and its CGI 209 client ID, which depends only
+    /// on that second: the first second from `from` whose client ID no stored
+    /// job uses. WeChat answers a repeated client ID with the post it already
+    /// has, so a second post in the same second would be lost. The official
+    /// composer can't publish twice in one second; jobs here can, so the
+    /// second post takes the next free second, its time and client ID equal.
+    pub(crate) fn free_client_id(
+        &self,
+        account: &str,
+        from: u32,
+        request: &MomentPostRequest,
+    ) -> Result<(u32, String)> {
+        let content = post_content(request, &[]);
+        let mut create_time = from;
+        loop {
+            let client_id = post_client_id(create_time, &content);
+            if !self.store.moment_post_client_id_used(account, &client_id)? {
+                return Ok((create_time, client_id));
+            }
+            create_time = create_time
+                .checked_add(1)
+                .context("Moments post time out of range")?;
+        }
+    }
+
     /// Store a new job, or find the one stored under the key.
     pub(crate) fn admit_moment_post(
         &self,
@@ -384,9 +417,11 @@ impl Core {
         }
         let own = self.account_state(account)?.own_username.clone();
         self.check_moment_sources(account, &request)?;
-        let created_ms = u64::try_from(chrono::Utc::now().timestamp_millis())?;
-        let create_time = u32::try_from(created_ms / 1000)?;
-        let client_id = post_client_id(create_time, &post_content(&request, &[]));
+        let now_ms = u64::try_from(chrono::Utc::now().timestamp_millis())?;
+        let (create_time, client_id) =
+            self.free_client_id(account, u32::try_from(now_ms / 1000)?, &request)?;
+        // The upload file keys follow the post's time.
+        let created_ms = u64::from(create_time) * 1000 + now_ms % 1000;
         let media = u32::try_from(request.content.sources().len())?;
         let plan = PostPlan {
             request,
@@ -640,168 +675,10 @@ impl Core {
         }
         failure
     }
-
-    /// Delete this account's own post by its decimal ID. The post is read
-    /// from the profile, or from WeChat when it is not stored, to check its
-    /// author.
-    pub async fn delete_moment(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-    ) -> Result<MomentDeletion> {
-        parse_id(id)?;
-        // An unknown account keeps the store's own error.
-        self.store.account(account)?;
-        self.delete_moment_uncoded(account, id).await.map_err(coded)
-    }
-
-    async fn delete_moment_uncoded(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-    ) -> Result<MomentDeletion> {
-        let tid = parse_id(id)?;
-        // Deleting it again leaves it deleted; nothing is sent.
-        if self.moment_deleted(account, tid).await? {
-            return Ok(MomentDeletion {
-                id: tid.to_string(),
-                profile_error: None,
-            });
-        }
-        let read = self.moment_post(account, tid, false).await?;
-        let (core, owned) = (self.clone(), account.to_owned());
-        let own = work(move || Ok(core.account_state(&owned)?.own_username.clone())).await?;
-        ensure!(read.post.username == own, codes::MOMENT_NOT_OWN);
-        // WeChat already reports it deleted: nothing is sent, and it is
-        // recorded as an accepted deletion would be, so lists drop it.
-        let created = read.post.create_time;
-        if read.deleted {
-            let (core, owned) = (self.clone(), account.to_owned());
-            let fence = work(move || core.session_fence(&owned)).await?;
-            let profile_error = self
-                .record_moment_deletion(account, &fence, (tid, created), own)
-                .await;
-            return Ok(MomentDeletion {
-                id: tid.to_string(),
-                profile_error,
-            });
-        }
-        let sent = Arc::new(AtomicBool::new(false));
-        let marker = sent.clone();
-        let result = self
-            .session_request(account, "moments", |fence| {
-                let (core, account) = (self.clone(), account.to_owned());
-                async move {
-                    let guard = core.lock_account(&account).await?;
-                    let runtime = tokio::runtime::Handle::current();
-                    work(move || {
-                        let mut permit = AccountNetworkPermit {
-                            guard: Some(guard),
-                            runtime,
-                        };
-                        core.write_options(&account, POST_INTENT)?;
-                        let mut state = core.session_state(&account, &fence)?;
-                        let expected = core
-                            .store
-                            .runtime(&account, "account-state")?
-                            .context(codes::AUTH_REQUIRED)?;
-                        let desired = core.store.runtime(&account, "desired")?;
-                        marker.store(true, Ordering::Release);
-                        let reply = permit.transfer(&core, &account, || {
-                            core.moments_read(
-                                &account,
-                                &mut state,
-                                MomentsRequest::DeletePost(tid),
-                            )
-                            .and_then(MomentsReply::object_op)
-                        });
-                        if reply.is_ok() {
-                            // WeChat deleted the post whatever happens to the
-                            // saved credentials; a session that changed
-                            // meanwhile keeps its own.
-                            if let Err(error) = core.save_network_state(
-                                &account,
-                                &state,
-                                &expected,
-                                &fence,
-                                desired.as_deref(),
-                            ) {
-                                eprintln!(
-                                    "[wechat-moments] credentials after a deletion not saved: {error:#}"
-                                );
-                            }
-                        }
-                        reply.map(|()| fence.clone())
-                    })
-                    .await
-                }
-            })
-            .await;
-        let fence = match result {
-            Ok(fence) => fence,
-            Err(error) => {
-                if !sent.load(Ordering::Acquire) || not_sent(&error) || session_refused(&error) {
-                    return Err(error);
-                }
-                if let Some(service) = moments_refusal(&error) {
-                    eprintln!("[wechat-moments] deletion refused with service code {service}");
-                    return Err(error.context(codes::MOMENTS_REJECTED));
-                }
-                return Err(error.context(codes::MOMENT_DELETE_UNCERTAIN));
-            }
-        };
-        let profile_error = self
-            .record_moment_deletion(account, &fence, (tid, created), own)
-            .await;
-        Ok(MomentDeletion {
-            id: tid.to_string(),
-            profile_error,
-        })
-    }
-
-    /// Record that WeChat no longer has this account's post: the receipt,
-    /// the feed row removed as the official client removes it, then the own
-    /// album's first page read again. Returns the code of a failed write.
-    async fn record_moment_deletion(
-        self: &Arc<Self>,
-        account: &str,
-        fence: &SessionFence,
-        (tid, create_time): (u64, u32),
-        own: String,
-    ) -> Option<String> {
-        let profile_error = self
-            .moment_fenced_write(account, fence, move |core, account| {
-                // The receipt first: the profile write below may fail. It
-                // keeps the creation time for a read after the row is gone.
-                let receipt = serde_json::to_vec(&super::read::DeletionReceipt {
-                    deleted_at: chrono::Utc::now().timestamp(),
-                    create_time,
-                })?;
-                let kept =
-                    core.store
-                        .put_runtime(account, &super::read::deleted_key(tid), &receipt);
-                let written = (|| {
-                    let (location, keys) = core.profile_location_keys(account)?;
-                    let options = core.write_options(account, POST_INTENT)?;
-                    wechat_profile::apply_moment_deleted(&location, &keys, tid, &options)
-                        .map_err(anyhow::Error::from)
-                })();
-                kept.and(written)
-            })
-            .await
-            .err()
-            .map(|error| code_of(&error, codes::MOMENTS_REQUEST_FAILED));
-        // As the official client, read the own album's first page again.
-        if let Err(error) = self
-            .refresh_moments(account, MomentTimeline::Album(own), 0, None)
-            .await
-        {
-            eprintln!("[wechat-moments] album not read after a deletion: {error:#}");
-        }
-        profile_error
-    }
 }
 
+#[path = "moments_post_delete.rs"]
+mod delete;
 #[path = "moments_post_upload.rs"]
 mod upload;
 use upload::PreparedMedia;

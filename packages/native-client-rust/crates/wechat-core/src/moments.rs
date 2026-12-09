@@ -55,7 +55,23 @@ struct AccountMoments {
     /// the walk there. The feed has none: the official client asks the server
     /// again at the end of the feed.
     ends: BTreeMap<String, ListEnd>,
+    /// The Moments CDN routes video downloads use, for the session they
+    /// were read in.
+    download_routes: Option<DownloadRoutes>,
 }
+
+/// `getcdndns` routes kept for downloads: reused for [`ROUTES_FOR`] within
+/// one session, read again after a sign-out or a credential change (another
+/// fence) or a stale route.
+#[derive(Clone)]
+struct DownloadRoutes {
+    fence: crate::runtime::SessionFence,
+    read_at: std::time::Instant,
+    routes: wechat_protocol::moments::SnsCdnRoutes,
+}
+
+/// How long video downloads reuse the routes of one `getcdndns` read.
+const ROUTES_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// The post an album ends at (inclusive) and its footer text.
 #[derive(Clone)]
@@ -214,6 +230,37 @@ impl Core {
             .ok()
             .and_then(|m| m.accounts.get(account).cloned())
             .unwrap_or_default()
+    }
+
+    /// The Moments CDN routes for a video download: those kept for this
+    /// session, or with `fresh` (or none kept, or kept too long) read from
+    /// WeChat again and kept.
+    pub(crate) async fn download_routes(
+        self: &Arc<Self>,
+        account: &str,
+        fresh: bool,
+    ) -> Result<wechat_protocol::moments::SnsCdnRoutes> {
+        let a = account.to_owned();
+        let fence = self
+            .read(account, move |core| core.session_fence(&a))
+            .await?;
+        if !fresh {
+            let kept = self
+                .moments_memory(account)
+                .download_routes
+                .filter(|kept| kept.fence == fence && kept.read_at.elapsed() < ROUTES_FOR);
+            if let Some(kept) = kept {
+                return Ok(kept.routes);
+            }
+        }
+        let routes = self.moments_cdn_routes(account).await?;
+        let kept = DownloadRoutes {
+            fence,
+            read_at: std::time::Instant::now(),
+            routes: routes.clone(),
+        };
+        self.remember_moments(account, move |memory| memory.download_routes = Some(kept));
+        Ok(routes)
     }
 
     fn remember_moments(&self, account: &str, update: impl FnOnce(&mut AccountMoments)) {

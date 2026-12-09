@@ -372,6 +372,44 @@ async fn the_same_key_returns_the_same_job_and_another_body_conflicts() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_posts_in_one_second_get_distinct_client_ids_and_are_both_sent() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let first = core.post_moment("one", None, text("one")).await.unwrap();
+    let used = core.store.moment_post("one", &first.id).unwrap().client_id;
+    // The second the first post took, found from its client ID.
+    let content = super::post_content(&text("one"), &[]);
+    let now = u32::try_from(chrono::Utc::now().timestamp()).unwrap();
+    let taken = (now - 60..=now + 1)
+        .find(|t| wechat_protocol::moments::post_client_id(*t, &content) == used)
+        .unwrap();
+    // Another post in that same second takes the next free one, its time and
+    // client ID together.
+    let (next, client_id) = core.free_client_id("one", taken, &text("one")).unwrap();
+    assert_eq!(next, taken + 1);
+    assert_eq!(
+        client_id,
+        wechat_protocol::moments::post_client_id(next, &content)
+    );
+    // Two posts admitted at once are both sent, under different client IDs.
+    let second = core.post_moment("one", None, text("one")).await.unwrap();
+    let finished = |id: &str| core.store.moment_post("one", id).unwrap().phase.finished();
+    for _ in 0..400 {
+        if finished(&first.id) && finished(&second.id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_ne!(
+        core.store.moment_post("one", &second.id).unwrap().client_id,
+        used
+    );
+    let sent: Vec<String> = posts(&server).iter().map(|p| p.client_id.clone()).collect();
+    assert_eq!(sent.len(), 2);
+    assert_ne!(sent[0], sent[1]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn posts_without_a_key_are_separate_jobs_each_sent_once() {
     let server = Arc::new(Server::default());
     let (_temporary, core) = fixture(server.clone());
@@ -713,6 +751,62 @@ async fn photos_are_prepared_uploaded_once_each_posted_and_cached() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_own_unlisted_post_reads_and_serves_cached_media_when_wechat_cannot_answer() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let request = photos(&core, &[(64, 64)]);
+    let job = post(&core, "offline", request).await;
+    assert_eq!(job.result.phase, MomentPostPhase::Done);
+    let sent = uploads(&server);
+    // The post loses its feed row, as a deletion elsewhere would leave it:
+    // stored and cached, listed nowhere, no deletion receipt here.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    wechat_profile::apply_moment_deleted(&location, &keys, NEW_POST, &options).unwrap();
+    // WeChat can't be asked: every single-post read fails.
+    *server.detail.lock().unwrap() = Detail::Refuse(-1);
+    let id = NEW_POST.to_string();
+    let asked = || server.asked.lock().unwrap().len();
+    // Cached media are served without asking WeChat.
+    let before = asked();
+    let cached = core.moment_media("one", &id, 0, false).await.unwrap();
+    assert_eq!(cached.bytes, sent[0].data);
+    assert_eq!(asked(), before);
+    // The read asks once, and the failed check leaves the post as stored.
+    let read = core.moment("one", &id, false).await.unwrap();
+    assert!(!read.deleted);
+    assert_eq!(asked(), before + 1);
+    // So does a reply without the post.
+    *server.detail.lock().unwrap() = Detail::Missing;
+    assert!(!core.moment("one", &id, false).await.unwrap().deleted);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn download_routes_are_kept_for_the_session() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let reads = || {
+        server
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(r, MomentsRequest::CdnRoutes))
+            .count()
+    };
+    core.download_routes("one", false).await.unwrap();
+    core.download_routes("one", false).await.unwrap();
+    assert_eq!(reads(), 1, "kept within the session");
+    // A stale route asks for them fresh.
+    core.download_routes("one", true).await.unwrap();
+    assert_eq!(reads(), 2);
+    // Another session (here a sign-out's epoch) reads them again.
+    core.store.put_runtime("one", "logout-epoch", b"2").unwrap();
+    core.download_routes("one", false).await.unwrap();
+    assert_eq!(reads(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_upload_fails_and_a_lost_one_needs_review_without_posting() {
     let server = Arc::new(Server::default());
     let (_temporary, core) = fixture(server.clone());
@@ -992,11 +1086,13 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
         .unwrap();
     let id = (BIG + 1).to_string();
     let read = |refresh| core.moment("one", &id, refresh);
-    // A refusal whose code does not say "deleted" keeps its error.
+    // A refusal whose code does not say "deleted" leaves the post as stored
+    // on a plain read, so it reads offline too; a refresh keeps the error.
     *server.detail.lock().unwrap() = Detail::Refuse(201);
-    let error = read(false).await.err().unwrap();
+    assert!(!read(false).await.unwrap().deleted);
+    let error = read(true).await.err().unwrap();
     assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
-    assert_eq!(details(&server), 1);
+    assert_eq!(details(&server), 2);
     // WeChat refuses a read of a deleted own post with -2 (observed live):
     // the stored post reads as deleted, with or without refresh.
     *server.detail.lock().unwrap() = Detail::Refuse(-2);
@@ -1005,19 +1101,19 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
         assert!(deleted.deleted);
         assert_eq!(deleted.text, "mine");
     }
-    assert_eq!(details(&server), 3);
+    assert_eq!(details(&server), 4);
     // WeChat returns the post with its own deletion flag: deleted.
     *server.detail.lock().unwrap() = Detail::Return(1);
     assert!(read(false).await.unwrap().deleted);
-    assert_eq!(details(&server), 4);
+    assert_eq!(details(&server), 5);
     // WeChat returns the post: it is not deleted, and is stored again.
     *server.detail.lock().unwrap() = Detail::Return(0);
     let live = read(false).await.unwrap();
     assert!(!live.deleted);
-    assert_eq!(details(&server), 5);
+    assert_eq!(details(&server), 6);
     // Not being listed alone marks nothing: each plain read asks again.
     assert!(!read(false).await.unwrap().deleted);
-    assert_eq!(details(&server), 6);
+    assert_eq!(details(&server), 7);
     // A listed own post, and someone else's unlisted one, are read from the
     // profile without asking.
     store_own_post(&core, BIG + 2, SELF);
@@ -1031,7 +1127,7 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
                 .deleted
         );
     }
-    assert_eq!(details(&server), 6);
+    assert_eq!(details(&server), 7);
     // Anywhere else -2 is only a refusal: a refreshed listed own post, a
     // friend's post, a post not stored.
     *server.detail.lock().unwrap() = Detail::Refuse(-2);
@@ -1043,7 +1139,7 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
             .unwrap();
         assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
     }
-    assert_eq!(details(&server), 9);
+    assert_eq!(details(&server), 10);
     // Deleting the post WeChat reports deleted sends no deletion but records
     // it, as an accepted deletion would.
     let deletions = || {

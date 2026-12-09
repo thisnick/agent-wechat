@@ -408,6 +408,29 @@ fn a_reply_frame_is_read_from_hand_written_bytes() {
     after[1..5].copy_from_slice(&total.to_be_bytes());
     after[21..25].copy_from_slice(&(total - 25).to_be_bytes());
     assert!(download_reply_frame(&after).is_err());
+    // The command is kept, not compared, as the official reader does.
+    let mut other = raw.clone();
+    other[5..7].copy_from_slice(&[0x27, 0x12]);
+    assert!(download_reply_frame(&other).unwrap().is_some());
+}
+
+#[test]
+fn a_reply_that_is_no_frame_is_described_by_its_first_bytes() {
+    let streams =
+        VideoStreams::new(|_, _| b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".to_vec());
+    let error = download(&streams, &video_source(VIDEO_URL), SnsDownloadTarget::Video)
+        .err()
+        .unwrap();
+    let reason = format!("{error:#}");
+    assert!(reason.contains("no 0xAB frame"), "{reason}");
+    assert!(
+        reason.contains("reply bytes read, first 32: 485454502f312e31"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("(text \"HTTP/1.1 400 Bad Request"),
+        "{reason}"
+    );
 }
 
 #[test]

@@ -11,4 +11,7 @@ CREATE TABLE moment_posts(
     client_id TEXT NOT NULL,
     encrypted_request BLOB NOT NULL
 );
+-- WeChat answers a repeated client ID with the post it already has, so no two
+-- jobs may share one.
+CREATE UNIQUE INDEX moment_posts_client_id ON moment_posts(client_id);
 PRAGMA user_version=18;

@@ -22,9 +22,11 @@
 //!    (CGI 210), as a refresh does. A post WeChat returns is stored as the
 //!    official client stores it and read as it is. For such a post only, a
 //!    refusal with [`DELETED_OWN_POST_CODE`] returns the stored post marked
-//!    deleted; any other refusal, and the same code for any other read (a
-//!    friend's post, a listed post, a post not stored), keeps its error. Not
-//!    being listed alone is no evidence: a post read only by ID is stored
+//!    deleted. Any other error (signed out, unreachable, another refusal),
+//!    or no post in the reply, returns the stored post as stored, so the read
+//!    still works offline; the same code for any other read (a friend's
+//!    post, a listed post, a post not stored, a refresh) keeps its error.
+//!    Not being listed alone is no evidence: a post read only by ID is stored
 //!    without a list row too.
 //! 3. A post WeChat returns with its own `DeleteFlag` set reads as deleted.
 //!    The official client ignores that flag: it stores and lists the post like
@@ -103,7 +105,11 @@ impl Core {
             .await
     }
 
-    async fn stored_moment(self: &Arc<Self>, account: &str, id: u64) -> Result<Option<MomentPost>> {
+    pub(crate) async fn stored_moment(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+    ) -> Result<Option<MomentPost>> {
         let a = account.to_owned();
         self.read(account, move |core| {
             Ok(core.profile_reader_owned(&a)?.moment(id)?)
@@ -205,6 +211,11 @@ impl Core {
                     .context(codes::MOMENT_NOT_FOUND)?,
                 deleted: refreshed.deleted,
             }),
+            // The check of a stored post: WeChat's silence is no deletion.
+            Ok(_) if stored.is_some() => Ok(ReadMoment {
+                post: stored.map(|s| s.post).context(codes::MOMENT_NOT_FOUND)?,
+                deleted: false,
+            }),
             Ok(_) => bail!(codes::MOMENT_NOT_FOUND),
             Err(error) if refused_as_deleted(&error) => {
                 let stored = match stored {
@@ -226,6 +237,16 @@ impl Core {
                     }
                     _ => Err(error),
                 }
+            }
+            // The check of a stored post that could not be made (signed out,
+            // unreachable, another refusal) leaves it as stored: the read
+            // works offline as before.
+            Err(error) if stored.is_some() => {
+                eprintln!("[wechat-moments] own unlisted post not checked: {error:#}");
+                Ok(ReadMoment {
+                    post: stored.map(|s| s.post).context(codes::MOMENT_NOT_FOUND)?,
+                    deleted: false,
+                })
             }
             Err(error) => Err(error),
         }
