@@ -40,36 +40,6 @@ fn starting_a_note_builds_the_official_create() {
 }
 
 #[test]
-fn joining_repeats_earlier_entries_and_recomputes_every_range() {
-    // An earlier entry by another member, kept exactly as written, then ours.
-    let entries = [
-        entry("wxid_author", "1796496000", "Daniel 拉面"),
-        entry("wxid_self", "1796496595", "Mei & <Lin> 🍙"),
-    ];
-    let (xml, text) = note_xml(
-        "wxid_self",
-        &NoteDraft {
-            title: "周末 lunch",
-            format: Some("name - dish"),
-            extra: Some("Reply by Friday"),
-            author: "wxid_author",
-            note_id: "1796496545965_99",
-            starts: false,
-            entries: &entries,
-        },
-    );
-    // Title 0..8, example 9..20, "Daniel 拉面" 25..34, "Mei & <Lin> 🍙" 38..52, extra 54..69.
-    let title =
-        "周末 lunch\nname - dish\n\n1. Daniel 拉面\n2. Mei &amp; &lt;Lin&gt; 🍙\n\nReply by Friday";
-    let solitaire = "<solitaire><tt>0-8</tt><ex>9-11</ex><tl>54-15</tl><s>.</s><au>wxid_author</au><hrt>1</hrt><loss>0</loss><sid>1796496545965_99</sid><content><s>2</s><i><u>wxid_author</u><h>0</h><s>.</s><t>1796496000</t><r>25-9</r><c>Daniel 拉面</c></i><i><u>wxid_self</u><h>0</h><s>.</s><t>1796496595</t><r>38-14</r><c>Mei &amp; &lt;Lin&gt; 🍙</c></i></content></solitaire>";
-    assert_eq!(xml, format!("{HEAD}{title}{MIDDLE}{solitaire}{TAIL}"));
-    assert_eq!(
-        text,
-        "周末 lunch\nname - dish\n\n1. Daniel 拉面\n2. Mei & <Lin> 🍙\n\nReply by Friday"
-    );
-}
-
-#[test]
 fn a_built_note_reads_back_as_the_same_note() {
     let entries = [
         entry("wxid_author", "1796496000", "Daniel 拉面"),

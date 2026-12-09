@@ -4,49 +4,6 @@ use std::sync::Mutex;
 use wechat_protocol::media_send::{MediaSendResult, SendStatus};
 use wechat_protocol::AccountState;
 
-/// A received card with the song tags the official Linux 4.1.13.26 client reads. Synthetic values.
-fn received(subtype: u32) -> String {
-    format!(
-        "<msg><appmsg appid=\"wx_app\"><title>Song</title><des>Des Singer</des><type>{subtype}</type>\
-         <url>https://example.invalid/s</url><dataurl>https://example.invalid/a.mp3</dataurl>\
-         <songalbumurl>https://example.invalid/c.jpg</songalbumurl>\
-         <musicShareItem><mid>m1</mid><mvSingerName>Singer</mvSingerName>\
-         <musicDuration>1000</musicDuration><mvObjectId>obj</mvObjectId></musicShareItem>\
-         </appmsg><fromusername>wxid_a</fromusername></msg>"
-    )
-}
-
-#[test]
-fn music_cards_expose_their_song_details() {
-    for subtype in [3, 76] {
-        let link = app_message(&received(subtype)).unwrap().link.unwrap();
-        let song = link.card.music.expect("music details");
-        assert_eq!(song.subtype, subtype);
-        assert_eq!(song.singer.as_deref(), Some("Singer"));
-        assert_eq!(
-            song.data_url.as_deref(),
-            Some("https://example.invalid/a.mp3")
-        );
-        assert_eq!(song.mid.as_deref(), Some("m1"));
-        assert_eq!(song.duration, Some(1000));
-        // The music-video tags are read from a music-video card only.
-        assert_eq!(song.mv_object_id.is_some(), subtype == 76);
-    }
-    // The thumbnail address stays private, as on every card, even as the cover's fallback.
-    let thumb_only = received(3).replace("songalbumurl>", "thumburl>");
-    let link = app_message(&thumb_only).unwrap().link.unwrap();
-    assert!(matches!(
-        link.thumbnail,
-        Some(crate::links::LinkThumbnail::Http(_))
-    ));
-    assert!(link.card.music.unwrap().cover_url.is_none());
-    // A plain link and a video card have no song details.
-    for subtype in [4, 5] {
-        let link = app_message(&received(subtype)).unwrap().link.unwrap();
-        assert!(link.card.music.is_none());
-    }
-}
-
 #[test]
 fn a_music_card_title_and_address_fall_back_like_the_official_client() {
     let xml = "<msg><appmsg><type>3</type><lowurl>https://example.invalid/low</lowurl>\

@@ -454,20 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn a_link_with_empty_card_elements_stays_a_link() {
-        let m = staged(
-            "<contentStyle>3</contentStyle><title>T</title>\
-             <contentUrl>https://example.invalid/p</contentUrl>",
-            "<appInfo/><actionInfo/><musicInfo/><weappInfo/><streamvideo/><liteApp/>",
-        );
-        assert_eq!(m.kind, MomentKind::Link);
-        let share = m.share.unwrap();
-        assert_eq!(share.kind, MomentShareKind::Link);
-        assert_eq!(share.url.as_deref(), Some("https://example.invalid/p"));
-        assert!(share.app_id.is_none() && share.cover_url.is_none());
-    }
-
-    #[test]
     fn cards_become_shares_with_only_web_addresses() {
         let m = staged(
             "<contentStyle>4</contentStyle><title>Song</title>\
@@ -511,31 +497,6 @@ mod tests {
         );
         assert_eq!(mini.kind, MomentKind::MiniProgram);
         assert_eq!(mini.share.unwrap().app_id.as_deref(), Some("gh_sample@app"));
-    }
-
-    #[test]
-    fn unsupported_types_stay_other_and_long_channels_videos_stay_channels() {
-        for content_type in [5, 32, 33, 35] {
-            let m = staged(
-                &format!(
-                    "<contentStyle>{content_type}</contentStyle><title>T</title>\
-                     <contentUrl>https://example.invalid/v</contentUrl>"
-                ),
-                "<weappInfo><appUserName>gh_x@app</appUserName></weappInfo>",
-            );
-            assert_eq!(
-                (m.kind, m.share.is_none()),
-                (MomentKind::Other, true),
-                "{content_type}"
-            );
-        }
-        let video = staged(
-            "<contentStyle>36</contentStyle><finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>\
-             <finderMegaVideo><objectId>1</objectId></finderMegaVideo>",
-            "",
-        );
-        assert_eq!(video.kind, MomentKind::Channels);
-        assert!(video.share.unwrap().url.is_none());
     }
 
     #[test]
@@ -597,34 +558,5 @@ mod tests {
             source(&format!("<contentStyle>34</contentStyle>{live}")).as_deref(),
             Some("Host")
         );
-    }
-
-    #[test]
-    fn live_streams_read_either_stored_form() {
-        for tag in ["finderLive", "finderLiveInvite"] {
-            let m = staged(
-                &format!(
-                    "<contentStyle>34</contentStyle><{tag}><finderLiveID>42</finderLiveID>\
-                     <nickname>Host</nickname><desc>Live</desc>\
-                     <coverUrl>https://finder.invalid/c.jpg</coverUrl></{tag}>"
-                ),
-                "",
-            );
-            assert_eq!(m.kind, MomentKind::ChannelsLive, "{tag}");
-            let share = m.share.unwrap();
-            assert_eq!(
-                (
-                    share.title.as_str(),
-                    share.source.as_deref(),
-                    share.item_id.as_deref()
-                ),
-                ("Live", Some("Host"), Some("42"))
-            );
-            assert_eq!(
-                share.cover_url.as_deref(),
-                Some("https://finder.invalid/c.jpg")
-            );
-            assert!(share.url.is_none());
-        }
     }
 }

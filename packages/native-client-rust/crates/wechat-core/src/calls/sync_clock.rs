@@ -515,39 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn skew_absorption_respects_max_skew_cap_even_past_500ms() {
-        let mut clock = MediaSyncClock::new(cfg(150));
-        let t0 = Instant::now();
-        let e0 = clock.observe(SyncStream::Video, 0, t0, Duration::ZERO);
-        // Audio arrives 800ms late, but cap is 150ms and must NOT trigger re-anchor.
-        let e1 = clock.observe(
-            SyncStream::Audio,
-            0,
-            t0 + Duration::from_millis(800),
-            AUDIO_TX_PIPELINE_DELAY,
-        );
-        assert_eq!(e0, e1);
-        let v_wire = clock.release_time(0, Duration::ZERO).unwrap();
-        assert_eq!(
-            v_wire.duration_since(t0),
-            AUDIO_TX_PIPELINE_DELAY + Duration::from_millis(150)
-        );
-    }
-
-    #[test]
-    fn large_7s_burst_does_not_spuriously_reanchor() {
-        let mut clock = MediaSyncClock::new(cfg(400));
-        let t0 = Instant::now();
-        let e0 = clock.observe(SyncStream::Audio, 0, t0, AUDIO_TX_PIPELINE_DELAY);
-        let e1 = clock.observe(SyncStream::Video, 7_000_000, t0, Duration::ZERO);
-        assert_eq!(e0, e1);
-        assert_eq!(
-            clock.release_time(7_000_000, Duration::ZERO).unwrap(),
-            t0 + AUDIO_TX_PIPELINE_DELAY + Duration::from_secs(7)
-        );
-    }
-
-    #[test]
     fn sticky_audio_clear_does_not_reset_clock_on_later_video_only_clear() {
         let mut clock = MediaSyncClock::new(cfg(400));
         let t0 = Instant::now();

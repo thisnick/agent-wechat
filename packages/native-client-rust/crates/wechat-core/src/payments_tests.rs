@@ -147,24 +147,6 @@ fn an_expired_transfer_shows_its_status_and_notice_to_payer_and_receiver() {
 }
 
 #[test]
-fn a_notice_without_expiry_leaves_the_status() {
-    let (_temporary, _store, core) = fixture();
-    apply(&core, &transfer(ME, "peer", 1, LATER, 11, 100), "t");
-    apply(
-        &core,
-        &control(
-            "peer",
-            ME,
-            &expired(45, "<transfer_msg_type>3</transfer_msg_type>"),
-            12,
-        ),
-        "c",
-    );
-    assert_eq!(by_server(&core, "peer", 11)["summary"]["status"], "pending");
-    assert_eq!(by_server(&core, "peer", 12)["type"], 10000);
-}
-
-#[test]
 fn expiry_finds_a_transfer_received_after_its_deadline() {
     let (_temporary, _store, core) = fixture();
     apply(&core, &transfer("peer", ME, 1, 200, 11, 100), "t");

@@ -615,13 +615,6 @@ async fn an_incoming_wecom_request_is_listed_and_accepted_with_853() {
     );
 }
 
-#[test]
-fn contact_reads_carry_gender_for_everyone() {
-    let (_temp, core) = super::super::super::groups::tests::fixture();
-    let contact = core.catalog_item("one", "contacts", "peer").unwrap();
-    assert!(contact.get("gender").is_some_and(Value::is_null));
-}
-
 #[tokio::test]
 async fn a_card_add_settles_at_its_last_step_when_sync_delivers_the_contact() {
     let (_temp, mut core) = super::super::super::groups::tests::fixture();

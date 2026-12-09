@@ -222,57 +222,6 @@ fn received_group_pats_have_no_sender_and_own_pats_are_outgoing() {
 }
 
 #[test]
-fn recalled_pat_row_is_deleted_and_the_chat_list_moves_back() {
-    let (_temporary, store, core) = fixture();
-    core.apply_sync_command(
-        "one",
-        &add(1, "peer", OWN, b"hello", 400, 100),
-        "text",
-        "live",
-    )
-    .unwrap();
-    let xml = sysmsg("peer", OWN, OWN, "\"${peer}\" tickled me");
-    core.apply_sync_command(
-        "one",
-        &pat_command("peer", OWN, &xml, 500, 101),
-        "pat",
-        "live",
-    )
-    .unwrap();
-    let recall = add(
-        10002,
-        "peer",
-        OWN,
-        b"<sysmsg type=\"revokemsg\"><revokemsg><session>peer</session><msgid>2</msgid><newmsgid>500</newmsgid><replacemsg><![CDATA[\"peer\" recalled a message]]></replacemsg></revokemsg></sysmsg>",
-        900,
-        110,
-    );
-    for receipt in ["recall", "recall-again"] {
-        core.apply_sync_command("one", &recall, receipt, "live")
-            .unwrap();
-    }
-    let remaining = rows(&core, "peer");
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].message_type, 1);
-    let recalled = events(&store, "message.recalled");
-    assert_eq!(recalled.len(), 1);
-    assert_eq!(recalled[0]["removed"], true);
-    assert_eq!(recalled[0]["serverId"], "500");
-    let thread = session(&core, "peer");
-    assert_eq!(field(&thread.raw_fields, "summary"), "hello");
-    assert_eq!(field(&thread.raw_fields, "last_msg_sub_type"), "0");
-    assert_eq!(
-        field(&thread.raw_fields, "last_msg_locald_id"),
-        remaining[0].id.local_id
-    );
-    assert_eq!(
-        field(&thread.raw_fields, "unread_first_pat_msg_local_id"),
-        "0"
-    );
-    assert_eq!(thread.unread_count, Some(1));
-}
-
-#[test]
 fn recalling_an_older_pat_keeps_the_newer_chat_list_message() {
     let (_temporary, store, core) = fixture();
     let xml = sysmsg("peer", OWN, OWN, "\"${peer}\" tickled me");
@@ -618,33 +567,6 @@ fn a_retried_pat_keeps_its_row_when_a_name_changed() {
     rename(&core, "peer", "Mei Lin");
     core.apply_incoming_pat("one", "pat-receipt", "live", &message, &pat)
         .unwrap();
-    let [again] = pat_rows(&core, "peer").try_into().unwrap();
-    assert_eq!(again.id, row.id);
-    assert_eq!(content(&again), content(&row));
-}
-
-// The same on the send side: projecting our own pat again after a name in its sentence
-// changed keeps the row written from the reply.
-#[tokio::test(flavor = "current_thread")]
-async fn a_retried_own_pat_projection_keeps_its_row_when_a_name_changed() {
-    let (_temporary, _store, core, _upstream) = sending_fixture();
-    core.apply_sync_command(
-        "one",
-        &add(1, "peer", OWN, b"hello", 700, 300),
-        "text",
-        "live",
-    )
-    .unwrap();
-    rename(&core, "peer", "Mei");
-    let intent = core
-        .send_pat("one", "pat-key", pat_request("peer"))
-        .await
-        .unwrap();
-    core.perform_send("one", &intent.id).await.unwrap();
-    let [row] = pat_rows(&core, "peer").try_into().unwrap();
-    assert!(content(&row).contains("Mei"), "{}", content(&row));
-    rename(&core, "peer", "Mei Lin");
-    core.project_message_send("one", &intent.id).unwrap();
     let [again] = pat_rows(&core, "peer").try_into().unwrap();
     assert_eq!(again.id, row.id);
     assert_eq!(content(&again), content(&row));

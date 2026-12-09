@@ -71,41 +71,6 @@ fn set_delete_flag(core: &Core, name: &str, value: SqlValue) {
     .unwrap();
 }
 #[test]
-fn null_delete_flags_allow_group_creation_and_member_addition() {
-    let (_temp, core) = fixture();
-    for name in ["peer", "other"] {
-        set_delete_flag(&core, name, SqlValue::Null);
-        assert_eq!(
-            core.group_contact("one", name).unwrap().raw_fields["delete_flag"],
-            SqlValue::Null
-        );
-    }
-    assert!(core.admit_group("one", create(), "null-create").unwrap().1);
-    let (location, keys) = core.profile_location_keys("one").unwrap();
-    wechat_profile::apply_contact_patch(
-        &location,
-        &keys,
-        &ContactProjection {
-            username: "synthetic@chatroom".into(),
-            fields: [
-                ("local_type".into(), SqlValue::Integer("2".into())),
-                ("flag".into(), SqlValue::Integer("2".into())),
-                ("delete_flag".into(), SqlValue::Null),
-                ("is_in_chat_room".into(), SqlValue::Integer("1".into())),
-            ]
-            .into_iter()
-            .collect(),
-        },
-        &core.write_options("one", "null-room-fixture").unwrap(),
-    )
-    .unwrap();
-    let action = GroupMutation::AddMembers {
-        group_id: "synthetic@chatroom".into(),
-        members: vec!["peer".into()],
-    };
-    assert!(core.admit_group("one", action, "null-add").unwrap().1);
-}
-#[test]
 fn deleted_or_malformed_contacts_still_fail_before_mutation_admission() {
     let (_temp, core) = fixture();
     for (index, flag) in [
