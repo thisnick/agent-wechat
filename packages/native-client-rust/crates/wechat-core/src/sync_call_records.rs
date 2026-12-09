@@ -217,11 +217,13 @@ impl Core {
             origin,
         } = step;
         self.retain_control_raw(account, command, receipt)?;
+        let data = json!({"commandId":5,"messageType":call_records::CALL_RECORD_TYPE,
+            "classification":reason,"projection":"no_local_effect","policy":"linux_4_1_13_26",
+            "origin":origin});
         self.store.append_event_once(
             account,
             &format!("control-no-local-effect:{receipt}"),
-            "account.control_observed",
-            &json!({"commandId":5,"messageType":call_records::CALL_RECORD_TYPE,"classification":reason,"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin}),
+            &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, data),
         )?;
         self.store.put_runtime(account, receipt, b"1")
     }
