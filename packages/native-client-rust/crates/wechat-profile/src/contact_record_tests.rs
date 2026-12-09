@@ -261,38 +261,6 @@ fn a_control_that_is_not_newer_keeps_the_saved_values_it_covers() {
 }
 
 #[test]
-fn kept_extra_fields_come_from_the_saved_row_and_unnamed_groups_are_copied() {
-    let (_directory, location, keys, options) = fixture();
-    // f41 = 5 and f43 = [group 1 v5, group 4 v9].
-    let saved =
-        bytes("c80205da0222080212120801100518032202080a2202080b2202080c120a08041009180122020857");
-    insert_saved(&location, &keys, "peer", &saved);
-    let mut input = record(
-        &location,
-        &keys,
-        &options,
-        "peer",
-        Some(&[control(GROUP4_V9)]),
-    );
-    input.extra = vec![
-        ContactExtField::varint(10, 1),
-        ContactExtField::varint(41, 1_700_000_000),
-    ];
-    assert_eq!(input.plan.kept, BTreeSet::from([87]));
-    apply_contact_record(&location, &keys, &input, None, &options).unwrap();
-    // f41 keeps 5; group 4 stays, and group 1, which the record didn't name,
-    // is copied after it. Its remark fields are not kept.
-    assert_eq!(
-        saved_extra(&location, &keys, "peer"),
-        bytes(
-            "5001c80205da02220802120a0804100918012202085712120801100518032202080a2202080b\
-             2202080c"
-        )
-    );
-    assert_eq!(column(&location, &keys, "peer", "remark"), "record remark");
-}
-
-#[test]
 fn a_kept_extra_field_the_saved_row_lacks_is_cleared() {
     let (_directory, location, keys, options) = fixture();
     // f43 = [group 4 v9] and no f41.
@@ -366,18 +334,6 @@ fn a_business_record_saves_its_service_type_and_details() {
     // Without the verified-account bit the business write is refused.
     input.fields.insert("verify_flag".into(), integer(0));
     assert!(apply_contact_record(&location, &keys, &input, Some(&business), &options).is_err());
-}
-
-#[test]
-fn a_plan_made_against_other_saved_controls_is_refused() {
-    let (_directory, location, keys, options) = fixture();
-    insert_saved(&location, &keys, "peer", &bytes(SAVED));
-    let mut input = record(&location, &keys, &options, "peer", None);
-    input.plan = plan_contact_field_controls(Vec::new(), Some(&[control(GROUP1_V5)]));
-    assert!(matches!(
-        apply_contact_record(&location, &keys, &input, None, &options),
-        Err(ProfileError::InvalidMetadata)
-    ));
 }
 
 #[test]

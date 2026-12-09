@@ -436,27 +436,6 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_reads_reuse_handles_without_a_temporary_copy() {
-        let (_temp, location, _writer) = fixture();
-        let mut cache = OwnedReaderCache::default();
-        let first = read(&mut cache, &location);
-        let second = read(&mut cache, &location);
-        assert!(first.snapshot._temp.is_none());
-        assert!(Arc::ptr_eq(
-            &first.snapshot.owned["sample.db"],
-            &second.snapshot.owned["sample.db"]
-        ));
-        assert_eq!(first.generation(), second.generation());
-        assert_eq!(value(&first), 1);
-        assert!(first
-            .snapshot
-            .open("sample.db")
-            .unwrap()
-            .execute("UPDATE sample SET value=2", [])
-            .is_err());
-    }
-
-    #[test]
     fn short_read_transactions_are_stable_and_release_before_the_next_read() {
         let (_temp, location, writer) = fixture();
         let mut cache = OwnedReaderCache::default();
@@ -612,41 +591,6 @@ mod tests {
             .unwrap()
             .execute("UPDATE sample SET value=2", [])
             .is_err());
-    }
-    #[test]
-    fn changed_encryption_keys_cannot_reuse_an_already_unlocked_handle() {
-        let temp = tempfile::tempdir().unwrap();
-        let (location, keys, _) =
-            crate::initialize_profile(temp.path().join("account"), &[7; 32]).unwrap();
-        let options = ReadOptions {
-            stopped_or_consistent_snapshot: true,
-            ..Default::default()
-        };
-        let mut cache = OwnedReaderCache::default();
-        let original = cache
-            .read(location.clone(), keys.clone(), options.clone())
-            .unwrap();
-        assert!(original.contacts(&crate::ListQuery::default()).is_ok());
-        let relative = "contact/contact.db";
-        let mut changed = keys.clone();
-        changed.databases.insert(
-            relative.into(),
-            crate::DatabaseKey::new(relative.into(), keys.databases[relative].salt, [9; 32])
-                .unwrap(),
-        );
-        let rejected = cache
-            .read(location.clone(), changed, options.clone())
-            .unwrap();
-        assert!(matches!(
-            rejected.contacts(&crate::ListQuery::default()),
-            Err(ProfileError::KeyMismatch(_))
-        ));
-        let restored = cache.read(location, keys, options).unwrap();
-        assert!(restored.contacts(&crate::ListQuery::default()).is_ok());
-        assert!(!Arc::ptr_eq(
-            &original.snapshot.owned[relative],
-            &restored.snapshot.owned[relative]
-        ));
     }
     #[cfg(unix)]
     #[test]

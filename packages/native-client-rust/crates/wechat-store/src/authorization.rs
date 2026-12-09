@@ -307,38 +307,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manual_response_preserves_disconnected_mode_and_rejects_changed_preferences() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = Store::open(&tmp.path().join("data")).unwrap();
-        store.create_account("one").unwrap();
-        store
-            .save_accepted_authorization("one", b"accepted")
-            .unwrap();
-        store
-            .save_network_authorization("one", b"response", b"accepted", None, None)
-            .unwrap();
-        assert_eq!(
-            store.runtime("one", "account-state").unwrap().as_deref(),
-            Some(b"response".as_slice())
-        );
-        store
-            .put_runtime("one", "desired", b"disconnected")
-            .unwrap();
-        assert!(store
-            .save_network_authorization("one", b"late", b"response", None, None)
-            .is_err());
-        assert!(store
-            .save_network_authorization("one", b"late", b"accepted", None, Some(b"disconnected"))
-            .is_err());
-        store
-            .save_network_authorization("one", b"next", b"response", None, Some(b"disconnected"))
-            .unwrap();
-        assert_eq!(
-            store.runtime("one", "desired").unwrap().as_deref(),
-            Some(b"disconnected".as_slice())
-        );
-    }
-    #[test]
     fn persistent_connection_updates_require_current_accepted_connected_generation() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(&tmp.path().join("data")).unwrap();

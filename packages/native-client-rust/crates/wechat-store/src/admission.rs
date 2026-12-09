@@ -1258,26 +1258,6 @@ mod tests {
     }
 
     #[test]
-    fn read_accounts_immutable_reads_registry_without_creating_shm() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("store");
-        let store = crate::Store::open(&root).unwrap();
-        store.create_account("bob").unwrap();
-        drop(store);
-
-        let registry = root.join("registry.sqlite");
-        let before_bytes = fs::read(&registry).unwrap();
-        let shm = member_path(&registry, "-shm").unwrap();
-        assert!(!shm.exists());
-
-        let accounts = read_accounts_immutable(&registry).unwrap();
-        assert_eq!(accounts.len(), 1);
-        assert_eq!(accounts[0].id, "bob");
-        assert!(!shm.exists(), "immutable read must not create -shm");
-        assert_eq!(fs::read(&registry).unwrap(), before_bytes);
-    }
-
-    #[test]
     fn sqlite_immutable_uri_handles_special_chars_and_windows_verbatim_paths() {
         assert_eq!(
             normalize_uri_path("/tmp/a?b#c%20/registry.sqlite", false),

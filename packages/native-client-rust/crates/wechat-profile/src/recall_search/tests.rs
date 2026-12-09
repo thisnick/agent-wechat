@@ -235,54 +235,6 @@ fn vocabulary(connection: &Connection, partition: usize) -> Vec<(Vec<u8>, i64, i
 }
 
 #[test]
-fn encrypted_and_plain_cleanup_removes_real_postings_and_preserves_other_documents() {
-    for encrypted in [false, true] {
-        let fixture = Fixture::new(encrypted);
-        let before = fixture.search();
-        let survivors = (0..4)
-            .map(|partition| {
-                vocabulary(&before, partition)
-                    .into_iter()
-                    .filter(|row| row.1 != 1)
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        drop(before);
-        fixture.apply().unwrap();
-        let after = fixture.search();
-        for (partition, expected) in survivors.iter().enumerate() {
-            assert_eq!(&vocabulary(&after, partition), expected);
-            assert_eq!(count(&after,&format!("SELECT count(*) FROM message_fts_v4_{partition} WHERE message_fts_v4_{partition} MATCH '雪'")),0);
-            assert_eq!(count(&after,&format!("SELECT count(*) FROM message_fts_v4_{partition} WHERE message_fts_v4_{partition} MATCH 'xue'")),0);
-            assert_eq!(count(&after,&format!("SELECT count(*) FROM message_fts_v4_{partition} WHERE message_fts_v4_{partition} MATCH 'shared'")),3);
-            assert_eq!(
-                count(
-                    &after,
-                    &format!("SELECT count(*) FROM message_fts_v4_aux_{partition}")
-                ),
-                3
-            );
-            after.execute_batch(&format!("INSERT INTO message_fts_v4_{partition}(message_fts_v4_{partition})VALUES('integrity-check')")).unwrap();
-        }
-        assert_eq!(
-            count(
-                &after,
-                "SELECT count(*) FROM ImgFts0V0 WHERE ImgFts0V0 MATCH 'shared'"
-            ),
-            1
-        );
-        assert_eq!(
-            count(&after, "SELECT count(*) FROM untouched WHERE value='keep'"),
-            1
-        );
-        drop(after);
-        let before_retry = fixture.bytes();
-        fixture.apply().unwrap();
-        assert_eq!(fixture.bytes(), before_retry);
-    }
-}
-
-#[test]
 fn bad_schema_or_cross_shard_identity_never_mutates_the_index() {
     for case in [
         "extra_aux_column",

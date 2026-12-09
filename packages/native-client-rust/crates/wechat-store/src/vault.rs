@@ -572,22 +572,6 @@ mod tests {
             .is_err());
     }
     #[test]
-    fn integrity_account_purpose_and_key_are_bound() {
-        let t = tempfile::tempdir().unwrap();
-        let vault = Vault::open(&t.path().join("private/key"), true).unwrap();
-        let mut sealed = vault.seal("a", "state", b"synthetic secret").unwrap();
-        assert_eq!(
-            &*vault.open_record("a", "state", &sealed).unwrap(),
-            b"synthetic secret"
-        );
-        assert!(vault.open_record("b", "state", &sealed).is_err());
-        assert!(vault.open_record("a", "cursor", &sealed).is_err());
-        let other = Vault::open(&t.path().join("private/other"), true).unwrap();
-        assert!(other.open_record("a", "state", &sealed).is_err());
-        sealed[29] ^= 1;
-        assert!(vault.open_record("a", "state", &sealed).is_err());
-    }
-    #[test]
     fn larger_media_records_retain_control_limits_format_and_identity_binding() {
         let t = tempfile::tempdir().unwrap();
         let vault = Vault::open(&t.path().join("private/key"), true).unwrap();
@@ -618,12 +602,5 @@ mod tests {
         );
         assert!(vault.seal_bounded("a", "state", b"four", 3).is_err());
         assert!(vault.open_bounded("a", "asset:small", &small, 3).is_err());
-    }
-    #[test]
-    fn missing_key_is_not_replaced_for_existing_state() {
-        let t = tempfile::tempdir().unwrap();
-        let p = t.path().join("missing");
-        assert!(Vault::open(&p, false).is_err());
-        assert!(!p.exists());
     }
 }

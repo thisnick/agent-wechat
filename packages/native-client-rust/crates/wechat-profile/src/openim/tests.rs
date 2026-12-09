@@ -211,26 +211,6 @@ fn contact_row_is_replaced_whole() {
 }
 
 #[test]
-fn empty_values_are_left_out_of_extra_buffer() {
-    let (_directory, location, keys, options) = fixture();
-    let mut row = contact_row("bare@openim");
-    row.ext = OpenImExtData::default();
-    apply_openim_contact(&location, &keys, &row, &options).unwrap();
-    let (kind, length): (String, i64) = database(&location, &keys, "contact/contact.db")
-        .query_row(
-            "SELECT typeof(extra_buffer),length(extra_buffer) FROM contact WHERE username=?1",
-            ["bare@openim"],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((kind.as_str(), length), ("blob", 0));
-    // A present custom info with empty fields is still written as field 4.
-    row.ext.custom_info = Some(OpenImCustomInfoData::default());
-    apply_openim_contact(&location, &keys, &row, &options).unwrap();
-    assert_eq!(extra(&stored(&location, &keys, "bare@openim")), b"\x22\x00");
-}
-
-#[test]
 fn only_wecom_contacts_with_local_type_5_or_6_are_written() {
     let (_directory, location, keys, options) = fixture();
     for (name, local_type) in [

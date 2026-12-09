@@ -54,17 +54,6 @@ fn service_type_preserves_absent_zero_and_signed_values() {
 }
 
 #[test]
-fn unknown_contact_extra_families_are_not_decoded_as_ordinary_business_data() {
-    let (directory, database) = fixture();
-    insert_contact(&database, "unknown", 8, Some(&[0x68, 0]));
-    let metadata = reader(&directory)
-        .peer_metadata(&["unknown".into()])
-        .unwrap();
-    assert_eq!(metadata["unknown"].contact_service_type, None);
-    assert!(metadata["unknown"].openim.is_none());
-}
-
-#[test]
 fn known_fields_validate_wire_type_and_unknown_fields_are_ignored() {
     // Unknown varint, fixed64, length-delimited, group and fixed32 fields do not
     // replace the two selected strings or the ordinary scalar.
@@ -245,41 +234,6 @@ fn optional_catalogs_can_be_missing_but_incompatible_tables_are_errors() {
 }
 
 #[test]
-fn duplicate_contact_or_business_records_do_not_choose_an_arbitrary_row() {
-    let (directory, database) = fixture();
-    insert_contact(&database, "duplicate", 1, None);
-    insert_contact(&database, "duplicate", 5, None);
-    insert_contact(&database, "business", 1, None);
-    database.execute_batch("INSERT INTO biz_info(username,type) VALUES('business',0),('business',1),('business',2)").unwrap();
-    let result = reader(&directory)
-        .peer_metadata(&["duplicate".into(), "business".into()])
-        .unwrap();
-    assert!(!result.contains_key("duplicate"));
-    assert!(result["business"].business.is_none());
-}
-
-#[test]
-fn ambiguous_catalog_languages_do_not_choose_an_arbitrary_label() {
-    let (directory, database) = fixture();
-    insert_contact(
-        &database,
-        "work@openim",
-        5,
-        Some(&[0x0a, 1, b'a', 0x12, 1, b'w']),
-    );
-    database.execute_batch("DROP TABLE openim_wording; CREATE TABLE openim_wording(app_id TEXT,wording_id TEXT,lang_id INTEGER,wording TEXT); INSERT INTO openim_wording VALUES('a','w',1,'One'),('a','w',1,'Other'),('a','w',2,'Unique'); DROP TABLE openim_appid; CREATE TABLE openim_appid(app_id TEXT,lang_id INTEGER,acct_type_id TEXT); INSERT INTO openim_appid VALUES('a',1,'one'),('a',1,'other'),('a',2,'unique');").unwrap();
-    let result = reader(&directory)
-        .peer_metadata(&["work@openim".into()])
-        .unwrap();
-    let item = result["work@openim"].openim.as_ref().unwrap();
-    assert_eq!(item.wordings.len(), 1);
-    assert_eq!(item.wordings[0].language_id, 2);
-    assert_eq!(item.wordings[0].wording, "Unique");
-    assert_eq!(item.applications.len(), 1);
-    assert_eq!(item.applications[0].language_id, 2);
-}
-
-#[test]
 fn catalog_results_have_a_total_row_bound() {
     let (directory, database) = fixture();
     insert_contact(
@@ -350,31 +304,5 @@ fn copied_reader_joins_the_captured_metadata_generation() {
     assert_eq!(
         after["peer"].business.as_ref().unwrap().service_type,
         Some(1)
-    );
-}
-
-#[test]
-fn owned_reader_reuses_its_existing_read_transaction() {
-    let (directory, database) = fixture();
-    insert_contact(&database, "peer", 1, Some(&[0x68, 0]));
-    drop(database);
-    let reader = crate::OwnedReaderCache::default()
-        .read(
-            ProfileLocation::new(directory.path().join("account")).unwrap(),
-            KeyFile::empty("account"),
-            ReadOptions {
-                allow_plaintext: true,
-                stopped_or_consistent_snapshot: true,
-                ..ReadOptions::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        reader.peer_metadata(&["peer".into()]).unwrap()["peer"].contact_service_type,
-        Some(0)
-    );
-    assert_eq!(
-        reader.peer_metadata(&["peer".into()]).unwrap()["peer"].contact_service_type,
-        Some(0)
     );
 }

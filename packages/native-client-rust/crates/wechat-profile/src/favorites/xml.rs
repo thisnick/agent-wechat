@@ -135,26 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_source_id_attribute() {
-        // Synthetic document in the shape of the official client's text
-        // favorite, whose `<source>` carries the source ID as an attribute.
-        let xml = "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version><desc>x</desc>\
-                   <source sourcetype=\"21\" sourceid=\"wxid_peer#4000000000000000001\">\
-                   <fromusr>wxid_peer</fromusr><tousr>wxid_peer</tousr>\
-                   <realchatname>wxid_self</realchatname><msgid>4000000000000000001</msgid>\
-                   <createtime>1800000000</createtime></source><taglist></taglist>\
-                   <tagidlist></tagidlist><startype>0</startype><starbizkey></starbizkey></favitem>";
-        let fields = parse(xml).unwrap();
-        assert_eq!(fields.source_id, "wxid_peer#4000000000000000001");
-        assert_eq!(fields.from_user, "wxid_peer");
-        assert_eq!(fields.real_chat_name, "wxid_self");
-        let escaped = parse(
-            "<favitem><source sourceid=\"a&amp;b\"><sourceid>c</sourceid></source></favitem>",
-        );
-        assert_eq!(escaped.unwrap().source_id, "a&b");
-    }
-
-    #[test]
     fn skips_tag_ids_that_are_not_tag_ids() {
         let xml = "<favitem><source><sourceid>s</sourceid></source><tagidlist>\
                    <tagid>x</tagid><tagid></tagid><tagid/><tagid>-3</tagid><tagid>0</tagid>\

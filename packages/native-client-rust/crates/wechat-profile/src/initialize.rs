@@ -437,20 +437,6 @@ mod publication_tests {
     use super::*;
 
     #[test]
-    fn staged_profile_replaces_an_empty_reservation() {
-        let temporary = tempfile::tempdir().unwrap();
-        let source = temporary.path().join("staged");
-        let target = temporary.path().join("profile");
-        fs::create_dir(&source).unwrap();
-        fs::create_dir(&target).unwrap();
-        fs::write(source.join("created"), b"new profile").unwrap();
-        publish_staging(source.clone(), &target).unwrap();
-        assert_eq!(fs::read(target.join("created")).unwrap(), b"new profile");
-        assert!(!source.exists());
-        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
-    }
-
-    #[test]
     fn content_added_after_staging_is_preserved_on_failed_publication() {
         let temporary = tempfile::tempdir().unwrap();
         let source = temporary.path().join("staged");

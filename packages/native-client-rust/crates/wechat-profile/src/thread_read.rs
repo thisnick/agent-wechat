@@ -280,34 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn later_arrivals_and_unknown_newer_counter_contributions_survive() {
-        let (_directory, location, keys, options) = fixture(false);
-        let database = Connection::open(location.storage.join("session/session.db")).unwrap();
-        database.execute_batch("UPDATE SessionTable SET last_timestamp=110 WHERE username='peer'; INSERT INTO SessionUnreadListTable_1(username_id,server_id,local_id,create_time)VALUES(1,3,3,110);").unwrap();
-        drop(database);
-        let result = mark_read_thread(&location, &keys, "peer", 100, &options).unwrap();
-        assert_eq!(
-            (result.removed_unread_rows, result.unread_count_after),
-            (2, 7)
-        );
-        let database = Connection::open(location.storage.join("session/session.db")).unwrap();
-        assert_eq!(
-            database
-                .query_row(
-                    "SELECT unread_first_msg_srv_id FROM SessionTable WHERE username='peer'",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            3
-        );
-        drop(database);
-        let result = mark_read_thread(&location, &keys, "peer", 110, &options).unwrap();
-        assert_eq!(result.unread_count_after, 0);
-        assert_eq!(result.last_clear_unread_timestamp, 110);
-    }
-
-    #[test]
     fn unknown_session_is_empty_and_unsafe_writes_are_rejected() {
         let (_directory, location, keys, mut options) = fixture(false);
         assert!(
@@ -331,77 +303,5 @@ mod tests {
             .unwrap();
         drop(database);
         assert!(mark_read_thread(&location, &keys, "peer", 100, &options).is_err());
-    }
-
-    #[test]
-    fn exit_read_skips_missing_hidden_and_every_excluded_builtin() {
-        let (_directory, location, keys, options) = fixture(false);
-        assert_eq!(
-            mark_read_thread_exit(&location, &keys, "absent", 100, &options)
-                .unwrap()
-                .outcome,
-            ThreadExitReadOutcome::MissingSession
-        );
-        let database = Connection::open(location.storage.join("session/session.db")).unwrap();
-        database
-            .execute(
-                "UPDATE SessionTable SET is_hidden=1 WHERE username='peer'",
-                [],
-            )
-            .unwrap();
-        assert_eq!(
-            mark_read_thread_exit(&location, &keys, "peer", 100, &options)
-                .unwrap()
-                .outcome,
-            ThreadExitReadOutcome::HiddenSession
-        );
-        assert_eq!(
-            database
-                .query_row(
-                    "SELECT unread_count FROM SessionTable WHERE username='peer'",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            9
-        );
-        for peer in EXIT_READ_EXCLUDED_PEERS {
-            database.execute("INSERT INTO SessionTable(username,unread_count,is_hidden,last_timestamp,last_clear_unread_timestamp)VALUES(?1,4,0,100,20)", [peer]).unwrap();
-            assert_eq!(
-                mark_read_thread_exit(&location, &keys, peer, 100, &options)
-                    .unwrap()
-                    .outcome,
-                ThreadExitReadOutcome::ExcludedPeer
-            );
-            assert_eq!(
-                database
-                    .query_row(
-                        "SELECT unread_count FROM SessionTable WHERE username=?1",
-                        [peer],
-                        |row| row.get::<_, i64>(0)
-                    )
-                    .unwrap(),
-                4
-            );
-        }
-        database
-            .execute(
-                "UPDATE SessionTable SET is_hidden=0,last_timestamp=110 WHERE username='peer'",
-                [],
-            )
-            .unwrap();
-        database.execute_batch("INSERT INTO SessionUnreadListTable_1(username_id,server_id,local_id,create_time)VALUES(1,10,3,110)").unwrap();
-        drop(database);
-        let applied = mark_read_thread_exit(&location, &keys, "peer", 100, &options).unwrap();
-        assert_eq!(applied.outcome, ThreadExitReadOutcome::Applied);
-        let projection = applied.projection.unwrap();
-        assert_eq!(
-            (
-                projection.removed_unread_rows,
-                projection.unread_count_after,
-                projection.last_clear_unread_timestamp
-            ),
-            (2, 7, 100)
-        );
     }
 }

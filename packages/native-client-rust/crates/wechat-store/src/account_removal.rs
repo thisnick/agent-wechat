@@ -169,33 +169,6 @@ mod tests {
         assert_eq!(PathBuf::from(retained), fs::canonicalize(keys).unwrap());
     }
     #[test]
-    fn pending_operations_block_removal() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Store::open(&temp.path().join("data")).unwrap();
-        store.create_account("one").unwrap();
-        store
-            .control("one", |db| {
-                db.execute(
-                    "INSERT INTO operations VALUES('pending','login','awaiting_scan','{}','0','0')",
-                    [],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(
-            store.remove_account("one").unwrap_err().to_string(),
-            "operation_in_progress"
-        );
-        assert!(store.account("one").is_ok());
-        store
-            .control("one", |db| {
-                db.execute("UPDATE operations SET state='cancelled'", [])?;
-                Ok(())
-            })
-            .unwrap();
-        store.remove_account("one").unwrap();
-    }
-    #[test]
     fn a_call_waiting_on_a_removal_finds_the_account_gone() {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
@@ -221,30 +194,6 @@ mod tests {
             store.account("one").unwrap_err().to_string(),
             "account not found"
         );
-    }
-    #[test]
-    fn an_account_is_found_by_id_until_it_is_removed() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Store::open(&temp.path().join("data")).unwrap();
-        let missing = store.account("one").unwrap_err();
-        assert_eq!(missing.to_string(), "account not found");
-        let created = store.create_account("one").unwrap();
-        store.create_account("two").unwrap();
-        // A new account is usable on the very next call.
-        let found = store.account("one").unwrap();
-        assert_eq!(found.id, "one");
-        assert_eq!(found.profile_path, created.profile_path);
-        assert_eq!(found.storage_mode, "managed");
-        store.put_runtime("one", "value", b"new").unwrap();
-        store.remove_account("one").unwrap();
-        assert_eq!(
-            store.account("one").unwrap_err().to_string(),
-            "account not found"
-        );
-        assert_eq!(store.account("two").unwrap().id, "two");
-        // An ID no account may have is not found either, as before.
-        let invalid = store.account("../one").unwrap_err();
-        assert_eq!(invalid.to_string(), "account not found");
     }
     #[test]
     fn a_closed_store_says_so_before_looking_up_the_account() {

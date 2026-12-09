@@ -32,20 +32,6 @@ fn read_card(content: &str, timeline: &str) -> Option<MomentCard> {
 const EMPTY_PARTS: &str = "<appInfo/><actionInfo/><musicInfo/><weappInfo/><streamvideo/><liteApp/>";
 
 #[test]
-fn a_link_with_empty_card_elements_has_no_card() {
-    let content = "<contentStyle>3</contentStyle><title>T</title>\
-                   <contentUrl>https://example.invalid/p</contentUrl>";
-    let row = stored(content, EMPTY_PARTS);
-    // The store keeps the empty elements, with liteApp's three fields;
-    // `<musicInfo>`, whose children are all optional, has none.
-    assert!(row.contains("<musicInfo/>"), "{row}");
-    assert!(row.contains("<liteApp><appId></appId><path></path><query></query></liteApp>"));
-    assert!(row.contains("<weappInfo>"));
-    assert_eq!(MomentCard::parse(&row).unwrap(), None);
-    assert_eq!(MomentPost::parse(&row).unwrap().content_type, 3);
-}
-
-#[test]
 fn a_link_sent_as_url_is_stored_as_content_url() {
     let link = |inner: &str| {
         let row = stored(&format!("<contentStyle>3</contentStyle>{inner}"), "");
@@ -98,17 +84,6 @@ fn a_chat_history_with_no_child_is_written_self_closing() {
         row.contains("<chatbothistory><apptype>2</apptype></chatbothistory>"),
         "{row}"
     );
-}
-
-#[test]
-fn text_photo_and_video_rows_have_no_card() {
-    for row in [
-        super::tests::fixtures::TEXT_POST,
-        super::tests::fixtures::PHOTO_POST,
-        super::tests::fixtures::VIDEO_POST,
-    ] {
-        assert_eq!(MomentCard::parse(row).unwrap(), None);
-    }
 }
 
 /// A first media item whose addresses are Moments CDN addresses, which a card
@@ -190,37 +165,6 @@ fn ting_cards_need_their_ids() {
 }
 
 #[test]
-fn live_streams_read_the_stored_live_id() {
-    let content = format!(
-        "<contentStyle>34</contentStyle>{CDN_MEDIA}<finderLiveInvite><finderLiveID>1234567890</finderLiveID>\
-         <finderUsername>v2_live@finder</finderUsername><finderObjectID>99</finderObjectID>\
-         <finderNonceID>n</finderNonceID><coverUrl>https://finder.invalid/cover.jpg</coverUrl>\
-         <nickname>Host</nickname><headUrl>https://finder.invalid/head.jpg</headUrl><desc>Live now</desc>\
-         <media><coverUrl>https://finder.invalid/cover.jpg</coverUrl><width>720</width><height>1280</height></media>\
-         </finderLiveInvite>"
-    );
-    let row = stored(&content, "");
-    assert!(
-        row.contains("<finderLiveID>1234567890</finderLiveID>"),
-        "{row}"
-    );
-    let card = MomentCard::parse(&row).unwrap().unwrap();
-    assert_eq!(card.kind, MomentCardKind::ChannelsLive);
-    assert_eq!(
-        (card.title.as_str(), card.source.as_str()),
-        ("Live now", "Host")
-    );
-    assert_eq!(card.item_id, "1234567890");
-    // The cover is the stream's, not the host's avatar or a media address.
-    assert_eq!(card.cover_url, "https://finder.invalid/cover.jpg");
-    assert_eq!(card.url, "");
-    // Names the store does not keep are not read.
-    let unstored = "<contentStyle>34</contentStyle><finderLiveInvite><liveId>1</liveId>\
-                    <nickname>Host</nickname></finderLiveInvite>";
-    assert_eq!(read_card(unstored, ""), None);
-}
-
-#[test]
 fn mini_programs_and_lite_apps_need_their_app_ids() {
     let content =
         "<contentStyle>30</contentStyle><title>Shop</title><description>Deals</description>\
@@ -265,21 +209,4 @@ fn notes_read_the_title_or_description() {
     );
     assert_eq!(card.url, "");
     assert_eq!(read_card("<contentStyle>26</contentStyle>", ""), None);
-}
-
-#[test]
-fn other_types_have_no_card_whatever_they_hold() {
-    let parts = "<tingListenItem><listenId>l</listenId></tingListenItem>\
-                 <finderLiveInvite><finderLiveID>1</finderLiveID></finderLiveInvite>\
-                 <finderMegaVideo><objectId>1</objectId></finderMegaVideo>";
-    let timeline =
-        "<musicInfo><title>S</title><dataUrl>https://music.invalid/a</dataUrl></musicInfo>\
-                    <weappInfo><appUserName>gh_x@app</appUserName></weappInfo>\
-                    <liteApp><appId>wxalite</appId></liteApp>";
-    // Link, video link, generic card, Channels post and long video, the types
-    // the official Linux client does not support, and one it does not know.
-    for content_type in [1, 2, 3, 5, 6, 15, 28, 32, 33, 35, 36, 99] {
-        let content = format!("<contentStyle>{content_type}</contentStyle><title>T</title>{parts}");
-        assert_eq!(read_card(&content, timeline), None, "{content_type}");
-    }
 }

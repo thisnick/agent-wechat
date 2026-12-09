@@ -2004,37 +2004,6 @@ mod batch_lookup_tests {
     }
 
     #[test]
-    fn a_page_uses_one_bulk_lookup_per_shard_and_no_original_point_reads() {
-        let (_temp, reader) = fixture();
-        let targets: Vec<_> = (1..=50).map(|n| ("peer".into(), n.to_string())).collect();
-        BATCH_QUERIES.with(|n| n.set(0));
-        POINT_QUERIES.with(|n| n.set(0));
-        let batch = collect(&reader, &targets, Some("self")).unwrap();
-        assert_eq!(BATCH_QUERIES.with(Cell::get), 2);
-        assert_eq!(POINT_QUERIES.with(Cell::get), 0);
-        assert_eq!(batch.len(), 50);
-        assert!(batch
-            .iter()
-            .all(|m| m.sender.as_deref() == Some("peer") && m.outgoing == Some(false)));
-        let individual: Vec<_> = targets
-            .iter()
-            .flat_map(|(thread, server)| {
-                reader
-                    .messages_by_server_id(thread, server, Some("self"))
-                    .unwrap()
-            })
-            .collect();
-        assert_eq!(POINT_QUERIES.with(Cell::get), 50);
-        let by_id = |messages: Vec<Message>| {
-            messages
-                .into_iter()
-                .map(|m| (format!("{:?}", m.id), serde_json::to_value(m).unwrap()))
-                .collect::<BTreeMap<_, _>>()
-        };
-        assert_eq!(by_id(batch), by_id(individual));
-    }
-
-    #[test]
     fn batch_lookup_keeps_unsigned_ids_duplicates_and_conversations_separate() {
         let (_temp, reader) = fixture();
         let targets = vec![

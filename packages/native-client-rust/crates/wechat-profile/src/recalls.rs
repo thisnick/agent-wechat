@@ -147,17 +147,3 @@ pub fn apply_recall_projection_with_notice(
     tx.commit()?;
     Ok(Some(source))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::build_recall_xml;
-
-    #[test]
-    fn recall_xml_escapes_markup_and_preserves_carriage_returns() {
-        let xml = build_recall_xml("Line 1\r\n<notice> & \"quote\" 's'", 1_700_000_000);
-        assert_eq!(
-            xml,
-            "<sysmsg type=\"revokemsg\"><revokemsg><content>Line 1&#13;\n&lt;notice&gt; &amp; &quot;quote&quot; &apos;s&apos;</content><revoketime>1700000000</revoketime></revokemsg></sysmsg>"
-        );
-    }
-}

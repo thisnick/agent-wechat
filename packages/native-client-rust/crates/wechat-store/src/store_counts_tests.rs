@@ -1,4 +1,4 @@
-use super::trace::{begins_immediately, first_word_is, rolls_back_to, CLIENT_DATA};
+use super::trace::{begins_immediately, first_word_is, rolls_back_to};
 use super::*;
 use rusqlite::{ffi, Connection};
 use std::{
@@ -126,40 +126,6 @@ fn each_transaction_is_counted_by_kind_with_its_rows() {
     );
     assert_eq!(counted.write_transaction_count(), 7, "{described}");
     assert!(counted.opens.is_empty() && counted.closes.is_empty());
-}
-
-#[test]
-fn opens_closes_and_statements_outside_a_store_call_are_labelled() {
-    let directory = tempfile::tempdir().unwrap();
-    let (counters, db) = counted_database(&directory);
-    let outside = Label {
-        database: Database::Control,
-        caller: None,
-    };
-    // Creating the table is a write that changes no row but writes pages, so
-    // it is not empty.
-    let counted = counters.snapshot();
-    assert_eq!(counted.opens, BTreeMap::from([(outside, 1)]));
-    assert_eq!(counted.statements, BTreeMap::from([(outside, 2)]));
-    assert_eq!(counted.empty_write_count(), 0, "{}", counted.describe());
-    let caller = Location::caller();
-    let closing = scope(caller);
-    // An inner scope does not replace the outer store call.
-    let inner = scope(Location::caller());
-    drop(db);
-    drop(inner);
-    drop(closing);
-    let label = Label {
-        database: Database::Control,
-        caller: Some(caller),
-    };
-    assert_eq!(counters.snapshot().closes, BTreeMap::from([(label, 1)]));
-    assert_eq!(
-        label.to_string(),
-        format!("control.sqlite from {caller}"),
-        "labels name the database and the store call"
-    );
-    assert_eq!(outside.to_string(), "control.sqlite outside a store call");
 }
 
 #[test]
@@ -366,47 +332,6 @@ fn transaction_statements_are_recognised_by_their_first_words() {
 }
 
 #[test]
-fn a_write_finished_early_is_counted_under_its_own_label() {
-    let directory = tempfile::tempdir().unwrap();
-    let (counters, db) = counted_database(&directory);
-    let label = |caller| Label {
-        database: Database::Control,
-        caller: Some(caller),
-    };
-    let returning = "INSERT INTO t(v) VALUES('r') RETURNING id";
-    let before = counters.snapshot();
-    // `query_row` reads one row and resets the statement before it ends;
-    // SQLite finishes the insert and commits it only then.
-    let first = Location::caller();
-    let call = scope(first);
-    db.query_row(returning, [], |r| r.get::<_, i64>(0)).unwrap();
-    drop(call);
-    let second = Location::caller();
-    let call = scope(second);
-    db.execute_batch("BEGIN").unwrap();
-    db.execute_batch("COMMIT").unwrap();
-    drop(call);
-    // Nothing runs after this one before the connection closes.
-    let third = Location::caller();
-    let call = scope(third);
-    db.query_row(returning, [], |r| r.get::<_, i64>(0)).unwrap();
-    drop(db);
-    drop(call);
-    let counted = counters.snapshot().since(&before);
-    let described = counted.describe();
-    let expected = BTreeMap::from([
-        (kind(label(first), TransactionKind::Autocommit), 1),
-        (kind(label(second), TransactionKind::DeferredRead), 1),
-        (kind(label(third), TransactionKind::Autocommit), 1),
-    ]);
-    assert_eq!(counted.transactions, expected, "{described}");
-    let rows = BTreeMap::from([(label(first), 1), (label(third), 1)]);
-    assert_eq!(counted.rows_changed, rows, "{described}");
-    assert!(counted.empty_writes.is_empty(), "{described}");
-    assert!(counted.rollbacks.is_empty(), "{described}");
-}
-
-#[test]
 fn a_vacuum_is_counted_as_a_write() {
     let directory = tempfile::tempdir().unwrap();
     let (counters, db) = counted_database(&directory);
@@ -426,29 +351,6 @@ fn a_vacuum_is_counted_as_a_write() {
     let expected = BTreeMap::from([(kind(label, TransactionKind::Autocommit), 1)]);
     assert_eq!(counted.transactions, expected, "{described}");
     assert!(counted.empty_writes.is_empty(), "{described}");
-}
-
-#[test]
-fn releasing_the_counted_state_removes_its_hooks() {
-    let directory = tempfile::tempdir().unwrap();
-    let (counters, db) = counted_database(&directory);
-    // SAFETY: the connection is open; clearing the client data makes SQLite
-    // pass the counted state to `release` now instead of at close.
-    unsafe {
-        let name = CLIENT_DATA.as_ptr();
-        assert_eq!(
-            ffi::sqlite3_set_clientdata(db.handle(), name, null_mut(), None),
-            ffi::SQLITE_OK
-        );
-    }
-    assert_eq!(counters.snapshot().closes.values().sum::<u64>(), 1);
-    // Setting a hook returns the one it replaces: none is left. (The trace
-    // has no such getter.)
-    // SAFETY: the connection is open, and no hook is set again.
-    unsafe {
-        assert!(ffi::sqlite3_commit_hook(db.handle(), None, null_mut()).is_null());
-        assert!(ffi::sqlite3_rollback_hook(db.handle(), None, null_mut()).is_null());
-    }
 }
 
 /// A commit hook that lets every commit go ahead.

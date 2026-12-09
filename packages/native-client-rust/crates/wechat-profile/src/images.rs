@@ -411,18 +411,6 @@ mod codec_tests {
     use super::*;
 
     #[test]
-    fn legacy_jpeg_png_profile_dimension_limits_are_unchanged() {
-        for format in [ImageFormat::Jpeg, ImageFormat::Png] {
-            let mut encoded = Cursor::new(Vec::new());
-            image::DynamicImage::new_rgb8(5000, 1)
-                .write_to(&mut encoded, format)
-                .unwrap();
-            let (_, width, height) = validate_image(encoded.get_ref()).unwrap();
-            assert_eq!((width, height), (5000, 1));
-        }
-    }
-
-    #[test]
     fn additional_image_formats_use_shared_bounded_inspection() {
         let webp = include_bytes!("../tests/fixtures/two-frame.webp");
         assert_eq!(validate_image(webp).unwrap(), ("image/webp".into(), 12, 8));

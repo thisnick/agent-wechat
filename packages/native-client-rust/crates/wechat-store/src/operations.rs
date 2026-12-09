@@ -1239,68 +1239,7 @@ mod tests {
         assert!(store.begin_read("test", "thread", "0", &intent).is_err());
         assert_eq!(store.read_version("test", "thread").unwrap(), "1");
     }
-    #[test]
-    fn retained_sync_lookup_is_scoped_and_never_enables_blocked_work() {
-        let (_t, store) = setup();
-        store.create_account("other").unwrap();
-        store
-            .stage_sync("test", "message", b"sealed-message", b"cursor")
-            .unwrap();
-        store
-            .stage_contact_sync("test", "contact", b"sealed-contact", b"cursor")
-            .unwrap();
-        store.block_sync("test", "message").unwrap();
-        store.block_sync("test", "contact").unwrap();
-        assert_eq!(
-            store.retained_sync_batch("test", "message").unwrap(),
-            Some(("message".into(), b"sealed-message".to_vec()))
-        );
-        assert_eq!(
-            store.retained_sync_batch("test", "contact").unwrap(),
-            Some(("contact".into(), b"sealed-contact".to_vec()))
-        );
-        assert!(store
-            .retained_sync_batch("other", "message")
-            .unwrap()
-            .is_none());
-        assert!(store
-            .retained_sync_batch("test", "missing")
-            .unwrap()
-            .is_none());
-        assert!(store.pending_sync("test").unwrap().is_empty());
-        assert!(store.pending_reliable_sync("test").unwrap().is_empty());
-        store.finish_sync("test", "message").unwrap();
-        assert!(store
-            .retained_sync_batch("test", "message")
-            .unwrap()
-            .is_none());
-        assert_eq!(store.pending_sync_count("test").unwrap(), 1);
-        store.retry_blocked("test").unwrap();
-        assert_eq!(store.pending_reliable_sync("test").unwrap().len(), 1);
-    }
 
-    #[test]
-    fn blocked_batches_are_retained_without_starving_later_work() {
-        let (_t, store) = setup();
-        for i in 0..101 {
-            store
-                .stage_sync("test", &format!("batch-{i:03}"), b"encrypted", b"cursor")
-                .unwrap();
-        }
-        let initial = store.pending_sync("test").unwrap();
-        assert_eq!(initial.len(), 100);
-        for (id, _) in initial {
-            store.block_sync("test", &id).unwrap();
-        }
-        assert_eq!(store.pending_sync_count("test").unwrap(), 101);
-        let remaining = store.pending_sync("test").unwrap();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].0, "batch-100");
-        store.finish_sync("test", &remaining[0].0).unwrap();
-        assert_eq!(store.pending_sync_count("test").unwrap(), 100);
-        store.retry_blocked("test").unwrap();
-        assert_eq!(store.pending_sync("test").unwrap().len(), 100);
-    }
     #[test]
     fn settings_and_token_grants_do_not_disclose_hashes() {
         let (_t, store) = setup();

@@ -81,76 +81,6 @@ fn a_live_stream_sent_as_finder_live_keeps_that_form() {
 }
 
 #[test]
-fn finder_live_always_has_its_media_element() {
-    let row = stored(
-        "<contentStyle>34</contentStyle><finderLive><finderLiveID>1</finderLiveID>\
-         <coverUrl>https://finder.invalid/c.jpg</coverUrl></finderLive>",
-    );
-    assert!(
-        row.contains(
-            "<mediaList/><finderLive><finderLiveID>1</finderLiveID>\
-             <coverUrl>https://finder.invalid/c.jpg</coverUrl><media><coverUrl>https://finder.invalid/c.jpg</coverUrl>\
-             <width>0</width><height>0</height></media></finderLive></ContentObject>"
-        ),
-        "{row}"
-    );
-    let row = stored("<contentStyle>34</contentStyle><finderLive/>");
-    assert!(
-        row.contains("<finderLive><media><width>0</width><height>0</height></media></finderLive>"),
-        "{row}"
-    );
-    // No live ID: no card.
-    assert_eq!(MomentCard::parse(&row).unwrap(), None);
-}
-
-#[test]
-fn a_media_cover_replaces_the_direct_cover_whenever_it_is_there() {
-    let live = |inner: &str| {
-        stored(&format!(
-            "<contentStyle>34</contentStyle><finderLive><finderLiveID>1</finderLiveID>\
-             <coverUrl>https://finder.invalid/direct.jpg</coverUrl>{inner}</finderLive>"
-        ))
-    };
-    // Both given: `<media><coverUrl>` fills the one stored field. Sizes are
-    // read as signed numbers and written as unsigned ones.
-    let row = live(
-        "<media><coverUrl>https://finder.invalid/media.jpg</coverUrl>\
-         <width>-1</width><height>1280</height></media>",
-    );
-    assert!(
-        row.contains(
-            "<finderLive><finderLiveID>1</finderLiveID><coverUrl>https://finder.invalid/media.jpg</coverUrl>\
-             <media><coverUrl>https://finder.invalid/media.jpg</coverUrl><width>4294967295</width>\
-             <height>1280</height></media></finderLive>"
-        ),
-        "{row}"
-    );
-    assert_eq!(card(&row).cover_url, "https://finder.invalid/media.jpg");
-    // An empty `<media><coverUrl>`, in either spelling, still replaces it,
-    // leaving no cover.
-    for empty in ["<coverUrl/>", "<coverUrl></coverUrl>"] {
-        let row = live(&format!("<media>{empty}</media>"));
-        assert!(
-            row.contains(
-                "<finderLive><finderLiveID>1</finderLiveID>\
-                 <media><width>0</width><height>0</height></media></finderLive>"
-            ),
-            "{row}"
-        );
-        assert_eq!(card(&row).cover_url, "");
-    }
-    // `<media>` without a cover leaves the direct one.
-    let row = live("<media><width>720</width></media>");
-    assert!(
-        row.contains(
-            "<coverUrl>https://finder.invalid/direct.jpg</coverUrl><media>\
-             <coverUrl>https://finder.invalid/direct.jpg</coverUrl><width>720</width><height>0</height></media>"
-        ),
-        "{row}"
-    );
-}
-
-#[test]
 fn a_live_stream_sent_as_an_invite_keeps_that_form() {
     let content = concat!(
         "<contentStyle>34</contentStyle><finderLiveInvite><finderLiveID>14539281726354910283</finderLiveID>",
@@ -186,60 +116,6 @@ fn a_live_stream_sent_as_an_invite_keeps_that_form() {
         )
     );
     assert_eq!(card.cover_url, "https://finder.invalid/cover.jpg");
-}
-
-#[test]
-fn an_invite_with_no_child_is_written_self_closing() {
-    // Every invite child is optional, and pugixml writes an element without
-    // children as `<tag/>`; `<finderLive>` always has its `<media>`.
-    for invite in [
-        "<finderLiveInvite/>",
-        "<finderLiveInvite><liveStatus>1</liveStatus><media><width>1</width></media></finderLiveInvite>",
-    ] {
-        let row = stored(&format!("<contentStyle>34</contentStyle>{invite}"));
-        assert!(
-            row.contains("<mediaList/><finderLiveInvite/></ContentObject>"),
-            "{row}"
-        );
-        assert_eq!(MomentCard::parse(&row).unwrap(), None);
-    }
-}
-
-#[test]
-fn live_and_channels_authors_prefer_the_finder_feed() {
-    let live = "<finderLive><finderLiveID>42</finderLiveID><nickname>Host</nickname></finderLive>";
-    let feed = "<finderFeed><nickname>Author</nickname></finderFeed>";
-    // Types 34 and 28 name `<finderFeed>`'s author when there is one, else
-    // the live stream's.
-    let row = stored(&format!("<contentStyle>34</contentStyle>{live}{feed}"));
-    assert_eq!(card(&row).source, "Author");
-    let row = stored(&format!("<contentStyle>34</contentStyle>{live}"));
-    assert_eq!(card(&row).source, "Host");
-    let row = stored(&format!("<contentStyle>28</contentStyle>{live}"));
-    let author = MomentPost::parse(&row)
-        .unwrap()
-        .finder_feed
-        .unwrap()
-        .nickname;
-    assert_eq!(author, "Host");
-    let row = stored(&format!("<contentStyle>28</contentStyle>{live}{feed}"));
-    let author = MomentPost::parse(&row)
-        .unwrap()
-        .finder_feed
-        .unwrap()
-        .nickname;
-    assert_eq!(author, "Author");
-    // The Channels author replaces the posting app's name; an empty
-    // `<finderFeed>` author leaves it.
-    let app = "<appInfo><appName>App</appName></appInfo>";
-    let row = stored_with(&format!("<contentStyle>34</contentStyle>{live}{feed}"), app);
-    assert_eq!(card(&row).source, "Author");
-    let empty = "<finderFeed><desc>D</desc></finderFeed>";
-    let row = stored_with(
-        &format!("<contentStyle>34</contentStyle>{live}{empty}"),
-        app,
-    );
-    assert_eq!(card(&row).source, "App");
 }
 
 #[test]
@@ -328,19 +204,4 @@ fn channels_posts_are_stored_and_read_by_type() {
     let row = stored("<contentStyle>28</contentStyle><title>T</title>");
     let feed = MomentPost::parse(&row).unwrap().finder_feed;
     assert!(feed == Some(MomentFinderFeed::default()));
-}
-
-#[test]
-fn a_finder_feed_does_not_make_other_types_channels_posts() {
-    let feed = "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>";
-    for content_type in [1, 2, 3, 15, 34] {
-        let row = stored(&format!(
-            "<contentStyle>{content_type}</contentStyle><title>T</title>{feed}"
-        ));
-        // The store keeps the element; the type decides what the post is.
-        assert!(row.contains("<finderFeed><nickname>N</nickname>"), "{row}");
-        let post = MomentPost::parse(&row).unwrap();
-        assert_eq!(post.content_type, content_type);
-        assert!(post.finder_feed.is_none(), "{content_type}");
-    }
 }

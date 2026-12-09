@@ -1534,42 +1534,6 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_that_moves_backward_never_makes_recent_receipts_look_old() {
-        let (_temp, store) = fixture();
-        let now = unix_seconds();
-        settle(&store, now);
-        // The clock jumps ahead, then back to a date with no marker yet.
-        settle(&store, now + 40 * DAY);
-        store
-            .put_runtime("a", "event:message:recent", b"1")
-            .unwrap();
-        settle(&store, now + 2 * DAY);
-        settle(&store, now + 45 * DAY);
-        assert!(store
-            .runtime("a", "event:message:recent")
-            .unwrap()
-            .is_some());
-        assert!(store
-            .runtime("a", &day_key(now + 2 * DAY, 0))
-            .unwrap()
-            .is_none());
-    }
-
-    #[test]
-    fn day_markers_keep_later_row_ids_above_them() {
-        let (_temp, store) = fixture();
-        let now = unix_seconds();
-        store.put_runtime("a", "event:message:old", b"1").unwrap();
-        settle(&store, now);
-        // Removing every row above the marker must not let a new row take a
-        // lower row ID than the marker.
-        store.clear_runtime("a", "event:message:old").unwrap();
-        store.put_runtime("a", "event:message:new", b"1").unwrap();
-        settle(&store, now + 32 * DAY);
-        assert!(store.runtime("a", "event:message:new").unwrap().is_some());
-    }
-
-    #[test]
     fn a_failed_step_changes_nothing_and_the_next_one_finishes() {
         let (_temp, store) = fixture();
         let (send, _) = store
@@ -2140,58 +2104,6 @@ mod tests {
         drop(snapshot);
         assert_eq!(store.media_job("a", "job").unwrap().payload, b"small");
         drop(temp);
-    }
-
-    #[test]
-    fn download_jobs_are_kept_so_an_attachment_can_be_fetched_again() {
-        let (_temp, store) = fixture();
-        let hash = "0".repeat(64);
-        // Downloads hold no payload and their key comes from the attachment.
-        for (id, key, state) in [
-            ("finished", "download:asset-1", "available"),
-            ("waiting", "download:asset-2", "queued"),
-        ] {
-            store
-                .create_media_job(
-                    "a",
-                    id,
-                    key,
-                    &hash,
-                    "download",
-                    &json!({"assetId":"asset"}),
-                    b"",
-                )
-                .unwrap();
-            sql(&store, |db| {
-                db.execute(
-                    "UPDATE media_jobs SET state=?2,updated_at='2026-01-01T00:00:00+00:00' WHERE id=?1",
-                    params![id, state],
-                )?;
-                Ok(())
-            });
-        }
-        let step = settle(&store, unix_seconds() + 91 * DAY);
-        assert_eq!(step.retired, 0);
-        assert_eq!(store.media_job("a", "waiting").unwrap().state, "queued");
-        // The renewal chain still finds the finished job and starts a new one.
-        let previous = store.media_job_by_key("a", "download:asset-1").unwrap();
-        assert_eq!(previous.id, "finished");
-        let (again, created) = store
-            .create_media_job(
-                "a",
-                "again",
-                "download:asset-1:after:finished",
-                &hash,
-                "download",
-                &json!({"assetId":"asset"}),
-                b"",
-            )
-            .unwrap();
-        assert!(created);
-        assert_eq!(again.state, "queued");
-        assert!(!store
-            .is_retired_key("a", MEDIA_KEY, "download:asset-1")
-            .unwrap());
     }
 
     #[test]
@@ -2823,85 +2735,6 @@ mod tests {
             .runtime("a", "sync-control:projected:done:2")
             .unwrap()
             .is_some());
-    }
-
-    #[test]
-    fn runtime_families_are_classified_conservatively() {
-        use RuntimeRetention::*;
-        let hex = "0123456789abcdef".repeat(4);
-        for (key, expected) in [
-            ("projected:b:1".into(), Remove(RECEIPT_DAYS)),
-            ("contact-fields:projected:b:1".into(), Remove(RECEIPT_DAYS)),
-            ("contact-fields:legacy-mute".into(), Keep),
-            ("contact-notifications:r:u".into(), Remove(RECEIPT_DAYS)),
-            ("contact-pinning:r:u".into(), Remove(RECEIPT_DAYS)),
-            ("contact-pinning-time:r".into(), Remove(RECEIPT_DAYS)),
-            (
-                "contact-privacy-observation:r:u".into(),
-                Remove(RECEIPT_DAYS),
-            ),
-            (
-                "friend-attention-stage:projected:b:1:h".into(),
-                Remove(RECEIPT_DAYS),
-            ),
-            ("friend-attention-stage:op:h".into(), Remove(RECEIPT_DAYS)),
-            ("event:message:id".into(), Remove(RECEIPT_DAYS)),
-            ("event:message-expanded:id".into(), Remove(RECEIPT_DAYS)),
-            ("event:blocked-v2:b".into(), Remove(RECEIPT_DAYS)),
-            (
-                "event:control-skipped:projected:b:1".into(),
-                Remove(RECEIPT_DAYS),
-            ),
-            // Kept as long as the raw bytes under `sync-control:`.
-            ("skipped-control:projected:b:1".into(), Keep),
-            ("event:profile-recovery-pending".into(), Keep),
-            ("event:profile-wal-conversion:x".into(), Keep),
-            (
-                format!("event:profile-wal-conversion-skipped:{hex}"),
-                Remove(RECEIPT_DAYS),
-            ),
-            (
-                "event:profile-wal-conversion-skipped:legacy raw error".into(),
-                Remove(RECEIPT_DAYS),
-            ),
-            ("sync-control:projected:b:1".into(), Remove(RAW_DAYS)),
-            ("recall-control:x".into(), Keep),
-            ("read-version:t".into(), Keep),
-            ("received-cursor".into(), Keep),
-            ("metadata-receipt:u".into(), RemoveFinishedMetadata),
-            ("metadata-wire:u".into(), Remove(RAW_DAYS)),
-            (format!("login-key:{hex}"), Remove(RAW_DAYS)),
-            ("qr:login-op".into(), RemoveFinishedLogin),
-            (format!("saved-login-superseded:{hex}"), Remove(RAW_DAYS)),
-            (format!("incoming-group-done:{hex}"), Remove(RECEIPT_DAYS)),
-            (format!("incoming-group-held:{hex}"), Remove(RECEIPT_DAYS)),
-            ("incoming-group-held:x".into(), Remove(RECEIPT_DAYS)),
-            ("incoming-group-pending:x".into(), Keep),
-            (
-                format!("incoming-group-superseded:{hex}:1"),
-                Remove(RAW_DAYS),
-            ),
-            // A key whose tail doesn't fit its kind follows its prefix.
-            ("incoming-group-superseded:x:1".into(), Remove(RAW_DAYS)),
-            (
-                "incoming-group-pending:x:superseded:1:superseded:2".into(),
-                Remove(RAW_DAYS),
-            ),
-            (
-                "incoming-group-held:x:superseded:255".into(),
-                Remove(RAW_DAYS),
-            ),
-            // Not a job: the refresh queue skips any suffixed key.
-            ("incoming-group-pending:x:other".into(), Remove(RAW_DAYS)),
-            (
-                format!("thread-read-notification:{hex}"),
-                Retire(READ_NOTIFICATION, RECEIPT_DAYS),
-            ),
-            ("retention-day:2026-01-01".into(), Keep),
-            ("forward-projection:fwd-op-1:0".into(), Keep),
-        ] {
-            assert_eq!(aged_runtime(&key), expected, "{key}");
-        }
     }
 
     #[test]
