@@ -4,9 +4,8 @@
 //! The holder row (`SessionTable` `@placeholder_foldgroup`, shown as
 //! "Minimized Groups") is merged as Linux 4.1.13.26's `CoCheckMsgBoxMessage`
 //! merges it on the message-merge path, for every message saved into a folded
-//! chat: incoming, own, synced, system messages and pats. Recalls take their
-//! own session writer and never reach it, and neither do session repairs of
-//! an existing message. Each merge:
+//! chat: incoming, own, synced, system messages and pats. Session repairs of
+//! an existing message don't merge it. Each merge:
 //!
 //! - creates the row on demand (`type` 0, empty `draft`, zero unread markers,
 //!   `last_clear_unread_timestamp` 0) and clears any `SessionDeleteTable`
@@ -22,6 +21,13 @@
 //!   with `last_sender_display_name` its remark, nickname or ID ("" for an own
 //!   message).
 //!
+//! Recalls: a later recall rewrites only the chat's own row
+//! (`apply_recall_projection`), so the holder keeps the original summary, as
+//! on Linux, where `revokemsg` never touches it. A message this profile only
+//! ever saved already recalled, whose session shows just the recall notice,
+//! goes through [`apply_recalled_message_session_projection`] and doesn't
+//! update the holder: on Linux only the original message would have.
+//!
 //! Linux keeps, within one batch spanning several folded chats, the first
 //! chat in username order as the holder's source; this merges each message
 //! in turn, so the newest wins. `last_msg_ext_type` stays 0 here, as for the
@@ -29,7 +35,7 @@
 //! touches the holder row.
 use crate::projection::{check_known_table, identity, map_id, ownership, MessageSessionProjection};
 use crate::schema::quote_identifier;
-use crate::writer::{find_database, open_write};
+use crate::writer::{find_database, find_database_if_present, open_read, open_write};
 use crate::*;
 use md5::{Digest, Md5};
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -50,6 +56,29 @@ pub fn apply_message_session_projection(
     input: &MessageSessionProjection,
     options: &WriteOptions,
 ) -> Result<()> {
+    project_message_session(location, keys, input, options, true)
+}
+
+/// Reconcile a message saved already recalled, whose `summary` is the recall
+/// notice, into its desktop session as [`apply_message_session_projection`]
+/// does, without merging the folded-chats holder row: only the original
+/// message would have reached it, and this profile never held that message.
+pub fn apply_recalled_message_session_projection(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &MessageSessionProjection,
+    options: &WriteOptions,
+) -> Result<()> {
+    project_message_session(location, keys, input, options, false)
+}
+
+fn project_message_session(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &MessageSessionProjection,
+    options: &WriteOptions,
+    merge_holder: bool,
+) -> Result<()> {
     ownership(location, keys, options)?;
     identity(&input.peer)?;
     if input.summary.len() > 4 * 1024 * 1024
@@ -57,44 +86,17 @@ pub fn apply_message_session_projection(
     {
         return Err(ProfileError::InvalidMetadata);
     }
-    let messages = open_write(
-        location,
-        &input.source.database,
-        keys,
-        options.allow_plaintext,
-    )?;
-    crate::writer::exact_columns(
-        &messages,
-        &input.source.database,
-        &input.source.table,
-        crate::writer::MESSAGE_COLUMNS,
-    )?;
     let local = input
         .source
         .local_id
         .parse::<i64>()
         .map_err(|_| ProfileError::InvalidMetadata)?;
-    let (server, time, kind, sort) = messages.query_row(
-        &format!(
-            "SELECT server_id,create_time,local_type,sort_seq FROM {} WHERE local_id=?1",
-            quote_identifier(&input.source.table)
-        ),
-        [local],
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-            ))
-        },
-    )?;
+    let (server, time, kind, sort) = saved_message(location, keys, input, local, options)?;
     // The official client never counts a pat as unread (`IsUnreadCountable`).
     let pat = kind as u64 == crate::PAT_LOCAL_TYPE;
-    drop(messages);
     // Only the official merge path writes the holder row, so only a message
     // this intent saved is merged into it, never an adopted or repaired one.
-    let holder = if input.created_by_this_intent {
+    let holder = if merge_holder && input.created_by_this_intent {
         holder_sender(location, keys, input, options)?
     } else {
         None
@@ -122,13 +124,27 @@ pub fn apply_message_session_projection(
         )
         .optional()?;
     if old.is_none() {
-        tx.execute("INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,last_msg_ext_type)VALUES(?1,0,0,0,0,0,0,'','',0,0,0,0,0,0,0,'','',0)",[&input.peer])?;
+        tx.execute(
+            "INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,\
+             unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,\
+             status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,\
+             last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,\
+             last_msg_ext_type)VALUES(?1,0,0,0,0,0,0,'','',0,0,0,0,0,0,0,'','',0)",
+            [&input.peer],
+        )?;
     }
     let old = old.unwrap_or((0, 0, 0, 0));
     if old.0 < 0 {
         return Err(ProfileError::InvalidMetadata);
     }
-    let unread=tx.query_row("SELECT local_id,create_time FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",params![session,server],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
+    let unread = tx
+        .query_row(
+            "SELECT local_id,create_time FROM SessionUnreadListTable_1 \
+             WHERE username_id=?1 AND server_id=?2",
+            params![session, server],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()?;
     if unread.is_some_and(|v| v != (local, time)) {
         return Err(ProfileError::InvalidMetadata);
     }
@@ -147,8 +163,16 @@ pub fn apply_message_session_projection(
         // A newer sidebar summary is not a read marker: sync may arrive out of
         // order. Only an intent-owned new row and the explicit local clear cutoff
         // permit this addition; imported/adopted rows never regain unread.
-        tx.execute("INSERT INTO SessionUnreadListTable_1(username_id,server_id,local_id,create_time)VALUES(?1,?2,?3,?4)",params![session,server,local,time])?;
-        tx.execute("UPDATE SessionTable SET unread_first_msg_srv_id=CASE WHEN unread_count=0 THEN ?1 ELSE unread_first_msg_srv_id END,unread_count=unread_count+1 WHERE username=?2",params![server,input.peer])?;
+        tx.execute(
+            "INSERT INTO SessionUnreadListTable_1(username_id,server_id,local_id,create_time)\
+             VALUES(?1,?2,?3,?4)",
+            params![session, server, local, time],
+        )?;
+        tx.execute(
+            "UPDATE SessionTable SET unread_first_msg_srv_id=CASE WHEN unread_count=0 THEN ?1 \
+             ELSE unread_first_msg_srv_id END,unread_count=unread_count+1 WHERE username=?2",
+            params![server, input.peer],
+        )?;
     }
     if old.2 <= time && (old.2 < time || old.1 <= local) {
         let sender = if input.peer.ends_with("@chatroom") {
@@ -161,11 +185,29 @@ pub fn apply_message_session_projection(
         } else {
             ""
         };
-        tx.execute("UPDATE SessionTable SET summary=?1,last_timestamp=?2,sort_timestamp=?2,last_msg_locald_id=?3,last_msg_type=?4,last_msg_sub_type=?5,last_msg_sender=?6,last_sender_display_name=?7,last_msg_ext_type=0 WHERE username=?8",params![input.summary,time,local,kind&0x7fffffff,kind>>32,sender,display,input.peer])?;
+        tx.execute(
+            "UPDATE SessionTable SET summary=?1,last_timestamp=?2,sort_timestamp=?2,\
+             last_msg_locald_id=?3,last_msg_type=?4,last_msg_sub_type=?5,last_msg_sender=?6,\
+             last_sender_display_name=?7,last_msg_ext_type=0 WHERE username=?8",
+            params![
+                input.summary,
+                time,
+                local,
+                kind & 0x7fffffff,
+                kind >> 32,
+                sender,
+                display,
+                input.peer
+            ],
+        )?;
     }
-    // A retry after this transaction committed finds the chat's row done and
-    // leaves the holder alone; the holder's unread follows the chat's.
-    if let Some(sender) = holder.filter(|_| !done) {
+    // The holder's unread follows the chat's. A retry after this transaction
+    // committed finds the message as the chat's last message or in its unread
+    // list, and skips the holder. An older own, read or pat message arriving
+    // out of order has neither marker and merges again: it adds no unread and
+    // is older than the holder's columns, so only is_hidden = 0 and the
+    // cleared send-failed bits are applied again.
+    if let Some(sender) = holder.filter(|_| !done && unread.is_none()) {
         let message = HolderMessage {
             summary: &input.summary,
             time,
@@ -177,6 +219,29 @@ pub fn apply_message_session_projection(
     }
     tx.commit()?;
     Ok(())
+}
+
+/// The saved message's server ID, create time, local type and sort sequence.
+fn saved_message(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &MessageSessionProjection,
+    local: i64,
+    options: &WriteOptions,
+) -> Result<(i64, i64, i64, i64)> {
+    let database = &input.source.database;
+    let messages = open_write(location, database, keys, options.allow_plaintext)?;
+    let table = &input.source.table;
+    crate::writer::exact_columns(&messages, database, table, crate::writer::MESSAGE_COLUMNS)?;
+    let row = messages.query_row(
+        &format!(
+            "SELECT server_id,create_time,local_type,sort_seq FROM {} WHERE local_id=?1",
+            quote_identifier(table)
+        ),
+        [local],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    Ok(row)
 }
 
 /// The holder row's sender columns for a message in a folded chat.
@@ -197,26 +262,33 @@ struct HolderMessage<'a> {
 
 /// The sender columns for the holder row when the message's chat is folded,
 /// read from `contact.db` with the fold rule of
-/// [`ProfileReader::thread_folded`]. `None` when it isn't folded, or the
-/// profile has no `contact.db` or contact row to say so.
+/// [`ProfileReader::thread_folded`]. The lookup is read-only and never fails
+/// the session write: a missing `contact.db` or contact row, a database that
+/// won't open (no key), or a table it can't read gives `None`, and the
+/// holder is skipped. Only an error locating the database is returned.
 fn holder_sender(
     location: &ProfileLocation,
     keys: &KeyFile,
     input: &MessageSessionProjection,
     options: &WriteOptions,
 ) -> Result<Option<HolderSender>> {
-    let Ok(db) = find_database(location, "contact.db") else {
+    let Some(db) = find_database_if_present(location, "contact.db")? else {
         return Ok(None);
     };
-    let c = open_write(location, &db, keys, options.allow_plaintext)?;
-    check_known_table(&c, "contact")?;
+    let Ok(c) = open_read(location, &db, keys, options.allow_plaintext) else {
+        return Ok(None);
+    };
     let row = c
         .query_row(
-            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer FROM contact WHERE username=?1",
+            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer \
+             FROM contact WHERE username=?1",
             [&input.peer],
             crate::reader::raw,
         )
-        .optional()?;
+        .optional();
+    let Ok(row) = row else {
+        return Ok(None);
+    };
     let folded = row.is_some_and(|fields| {
         crate::reader::thread_previews::row_folded(&input.peer, &fields) == Some(true)
     });
@@ -243,7 +315,9 @@ fn holder_sender(
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .ok()
+            .flatten();
         let (remark, nick) = names.unwrap_or_default();
         [remark, nick]
             .into_iter()

@@ -418,18 +418,12 @@ fn chat_lists_filter_on_fold_and_hide_the_fold_holder() {
     joined_group(&core, 0x1000_0002);
     open_chat(&core, "peer");
     open_chat(&core, crate::thread_summaries::FOLD_HOLDER);
-    let ids = |folded: Option<bool>| -> Vec<String> {
+    let ids = |folded: Option<bool>| {
         let query = crate::CatalogQuery {
             folded,
             ..Default::default()
         };
-        let page = core.catalog_page("one", "threads", None, &query).unwrap();
-        page["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap().to_owned())
-            .collect()
+        thread_ids(&core, &query)
     };
     assert_eq!(ids(None), ["peer", ROOM]);
     assert_eq!(ids(Some(true)), [ROOM]);
@@ -508,14 +502,23 @@ fn a_synced_message_in_a_folded_chat_writes_the_holder_row_lists_still_hide() {
         .iter()
         .find(|thread| thread.username == "peer");
     assert_eq!(holder.unread_count, peer.unwrap().unread_count);
-    let page = core
-        .catalog_page("one", "threads", None, &crate::CatalogQuery::default())
-        .unwrap();
-    let ids: Vec<_> = page["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["id"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(ids, ["peer"]);
+    let all = crate::CatalogQuery::default();
+    assert_eq!(thread_ids(&core, &all), ["peer"]);
+}
+
+/// The chat IDs on one page of `GET /threads`, read through the fields of
+/// the threads page the test needs (the API's contract types live in
+/// `wechat-api`, which depends on this crate).
+fn thread_ids(core: &Core, query: &crate::CatalogQuery) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Page {
+        items: Vec<Item>,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        id: String,
+    }
+    let page = core.catalog_page("one", "threads", None, query).unwrap();
+    let page: Page = serde_json::from_value(page).unwrap();
+    page.items.into_iter().map(|item| item.id).collect()
 }

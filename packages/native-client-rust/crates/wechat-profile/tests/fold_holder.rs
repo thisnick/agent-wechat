@@ -30,6 +30,10 @@ impl Profile {
                 "message/message_0.db",
                 include_str!("../src/layout/message_0.db.sql"),
             ),
+            (
+                "message/message_resource.db",
+                include_str!("../src/layout/message_resource.db.sql"),
+            ),
         ] {
             let path = dir.path().join("account/db_storage").join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -304,4 +308,83 @@ fn only_messages_saved_into_folded_chats_merge_and_each_merge_shows_the_row() {
     let holder = profile.holder().unwrap();
     assert_eq!((holder.numbers[5], holder.numbers[6]), (0, 1));
     assert_eq!(holder.numbers[1], 2);
+}
+
+/// The chat's own summary and unread count.
+fn chat(profile: &Profile, peer: &str) -> (String, i64) {
+    profile
+        .sessions()
+        .query_row(
+            "SELECT summary,unread_count FROM SessionTable WHERE username=?1",
+            [peer],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn an_unreadable_contact_db_still_saves_the_chat_and_skips_the_holder() {
+    // A contact table of another layout, without the columns the fold check
+    // reads.
+    let profile = Profile::new();
+    let message = profile.message("peer", "peer", "1", 100);
+    let contacts = profile
+        .location
+        .root()
+        .join("db_storage/contact/contact.db");
+    Connection::open(&contacts)
+        .unwrap()
+        .execute_batch("ALTER TABLE contact RENAME COLUMN extra_buffer TO other_buffer")
+        .unwrap();
+    profile.project(&message);
+    assert_eq!(chat(&profile, "peer"), ("Summary 1".into(), 1));
+    assert!(profile.holder().is_none());
+
+    // A contact.db that doesn't open: not SQLite, and no key for it.
+    let profile = Profile::new();
+    let message = profile.message("peer", "peer", "1", 100);
+    let contacts = profile
+        .location
+        .root()
+        .join("db_storage/contact/contact.db");
+    fs::write(&contacts, vec![0x5a; 8192]).unwrap();
+    profile.project(&message);
+    assert_eq!(chat(&profile, "peer"), ("Summary 1".into(), 1));
+    assert!(profile.holder().is_none());
+}
+
+#[test]
+fn recalls_never_update_the_holder() {
+    let profile = Profile::new();
+    // A message saved already recalled shows the notice in its chat only.
+    let mut recalled = profile.message("peer", "peer", "1", 100);
+    recalled.0.summary = "[Message recalled]".into();
+    recalled.0.unread = false;
+    apply_recalled_message_session_projection(
+        &profile.location,
+        &profile.keys,
+        &recalled.0,
+        &profile.options,
+    )
+    .unwrap();
+    assert_eq!(chat(&profile, "peer"), ("[Message recalled]".into(), 0));
+    assert!(profile.holder().is_none());
+
+    // A later recall rewrites the chat's row but keeps the holder's original
+    // summary, as Linux's revokemsg handling does.
+    let message = profile.message("peer", "peer", "2", 200);
+    profile.project(&message);
+    let merged = profile.holder().unwrap();
+    assert_eq!(merged.texts[0], "Summary 2");
+    let recall = apply_recall_projection(
+        &profile.location,
+        &profile.keys,
+        "peer",
+        "2",
+        None,
+        &profile.options,
+    );
+    assert!(recall.unwrap().is_some());
+    assert_eq!(chat(&profile, "peer").0, "[Message recalled]");
+    assert_eq!(profile.holder(), Some(merged));
 }
