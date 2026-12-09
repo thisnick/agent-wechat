@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "c9d741e2d997"
+sourceHash: "b00f2bea5bcc"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -236,6 +236,10 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "exp
 重试标签修改是安全的。创建已有标签名称时会返回该标签（`result.reused` 为 true），而不会再新建一个；将标签重命名为当前名称不会产生任何变化；删除已经不存在的标签会返回 `contact_label_not_found`（404），重试时可将其视为已完成。重试会对照已保存的标签列表进行检查，该列表会在每次修改后从微信重新获取，包括回复丢失或被拒绝的修改。
 
 微信不会通知其他设备上对标签的重命名或删除。以下情况下会重新获取标签列表：守护进程启动时、你自己做出修改后、联系人使用了守护进程不认识的标签时，以及运行 `wx contacts labels refresh`（`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`）时。
+
+## 个人信息 \{#profile-details}
+
+每位联系人还带有其微信个人信息中显示的详情：`gender`（性别）、`region`（地区：微信发送的国家代码、省和市）、`signature`（个性签名）、`source`（你添加对方的途径）和 `addedAt`（添加时间）。对方未设置的详情为 `null`。`wx contacts get CONTACT_ID` 会显示这些内容。升级后，待账号同步追上进度，旧版本保存的好友会分批获取其详情。
 
 ## 隐私 \{#privacy}
 
