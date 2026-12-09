@@ -89,3 +89,5 @@ The owner approves by adding the `interfaces-approved` label to the PR. The chec
 Coding agents never add this label themselves and never merge a PR while **Interface approval** is pending or failing.
 
 Interface reports are generated in the read-only PR workflow and retained in its job summary and artifact. A separate default-branch workflow posts the comment after the Interfaces run completes, including for forks and failed documentation checks. It checks the current PR commit, source repository and run attempt before posting; artifact contents are read as JSON, never executed. Older runs leave the comment unchanged. The publisher becomes active after its workflow reaches the default branch.
+
+Test line for #1122 (throwaway PR, not for merge).
