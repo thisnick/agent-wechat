@@ -110,7 +110,17 @@ pub fn apply_message_session_projection(
     }
     let tx = c.transaction()?;
     let session = map_id(&tx, "Name2Id", "user_name", &input.peer)?;
-    let old=tx.query_row("SELECT unread_count,last_msg_locald_id,last_timestamp,last_clear_unread_timestamp FROM SessionTable WHERE username=?1",[&input.peer],|r|Ok((r.get::<_,Option<i64>>(0)?.unwrap_or(0),r.get::<_,Option<i64>>(1)?.unwrap_or(0),r.get::<_,Option<i64>>(2)?.unwrap_or(0),r.get::<_,Option<i64>>(3)?.unwrap_or(0)))).optional()?;
+    let old = tx
+        .query_row(
+            "SELECT unread_count,last_msg_locald_id,last_timestamp,last_clear_unread_timestamp \
+             FROM SessionTable WHERE username=?1",
+            [&input.peer],
+            |r| {
+                let number = |i: usize| r.get::<_, Option<i64>>(i).map(Option::unwrap_or_default);
+                Ok((number(0)?, number(1)?, number(2)?, number(3)?))
+            },
+        )
+        .optional()?;
     if old.is_none() {
         tx.execute("INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,last_msg_ext_type)VALUES(?1,0,0,0,0,0,0,'','',0,0,0,0,0,0,0,'','',0)",[&input.peer])?;
     }
