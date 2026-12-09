@@ -421,7 +421,7 @@ field wechat_profile::MomentEmojiData::product_id | alloc::string::String | Stic
 field wechat_profile::MomentEmojiData::thumb_url | alloc::string::String | Thumbnail address.
 field wechat_profile::MomentEmojiData::url | alloc::string::String | Sticker address.
 field wechat_profile::MomentFinderFeed::desc | alloc::string::String | Channels post text.
-field wechat_profile::MomentFinderFeed::nickname | alloc::string::String | Channels author's name.
+field wechat_profile::MomentFinderFeed::nickname | alloc::string::String | Channels author's name: `<finderFeed>`'s, or for a type-28 post without one, its live stream's, as the official client names it.
 field wechat_profile::MomentInteraction::comment_64id | u64 | 64-bit comment ID.
 field wechat_profile::MomentInteraction::comment_flag | i32 | Comment flags.
 field wechat_profile::MomentInteraction::comment_id | i32 | 32-bit comment ID.
@@ -556,7 +556,7 @@ field wechat_profile::MomentPost::content_url | alloc::string::String | Shared a
 field wechat_profile::MomentPost::create_time | u32 | Creation time in Unix seconds.
 field wechat_profile::MomentPost::description | alloc::string::String | Shared description.
 field wechat_profile::MomentPost::extra | wechat_profile::sns::model::MomentLocalExtra | Likes, comments and the other stored details.
-field wechat_profile::MomentPost::finder_feed | core::option::Option<wechat_profile::sns::post::MomentFinderFeed> | Shared Channels post.
+field wechat_profile::MomentPost::finder_feed | core::option::Option<wechat_profile::sns::post::MomentFinderFeed> | Shared Channels post, for a post of a Channels type (28 or 36) only: the official client classifies posts by type, so a `<finderFeed>` in a post of any other type is not read.
 field wechat_profile::MomentPost::id | u64 | Post ID.
 field wechat_profile::MomentPost::location | core::option::Option<wechat_profile::sns::post::MomentLocation> | Location, when the post has one with a place or city.
 field wechat_profile::MomentPost::media | alloc::vec::Vec<wechat_profile::sns::post::MomentMedia> | Photos and videos.
@@ -1848,7 +1848,7 @@ struct wechat_profile::MomentCard | #[non_exhaustive] struct { public fields } |
 struct wechat_profile::MomentCommentEmoji | struct { public fields } | A sticker in a stored comment (`<emojiinfo>`).
 struct wechat_profile::MomentCommentImage | struct { public fields } | A photo in a comment, as both the server and `<imageinfo>` carry it.
 struct wechat_profile::MomentEmojiData | struct { public fields } | A comment sticker's download details (`<sns_emoji_data>`).
-struct wechat_profile::MomentFinderFeed | struct { public fields } | A shared Channels post (`<finderFeed>`).
+struct wechat_profile::MomentFinderFeed | struct { public fields } | A shared Channels post: its `<finderFeed>`, with empty fields when the post has none.
 struct wechat_profile::MomentInteraction | struct { public fields } | One stored like, comment or tagged friend (`<user_comment>`).
 struct wechat_profile::MomentLocalExtra | struct { public fields } | The `<LocalExtraInfo>` part of a stored row.
 struct wechat_profile::MomentLocation | struct { public fields } | A stored post's location (`<location>`).
@@ -1962,7 +1962,7 @@ variant wechat_profile::KeyInfoSource::LatestDatabaseRow | - | MISSING DOC
 variant wechat_profile::KeyInfoSource::LegacyFallback | - | MISSING DOC
 variant wechat_profile::MediaPayload::Bytes | (&'a [u8]) | Bytes held in memory.
 variant wechat_profile::MediaPayload::File | { public fields } | A private file the caller owns and has already checked. `length` is the file's expected size; any other size is refused.
-variant wechat_profile::MomentCardKind::ChannelsLive | - | A Channels live stream (type 34; `<finderLiveInvite>`).
+variant wechat_profile::MomentCardKind::ChannelsLive | - | A Channels live stream (type 34; `<finderLive>` or `<finderLiveInvite>`).
 variant wechat_profile::MomentCardKind::LiteApp | - | A LiteApp (type 41; `<liteApp>`).
 variant wechat_profile::MomentCardKind::MiniProgram | - | A Mini Program (type 30; `<weappInfo>`).
 variant wechat_profile::MomentCardKind::Music | - | A song (types 4 and 42; `<musicInfo>`, `<musicShareItem>`).

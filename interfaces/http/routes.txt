@@ -221,10 +221,26 @@ request RoomQuery.version | integer, min 0, format uint32, default 0 | The membe
 request SendKeyQuery | object, rejects unknown fields | Options for finding a send by its idempotency key.
 request SendKeyQuery.key | string, required | The `Idempotency-Key` the send was submitted with, up to 200 characters.
 request ShareSendRequest | object | A share card to send: a link with a title, an optional description and an optional thumbnail address. Nothing is fetched from the linked page.
-request ShareSendRequest.description | string, nullable, default null | Text shown under the title. Optional.
-request ShareSendRequest.kind | string, required, values share | share: Send a link card to a chat
+request ShareSendRequest.album | string, nullable, default null, when kind music | Album name. Optional.
+request ShareSendRequest.appId | string, nullable, default null, when kind music | App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it below the card, and no footer without one. Optional.
+request ShareSendRequest.coverUrl | string, nullable, default null, when kind music | Cover image address: an http or https address without a port, a fragment or a private IP address. It is also the card's thumbnail address. Optional.
+request ShareSendRequest.dataUrl | string, nullable, default null, when kind music | Audio stream the card plays. Optional.
+request ShareSendRequest.description | string, nullable, default null, when kind share | Text shown under the title. Optional.
+request ShareSendRequest.duration | integer, nullable, min 0, format uint32, default null, when kind music | Song length, written as given to the card's `musicDuration`. Its unit is set by the source app and has not been verified. Optional.
+request ShareSendRequest.kind | string, required, values share|music | share: Send a link card to a chat; music: Send a music card to a chat: a song (subtype 3) or a music video (subtype 76). Nothing is fetched from the addresses
+request ShareSendRequest.lowDataUrl | string, nullable, default null, when kind music | Lower-bitrate audio stream. Optional.
+request ShareSendRequest.lowUrl | string, nullable, default null, when kind music | Lower-bandwidth page address. Optional.
+request ShareSendRequest.lyric | string, nullable, default null, when kind music | Lyrics. Optional.
+request ShareSendRequest.mid | string, nullable, default null, when kind music | Song ID in the source app. Optional.
+request ShareSendRequest.mvMakerNickname | string, nullable, default null, when kind music | Channels nickname of the music video's maker. Optional.
+request ShareSendRequest.mvMakerUsername | string, nullable, default null, when kind music | Channels username of the music video's maker. Optional.
+request ShareSendRequest.mvNonceId | string, nullable, default null, when kind music | Channels nonce ID of the music video. Required on a music-video card.
+request ShareSendRequest.mvObjectId | string, nullable, default null, when kind music | Channels object ID of the music video. Required on a music-video card.
+request ShareSendRequest.mvOperationUrl | string, nullable, default null, when kind music | Address that operates the music video. Optional.
+request ShareSendRequest.singer | string, nullable, default null, when kind music | Singer. Optional.
+request ShareSendRequest.subtype | integer, nullable, min 0, format uint32, default null, when kind music | `3` for a song card (the default) or `76` for a music-video card. The official Linux client can't send or show a music-video card, so how one looks to the recipient is unverified.
 request ShareSendRequest.threadId | string, required | ID of the chat to send to.
-request ShareSendRequest.thumbnailUrl | string, nullable, default null | Address of a preview image for the card. It must be an http or https address without a port or fragment.
+request ShareSendRequest.thumbnailUrl | string, nullable, default null, when kind share | Address of a preview image for the card. It must be an http or https address without a port or fragment.
 request ShareSendRequest.title | string, required | Card title. It must not be blank.
 request ShareSendRequest.url | string, required | Address the card opens. It must be an http or https address.
 request StickerDownloadRequest | object, rejects unknown fields | Explicit target for acquiring a Saved original, one pack item or one pack.
@@ -1315,6 +1331,24 @@ response NativeMessage.id | string, required | Message ID. Pass it back unchange
 response NativeMessage.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
 response NativeMessage.link.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessage.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessage.link.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessage.link.music.album | string, required, nullable | Album name.
+response NativeMessage.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessage.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessage.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessage.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessage.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessage.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessage.link.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessage.link.music.lyric | string, required, nullable | Lyrics.
+response NativeMessage.link.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessage.link.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessage.link.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessage.link.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessage.link.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessage.link.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessage.link.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessage.link.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessage.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessage.link.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessage.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1341,6 +1375,24 @@ response NativeMessage.quote.embeddedImage | boolean, required, nullable | True 
 response NativeMessage.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
 response NativeMessage.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessage.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessage.quote.embeddedLink.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessage.quote.embeddedLink.music.album | string, required, nullable | Album name.
+response NativeMessage.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessage.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessage.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessage.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessage.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessage.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessage.quote.embeddedLink.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessage.quote.embeddedLink.music.lyric | string, required, nullable | Lyrics.
+response NativeMessage.quote.embeddedLink.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessage.quote.embeddedLink.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessage.quote.embeddedLink.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessage.quote.embeddedLink.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessage.quote.embeddedLink.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessage.quote.embeddedLink.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessage.quote.embeddedLink.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessage.quote.embeddedLink.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessage.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessage.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessage.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1513,6 +1565,24 @@ response NativeMessagePage.items[]<NativeMessage>.id | string, required | Messag
 response NativeMessagePage.items[]<NativeMessage>.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
 response NativeMessagePage.items[]<NativeMessage>.link.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessagePage.items[]<NativeMessage>.link.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessagePage.items[]<NativeMessage>.link.music.album | string, required, nullable | Album name.
+response NativeMessagePage.items[]<NativeMessage>.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessagePage.items[]<NativeMessage>.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessagePage.items[]<NativeMessage>.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessagePage.items[]<NativeMessage>.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessagePage.items[]<NativeMessage>.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessagePage.items[]<NativeMessage>.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.link.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.link.music.lyric | string, required, nullable | Lyrics.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessagePage.items[]<NativeMessage>.link.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessagePage.items[]<NativeMessage>.link.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessagePage.items[]<NativeMessage>.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.link.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1539,6 +1609,24 @@ response NativeMessagePage.items[]<NativeMessage>.quote.embeddedImage | boolean,
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.album | string, required, nullable | Album name.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lyric | string, required, nullable | Lyrics.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1985,6 +2073,24 @@ response NativeTransferPage.items[].message.id | string, required | Message ID. 
 response NativeTransferPage.items[].message.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
 response NativeTransferPage.items[].message.link.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeTransferPage.items[].message.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeTransferPage.items[].message.link.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeTransferPage.items[].message.link.music.album | string, required, nullable | Album name.
+response NativeTransferPage.items[].message.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeTransferPage.items[].message.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeTransferPage.items[].message.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeTransferPage.items[].message.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeTransferPage.items[].message.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeTransferPage.items[].message.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeTransferPage.items[].message.link.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeTransferPage.items[].message.link.music.lyric | string, required, nullable | Lyrics.
+response NativeTransferPage.items[].message.link.music.mid | string, required, nullable | Song ID in the source app.
+response NativeTransferPage.items[].message.link.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeTransferPage.items[].message.link.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeTransferPage.items[].message.link.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeTransferPage.items[].message.link.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeTransferPage.items[].message.link.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeTransferPage.items[].message.link.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeTransferPage.items[].message.link.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeTransferPage.items[].message.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeTransferPage.items[].message.link.title | string, required, nullable | Card title. Null when there is none.
 response NativeTransferPage.items[].message.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -2011,6 +2117,24 @@ response NativeTransferPage.items[].message.quote.embeddedImage | boolean, requi
 response NativeTransferPage.items[].message.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
 response NativeTransferPage.items[].message.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeTransferPage.items[].message.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeTransferPage.items[].message.quote.embeddedLink.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.album | string, required, nullable | Album name.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.lyric | string, required, nullable | Lyrics.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mid | string, required, nullable | Song ID in the source app.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeTransferPage.items[].message.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeTransferPage.items[].message.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
 response NativeTransferPage.items[].message.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.

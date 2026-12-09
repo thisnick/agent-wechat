@@ -118,6 +118,20 @@ impl Xml {
     pub(crate) fn empty(&mut self, tag: &str) {
         let _ = write!(self.out, "<{tag}/>");
     }
+    /// An element holding what `write` adds, or `<tag/>` when it adds
+    /// nothing, as pugixml writes an element without children.
+    pub(crate) fn parent(&mut self, tag: &str, write: impl FnOnce(&mut Self)) {
+        let before = self.out.len();
+        self.open(tag);
+        let opened = self.out.len();
+        write(self);
+        if self.out.len() == opened {
+            self.out.truncate(before);
+            self.empty(tag);
+        } else {
+            self.close(tag);
+        }
+    }
     /// `text().set(value)`: `<tag>value</tag>`, also when `value` is empty.
     pub(crate) fn text(&mut self, tag: &str, value: &str) {
         self.open(tag);

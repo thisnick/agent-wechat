@@ -20,6 +20,9 @@ use crate::{ProfileError, Result};
 #[cfg(test)]
 #[path = "sns_post_cards_tests.rs"]
 mod card_tests;
+#[cfg(test)]
+#[path = "sns_channels_tests.rs"]
+mod channels_tests;
 #[path = "sns_db.rs"]
 mod db;
 #[path = "sns_media.rs"]
