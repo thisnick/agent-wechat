@@ -5,6 +5,7 @@ pub mod app_subtypes;
 mod article_markdown;
 mod async_bridge;
 mod business_contacts;
+mod call_records;
 pub mod call_types;
 
 pub mod calls;
