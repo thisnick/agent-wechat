@@ -11,7 +11,7 @@ event account.connection.serviceCode | integer, nullable, format int32 | WeChat'
 event account.connection.source | string | The kind of request WeChat rejected. Omitted when unrelated to a rejection.
 event account.connection.state | string, required, values renewed|auth_required|connection_unavailable | What happened.
 event account.control_observed | diagnostic, data untyped | A sync command was examined and needed no change, or this build skips it.
-event account.push | diagnostic, data untyped | The persistent connection to WeChat connected, was notified or is reconnecting.
+event account.push | diagnostic, data untyped | The persistent connection to WeChat connected or is reconnecting.
 event account.settings_updated | consumer, data AccountSettingsUpdatedEvent | The account's daemon settings were changed.
 event account.settings_updated.accountId | string, required | ID of the account.
 event account.settings_updated.settings | object, required | The settings as they were saved.
@@ -25,12 +25,13 @@ event contact.updated | consumer, data ContactUpdatedEvent | A contact changed: 
 event contact.updated.action | string | The change an operation made, such as `update_remark` or `mute`, when an operation made it. Omitted otherwise.
 event contact.updated.contactId | string, required, nullable | ID of the contact. Null only when an operation did not record it.
 event contact.updated.operationId | string | ID of the operation that changed the contact, when one did. Omitted otherwise.
-event contact.updated.origin | string | How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat, `native_mutation` for a mute set here. Omitted for other edits made here.
+event contact.updated.origin | string | How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat, `native_mutation` for a mute set here, `lookup` when a lookup that gave up released the contact's saved settings. Omitted for other edits made here.
 event contact.updated.relationship | string | The contact's new relationship to this account, such as `removed`, when that changed. Omitted otherwise.
 event contact.updated.requestId | string, nullable | ID of a friend request the operation recorded, for an edit operation such as `update_remark`. Null when it recorded none; omitted for other changes.
 event contact.updated.source | string, values remote_sync|openim | Where the change came from, for a change WeChat sent. Omitted otherwise.
 event contacts.labels.updated | consumer, data ContactLabelsUpdatedEvent | The account's contact labels were fetched and saved again.
 event contacts.labels.updated.labelCount | integer, required, min 0, format uint | How many labels the account has now.
+event contacts.lookup | diagnostic, data untyped | A contact lookup that keeps a remark current is retrying or was given up.
 event contacts.openim_job | diagnostic, data untyped | A WeChat Work contact detail job changed state.
 event contacts.openim_sync | diagnostic, data untyped | Progress of a WeChat Work contact sync.
 event contacts.sync | diagnostic, data untyped | Progress of a contact sync.
@@ -183,8 +184,6 @@ event send.updated<NativeSendIntent>.state | string, required | `queued`, `submi
 event sticker-collections.changed | consumer, data StickerCollectionsChangedEvent | The saved stickers or the added sticker packs changed.
 event sticker-collections.changed.collectionId | string, required, values saved|packs | Which collection changed.
 event sticker-collections.changed.revision | string, required | The collection's new revision.
-event sync.committed | diagnostic, data untyped | The sync checkpoint was saved in the profile.
-event sync.received | diagnostic, data untyped | A batch of sync commands was received and is waiting to be projected.
 event thread.read-state | consumer, data ThreadReadStateEvent | Messages in a chat were marked read, here or on another device.
 event thread.read-state.completeControl | boolean | False when a sync command marked only part of the chat read. Omitted otherwise.
 event thread.read-state.messageIds | array of string | IDs of the messages marked read, when particular messages were. Omitted otherwise.

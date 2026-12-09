@@ -4514,7 +4514,15 @@ height: number | null,
 /**
  * Video length in seconds, when advertised.
  */
-durationSeconds: number | null, };
+durationSeconds: number | null,
+/**
+ * Whether the full photo or video is offered. False for a share card's
+ * media, which the official client shows only as its thumbnail: ask for
+ * the thumbnail, as the full file answers `moment_media_full_not_offered`.
+ * A share card with no thumbnail address falls back to its full
+ * address, which the image server may refuse.
+ */
+full: boolean, };
 export type MomentMediaKind = "image" | "video";
 export type MomentShare = {
 /**
@@ -4863,7 +4871,7 @@ publishedAt?: string,
  * players are left out.
  */
 markdown: string, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "account.control_observed" | "sync.received" | "sync.committed" | "projection.blocked" | "group.refresh_blocked" | "contacts.sync" | "contacts.openim_sync" | "contacts.openim_job" | "media.writeback_examined" | "media.auto-download" | "credentials.projected" | "profile.recovery-pending" | "profile.wal-conversion" | "profile.wal-conversion-skipped";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "account.control_observed" | "projection.blocked" | "group.refresh_blocked" | "contacts.sync" | "contacts.openim_sync" | "contacts.openim_job" | "contacts.lookup" | "media.writeback_examined" | "media.auto-download" | "credentials.projected" | "profile.recovery-pending" | "profile.wal-conversion" | "profile.wal-conversion-skipped";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
 export type ContactChangeSource = "remote_sync" | "openim";
@@ -5155,7 +5163,8 @@ contactId: string | null,
 operationId?: string,
 /**
  * How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat,
- * `native_mutation` for a mute set here. Omitted for other edits made here.
+ * `native_mutation` for a mute set here, `lookup` when a lookup that gave up released the
+ * contact's saved settings. Omitted for other edits made here.
  */
 origin?: string,
 /**
@@ -5438,4 +5447,4 @@ export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K
 /** Every consumer event kind. */
 export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
 /** Every diagnostic event kind. */
-export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "account.control_observed", "sync.received", "sync.committed", "projection.blocked", "group.refresh_blocked", "contacts.sync", "contacts.openim_sync", "contacts.openim_job", "media.writeback_examined", "media.auto-download", "credentials.projected", "profile.recovery-pending", "profile.wal-conversion", "profile.wal-conversion-skipped"] as const;
+export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "account.control_observed", "projection.blocked", "group.refresh_blocked", "contacts.sync", "contacts.openim_sync", "contacts.openim_job", "contacts.lookup", "media.writeback_examined", "media.auto-download", "credentials.projected", "profile.recovery-pending", "profile.wal-conversion", "profile.wal-conversion-skipped"] as const;
