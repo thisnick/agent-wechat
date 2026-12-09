@@ -1,5 +1,0 @@
----
-"@agent-wechat/rust-crates": minor
----
-
-`wechat-protocol` adds Favorites adds: `NativeClient::favorites_add` (CGI 401) with `favorites::FavoriteAddRequest` and `FavoriteAddReply`, `favorites_touch` (CGI 426 with the update-time index) with `FavoriteTouchReply`, and `favorites::FavoriteChatItem`, which builds the official client's `<favitem>` XML, source type and source ID for a text, link or location message, plus `favorite_data_id`. `wechat-profile` adds `apply_favorite_new_item`, `apply_favorite_upload_started`, `apply_favorite_upload_result` and `apply_favorite_pending_content`, which store an added favorite in the official client's stages (leaving the name ID columns 0, as it does) and keep one row per favorite when its item arrives by sync, `ProfileReader::favorite_source_rows` and `FavoriteTransferStatus`, which find the rows of a source ID, and `apply_favorite_source_repair`, which fills in the source ID of rows earlier versions stored without it. Item details now read the source ID from the `sourceid` attribute of `<source>`, where the official client writes it, and remove the pending add of the same message.
