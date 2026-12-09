@@ -933,7 +933,6 @@ impl Core {
             }
             self.apply_metadata_receipt(account, &id, true)?;
             self.store.clear_runtime(account, &checkpoint_key)?;
-            self.clear_catalog_unreadable(account, &id)?;
             sequences = (reply.value.contact_sequence, reply.value.room_sequence);
             if !reply.value.more {
                 return Ok(contact_catalog_result(

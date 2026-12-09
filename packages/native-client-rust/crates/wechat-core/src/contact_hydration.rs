@@ -98,7 +98,8 @@ pub(super) fn catalog_hydration(
 }
 /// The runtime key counting, for catalog page `id`, the passes that couldn't
 /// read each contact's record. It sits beside the page's checkpoint rather
-/// than in it, so an earlier build still reads that checkpoint.
+/// than in it, so an earlier build still reads that checkpoint; finishing or
+/// discarding the receipt deletes both together.
 fn unreadable_key(id: &str) -> String {
     format!("metadata-unreadable:{id}")
 }
@@ -188,11 +189,6 @@ impl Core {
             .keys()
             .filter(|name| !progress.settled.contains(name))
             .count())
-    }
-
-    /// Forget catalog page `id`'s pass counts once the page is finished.
-    pub(super) fn clear_catalog_unreadable(&self, account: &str, id: &str) -> Result<()> {
-        self.store.clear_runtime(account, &unreadable_key(id))
     }
 }
 
