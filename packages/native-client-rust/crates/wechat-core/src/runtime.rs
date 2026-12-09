@@ -11,6 +11,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "contact_hydration.rs"]
+mod contact_hydration;
 #[path = "contact_labels.rs"]
 pub(crate) mod contact_labels;
 #[path = "contact_profile_backfill.rs"]
@@ -1381,8 +1383,6 @@ impl Core {
             let result = core.commit_sync_batch_with_yield(
                 &account,
                 batch,
-                "shortlink",
-                "manual_or_fallback",
                 Some(&mut || {
                     core.yield_sync_writer(&account, &mut permit, &replay_fence, desired.as_deref())
                 }),

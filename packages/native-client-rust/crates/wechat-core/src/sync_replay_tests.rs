@@ -119,8 +119,6 @@ async fn replay(
         core.commit_sync_batch_with_yield(
             "one",
             batch,
-            "fixture",
-            "fixture",
             Some(&mut || {
                 if let Some(first_release) = first_release.take() {
                     // Pause outside the actual writer permit, before the next unit validates.
@@ -175,8 +173,7 @@ async fn committed_reads_finish_between_replay_chunks_in_wal_and_rollback_profil
             ],
         );
         let original_cursor = before.cursor.clone();
-        core.commit_sync_batch("one", before, "fixture", "fixture")
-            .unwrap();
+        core.commit_sync_batch("one", before).unwrap();
         let direct_id = core.messages("one", "peer", None, None).unwrap()["items"][0]["id"]
             .as_str()
             .unwrap()
@@ -250,8 +247,7 @@ async fn replay_stops_at_session_fences_and_resumes_from_durable_receipts() {
         let (directory, core) = fixture();
         let first = batch(1, vec![]);
         let original_cursor = first.cursor.clone();
-        core.commit_sync_batch("one", first, "fixture", "fixture")
-            .unwrap();
+        core.commit_sync_batch("one", first).unwrap();
         let later = batch(2, text_commands(100, SYNC_REPLAY_CHUNK_SIZE + 1));
         let next_cursor = later.cursor.clone();
         let error = replay(core.clone(), later, move |core| {
@@ -318,8 +314,7 @@ async fn replay_masks_already_staged_recalls_before_releasing_the_writer() {
             add(1, "peer", "synthetic_self", b"Private body two", 78, 78),
         ],
     );
-    core.commit_sync_batch("one", original, "fixture", "fixture")
-        .unwrap();
+    core.commit_sync_batch("one", original).unwrap();
     let originals = core.messages("one", "peer", None, None).unwrap();
     let targets: Vec<_> = originals["items"]
         .as_array()
@@ -441,12 +436,7 @@ async fn replay_defers_an_ambiguous_recall_until_its_source_is_unique() {
     let (_donor_directory, donor) = fixture();
     let target = 100 + SYNC_REPLAY_CHUNK_SIZE as u32 - 1;
     donor
-        .commit_sync_batch(
-            "one",
-            batch(1, text_commands(target, 1)),
-            "fixture",
-            "fixture",
-        )
+        .commit_sync_batch("one", batch(1, text_commands(target, 1)))
         .unwrap();
 
     // Copy a valid keyed shard containing the same target that replay will
@@ -762,7 +752,7 @@ async fn long_link_catchup_yields_and_checks_the_push_validation_generation() {
     )));
     let drain = tokio::spawn(async move {
         writer
-            .drain_push_sync("one", Box::new(connection), &fence, 6, "catchup")
+            .drain_push_sync("one", Box::new(connection), &fence, 6)
             .await
             .err()
     });

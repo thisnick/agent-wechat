@@ -108,16 +108,11 @@ event_kinds! {
     MomentNoticeCommitted = "moment_notice.committed", Consumer;
     /// A Moments notice was removed.
     MomentNoticeRemoved = "moment_notice.removed", Consumer;
-    /// The persistent connection to WeChat connected, was notified or is
-    /// reconnecting.
+    /// The persistent connection to WeChat connected or is reconnecting.
     AccountPush = "account.push", Diagnostic;
     /// A sync command was examined and needed no change, or this build skips
     /// it.
     AccountControlObserved = "account.control_observed", Diagnostic;
-    /// A batch of sync commands was received and is waiting to be projected.
-    SyncReceived = "sync.received", Diagnostic;
-    /// The sync checkpoint was saved in the profile.
-    SyncCommitted = "sync.committed", Diagnostic;
     /// Sync commands could not be projected into the profile.
     ProjectionBlocked = "projection.blocked", Diagnostic;
     /// A group refresh is held because its details cannot be fetched.

@@ -193,9 +193,7 @@ impl Fixture {
             "{:x}",
             sha2::Sha256::digest(serde_json::to_vec(&batch).unwrap())
         );
-        self.core
-            .commit_sync_batch("one", batch, "fixture", "fixture")
-            .unwrap();
+        self.core.commit_sync_batch("one", batch).unwrap();
         id
     }
     async fn client(&self, control: bool) -> ControlConnection {

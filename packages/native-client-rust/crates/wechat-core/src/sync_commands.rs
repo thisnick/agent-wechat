@@ -459,12 +459,12 @@ impl Core {
             }
         }
         self.save_contact_record(account, (location, keys, options), contact, projection)?;
-        self.settle_contact_privacy_projection(account, contact, receipt)?;
+        self.settle_contact_privacy_projection(account, &contact.username, receipt)?;
         if let Some(flag) = flag {
             self.settle_contact_relationship(account, &contact.username, flag & 1 != 0, receipt)?;
         }
-        self.settle_contact_notifications(account, contact, receipt)?;
-        self.settle_contact_pinning(account, contact, receipt)?;
+        self.settle_contact_notifications(account, &contact.username, receipt)?;
+        self.settle_contact_pinning(account, &contact.username, receipt)?;
         if pin_changed {
             self.store.append_event_once(
                 account,

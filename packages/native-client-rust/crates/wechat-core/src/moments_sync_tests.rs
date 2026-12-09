@@ -803,8 +803,7 @@ fn a_newsync_reply_asking_for_moments_starts_nothing_without_a_runtime() {
         continuation: false,
     };
     assert!(batch.requests_moments_sync());
-    core.commit_sync_batch("one", batch, "shortlink", "test")
-        .unwrap();
+    core.commit_sync_batch("one", batch).unwrap();
     assert_eq!(stored_key(&core), [(1, 2)]);
     assert_eq!(lab.syncs_asked(), 0);
 }
@@ -874,8 +873,7 @@ async fn commit_page(core: &Arc<Core>, value: u32, flags: u32, continuation: boo
             commands: vec![],
             continuation,
         };
-        core.commit_sync_batch("one", batch, "longlink", "catchup")
-            .unwrap();
+        core.commit_sync_batch("one", batch).unwrap();
     })
     .await
     .unwrap();
@@ -1068,7 +1066,7 @@ async fn a_last_page_asking_for_moments_keeps_it_when_applying_the_page_fails() 
             };
             let mut stop = || -> anyhow::Result<()> { anyhow::bail!("writer stopped") };
             let stop: &mut dyn FnMut() -> anyhow::Result<()> = &mut stop;
-            core.commit_sync_batch_with_yield("one", batch, "longlink", "catchup", Some(stop))
+            core.commit_sync_batch_with_yield("one", batch, Some(stop))
                 .is_err()
         })
         .await

@@ -88,7 +88,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/metadata.rs": {
-    "lines": 1428,
+    "lines": 1238,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-core/src/pagination.rs": {

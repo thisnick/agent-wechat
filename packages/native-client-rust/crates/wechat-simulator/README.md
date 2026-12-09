@@ -124,8 +124,7 @@ changes atomically as well.
 
 Clients render incoming and outgoing messages, including catch-up history. After
 `message.committed`, fetch the message using its `messageId`; that event contains
-no message body. `sync.received` can follow the message event and is not a
-prerequisite for displaying it.
+no message body.
 
 | Event classification | Meaning | Agent eligibility |
 | --- | --- | --- |
@@ -198,7 +197,9 @@ store call; account lock acquisitions by the code that took the lock; and the
 passes begun and under way and the loops running for its background loops
 (worker, push, push heartbeat, received media, event stream), read both
 before and after the store counts so a window between two reports can be
-bounded by the passes it contains. With
+bounded by the passes it contains; and the sync work that the account event
+log doesn't record: push notices acted on, sync batches received and sync
+positions published to the profile (`sync`). With
 `--print-counts-on-exit` it prints the same report as one JSON line on stdout
 after it has stopped and closed its store. The counts live in memory; reading
 them writes nothing. The daemon's own API (`wx serve`) has no such route.
