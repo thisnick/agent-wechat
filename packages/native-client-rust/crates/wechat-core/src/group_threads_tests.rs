@@ -292,7 +292,23 @@ fn joined_group(core: &Core, flag: u32) {
             ("chat_room_notify", number(0)),
         ],
     );
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let mut group = RawFields::new();
+    group.insert("owner".into(), SqlValue::Text("synthetic_self".into()));
+    let room = GroupProjection {
+        username: ROOM.into(),
+        fields: group,
+        detail_fields: None,
+        members: vec![],
+        complete_roster: false,
+    };
+    let options = core.write_options("one", "room-fixture").unwrap();
+    wechat_profile::apply_group_patch(&location, &keys, &room, &options).unwrap();
     open_chat(core, ROOM);
+}
+
+fn extra_buffer(core: &Core) -> SqlValue {
+    core.group_contact("one", ROOM).unwrap().raw_fields["extra_buffer"].clone()
 }
 
 /// Opcode 74 for `ROOM`: `{1: {1: room}, 2: folded}`.
@@ -339,9 +355,24 @@ fn a_group_fold_is_opcode_74_and_a_pinned_group_is_also_unpinned() {
     assert_eq!(done.state, "succeeded");
     assert_eq!(flag(&core, ROOM), 0x2);
     assert_eq!(folded(&core, ROOM), false);
+    // A group's unfold changes only the flag: no extra_buffer is written.
+    assert_eq!(extra_buffer(&core), SqlValue::Null);
 
-    // Pinned: opcode 74, then a full-contact write that unpins.
+    // Pinned: opcode 74, then a full-contact write that unpins. Opcode 74
+    // alone sets only the fold bit: a refused unpin leaves the chat pinned
+    // and its sort time where it was.
     save(&core, ROOM, &[("flag", number(0x802))]);
+    let (refused, _) = core
+        .admit_group("one", fold(ROOM, true), "fold-pinned-refused")
+        .unwrap();
+    let done = core
+        .execute_group("one", &refused.id, |_, rpc| {
+            Ok(oplog(if rpc.opcode == Some(74) { 0 } else { -1 }))
+        })
+        .unwrap();
+    assert_eq!(done.state, "failed");
+    assert_eq!(flag(&core, ROOM), 0x1000_0802);
+    assert_eq!(sort_time(&core, ROOM), 100);
     let (operation, _) = core
         .admit_group("one", fold(ROOM, true), "fold-pinned")
         .unwrap();
@@ -361,9 +392,24 @@ fn a_group_fold_is_opcode_74_and_a_pinned_group_is_also_unpinned() {
         .unwrap();
     assert_eq!(steps, [Some(74), Some(2)]);
     assert_eq!(done.state, "succeeded");
-    assert_eq!(upstream.lookups.load(SeqCst), 1);
+    assert_eq!(upstream.lookups.load(SeqCst), 2);
     assert_eq!(flag(&core, ROOM), 0x1000_0002);
     assert!(sort_time(&core, ROOM) > 100);
+
+    // An extra_buffer that isn't protobuf is left as it is, and the unfold
+    // WeChat accepted is still saved.
+    let unreadable = SqlValue::Blob(STANDARD.encode([0xff, 0xff]));
+    save(&core, ROOM, &[("extra_buffer", unreadable.clone())]);
+    let (operation, _) = core
+        .admit_group("one", fold(ROOM, false), "unfold-unreadable")
+        .unwrap();
+    let done = core
+        .execute_group("one", &operation.id, |_, _| Ok(oplog(0)))
+        .unwrap();
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["profileProjection"], "complete");
+    assert_eq!(flag(&core, ROOM), 0x2);
+    assert_eq!(extra_buffer(&core), unreadable);
 }
 
 #[test]

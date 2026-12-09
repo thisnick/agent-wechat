@@ -57,6 +57,7 @@ impl Core {
             .advance_contact_mutation(&op, "succeeded", step)?;
         if wecom_edit && attempt.rpc.is_some() {
             self.supersede_wecom_edits(account, id, &attempt.action)?;
+            self.supersede_unpinned(account, id, attempt)?;
         }
         self.reconcile_contact_mutation(account, id, attempt, &op)
     }

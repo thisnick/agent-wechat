@@ -287,7 +287,7 @@ impl Core {
         };
         let rows = match q.folded {
             Some(folded) if kind == "threads" => {
-                crate::thread_summaries::retain_folded(&reader, rows, folded)
+                crate::thread_summaries::retain_folded(&reader, rows, folded)?
             }
             _ => rows,
         };

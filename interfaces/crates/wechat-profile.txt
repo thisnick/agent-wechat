@@ -1998,8 +1998,8 @@ variant wechat_profile::AppMessageExpansion::Failed | - | Record terminal downlo
 variant wechat_profile::ContactExtValue::Bytes | (alloc::vec::Vec<u8>) | A length-delimited field's bytes.
 variant wechat_profile::ContactExtValue::Varint | (u64) | A varint, as encoded. An int32 field's negative value is sign-extended to 64 bits.
 variant wechat_profile::ContactFoldWrite::Contact | { public fields } | A full-contact write (oplog opcode 2): the primary flags it sent and, for a direct chat, its secondary flags, saved in `extra_buffer` field 37. `None` leaves field 37 as it is.
-variant wechat_profile::ContactFoldWrite::FoldGroup | - | A group's fold (oplog opcode 74 with 1): sets `contact.flag` bit `0x10000000` and clears the pin bit `0x800`.
-variant wechat_profile::ContactFoldWrite::Unfold | - | An unfold whose request carried no flag words to save: a group's opcode 74 with 0, or a direct chat's unmute. Clears `contact.flag` bit `0x10000000` and bit `0x80` of `extra_buffer` field 37.
+variant wechat_profile::ContactFoldWrite::FoldGroup | - | A group's fold (oplog opcode 74 with 1): sets `contact.flag` bit `0x10000000`. A pinned group's pin bit is cleared only by the full-contact write that follows it ([`Self::Contact`]).
+variant wechat_profile::ContactFoldWrite::UnfoldDirect | - | A direct chat's unfold whose request carried no secondary flags to save, such as an unmute that unfolded it: clears `contact.flag` bit `0x10000000` and, when `extra_buffer` has field 37, its bit `0x80`.
 variant wechat_profile::DatabaseState::KeyMismatch | - | MISSING DOC
 variant wechat_profile::DatabaseState::KeyUnavailable | - | MISSING DOC
 variant wechat_profile::DatabaseState::Readable | - | MISSING DOC

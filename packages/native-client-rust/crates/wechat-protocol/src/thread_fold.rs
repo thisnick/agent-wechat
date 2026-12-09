@@ -148,9 +148,14 @@ mod tests {
     /// 5 = 0, 6 = an empty buffer, 7 = 0xffffffff, 8 = `flag`, 9 = 0, 10-12
     /// empty strings, 13 = 0, 14 = 0, 82 = 0xffffffff and 83 = `secondary`.
     fn direct(flag: &str, secondary: &str) -> ContactRecord {
+        masked(flag, "ffffffff0f", secondary)
+    }
+
+    /// The same record with field 82 = `mask`.
+    fn masked(flag: &str, mask: &str, secondary: &str) -> ContactRecord {
         let raw = hex::decode(format!(
             "0a060a047065657212020a001a020a0022020a00280032040800120038ffffffff0f40{flag}\
-             480052020a005a020a0062020a00680070009005ffffffff0f9805{secondary}"
+             480052020a005a020a0062020a00680070009005{mask}9805{secondary}"
         ))
         .unwrap();
         wire::decode_contact_record(&raw).unwrap()
@@ -190,18 +195,22 @@ mod tests {
         // and 0x400, with field 82 all ones.
         let unmute = contact_notification_request(&direct("8104", "8009"), false).unwrap();
         assert_eq!(unmute.body, direct_write("01", "8008"));
-        // Muting, or unmuting an unfolded chat, leaves fields 82 and 83 as
-        // they are.
-        for (record, muted) in [
-            (direct("01", "8009"), true),
-            (direct("8104", "8008"), false),
-        ] {
+        // Muting, unmuting an unfolded chat, or unmuting a folded one whose
+        // field 82 mask (0xffff) doesn't cover the whole word leaves fields
+        // 82 and 83 as they are; the mute bit still changes.
+        let cases = [
+            (direct("01", "8009"), true, u64::from(u32::MAX)),
+            (direct("8104", "8008"), false, u64::from(u32::MAX)),
+            (masked("8104", "ffff03", "8009"), false, 0xffff),
+        ];
+        for (record, muted, mask) in cases {
             let request = contact_notification_request(&record, muted).unwrap();
             let outer = p::decode(&request.body).unwrap();
             let list = p::decode(p::data(&outer, 1).unwrap()).unwrap();
             let item = p::decode(p::data(&list, 2).unwrap()).unwrap();
             let sent = p::decode(&p::unbuffer(p::data(&item, 2).unwrap()).unwrap()).unwrap();
-            assert_eq!(p::scalar(&sent, 82).unwrap(), u64::from(u32::MAX));
+            assert_eq!(p::scalar(&sent, 82).unwrap(), mask);
+            assert_eq!(p::scalar(&sent, 8).unwrap() & 0x200, u64::from(muted) << 9);
             let fields = p::decode(&record.raw).unwrap();
             assert_eq!(
                 p::scalar(&sent, 83).unwrap(),

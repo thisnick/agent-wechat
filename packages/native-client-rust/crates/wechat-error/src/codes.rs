@@ -487,6 +487,7 @@ codes! {
     WECOM_CONTEXT_REQUIRED = "wecom_context_required",
     WECOM_LABELS_UNSUPPORTED = "wecom_labels_unsupported",
     WECOM_PRIVACY_UNSUPPORTED = "wecom_privacy_unsupported",
+    WECOM_UNPIN_REJECTED = "wecom_unpin_rejected",
     ZIP_ARCHIVE_TOO_LARGE = "zip_archive_too_large",
     ZIP_CRC_MISMATCH = "zip_crc_mismatch",
 }

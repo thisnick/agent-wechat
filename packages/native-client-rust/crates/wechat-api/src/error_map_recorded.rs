@@ -1356,6 +1356,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "wecom_privacy_unsupported",
     ),
+    // An operation's result code, never raised as an API error.
+    (codes::WECOM_UNPIN_REJECTED, 500, "operation_failed"),
     (codes::ZIP_ARCHIVE_TOO_LARGE, 500, "operation_failed"),
     (codes::ZIP_CRC_MISMATCH, 500, "operation_failed"),
 ];

@@ -1,9 +1,11 @@
 //! Saving a chat's fold ("Minimized Groups") once WeChat accepts it, with
 //! the local effects Linux 4.1.13.26's `CoModifyContactMsgBoxStatus` has:
 //! the contact's flag words change, and `SessionTable.sort_timestamp` moves
-//! only when the change unpins a pinned chat. A group's `chat_room` row is
-//! not touched. Linux writes these before WeChat replies; callers of this
-//! writer save them after.
+//! only when the change unpins a pinned chat. A group's `chat_room` row and
+//! `extra_buffer` are not touched; a group's unfold is
+//! [`crate::NativeGroupEdit::Unfold`], the writer pinning a folded group
+//! uses. Linux writes these before WeChat replies; callers of this writer
+//! save them after.
 use crate::known_tables::check_known_table;
 use crate::projection::{apply_row, identity, ownership, proto_chunks, var_out, AppliedContactPin};
 use crate::reader::thread_previews::{
@@ -24,12 +26,13 @@ const EXT_FOLDED: u32 = 0x80;
 #[non_exhaustive]
 pub enum ContactFoldWrite {
     /// A group's fold (oplog opcode 74 with 1): sets `contact.flag` bit
-    /// `0x10000000` and clears the pin bit `0x800`.
+    /// `0x10000000`. A pinned group's pin bit is cleared only by the
+    /// full-contact write that follows it ([`Self::Contact`]).
     FoldGroup,
-    /// An unfold whose request carried no flag words to save: a group's
-    /// opcode 74 with 0, or a direct chat's unmute. Clears `contact.flag` bit
-    /// `0x10000000` and bit `0x80` of `extra_buffer` field 37.
-    Unfold,
+    /// A direct chat's unfold whose request carried no secondary flags to
+    /// save, such as an unmute that unfolded it: clears `contact.flag` bit
+    /// `0x10000000` and, when `extra_buffer` has field 37, its bit `0x80`.
+    UnfoldDirect,
     /// A full-contact write (oplog opcode 2): the primary flags it sent and,
     /// for a direct chat, its secondary flags, saved in `extra_buffer` field
     /// 37. `None` leaves field 37 as it is.
@@ -58,7 +61,12 @@ pub fn apply_contact_fold_patch(
     ownership(location, keys, options)?;
     identity(username)?;
     let group = username.ends_with("@chatroom");
-    if sort_timestamp == 0 || write == ContactFoldWrite::FoldGroup && !group {
+    let wrong_kind = match write {
+        ContactFoldWrite::FoldGroup => !group,
+        ContactFoldWrite::UnfoldDirect => group,
+        ContactFoldWrite::Contact { secondary, .. } => group && secondary.is_some(),
+    };
+    if sort_timestamp == 0 || wrong_kind {
         return Err(ProfileError::InvalidQuery);
     }
     let contact_db = find_database(location, "contact.db")?;
@@ -93,19 +101,20 @@ pub fn apply_contact_fold_patch(
     }
     let id = crate::reader::num(&fields, "id").ok_or(ProfileError::InvalidMetadata)?;
     let (flag, ext) = match write {
-        ContactFoldWrite::FoldGroup => ((old | GROUP_FOLDED) & !PINNED, None),
-        ContactFoldWrite::Unfold => (old & !GROUP_FOLDED, Some(ExtChange::Clear)),
+        ContactFoldWrite::FoldGroup => (old | GROUP_FOLDED, None),
+        ContactFoldWrite::UnfoldDirect => (old & !GROUP_FOLDED, Some(ExtChange::Clear)),
         ContactFoldWrite::Contact { flag, secondary } => (flag, secondary.map(ExtChange::Set)),
     };
     let mut row = RawFields::new();
     row.insert("flag".into(), SqlValue::Integer(flag.to_string()));
     if let Some(change) = ext {
         let extra = crate::contact_record::raw_extra(&fields)?.unwrap_or_default();
-        let extra = set_ext_flag(&extra, change)?;
-        row.insert(
-            "extra_buffer".into(),
-            SqlValue::Blob(STANDARD.encode(extra)),
-        );
+        if let Some(extra) = set_ext_flag(&extra, change)? {
+            row.insert(
+                "extra_buffer".into(),
+                SqlValue::Blob(STANDARD.encode(extra)),
+            );
+        }
     }
     let unpinned = old & PINNED != 0 && flag & PINNED == 0;
     let mut session_projected = false;
@@ -150,25 +159,29 @@ pub fn apply_contact_fold_patch(
 enum ExtChange {
     /// Replace it with the secondary flags WeChat accepted.
     Set(u32),
-    /// Clear its fold bit `0x80`.
+    /// Clear its fold bit `0x80`, when the field is there.
     Clear,
 }
 
 /// `extra` with field 37 changed: the last value read, then replaced by one
-/// varint where the first one stood, or appended when there was none. Every
-/// other field is kept byte for byte.
-fn set_ext_flag(extra: &[u8], change: ExtChange) -> Result<Vec<u8>> {
+/// varint where the first one stood, or for [`ExtChange::Set`] appended when
+/// there was none. Every other field is kept byte for byte. `None` when
+/// clearing a field that isn't there. A field 37 that isn't a 32-bit varint
+/// is [`ProfileError::InvalidMetadata`].
+fn set_ext_flag(extra: &[u8], change: ExtChange) -> Result<Option<Vec<u8>>> {
     let chunks = proto_chunks(extra)?;
-    let mut current = 0u32;
+    let mut current = None;
     for chunk in chunks.iter().filter(|c| c.field == DIRECT_EXT_FLAG_FIELD) {
         if chunk.wire != 0 {
             return Err(ProfileError::InvalidMetadata);
         }
-        current = crate::projection::proto_var(chunk.value, &mut 0)? as u32;
+        let value = crate::projection::proto_var(chunk.value, &mut 0)?;
+        current = Some(u32::try_from(value).map_err(|_| ProfileError::InvalidMetadata)?);
     }
-    let value = match change {
-        ExtChange::Set(value) => value,
-        ExtChange::Clear => current & !EXT_FOLDED,
+    let value = match (change, current) {
+        (ExtChange::Set(value), _) => value,
+        (ExtChange::Clear, Some(current)) => current & !EXT_FOLDED,
+        (ExtChange::Clear, None) => return Ok(None),
     };
     let mut field = Vec::new();
     var_out(DIRECT_EXT_FLAG_FIELD << 3, &mut field);
@@ -186,7 +199,7 @@ fn set_ext_flag(extra: &[u8], change: ExtChange) -> Result<Vec<u8>> {
     if !placed {
         out.extend_from_slice(&field);
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 #[cfg(test)]
@@ -196,24 +209,23 @@ mod tests {
     #[test]
     fn field_37_is_replaced_in_place_and_other_fields_are_kept() {
         // Hand-written: field 10 = 0xffffffff, field 37 = 0x400, field 41 = 5.
-        let extra = hex::decode("50ffffffff0fa8028008c80205").unwrap();
-        let set = set_ext_flag(&extra, ExtChange::Set(0x480)).unwrap();
-        assert_eq!(hex::encode(set), "50ffffffff0fa8028009c80205");
-        let folded = hex::decode("50ffffffff0fa8028009c80205").unwrap();
-        let cleared = set_ext_flag(&folded, ExtChange::Clear).unwrap();
-        assert_eq!(hex::encode(cleared), "50ffffffff0fa8028008c80205");
-        // Absent field 37 is appended; a repeated one collapses to one.
-        assert_eq!(
-            hex::encode(
-                set_ext_flag(&hex::decode("c80205").unwrap(), ExtChange::Set(0x80)).unwrap()
-            ),
-            "c80205a8028001"
-        );
-        let twice = hex::decode("a80201a80280015001").unwrap();
-        assert_eq!(
-            hex::encode(set_ext_flag(&twice, ExtChange::Clear).unwrap()),
-            "a802005001"
-        );
-        assert!(set_ext_flag(&hex::decode("aa0200").unwrap(), ExtChange::Clear).is_err());
+        let change = |hex_in: &str, change| {
+            set_ext_flag(&hex::decode(hex_in).unwrap(), change).map(|out| out.map(hex::encode))
+        };
+        let set = change("50ffffffff0fa8028008c80205", ExtChange::Set(0x480)).unwrap();
+        assert_eq!(set.as_deref(), Some("50ffffffff0fa8028009c80205"));
+        let cleared = change("50ffffffff0fa8028009c80205", ExtChange::Clear).unwrap();
+        assert_eq!(cleared.as_deref(), Some("50ffffffff0fa8028008c80205"));
+        // An absent field 37 is appended when set and left absent when
+        // cleared; a repeated one collapses to one.
+        let appended = change("c80205", ExtChange::Set(0x80)).unwrap();
+        assert_eq!(appended.as_deref(), Some("c80205a8028001"));
+        assert_eq!(change("c80205", ExtChange::Clear).unwrap(), None);
+        assert_eq!(change("", ExtChange::Clear).unwrap(), None);
+        let twice = change("a80201a80280015001", ExtChange::Clear).unwrap();
+        assert_eq!(twice.as_deref(), Some("a802005001"));
+        // A length-delimited field 37, or one wider than 32 bits, is refused.
+        assert!(change("aa0200", ExtChange::Clear).is_err());
+        assert!(change("a8028080808010", ExtChange::Clear).is_err());
     }
 }

@@ -8,11 +8,14 @@ use wechat_protocol::wire::SyncCommand;
 const ANN: &str = "ann@openim";
 
 /// A CGI 806 server: answers each request with the next code, or loses the
-/// reply for `None`, and records each request.
+/// reply for `None`, and records each request. With `store`, its first reply
+/// also changes the account's validated credential generation, as a
+/// re-login on another worker would.
 #[derive(Default)]
 struct OplogServer {
     bodies: Mutex<Vec<Vec<u8>>>,
     codes: Mutex<Vec<Option<i32>>>,
+    store: Mutex<Option<Arc<wechat_store::Store>>>,
 }
 
 impl crate::upstream::Upstream for OplogServer {
@@ -22,6 +25,9 @@ impl crate::upstream::Upstream for OplogServer {
     fn contact_rpc_raw(&self, _: &mut AccountState, request: &ContactRpc) -> Result<Vec<u8>> {
         assert_eq!(request.cgi, 806, "a fold sends only CGI 806");
         self.bodies.lock().unwrap().push(request.body.clone());
+        if let Some(store) = self.store.lock().unwrap().take() {
+            store.put_runtime("one", "validated-generation", b"another worker")?;
+        }
         match self.codes.lock().unwrap().remove(0) {
             Some(code) => p::message(&[p::bytes(1, &p::int32(1, code))]),
             None => bail!("response lost"),
@@ -84,6 +90,27 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, Arc<OplogServer>) {
         .unwrap()
         .upstream = server.clone();
     (temp, core, server)
+}
+
+/// Give `ANN` a chat in the chat list, which pinning needs.
+fn open_chat(core: &Core) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let reader = core.profile_reader("one").unwrap();
+    let table = reader
+        .schemas()
+        .iter()
+        .flat_map(|schema| &schema.tables)
+        .find(|table| table.name == "SessionTable")
+        .unwrap();
+    let mut session: wechat_profile::RawFields = table
+        .columns
+        .iter()
+        .filter(|column| column.name != "username")
+        .map(|column| (column.name.clone(), SqlValue::Null))
+        .collect();
+    session.insert("sort_timestamp".into(), SqlValue::Integer("100".into()));
+    let options = core.write_options("one", "chat-fixture").unwrap();
+    wechat_profile::apply_session_projection(&location, &keys, ANN, &session, &options).unwrap();
 }
 
 /// Command 400 for `ANN` with these flags and extension flag.
@@ -232,4 +259,51 @@ async fn a_lost_unpin_reply_stops_for_review_and_repair_never_sends() {
     core.store.recover_contact_mutations("one").unwrap();
     core.repair_contact_mutations("one").unwrap();
     assert!(server.bodies().is_empty());
+}
+
+#[tokio::test]
+async fn a_failure_after_the_accepted_fold_but_before_the_unpin_is_held_for_review() {
+    let (_temp, core, server) = fixture();
+    save(&core, 0xa01);
+    server.answer(&[Some(0)]);
+    *server.store.lock().unwrap() = Some(core.store.clone());
+    // The credential generation changes while the fold is in flight: the
+    // fold's reply is kept, and step 1 can't begin.
+    let op = run(&core, true, "fold-then-relogin").await;
+    assert_eq!(server.bodies(), [fold_on()]);
+    assert_eq!(op.state, "needs_review");
+    assert_eq!(core.store.contact_mutation("one", &op.id).unwrap().step, 1);
+    server.answer(&[]);
+    core.repair_contact_mutations("one").unwrap();
+    assert!(server.bodies().is_empty());
+    assert_eq!(reload(&core, &op).state, "needs_review");
+}
+
+#[tokio::test]
+async fn a_pin_still_awaiting_sync_is_unpinned_by_a_fold_and_superseded() {
+    let (_temp, core, server) = fixture();
+    save(&core, 0x201);
+    open_chat(&core);
+    let pin = ContactMutation::SetContactFlag {
+        username: ANN.into(),
+        flag: ContactFlag::Pin,
+        on: true,
+        expected_version: None,
+    };
+    server.answer(&[Some(0)]);
+    let (pinned, _) = core.admit_contact("one", pin, "pin").unwrap();
+    execute(&core, &pinned).await;
+    assert_eq!(
+        reload(&core, &pinned).result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    // The saved row isn't pinned yet, but WeChat is: the fold unpins it.
+    server.answer(&[Some(0), Some(0)]);
+    let op = run(&core, true, "fold").await;
+    assert_eq!(server.bodies(), [fold_on(), unpin()]);
+    assert_eq!(op.state, "succeeded");
+    assert_eq!(
+        reload(&core, &pinned).result["profileProjection"],
+        "superseded"
+    );
 }

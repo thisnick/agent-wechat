@@ -4,7 +4,8 @@
 //! fold, with the same journal as every contact mutation: the step is marked
 //! begun before it is sent and its reply is sealed before it is read. A
 //! refused fold sends no unpin; a stop or a lost reply at either step leaves
-//! the operation for review, and repair never sends.
+//! the operation for review, and repair never sends. Phases and states are
+//! the store's strings, as everywhere in the contact mutation journal.
 use super::*;
 
 /// Whether a CGI 806 reply's BaseResponse accepted the change.
@@ -103,7 +104,7 @@ impl Core {
         op.result["remoteOutcome"] = json!("partial");
         // Partial failures stay listed for contact sync to settle.
         op.result["partial"] = json!(true);
-        op.result["code"] = json!("wecom_unpin_rejected");
+        op.result["code"] = json!(codes::WECOM_UNPIN_REJECTED.to_string());
         op.result["profileProjection"] = json!("awaiting_contact_sync");
         if let ContactMutation::SetContactFlag { username, .. } = &attempt.action {
             op.result["peerId"] = json!(username);
@@ -116,6 +117,24 @@ impl Core {
             self.settle_saved_wecom_edits(account, username)?;
         }
         Ok(false)
+    }
+}
+
+impl Core {
+    /// An accepted unpin replaces any earlier pin edit of the chat still
+    /// waiting for sync: sync now shows the chat unpinned.
+    pub(super) fn supersede_unpinned(
+        &self,
+        account: &str,
+        id: &str,
+        attempt: &Attempt,
+    ) -> Result<()> {
+        match (&attempt.unpin, &attempt.action) {
+            (Some(_), ContactMutation::SetContactFlag { username, .. }) => {
+                self.supersede_wecom_pin_edits(account, id, username)
+            }
+            _ => Ok(()),
+        }
     }
 }
 

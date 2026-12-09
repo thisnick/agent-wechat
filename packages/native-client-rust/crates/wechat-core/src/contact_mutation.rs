@@ -642,7 +642,11 @@ impl Core {
             record.phase.as_str(),
             "queued" | "submitting" | "received" | "projecting"
         ) {
-            let phase = if record.phase == "queued" {
+            // Only a mutation that never began its first step is known
+            // unsent. Queued at a later step, an earlier step's request was
+            // sent (a pinned WeCom chat's accepted fold, or a WeCom friend
+            // request's lookup), as recover_contact_mutations also treats it.
+            let phase = if record.phase == "queued" && record.step == 0 {
                 "failed"
             } else {
                 "needs_review"

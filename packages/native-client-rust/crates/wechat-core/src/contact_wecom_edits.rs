@@ -227,7 +227,7 @@ impl Core {
         self.authorized_contact_admission(account)?;
         let folded = reader.thread_folded(&[username.to_owned()])?;
         let folded = folded.get(username).copied().flatten();
-        let unpin = on && flag & ContactFlag::Pin.bit() != 0;
+        let unpin = on && self.wecom_pinned(account, username, flag)?;
         if folded == Some(on)
             && !unpin
             && !self.wecom_edit_awaiting(account, username, Setting::Flag(ContactFlag::Fold))?
@@ -261,12 +261,33 @@ impl Core {
             return Ok(None);
         }
         let contact = self.profile_reader_owned(account)?.contact(username)?;
-        if saved_flag(&contact)? & ContactFlag::Pin.bit() == 0 {
+        if !self.wecom_pinned(account, username, saved_flag(&contact)?)? {
             return Ok(None);
         }
         Ok(Some(openim::oplog_request(
             &ContactFlag::Pin.change(username, false),
         )?))
+    }
+
+    /// Whether WeChat has the WeCom chat pinned: what the newest pin edit
+    /// still waiting for sync set, or else the saved flag (`flag`).
+    fn wecom_pinned(&self, account: &str, username: &str, flag: u32) -> Result<bool> {
+        let awaiting = self
+            .awaiting_wecom_edits(account, username)?
+            .into_iter()
+            .filter_map(|(stored, attempt)| match attempt.action {
+                ContactMutation::SetContactFlag {
+                    flag: ContactFlag::Pin,
+                    on,
+                    ..
+                } => Some((stored.operation.created_at, on)),
+                _ => None,
+            })
+            .max_by(|left, right| left.0.cmp(&right.0));
+        Ok(match awaiting {
+            Some((_, on)) => on,
+            None => flag & ContactFlag::Pin.bit() != 0,
+        })
     }
 
     /// Star or block a saved WeCom contact (type 6 or 2) against the version
@@ -336,6 +357,28 @@ impl Core {
         let Some((username, setting)) = edited_setting(action) else {
             return Ok(());
         };
+        self.supersede_wecom_setting(account, id, username, setting)
+    }
+
+    /// Mark earlier pin edits of `username` still waiting for sync as
+    /// superseded by operation `id`, whose unpin WeChat has just accepted.
+    pub(super) fn supersede_wecom_pin_edits(
+        &self,
+        account: &str,
+        id: &str,
+        username: &str,
+    ) -> Result<()> {
+        let setting = Setting::Flag(ContactFlag::Pin);
+        self.supersede_wecom_setting(account, id, username, setting)
+    }
+
+    fn supersede_wecom_setting(
+        &self,
+        account: &str,
+        id: &str,
+        username: &str,
+        setting: Setting,
+    ) -> Result<()> {
         for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
             if stored.operation.id != id
                 && edited_setting(&attempt.action).map(|(_, s)| s) == Some(setting)

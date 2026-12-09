@@ -8,8 +8,9 @@
 //! group Linux has saved as pinned also gets a full-contact write; a direct
 //! chat's is one full-contact write (`wechat_protocol::contact_folding_requests`).
 //! Linux saves the new flags before WeChat replies; this saves each step
-//! once WeChat accepts it, with the session's sort time moved only when the
-//! step unpins a pinned chat.
+//! once WeChat accepts it. Only an accepted full-contact write unpins a chat
+//! and moves its session's sort time, and a group's unfold uses the same
+//! writer as pinning a folded group (`NativeGroupEdit::Unfold`).
 use super::*;
 use wechat_profile::{ContactFoldWrite, KeyFile, ProfileLocation, WriteOptions};
 
@@ -138,7 +139,7 @@ impl Core {
                 .thread_folded(&[thread_id.to_owned()])?;
             if saved.get(thread_id).copied().flatten() == Some(true) {
                 let time = u32::try_from(wechat_store::unix_seconds())?;
-                let write = ContactFoldWrite::Unfold;
+                let write = ContactFoldWrite::UnfoldDirect;
                 wechat_profile::apply_contact_fold_patch(
                     location, keys, thread_id, write, time, options,
                 )?;
@@ -151,21 +152,28 @@ impl Core {
         Ok(())
     }
 
-    /// Save one accepted fold step: opcode 74 sets or clears a group's fold
-    /// bit (folding also clears its pin bit), and a full-contact write saves
-    /// the flags it sent. Either moves the session's sort time when it
-    /// unpins a pinned chat.
+    /// Save one accepted fold step. Opcode 74 sets a group's fold bit, or
+    /// unfolds it with the writer pinning a folded group uses. A full-contact
+    /// write saves the flags it sent, and moves the session's sort time when
+    /// it unpins a pinned chat.
     pub(super) fn project_fold_step(
         &self,
         (location, keys, options): (&ProfileLocation, &KeyFile, &WriteOptions),
-        thread_id: &str,
-        folded: bool,
+        attempt: &Attempt,
         receipts: &Receipts,
         rpc: &GroupRpc,
     ) -> Result<()> {
+        let GroupMutation::Fold { thread_id, folded } = &attempt.action else {
+            bail!(codes::INVALID_GROUP_OPERATION);
+        };
         let write = match rpc.opcode {
-            Some(74) if folded => ContactFoldWrite::FoldGroup,
-            Some(74) => ContactFoldWrite::Unfold,
+            Some(74) if *folded => ContactFoldWrite::FoldGroup,
+            Some(74) => {
+                let own = attempt.own.clone();
+                let edit = NativeGroupEdit::Unfold { own };
+                wechat_profile::apply_native_group_edit(location, keys, thread_id, edit, options)?;
+                return Ok(());
+            }
             Some(2) => {
                 let sent =
                     snapshots::sent_mod_contact(rpc).context(codes::INVALID_GROUP_OPERATION)?;

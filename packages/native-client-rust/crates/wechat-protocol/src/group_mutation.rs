@@ -282,6 +282,8 @@ fn oplog(opcode: u32, payload: Vec<u8>) -> Result<GroupRpc> {
 /// current record first; change only the mute bit and preserve all other bytes.
 /// Unmuting a folded chat also unfolds it in the same write, as Linux does:
 /// secondary bit 0x80 (field 83) is cleared and field 82 sent as all ones.
+/// That needs field 82 to cover the whole word (all ones in 32 or 64 bits);
+/// with a narrower mask, fields 82 and 83 are left as they are.
 pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Result<GroupRpc> {
     ordinary_identity(&record.username)?;
     ensure!(!record.username.contains('@'), "ordinary_contact_required");
@@ -304,10 +306,17 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
     let flag = u32::try_from(p::scalar(&fields, 8)?)?;
     ensure!(flag & 1 != 0, "ordinary_contact_required");
     let flag = (flag & !0x200) | if muted { 0x200 } else { 0 };
-    let unfolded = match p::optional(&fields, 83)? {
-        Some(_) if !muted && !controlled_contact_fields(&record.raw)?.contains(&83) => {
-            let secondary = u32::try_from(p::scalar(&fields, 83)?)?;
-            (secondary & 0x80 != 0).then_some(secondary & !0x80)
+    // Unfold only when WeChat sent the whole secondary word: field 82's mask
+    // all ones, as a full-contact write needs. Otherwise fields 82 and 83 are
+    // copied as they are and the unmute alone is sent.
+    let unfolded = match (p::optional(&fields, 82)?, p::optional(&fields, 83)?) {
+        (Some(_), Some(_)) if !muted && !controlled_contact_fields(&record.raw)?.contains(&83) => {
+            let mask = p::scalar(&fields, 82)?;
+            let whole = mask == u64::MAX || mask == u64::from(u32::MAX);
+            u32::try_from(p::scalar(&fields, 83)?)
+                .ok()
+                .filter(|secondary| whole && secondary & 0x80 != 0)
+                .map(|secondary| secondary & !0x80)
         }
         _ => None,
     };

@@ -8,16 +8,20 @@ use wechat_profile::ProfileReader;
 pub(crate) const FOLD_HOLDER: &str = "@placeholder_foldgroup";
 
 /// Keep only the chats whose saved fold setting is `folded`, reading it 200
-/// chats at a time. A chat whose setting is unknown or unreadable counts as
-/// unfolded, as the chat summaries report it unknown.
-pub(crate) fn retain_folded(reader: &ProfileReader, rows: Vec<Value>, folded: bool) -> Vec<Value> {
+/// chats at a time. A chat whose setting is unknown counts as unfolded. A
+/// failed read fails the page rather than leaving chats out of it.
+pub(crate) fn retain_folded(
+    reader: &ProfileReader,
+    rows: Vec<Value>,
+    folded: bool,
+) -> Result<Vec<Value>> {
     let mut kept = Vec::with_capacity(rows.len());
     for chunk in rows.chunks(200) {
         let ids: Vec<_> = chunk
             .iter()
             .filter_map(|row| row["id"].as_str().map(str::to_owned))
             .collect();
-        let saved = reader.thread_folded(&ids).unwrap_or_default();
+        let saved = reader.thread_folded(&ids)?;
         kept.extend(
             chunk
                 .iter()
@@ -28,7 +32,7 @@ pub(crate) fn retain_folded(reader: &ProfileReader, rows: Vec<Value>, folded: bo
                 .cloned(),
         );
     }
-    kept
+    Ok(kept)
 }
 
 impl Core {

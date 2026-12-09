@@ -312,8 +312,9 @@ pub(crate) fn ordinary_direct_chat(name: &str, fields: &RawFields, flag: Option<
 }
 
 /// The last varint `number` in a row's `extra_buffer`, 0 when absent. `None`
-/// when the buffer doesn't parse or, with `rebuilt`, holds neither the field
-/// nor the mark of a row rebuilt from a whole record.
+/// when the buffer doesn't parse, the field isn't a 32-bit varint or, with
+/// `rebuilt`, the buffer holds neither the field nor the mark of a row
+/// rebuilt from a whole record.
 fn ext_varint(fields: &RawFields, number: u64, rebuilt: bool) -> Option<u32> {
     let extra = crate::contact_record::raw_extra(fields)
         .ok()?
@@ -327,7 +328,8 @@ fn ext_varint(fields: &RawFields, number: u64, rebuilt: bool) -> Option<u32> {
             if chunk.wire != 0 {
                 return None;
             }
-            value = Some(crate::projection::proto_var(chunk.value, &mut 0).ok()? as u32);
+            let raw = crate::projection::proto_var(chunk.value, &mut 0).ok()?;
+            value = Some(u32::try_from(raw).ok()?);
         }
     }
     match value {

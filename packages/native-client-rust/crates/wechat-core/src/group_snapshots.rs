@@ -134,9 +134,9 @@ impl Core {
                 self.store
                     .clear_runtime(account, &format!("contact-pinning-unresolved:{thread_id}"))?;
             }
-            GroupMutation::Fold { thread_id, folded } => {
+            GroupMutation::Fold { .. } => {
                 let target = (location, keys, options);
-                self.project_fold_step(target, thread_id, *folded, receipts, rpc)?;
+                self.project_fold_step(target, attempt, receipts, rpc)?;
             }
             GroupMutation::Mute { thread_id, muted } if !thread_id.ends_with("@chatroom") => {
                 let target = (location, keys, options);
