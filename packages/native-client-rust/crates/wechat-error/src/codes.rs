@@ -292,6 +292,7 @@ codes! {
     MOMENT_COMMENT_NOT_FOUND = "moment_comment_not_found",
     MOMENT_COMMENT_NOT_OWN = "moment_comment_not_own",
     MOMENT_DELETE_UNCERTAIN = "moment_delete_uncertain",
+    MOMENT_MEDIA_FULL_NOT_OFFERED = "moment_media_full_not_offered",
     MOMENT_MEDIA_UNAVAILABLE = "moment_media_unavailable",
     MOMENT_NOT_FOUND = "moment_not_found",
     MOMENT_NOT_OWN = "moment_not_own",

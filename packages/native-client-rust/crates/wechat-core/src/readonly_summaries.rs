@@ -131,7 +131,7 @@ fn parse_i32_text(raw: &str) -> Option<i32> {
     raw.trim().parse::<i32>().ok()
 }
 
-fn parse_xml_bounded(xml: &str, max_bytes: usize) -> Option<roxmltree::Document<'_>> {
+pub(crate) fn parse_xml_bounded(xml: &str, max_bytes: usize) -> Option<roxmltree::Document<'_>> {
     if xml.len() > max_bytes {
         return None;
     }
@@ -170,8 +170,8 @@ fn map_call_media(raw: Option<&str>) -> CallMedia {
 
 fn map_wording_type(code: u32) -> CallOutcome {
     match code {
-        0x0 | 0x1000 => CallOutcome::Connected,
-        0x1100 => CallOutcome::NotConnected,
+        0x0 | 0x1000 => CallOutcome::NotConnected,
+        0x1100 => CallOutcome::UnsupportedByPeer,
         0x1200 => CallOutcome::Canceled,
         0x1201 => CallOutcome::CanceledByPeer,
         0x1300 => CallOutcome::Declined,
@@ -182,13 +182,15 @@ fn map_wording_type(code: u32) -> CallOutcome {
         0x1501 => CallOutcome::NotAnsweredByPeer,
         0x1600 => CallOutcome::AnsweredElsewhere,
         0x2000 | 0x2001 => CallOutcome::Ended,
-        0x3000 | 0x3001 => CallOutcome::UnsupportedByPeer,
-        0x10000 => CallOutcome::DeclinedElsewhere,
+        0x3000 => CallOutcome::DeclinedElsewhere,
+        0x3001 => CallOutcome::AnsweredElsewhere,
+        // The bubble shows "Duration" and the call's length.
+        0x10000 => CallOutcome::Connected,
         _ => CallOutcome::Unknown,
     }
 }
 
-fn strip_xml_prolog(content: &str) -> &str {
+pub(crate) fn strip_xml_prolog(content: &str) -> &str {
     let trimmed = content.trim();
     if let Some(rest) = trimmed.strip_prefix("<?xml") {
         if let Some(end) = rest.find("?>") {
@@ -683,9 +685,9 @@ mod tests {
         );
 
         for (code, expected) in [
-            (0x0, CallOutcome::Connected),
-            (0x1000, CallOutcome::Connected),
-            (0x1100, CallOutcome::NotConnected),
+            (0x0, CallOutcome::NotConnected),
+            (0x1000, CallOutcome::NotConnected),
+            (0x1100, CallOutcome::UnsupportedByPeer),
             (0x1200, CallOutcome::Canceled),
             (0x1201, CallOutcome::CanceledByPeer),
             (0x1300, CallOutcome::Declined),
@@ -696,8 +698,9 @@ mod tests {
             (0x1501, CallOutcome::NotAnsweredByPeer),
             (0x1600, CallOutcome::AnsweredElsewhere),
             (0x2000, CallOutcome::Ended),
-            (0x3001, CallOutcome::UnsupportedByPeer),
-            (0x10000, CallOutcome::DeclinedElsewhere),
+            (0x3000, CallOutcome::DeclinedElsewhere),
+            (0x3001, CallOutcome::AnsweredElsewhere),
+            (0x10000, CallOutcome::Connected),
         ] {
             let xml = format!(
                 "<voipinvitemsg><invitetype>0</invitetype></voipinvitemsg><voiplocalinfo><wording_type>{code}</wording_type><duration>45</duration></voiplocalinfo>"

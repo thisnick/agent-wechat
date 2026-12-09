@@ -5585,6 +5585,10 @@
               "null"
             ]
           },
+          "full": {
+            "description": "Whether the full photo or video is offered. False for a share card's\nmedia, which the official client shows only as its thumbnail: ask for\nthe thumbnail, as the full file answers `moment_media_full_not_offered`.\nA share card with no thumbnail address falls back to its full\naddress, which the image server may refuse.",
+            "type": "boolean"
+          },
           "height": {
             "description": "Height in pixels, when advertised.",
             "format": "uint32",
@@ -5619,7 +5623,8 @@
           "kind",
           "width",
           "height",
-          "durationSeconds"
+          "durationSeconds",
+          "full"
         ],
         "type": "object"
       },

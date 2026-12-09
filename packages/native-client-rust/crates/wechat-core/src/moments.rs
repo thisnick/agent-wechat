@@ -753,50 +753,14 @@ impl Core {
         let end = self.album_end(account, &timeline);
         let a = account.to_owned();
         self.read(account, move |core| {
-            let own = core.profile_username(&a)?;
-            let reader = core.profile_reader_owned(&a)?;
-            let rows = reader.moments(&timeline, before, limit)?;
-            let posts = rows.iter().filter_map(|r| Some((r.tid, r.post.as_ref()?)));
-            let cards = moments_view::cards(&reader, posts)?;
-            let full = rows.len() == limit;
-            let mut items = Vec::new();
-            let mut last = None;
-            let mut ended = false;
-            for row in rows {
-                // This account's post deleted within the last 30 days can
-                // stay in its album until the album's next read drops it;
-                // lists never show it.
-                if let Some(post) = &row.post {
-                    let mine = own.as_deref() == Some(post.username.as_str());
-                    if !(mine && core.has_deletion_receipt(&a, row.tid)?) {
-                        let card = cards.get(&row.tid);
-                        items.push(moments_view::moment(post, card, own.as_deref()));
-                    }
-                }
-                let gap = row.break_flag != 0;
-                last = Some((row.tid, gap));
-                // The server said the list ends at this post.
-                ended = end.as_ref().is_some_and(|end| end.below == row.tid);
-                if gap || ended {
-                    break;
-                }
-            }
-            let next = match last {
-                _ if ended => None,
-                Some((tid, gap)) if gap || full => Some(tid.to_string()),
-                _ => None,
-            };
-            let notice = end.filter(|_| ended).and_then(|end| end.notice);
-            Ok(MomentPage {
-                items,
-                next,
-                notice,
-            })
+            page::stored_page(core, &a, &timeline, before, limit, end)
         })
         .await
     }
 }
 
+#[path = "moments_page.rs"]
+mod page;
 #[path = "moments_post.rs"]
 mod post;
 // Crate-visible: `moment_post` returns its `ReadMoment` to other modules.

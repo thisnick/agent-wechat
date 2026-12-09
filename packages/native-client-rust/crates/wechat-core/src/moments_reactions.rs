@@ -248,7 +248,13 @@ impl Core {
             let own = core.profile_username(&a)?;
             let reader = core.profile_reader_owned(&a)?;
             let cards = moments_view::cards(&reader, [(id, &post)])?;
-            Ok(moments_view::moment(&post, cards.get(&id), own.as_deref()))
+            let files = moments_view::media_files(&reader, [(id, &post)])?;
+            Ok(moments_view::moment(
+                &post,
+                cards.get(&id),
+                files.get(&id),
+                own.as_deref(),
+            ))
         })
         .await
     }

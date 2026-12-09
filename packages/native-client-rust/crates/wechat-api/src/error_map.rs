@@ -93,6 +93,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // A post deletion was sent but its outcome is unknown; repeating it is
     // harmless.
     ("moment_delete_uncertain", StatusCode::BAD_GATEWAY),
+    // A share card's full photo, which the official client never requests;
+    // its thumbnail is offered.
+    ("moment_media_full_not_offered", StatusCode::NOT_FOUND),
     ("moment_media_unavailable", StatusCode::NOT_FOUND),
     ("moment_not_found", StatusCode::NOT_FOUND),
     ("moment_not_own", StatusCode::FORBIDDEN),

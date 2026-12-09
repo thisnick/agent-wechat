@@ -8,6 +8,8 @@ use wechat_profile::{KeyFile, ProfileLocation, SourceMessageId, WriteOptions};
 use wechat_protocol::ContactRecord;
 use wechat_store::RecallMarker;
 
+#[path = "sync_call_records.rs"]
+mod call_records;
 #[path = "message_commit.rs"]
 mod message_commit;
 #[path = "sync_upload_notices.rs"]
@@ -196,6 +198,10 @@ impl Core {
                 }
                 crate::payments::PaymentOutcome::Unsupported => {}
             }
+        }
+        if message.message_type == crate::call_records::CALL_RECORD_TYPE {
+            self.apply_call_record_command(step, &message)?;
+            return Ok(None);
         }
         if ![1, 3, 34, 42, 43, 47, 48, 49, 66, 67, 10000].contains(&message.message_type) {
             // Skipped as handled; see `SKIPPED_BLOCKERS`.

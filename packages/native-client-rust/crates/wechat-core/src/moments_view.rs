@@ -2,9 +2,9 @@
 //! into the profile's input.
 use crate::moments_types::*;
 use wechat_profile::{
-    MomentCard, MomentCardKind, MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost,
-    ProfileReader, MOMENT_CONTENT_LINK, MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT,
-    MOMENT_CONTENT_VIDEO,
+    MomentCard, MomentCardKind, MomentMediaFiles, MomentObject, MomentObjectComment,
+    MomentObjectEmoji, MomentPost, ProfileReader, MOMENT_CONTENT_LINK, MOMENT_CONTENT_PHOTOS,
+    MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO,
 };
 use wechat_protocol::moments::{SnsCommentInfo, SnsObject};
 
@@ -247,6 +247,16 @@ fn kind(post: &MomentPost, share: Option<&MomentShare>) -> MomentKind {
     }
 }
 
+/// Which files of each post's media the official client downloads, by post
+/// ID.
+pub(crate) fn media_files<'a>(
+    reader: &ProfileReader,
+    posts: impl IntoIterator<Item = (u64, &'a MomentPost)>,
+) -> wechat_profile::Result<std::collections::HashMap<u64, MomentMediaFiles>> {
+    let posts: Vec<_> = posts.into_iter().collect();
+    Ok(reader.moment_media_files(&posts)?.into_iter().collect())
+}
+
 /// The share cards of the posts that carry one, by post ID.
 pub(crate) fn cards<'a>(
     reader: &ProfileReader,
@@ -266,7 +276,14 @@ fn positive(value: u32) -> Option<u32> {
 
 /// Build the API payload of a stored post and its share card, if it has one.
 /// `own` is this account's WeChat ID.
-pub(crate) fn moment(post: &MomentPost, card: Option<&MomentCard>, own: Option<&str>) -> Moment {
+/// `files` says which files of its media are offered (all when `None`).
+pub(crate) fn moment(
+    post: &MomentPost,
+    card: Option<&MomentCard>,
+    files: Option<&MomentMediaFiles>,
+    own: Option<&str>,
+) -> Moment {
+    let full = files != Some(&MomentMediaFiles::ThumbnailOnly);
     let share = share(post, card);
     let kind = kind(post, share.as_ref());
     let extra = &post.extra;
@@ -284,6 +301,7 @@ pub(crate) fn moment(post: &MomentPost, card: Option<&MomentCard>, own: Option<&
             width: positive(m.width),
             height: positive(m.height),
             duration_seconds: (m.video_duration > 0.0).then_some(f64::from(m.video_duration)),
+            full,
         })
         .collect();
     let likes = extra
@@ -397,6 +415,7 @@ mod tests {
         let m = moment(
             &post(1, "<mediaList><media><id>1</id><type>2</type><size width=\"10\" height=\"20\"/></media></mediaList>"),
             None,
+            None,
             Some("wxid_self"),
         );
         assert_eq!(m.id, "18446744073709551615");
@@ -406,13 +425,17 @@ mod tests {
         assert_eq!(m.comments.len(), 1);
         let reply = m.comments[0].reply_to.as_ref().unwrap();
         assert_eq!((reply.id.as_str(), reply.user.as_str()), ("3", "wxid_c"));
-        assert!(!moment(&post(2, ""), None, Some("wxid_other")).liked_by_me);
-        assert_eq!(moment(&post(2, ""), None, None).kind, MomentKind::Text);
+        assert!(!moment(&post(2, ""), None, None, Some("wxid_other")).liked_by_me);
+        assert_eq!(
+            moment(&post(2, ""), None, None, None).kind,
+            MomentKind::Text
+        );
         let channels = moment(
             &post(
                 28,
                 "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>",
             ),
+            None,
             None,
             None,
         );
@@ -423,6 +446,7 @@ mod tests {
                 3,
                 "<title>T</title><contentUrl>https://example.invalid/p</contentUrl>",
             ),
+            None,
             None,
             None,
         );
@@ -451,7 +475,7 @@ mod tests {
             .content
             .unwrap();
         let card = MomentCard::parse(&row).unwrap();
-        moment(&MomentPost::parse(&row).unwrap(), card.as_ref(), None)
+        moment(&MomentPost::parse(&row).unwrap(), card.as_ref(), None, None)
     }
 
     #[test]
