@@ -362,9 +362,12 @@ fn text_field(value: &str, max: usize) -> bool {
             .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
 }
 
+/// A web address: `http://` or `https://` with a host and no sign-in part, as
+/// the chat link card checks it.
 fn address(value: &str) -> bool {
     field(value, super::MAX_URL_BYTES)
         && (value.starts_with("https://") || value.starts_with("http://"))
+        && crate::media::validate_shared_link_url(value).is_ok()
 }
 
 fn check_link(link: &PostLink) -> Result<()> {

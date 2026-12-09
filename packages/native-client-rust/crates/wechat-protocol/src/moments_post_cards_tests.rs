@@ -265,6 +265,11 @@ fn shared_kinds_with_missing_or_invalid_parts_are_refused() {
     let mut not_web = web_link();
     not_web.url = "javascript:alert(1)".into();
     assert!(refused(PostContent::Link(not_web)));
+    for url in ["https://", "https://a b/", "https://user:pw@example.com/"] {
+        let mut bad = web_link();
+        bad.url = url.into();
+        assert!(refused(PostContent::Link(bad)), "{url}");
+    }
     let mut no_thumb = web_link();
     no_thumb.cover.as_mut().unwrap().thumb_url.clear();
     assert!(refused(PostContent::Link(no_thumb)));
