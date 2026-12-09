@@ -93,12 +93,26 @@ struct CatalogHydration {
     settled: Vec<String>,
     rejections: Vec<CatalogRejection>,
 }
-struct ContactHydration {
+/// What an exact lookup of known contacts answered.
+pub(super) struct ContactHydration {
     applied: usize,
     failed: usize,
     unresolved: usize,
-    settled: Vec<String>,
+    /// Contacts the service answered for: saved, refused, or a record that
+    /// couldn't be read.
+    pub(super) settled: Vec<String>,
     rejections: Vec<CatalogRejection>,
+    /// Of `settled`, the contacts whose record couldn't be read, so nothing
+    /// was saved for them.
+    pub(super) unreadable: Vec<String>,
+}
+/// What applying a staged reply saved.
+#[derive(Debug)]
+struct AppliedReceipt {
+    /// Records, or roster members, saved.
+    count: usize,
+    /// Contacts whose record couldn't be read, so nothing was saved for them.
+    unreadable: Vec<String>,
 }
 fn contact_hydration(
     requested: &[String],
@@ -111,6 +125,7 @@ fn contact_hydration(
         unresolved: 0,
         settled: vec![],
         rejections: vec![],
+        unreadable: vec![],
     };
     for (index, username) in requested.iter().enumerate() {
         let present = reply
@@ -258,10 +273,10 @@ impl Core {
     pub(super) fn settle_contact_pinning(
         &self,
         account: &str,
-        record: &ContactRecord,
+        username: &str,
         receipt: &str,
     ) -> Result<()> {
-        let key = format!("contact-pinning-unresolved:{}", record.username);
+        let key = format!("contact-pinning-unresolved:{username}");
         if self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
             self.store.clear_runtime(account, &key)?;
         }
@@ -294,10 +309,10 @@ impl Core {
     pub(super) fn settle_contact_notifications(
         &self,
         account: &str,
-        record: &ContactRecord,
+        username: &str,
         receipt: &str,
     ) -> Result<()> {
-        let key = format!("contact-notifications-unresolved:{}", record.username);
+        let key = format!("contact-notifications-unresolved:{username}");
         // Do not clear uncertainty introduced by a later contact receipt.
         if self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
             self.store.clear_runtime(account, &key)?;
@@ -396,16 +411,20 @@ impl Core {
         account: &str,
         id: &str,
         finish_catalog: bool,
-    ) -> Result<usize> {
+    ) -> Result<AppliedReceipt> {
         let receipt = self.metadata_receipt(account, id)?;
         if !finish_catalog && matches!(receipt.body, ReceiptBody::ContactCatalog(_)) {
-            return Ok(0);
+            return Ok(AppliedReceipt {
+                count: 0,
+                unreadable: vec![],
+            });
         }
         let options = self.write_options(account, id)?;
         let (location, keys) = self.profile_location_keys(account)?;
         let mut cursor: Option<(&str, Vec<u8>)> = None;
         let mut count = 0;
         let mut rejected_slots = 0;
+        let mut unreadable = Vec::new();
         let mut apply = |record: &ContactRecord, path: RecordPath| -> Result<()> {
             // Read the record before marking anything uncertain. One the
             // official parser couldn't read either is reported and left
@@ -421,6 +440,7 @@ impl Core {
                         "account.control_observed",
                         &json!({"classification":"contact_record_unreadable","contactId":record.username}),
                     )?;
+                    unreadable.push(record.username.clone());
                     return Ok(());
                 }
                 Err(error) => return Err(error),
@@ -450,9 +470,9 @@ impl Core {
                 None
             };
             self.save_contact_record(account, target, record, &projection)?;
-            self.settle_contact_privacy_projection(account, record, id)?;
-            self.settle_contact_notifications(account, record, id)?;
-            self.settle_contact_pinning(account, record, id)?;
+            self.settle_contact_privacy_projection(account, &record.username, id)?;
+            self.settle_contact_notifications(account, &record.username, id)?;
+            self.settle_contact_pinning(account, &record.username, id)?;
             if pin_projection.is_some_and(|projection| projection.changed) {
                 self.store.append_event_once(
                     account,
@@ -603,7 +623,7 @@ impl Core {
             cursor.as_ref().map(|(k, v)| (*k, v.as_slice())),
             &json!({"receiptId":id,"kind":kind,"recordCount":count,"failedItems":rejected_slots,"profileProjection":if rejected_slots==0{"complete"}else{"partial"}}),
         )?;
-        Ok(count)
+        Ok(AppliedReceipt { count, unreadable })
     }
     pub fn recover_metadata(&self, account: &str) -> Result<usize> {
         let recovered_stickers = self.recover_saved_sticker_projections(account)?
@@ -750,21 +770,23 @@ impl Core {
                 reply,
             },
         )?;
-        hydration.applied = self.apply_metadata_receipt(account, &id, false)?;
+        let applied = self.apply_metadata_receipt(account, &id, false)?;
+        hydration.applied = applied.count;
+        hydration.unreadable = applied.unreadable;
         self.record_contact_hydration(account, &hydration)?;
         Ok(hydration)
     }
-    /// Exact lookup of known contacts for a queued refresh. Returns the ones
-    /// the service gave a settled answer for (applied or rejected).
+    /// Exact lookup of known contacts for a queued refresh: which ones the
+    /// service answered for, and which of those answers couldn't be read.
     pub(super) fn refresh_contact_snapshot(
         &self,
         account: &str,
         usernames: &[String],
-    ) -> Result<Vec<String>> {
+    ) -> Result<ContactHydration> {
         for username in usernames {
             valid_name(username)?;
         }
-        Ok(self.metadata_contact_lookup(account, usernames)?.settled)
+        self.metadata_contact_lookup(account, usernames)
     }
     fn run_metadata(
         &self,
@@ -821,7 +843,7 @@ impl Core {
                         profile_revision,
                     },
                 )?;
-                let count = self.apply_metadata_receipt(account, &id, false)?;
+                let count = self.apply_metadata_receipt(account, &id, false)?.count;
                 Ok(
                     json!({"memberCount":count,"profileProjection":"complete","completeRoster":complete}),
                 )
@@ -1046,7 +1068,7 @@ impl Core {
             let wait = page.wait_seconds;
             let next = page.next_cursor.clone();
             let id = self.stage_metadata_body(account, ReceiptBody::GroupCatalog(page))?;
-            count += self.apply_metadata_receipt(account, &id, false)?;
+            count += self.apply_metadata_receipt(account, &id, false)?.count;
             if !more {
                 return Ok(
                     json!({"recordCount":count,"pages":index+1,"complete":true,"coverage":"group_metadata_partial","profileProjection":"complete","absentGroupsRemoved":false}),

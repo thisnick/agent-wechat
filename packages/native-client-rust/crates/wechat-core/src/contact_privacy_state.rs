@@ -14,8 +14,8 @@ fn key(kind: &str, username: &str) -> String {
 
 /// Whether a record can change a contact's privacy: every record replaces
 /// the flag column, which holds the privacy bits, for an ordinary username.
-fn relevant(record: &ContactRecord) -> bool {
-    !record.username.contains('@')
+fn relevant(username: &str) -> bool {
+    !username.contains('@')
 }
 
 impl Core {
@@ -45,7 +45,7 @@ impl Core {
         record: &ContactRecord,
         receipt: &str,
     ) -> Result<()> {
-        if !relevant(record) {
+        if !relevant(&record.username) {
             return Ok(());
         }
         let revision_key = key("revision", &record.username);
@@ -76,32 +76,38 @@ impl Core {
     }
 
     /// Clear freshness once the record's row is written: its flag, or the
-    /// saved one its field controls keep, is then canonical.
+    /// saved one its field controls keep, is then canonical. A contact lookup
+    /// that gave up settles its queuing receipt here too, leaving the saved
+    /// flag canonical.
     pub(super) fn settle_contact_privacy_projection(
         &self,
         account: &str,
-        record: &ContactRecord,
+        username: &str,
         receipt: &str,
     ) -> Result<()> {
-        if !relevant(record)
+        if !relevant(username)
             || self
                 .store
-                .runtime(account, &key("revision", &record.username))?
+                .runtime(account, &key("revision", username))?
                 .as_deref()
                 != Some(receipt.as_bytes())
         {
             return Ok(());
         }
-        let current = self
-            .profile_reader_owned(account)?
-            .contact(&record.username)?;
+        let current = match self.profile_reader_owned(account)?.contact(username) {
+            Ok(current) => current,
+            // No saved row (a lookup gave up on a contact the profile never
+            // had): there is no flag to make canonical.
+            Err(wechat_profile::ProfileError::NotCached) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
         let Some(SqlValue::Integer(flag)) = current.raw_fields.get("flag") else {
             return Ok(());
         };
         let flag: u32 = flag.parse()?;
         self.store
-            .clear_runtime(account, &key("unresolved", &record.username))?;
-        self.settle_contact_relationship(account, &record.username, flag & 1 != 0, receipt)?;
-        self.settle_partial_contact_privacy(account, &record.username)
+            .clear_runtime(account, &key("unresolved", username))?;
+        self.settle_contact_relationship(account, username, flag & 1 != 0, receipt)?;
+        self.settle_partial_contact_privacy(account, username)
     }
 }

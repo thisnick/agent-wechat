@@ -157,17 +157,17 @@ impl Core {
         let reason = |error: anyhow::Error| format!("{error:#}").chars().take(500).collect();
         let mut pass = LookupPass::default();
         match self.refresh_contact_snapshot(account, batch) {
-            Ok(settled) => {
+            Ok(answer) => {
                 pass.reached = true;
-                pass.settled = settled;
+                pass.settled = answer.settled;
             }
             Err(error) if batch.len() == 1 => pass.error = Some(reason(error)),
             Err(_) => {
                 for name in batch {
                     match self.refresh_contact_snapshot(account, std::slice::from_ref(name)) {
-                        Ok(settled) => {
+                        Ok(answer) => {
                             pass.reached = true;
-                            pass.settled.extend(settled);
+                            pass.settled.extend(answer.settled);
                         }
                         Err(error) => pass.error = Some(reason(error)),
                     }

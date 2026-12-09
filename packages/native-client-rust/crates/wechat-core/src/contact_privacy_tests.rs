@@ -465,7 +465,7 @@ fn contact_privacy_unresolved_receipts_block_reads_writes_and_stale_repair() {
     );
     // The record's row is written, then its receipt settles privacy.
     set_fields(&core, "peer", &[("flag", "257")]);
-    core.settle_contact_privacy_projection("one", &full, "privacy-exact-source")
+    core.settle_contact_privacy_projection("one", &full.username, "privacy-exact-source")
         .unwrap();
     assert_eq!(
         core.contact_privacy("one", "peer").unwrap()["privacy"],
@@ -485,7 +485,7 @@ fn contact_privacy_unresolved_receipts_block_reads_writes_and_stale_repair() {
         .unwrap();
     core.invalidate_contact_privacy("one", &full, "privacy-exact-source")
         .unwrap();
-    core.settle_contact_privacy_projection("one", &full, "privacy-exact-source")
+    core.settle_contact_privacy_projection("one", &full.username, "privacy-exact-source")
         .unwrap();
     assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
 }
@@ -497,7 +497,7 @@ fn every_friend_record_marks_privacy_until_its_row_is_written() {
     core.invalidate_contact_privacy("one", &mute, "mute-only")
         .unwrap();
     assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
-    core.settle_contact_privacy_projection("one", &mute, "mute-only")
+    core.settle_contact_privacy_projection("one", &mute.username, "mute-only")
         .unwrap();
     assert!(core.contact_privacy_resolved("one", "peer").unwrap());
     // Groups and other namespaces have no privacy to mark.
@@ -593,7 +593,7 @@ fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_des
     let before = privacy_record(u32::MAX, 1, false);
     core.invalidate_contact_privacy("one", &before, "before-partial")
         .unwrap();
-    core.settle_contact_privacy_projection("one", &before, "before-partial")
+    core.settle_contact_privacy_projection("one", &before.username, "before-partial")
         .unwrap();
     let desired = ContactPrivacySettings {
         chats_only: true,
@@ -636,14 +636,14 @@ fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_des
     );
     core.invalidate_contact_privacy("one", &before, "before-partial")
         .unwrap();
-    core.settle_contact_privacy_projection("one", &before, "before-partial")
+    core.settle_contact_privacy_projection("one", &before.username, "before-partial")
         .unwrap();
     assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
     let actual = privacy_record(u32::MAX, 8388609, false);
     core.invalidate_contact_privacy("one", &actual, "after-partial")
         .unwrap();
     set_fields(&core, "peer", &[("flag", "8388609")]);
-    core.settle_contact_privacy_projection("one", &actual, "after-partial")
+    core.settle_contact_privacy_projection("one", &actual.username, "after-partial")
         .unwrap();
     let settled = core.store.contact_mutation("one", &op.id).unwrap();
     assert_eq!(settled.phase, "failed");
