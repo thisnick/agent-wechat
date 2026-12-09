@@ -493,3 +493,21 @@ async fn the_contact_drain_echoes_the_notify_sequence_and_sends_0_at_login() {
     let scenes: Vec<_> = sent.iter().map(|(_, body)| request(body)).collect();
     assert_eq!(scenes, [(3, 0x4000004), (4, 0x4000004), (7, 0)]);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_on() {
+    // A rejected 8674 reply, {1: {1: 1}}.
+    let rejected = p::bytes(1, &p::uint(1, 1));
+    let upstream = WeCom::answer(vec![(8674, rejected)]);
+    let (_dir, store, core, fence) = fixture(upstream);
+    set_sync_key(&core, &key(&[(1, 5)]));
+    let run = core
+        .drain_contact_sync("one", &fence, ContactSyncScene::Notified, 0)
+        .await;
+    assert!(run.is_err());
+    core.sync_outcome("one", "contacts.sync", run).unwrap();
+    let failed = store.events("one", 0, 200).unwrap();
+    assert!(failed
+        .iter()
+        .any(|e| e.kind == "contacts.sync" && e.data["state"] == "failed"));
+}

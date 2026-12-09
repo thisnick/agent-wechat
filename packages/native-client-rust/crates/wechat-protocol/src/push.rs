@@ -111,12 +111,9 @@ fn reliable_notices(packet: &Longlink) -> Result<Vec<Notification>> {
         return Ok(Vec::new());
     };
     let sequence = match p::optional_data(&notice, 2)? {
-        Some(data) if !data.is_empty() => match p::decode(data) {
-            Ok(notify) => match p::optional(&notify, 1)? {
-                Some(p::Value::Varint(sequence)) => *sequence,
-                _ => 0,
-            },
-            Err(_) => return Ok(Vec::new()),
+        Some(data) if !data.is_empty() => match p::optional(&p::decode(data)?, 1)? {
+            Some(p::Value::Varint(sequence)) => *sequence,
+            _ => 0,
         },
         _ => 0,
     };
@@ -140,7 +137,9 @@ pub const SYNC_NOTIFY_COMMAND: u32 = 24;
 /// One longlink 356 can announce both the contact drain and WeCom sync.
 fn notifications(packet: &Longlink) -> Result<Vec<Notification>> {
     if packet.sequence == 0 && packet.command == RELIABLE_NOTIFY_COMMAND {
-        return reliable_notices(packet);
+        // A notice this build can't read asks for nothing, as Linux drops a
+        // ReliableNotify it can't parse; it must not fail a reply in flight.
+        return Ok(reliable_notices(packet).unwrap_or_default());
     }
     Ok(notification(packet)?.into_iter().collect())
 }
@@ -188,13 +187,15 @@ impl Inbox {
                 // Coalesce them while a business response is in flight, keeping a
                 // push that asks only for WeCom sync apart from message pushes.
                 // A contact or WeCom contact notice keeps its newest notify
-                // sequence.
+                // sequence; one without a sequence (0) doesn't replace it.
                 match self.pending.iter_mut().find(|prior| {
                     prior.command == next.command
                         && prior.is_openim_sync_notice() == next.is_openim_sync_notice()
                 }) {
                     Some(prior) if next.is_contact_notice() || next.is_openim_contact_notice() => {
-                        prior.selector = next.selector
+                        if next.selector != 0 {
+                            prior.selector = next.selector
+                        }
                     }
                     Some(prior) => prior.selector |= next.selector,
                     None => self.pending.push_back(next),
@@ -558,6 +559,8 @@ mod tests {
         inbox
             .observe(&reliable("100b1a0a08801012050884808020"))
             .unwrap();
+        // A later notice without notify data keeps the queued sequence.
+        inbox.observe(&reliable("100b1a06088091c08002")).unwrap();
         assert_eq!(inbox.pending.len(), 2);
         assert_eq!(inbox.pending[1], contact(0x4000004));
     }
@@ -669,7 +672,8 @@ mod tests {
         );
         let mut malformed = hint;
         malformed.payload = p::message(&[p::uint(2, 11), p::bytes(3, b"invalid")]).unwrap();
-        assert!(notifications(&malformed).is_err());
+        // An unreadable notice asks for nothing rather than failing a reply.
+        assert!(notifications(&malformed).unwrap().is_empty());
     }
     #[test]
     fn interleaved_pushes_coalesce_without_confusing_keepalive_or_unknown_commands() {

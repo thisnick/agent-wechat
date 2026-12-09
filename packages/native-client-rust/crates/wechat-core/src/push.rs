@@ -283,8 +283,10 @@ impl Core {
         self.store.append_event(account,"account.push",&json!({"state":"notified","command":notification.command,"selector":notification.selector}))?;
         if notification.is_contact_notice() {
             let notify = u64::from(notification.selector);
-            self.drain_contact_sync(account, fence, ContactSyncScene::Notified, notify)
-                .await?;
+            let run = self
+                .drain_contact_sync(account, fence, ContactSyncScene::Notified, notify)
+                .await;
+            self.sync_outcome(account, "contacts.sync", run)?;
         } else if notification.is_openim_contact_notice() {
             let notify = u64::from(notification.selector);
             let run = self
