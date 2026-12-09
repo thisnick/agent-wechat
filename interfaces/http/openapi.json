@@ -1365,6 +1365,21 @@
         ],
         "type": "object"
       },
+      "ContactGender": {
+        "description": "A contact's gender, as their saved details give it.",
+        "oneOf": [
+          {
+            "const": "male",
+            "description": "Saved as 1.",
+            "type": "string"
+          },
+          {
+            "const": "female",
+            "description": "Saved as 2.",
+            "type": "string"
+          }
+        ]
+      },
       "ContactLookupRequest": {
         "additionalProperties": false,
         "description": "Request to look up one or two contacts live on WeChat.",
@@ -2014,6 +2029,81 @@
           "dataItems",
           "chatHistory"
         ],
+        "type": "object"
+      },
+      "FavoriteAdd": {
+        "description": "The outcome of adding a chat message to Favorites.",
+        "properties": {
+          "favorite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Favorite"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The favorite, as `GET /favorites/{id}` returns it. Null when it has no\nID yet."
+          },
+          "id": {
+            "description": "Favorite ID. Null when WeChat has not reported one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteChangeOutcome",
+            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again sends the same\nrequest with the same client ID, unless the favorite has arrived by\nthen."
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat answered; null when\nit was. The next sync updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused; null otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "serviceCode",
+          "favorite",
+          "profileError"
+        ],
+        "type": "object"
+      },
+      "FavoriteAddInput": {
+        "additionalProperties": false,
+        "description": "What to add to Favorites: a chat message, or a piece of text on its own.\nGive exactly one of the two.",
+        "properties": {
+          "messageId": {
+            "default": null,
+            "description": "ID of a message, from the message list: a text, link, location,\npicture or video. Adding a message that is already a favorite moves\nthat favorite to the top, as WeChat does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": null,
+            "description": "Text to save as a text favorite of its own, from no chat, as the\nofficial client saves such text (at most 512 KiB). Adding the same text\nagain moves its favorite to the top.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "FavoriteChange": {
@@ -2949,6 +3039,17 @@
               "null"
             ]
           },
+          "music": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkMusic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Song details of a music card (subtype 3 or 76). Omitted for other cards."
+          },
           "sourceName": {
             "description": "Name of the site or account that published the card, such as a Channels account. Null when\nthere is none.",
             "type": [
@@ -2976,6 +3077,151 @@
           "description",
           "url",
           "sourceName"
+        ],
+        "type": "object"
+      },
+      "LinkMusic": {
+        "description": "The song details of a received music card. Addresses are http or https only; nothing is\nfetched from them. Where a field names two sources, the second is used when the first is\nmissing, as the official client reads the card.",
+        "properties": {
+          "album": {
+            "description": "Album name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "App ID. WeChat shows the icon and name registered under it below the card.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appName": {
+            "description": "App name as the card states it. WeChat doesn't show it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "Song cover address. When the card has none, the official client shows the card's\nthumbnail instead, which comes with the message's media like any link card's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataUrl": {
+            "description": "Audio stream address: the stream, else the lower-bitrate stream.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "description": "Song length as the card's `musicDuration` gives it. Its unit is set by the source app and\nhas not been verified.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lowDataUrl": {
+            "description": "Lower-bitrate audio stream address, as the card states it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lowUrl": {
+            "description": "Lower-bandwidth page address, as the card states it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lyric": {
+            "description": "Lyrics.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mid": {
+            "description": "Song ID in the source app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerNickname": {
+            "description": "Channels nickname of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerUsername": {
+            "description": "Channels username of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvNonceId": {
+            "description": "Channels nonce ID of a music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvObjectId": {
+            "description": "Channels object ID of a music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvOperationUrl": {
+            "description": "Address that operates the music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "singer": {
+            "description": "Singer: the card's song singer, else its description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtype": {
+            "description": "`3` for a song card, `76` for a music-video card.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subtype",
+          "singer",
+          "album",
+          "coverUrl",
+          "dataUrl",
+          "lowDataUrl",
+          "lowUrl",
+          "appId",
+          "appName",
+          "mid",
+          "duration",
+          "lyric",
+          "mvObjectId",
+          "mvNonceId",
+          "mvMakerNickname",
+          "mvMakerUsername",
+          "mvOperationUrl"
         ],
         "type": "object"
       },
@@ -4193,7 +4439,7 @@
                 ]
               },
               "recipientRef": {
-                "description": "Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.",
+                "description": "Account-bound opaque handle accepted by `POST /contact-requests` for adding the\nperson on an unsaved personal or WeCom (`@openim`) card. Populated on single-message\nreads when the card carries a friend-request ticket.",
                 "type": [
                   "string",
                   "null"
@@ -4731,7 +4977,7 @@
                 "type": "null"
               }
             ],
-            "description": "The shared link, article or Channels post, for a post that shares one."
+            "description": "What the post shares, for a post that shares something: a link, an\narticle, a Channels post or live stream, a song, a Ting item, a Mini\nProgram, a LiteApp or a note."
           },
           "text": {
             "description": "Post text; empty when the post has none.",
@@ -4849,6 +5095,41 @@
           {
             "const": "channels",
             "description": "A shared Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A shared song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A shared Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A shared Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A shared Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A shared Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A shared LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A shared note from Favorites.",
             "type": "string"
           },
           {
@@ -5097,11 +5378,53 @@
         "type": "object"
       },
       "MomentShare": {
-        "description": "A shared link, article or Channels post.",
+        "description": "What a post shares: a link, an article, a Channels post or another card.",
         "properties": {
+          "album": {
+            "description": "A song's album.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audioUrl": {
+            "description": "A song's audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "A cover image address given by the card itself, http or https. Photos\nstored with the post are served by the media route instead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemId": {
+            "description": "The shared item's ID: a Ting item or category ID, or a Channels live\nstream ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MomentShareKind",
             "description": "What is shared."
+          },
+          "lowAudioUrl": {
+            "description": "A song's low-bandwidth audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "description": "The account or Channels author it comes from, when given.",
@@ -5110,12 +5433,19 @@
               "null"
             ]
           },
+          "subtitle": {
+            "description": "A second line: a song's singer, or the shared item's description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
-            "description": "Title, or the Channels post's text.",
+            "description": "Title, or the Channels post's or live stream's text.",
             "type": "string"
           },
           "url": {
-            "description": "The page address; article addresses keep only their public parameters.\nAbsent for Channels posts.",
+            "description": "The page address, http or https; article addresses keep only their\npublic parameters. Absent for Channels posts and live streams, Ting\nitems and notes, which open in WeChat rather than at an address.",
             "type": [
               "string",
               "null"
@@ -5146,6 +5476,41 @@
           {
             "const": "channels",
             "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A note from Favorites.",
             "type": "string"
           }
         ]
@@ -5298,6 +5663,17 @@
               "null"
             ]
           },
+          "gender": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactGender"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The contact's gender from their saved details. Null when nothing is saved or the value\nis neither male nor female. Filled for WeCom (`@openim`) contacts."
+          },
           "id": {
             "description": "Contact ID. It is the same as `username`.",
             "type": "string"
@@ -5379,6 +5755,7 @@
           "nickname",
           "remark",
           "alias",
+          "gender",
           "relation",
           "labels"
         ],
@@ -5828,7 +6205,7 @@
             "description": "Existing request conversation for the resolved identity, when retained locally."
           },
           "source": {
-            "description": "Always `wechat` for this endpoint.",
+            "description": "`wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.",
             "type": "string"
           }
         },
@@ -5846,8 +6223,15 @@
         "additionalProperties": false,
         "description": "Live WeChat contact discovery input. Email and broad nickname search are not supported.",
         "properties": {
+          "groupId": {
+            "description": "The `@chatroom` group a WeCom person is a member of, to find them there as the official\nclient does when their member card opens. Only for an `@openim` query: without it, an\n`@openim` query uses the ticket saved for that person, and fails with\n`wecom_context_required` when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "query": {
-            "description": "Exact WeChat ID query. Phone lookup has not been verified.",
+            "description": "Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup\nhas not been verified.",
             "type": "string"
           }
         },
@@ -7914,6 +8298,20 @@
             },
             "type": "array"
           },
+          "channelsUsername": {
+            "description": "The peer's Channels username. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customInfo": {
+            "description": "The custom lines the peer's company shows on their profile, in order. Empty when none are\nsaved.",
+            "items": {
+              "$ref": "#/components/schemas/PeerOpenImCustomInfo"
+            },
+            "type": "array"
+          },
           "wordingId": {
             "description": "ID of the set of labels in `wordings`. Null when none is saved.",
             "type": [
@@ -7933,7 +8331,111 @@
           "appId",
           "wordingId",
           "wordings",
-          "applications"
+          "applications",
+          "customInfo",
+          "channelsUsername"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImAction": {
+        "description": "What tapping a WeCom custom profile line does.",
+        "properties": {
+          "mailTo": {
+            "description": "Email address to write to. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name of the Mini Program or account to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pagePath": {
+            "description": "Page to open in that Mini Program. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tel": {
+            "description": "Phone number to call. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "The action number WeCom gives the line. Null when only its details are saved.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Web address to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "tel",
+          "mailTo",
+          "name",
+          "pagePath"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImCustomInfo": {
+        "description": "One custom line a WeCom contact's company shows on their profile, such as a job title or a\nphone number.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerOpenImAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What tapping the line does. Absent when the line has no action."
+          },
+          "iconUrl": {
+            "description": "The line's icon. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageUrls": {
+            "description": "Images shown with the line.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "The line's text. A company wording the profile has saved replaces its ID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The line's title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "iconUrl",
+          "imageUrls"
         ],
         "type": "object"
       },
@@ -8119,49 +8621,215 @@
         "type": "object"
       },
       "ShareSendRequest": {
-        "additionalProperties": false,
         "description": "A share card to send: a link with a title, an optional description and an optional thumbnail\naddress. Nothing is fetched from the linked page.",
-        "properties": {
-          "description": {
-            "default": null,
-            "description": "Text shown under the title. Optional.",
-            "type": [
-              "string",
-              "null"
-            ]
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Send a link card to a chat.",
+            "properties": {
+              "description": {
+                "default": null,
+                "description": "Text shown under the title. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "share",
+                "type": "string"
+              },
+              "threadId": {
+                "description": "ID of the chat to send to.",
+                "type": "string"
+              },
+              "thumbnailUrl": {
+                "default": null,
+                "description": "Address of a preview image for the card. It must be an http or https address without a\nport or fragment.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title. It must not be blank.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Address the card opens. It must be an http or https address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "threadId",
+              "title",
+              "url"
+            ],
+            "type": "object"
           },
-          "kind": {
-            "const": "share",
-            "type": "string"
-          },
-          "threadId": {
-            "description": "ID of the chat to send to.",
-            "type": "string"
-          },
-          "thumbnailUrl": {
-            "default": null,
-            "description": "Address of a preview image for the card. It must be an http or https address without a\nport or fragment.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "title": {
-            "description": "Card title. It must not be blank.",
-            "type": "string"
-          },
-          "url": {
-            "description": "Address the card opens. It must be an http or https address.",
-            "type": "string"
+          {
+            "additionalProperties": false,
+            "description": "Send a music card to a chat: a song (subtype 3) or a music video (subtype 76). Nothing is\nfetched from the addresses.",
+            "properties": {
+              "album": {
+                "default": null,
+                "description": "Album name. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "appId": {
+                "default": null,
+                "description": "App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it\nbelow the card, and no footer without one. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "default": null,
+                "description": "Cover image address: an http or https address without a port, a fragment or a private IP\naddress. It is also the card's thumbnail address. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataUrl": {
+                "default": null,
+                "description": "Audio stream the card plays. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "duration": {
+                "default": null,
+                "description": "Song length, written as given to the card's `musicDuration`. Its unit is set by the source\napp and has not been verified. Optional.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "music",
+                "type": "string"
+              },
+              "lowDataUrl": {
+                "default": null,
+                "description": "Lower-bitrate audio stream. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lowUrl": {
+                "default": null,
+                "description": "Lower-bandwidth page address. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lyric": {
+                "default": null,
+                "description": "Lyrics. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mid": {
+                "default": null,
+                "description": "Song ID in the source app. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvMakerNickname": {
+                "default": null,
+                "description": "Channels nickname of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvMakerUsername": {
+                "default": null,
+                "description": "Channels username of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvNonceId": {
+                "default": null,
+                "description": "Channels nonce ID of the music video. Required on a music-video card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvObjectId": {
+                "default": null,
+                "description": "Channels object ID of the music video. Required on a music-video card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvOperationUrl": {
+                "default": null,
+                "description": "Address that operates the music video. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "singer": {
+                "default": null,
+                "description": "Singer. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subtype": {
+                "default": null,
+                "description": "`3` for a song card (the default) or `76` for a music-video card. The official Linux\nclient can't send or show a music-video card, so how one looks to the recipient is\nunverified.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threadId": {
+                "description": "ID of the chat to send to.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Card title. It must not be blank.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Address the card opens. It must be an http or https address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "threadId",
+              "title",
+              "url"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "kind",
-          "threadId",
-          "title",
-          "url"
-        ],
-        "type": "object"
+        ]
       },
       "SkippedControlCount": {
         "description": "Commands of one form that were skipped as handled because this build\ncan't apply them. Labels only: never a peer's identity or the command's\ncontents.",
@@ -12468,6 +13136,64 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteList"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "addFavorite",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteAdd"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Add a chat message (a text, link, location, picture or video), or a piece of text, to Favorites on WeChat. Adding the same again moves its favorite to the top.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteAdd"
           }
         ]
       }
@@ -18233,7 +18959,7 @@
       "name": "events"
     },
     {
-      "description": "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
+      "description": "Saved Favorites and their tags, read from the account's profile; adding messages, deleting and tagging them on WeChat.",
       "name": "favorites"
     },
     {

@@ -27,6 +27,8 @@ mod pagination;
 mod read_snapshot;
 mod recalls;
 mod registry;
+mod reliable_sync;
+pub use reliable_sync::ReliableStream;
 mod retention;
 pub mod runtime_keys;
 mod storage_usage;

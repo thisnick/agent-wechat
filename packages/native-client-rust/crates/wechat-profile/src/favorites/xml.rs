@@ -9,7 +9,8 @@ const MAX_DEPTH: usize = 64;
 /// Fields read from one `<favitem>` document.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct FavoriteFields {
-    /// `<source><sourceid>`, or empty.
+    /// The `sourceid` attribute of `<source>`, as the official client writes
+    /// it, else a `<source><sourceid>` element, else empty.
     pub source_id: String,
     /// `<source><fromusr>`, or empty.
     pub from_user: String,
@@ -32,6 +33,7 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
     let mut out = FavoriteFields::default();
     let mut elements = 0;
     let mut roots = 0;
+    let mut source_id_attribute = None;
     loop {
         match reader.read_event().map_err(bad)? {
             Event::DocType(_) => return Err(ProfileError::InvalidMetadata),
@@ -50,6 +52,18 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
                     roots += 1;
                     if roots != 1 || name != "favitem" {
                         return Err(ProfileError::InvalidMetadata);
+                    }
+                }
+                if name == "source" && stack.len() == 1 {
+                    // The official client writes the source ID as an
+                    // attribute of `<source>`.
+                    for attribute in element.attributes() {
+                        let attribute = attribute.map_err(bad)?;
+                        if attribute.key.as_ref() == b"sourceid" {
+                            let raw = std::str::from_utf8(&attribute.value).map_err(bad)?;
+                            let value = quick_xml::escape::unescape(raw).map_err(bad)?;
+                            source_id_attribute = Some(value.into_owned());
+                        }
                     }
                 }
                 text.clear();
@@ -91,6 +105,9 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
     if roots != 1 || !stack.is_empty() {
         return Err(ProfileError::InvalidMetadata);
     }
+    if let Some(source_id) = source_id_attribute {
+        out.source_id = source_id;
+    }
     Ok(out)
 }
 
@@ -115,6 +132,26 @@ mod tests {
                 tag_ids: vec![7, u32::MAX],
             }
         );
+    }
+
+    #[test]
+    fn reads_the_source_id_attribute() {
+        // Synthetic document in the shape of the official client's text
+        // favorite, whose `<source>` carries the source ID as an attribute.
+        let xml = "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version><desc>x</desc>\
+                   <source sourcetype=\"21\" sourceid=\"wxid_peer#4000000000000000001\">\
+                   <fromusr>wxid_peer</fromusr><tousr>wxid_peer</tousr>\
+                   <realchatname>wxid_self</realchatname><msgid>4000000000000000001</msgid>\
+                   <createtime>1800000000</createtime></source><taglist></taglist>\
+                   <tagidlist></tagidlist><startype>0</startype><starbizkey></starbizkey></favitem>";
+        let fields = parse(xml).unwrap();
+        assert_eq!(fields.source_id, "wxid_peer#4000000000000000001");
+        assert_eq!(fields.from_user, "wxid_peer");
+        assert_eq!(fields.real_chat_name, "wxid_self");
+        let escaped = parse(
+            "<favitem><source sourceid=\"a&amp;b\"><sourceid>c</sourceid></source></favitem>",
+        );
+        assert_eq!(escaped.unwrap().source_id, "a&b");
     }
 
     #[test]

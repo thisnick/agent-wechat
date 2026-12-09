@@ -1,6 +1,6 @@
 //! Reading the feed, albums and posts stored in `sns/sns.db`.
 use super::db::{check_schema, compare, tid_parts, MomentTimeline};
-use super::MomentPost;
+use super::{MomentCard, MomentPost};
 use crate::snapshot::ReadConnection;
 use crate::{ProfileError, ProfileReader, Result};
 use rusqlite::{types::Value, OptionalExtension};
@@ -196,5 +196,34 @@ impl ProfileReader {
             )
             .optional()?;
         Ok(content.flatten().and_then(|c| MomentPost::parse(&c).ok()))
+    }
+
+    /// The share cards of these stored posts (at most [`MAX_MOMENT_ROWS`]),
+    /// as [`MomentCard::parse`] reads them, paired with their post IDs. Posts
+    /// that are not stored, are unreadable or have no card are left out.
+    pub fn moment_cards(&self, tids: &[u64]) -> Result<Vec<(u64, MomentCard)>> {
+        if tids.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if tids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut query = db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut out = Vec::new();
+        for &tid in tids {
+            let content: Option<Option<String>> = query
+                .query_row([tid_parts(tid).0], |r| r.get(0))
+                .optional()?;
+            let card = content
+                .flatten()
+                .and_then(|c| MomentCard::parse(&c).ok().flatten());
+            if let Some(card) = card {
+                out.push((tid, card));
+            }
+        }
+        Ok(out)
     }
 }

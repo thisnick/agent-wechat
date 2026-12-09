@@ -976,7 +976,7 @@ fn a_background_lookup_keeps_a_controlled_flag_and_the_mute_stays_uncertain() {
     Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
         .unwrap()
         .upstream = Arc::new(CurrentContact(controlled.payload.clone()));
-    assert_eq!(core.refresh_contact_remarks("one", true).unwrap(), 1);
+    assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 1);
     assert!(direct_muted(&core).is_null());
     assert!(!core.remark_refresh_pending("one", "peer").unwrap());
     assert!(core

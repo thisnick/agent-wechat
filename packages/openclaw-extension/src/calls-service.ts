@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { OpenClawConfig, OpenClawPluginToolContext, PluginRuntime } from "openclaw/plugin-sdk/core";
 import {
-  isNativeTombstone,
   NativeCallError,
-  type NativeMessage,
   type CallAudioFormat,
   type CallEvent,
   type CallOffer,
@@ -30,11 +28,12 @@ import {
   type CallToolPolicy,
   type CallPolicyReason,
 } from "./calls-permissions.ts";
-import { CallContextTracker, resolveCallIdentity, resolveCallParticipant } from "./calls-context.ts";
+import { CallContextTracker, resolveCallIdentity, resolveCallInvitees, resolveCallParticipant, type CallPerson } from "./calls-context.ts";
+import { MAX_CALL_INVITEES, waitForSpeechPlayed } from "./calls-control.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 import { CallAudioTrace } from "./calls-audio-trace.ts";
 import { callerChatSessionKey, resolveDialingSession, type CallParentSession } from "./calls-session.ts";
-import { CallSummaryStore, CallTranscript, formatCallTranscript, formatConsultChatContext, formatDuration, formatRecentCallContext } from "./calls-memory.ts";
+import { CallSummaryStore, CallTranscript, formatCallTranscript, formatDuration, loadCallStartContext } from "./calls-memory.ts";
 
 export type CallMediaPort = Pick<NativeCallMediaClient, "frames" | "tracks" | "sendPcm" | "stopAudio" | "close">;
 export type CallControlPort = Pick<NativeCallsClient, "connect" | "events" | "ready" | "dial" | "answer" | "end" | "clearAudio" | "close"> &
@@ -103,6 +102,8 @@ type CallSystemEvents = {
 };
 const TERMINAL_WAIT_MS = 30_000;
 const RECENT_CONTEXT_WAIT_MS = 2_000;
+/** Within RECENT_CONTEXT_WAIT_MS, so the invitees found by then still reach the voice model. */
+const INVITEE_LOOKUP_MS = 1_500;
 const MEDIA_CLOSE_GRACE_MS = 150;
 const MAX_RECOVERY_ATTEMPTS = 30;
 type CallAccess = { signal?: AbortSignal; assertCurrent: () => void; parentSession?: CallParentSession };
@@ -593,28 +594,34 @@ export class NativeCallService {
       return "none";
     }
   }
-  /** What a call starts with: a recap for the voice model (earlier call summaries and the
-   * latest chat messages) and the latest chat messages for the agent's first consultation.
-   * One history read serves both; it never delays a call long. */
-  private async callContext(peer: string, policy?: CallToolPolicy): Promise<{ recentContext?: string; consultContext?: string }> {
-    const voice = this.config!.realtime.recentContext;
-    const consulting = this.config!.toolPolicy !== "none" ? this.config!.consultation.recentMessages : 0;
-    const limit = Math.max(voice.enabled ? voice.maxMessages : 0, consulting);
+  private callContext(peer: string, policy?: CallToolPolicy): Promise<{ recentContext?: string; consultContext?: string }> {
     const native = this.account.native;
-    if (!voice.enabled && !limit) return {};
-    const [summaries, messages] = await Promise.all([
-      voice.enabled ? (this.summaries?.recent(this.account.accountId, peer, policy).catch(() => []) ?? []) : [],
-      native && limit
-        ? (this.dependencies.host ?? ensureNativeHost)(native)
-            .then((host) => host.client.messages(native.accountId, peer, { limit }))
-            .then((page) => page.items.filter((item): item is NativeMessage => !isNativeTombstone(item) && item.threadId === peer))
-            .catch(() => [] as NativeMessage[])
-        : [],
-    ]);
-    return {
-      recentContext: voice.enabled ? formatRecentCallContext(summaries, messages.slice(0, voice.maxMessages)) : undefined,
-      consultContext: consulting ? formatConsultChatContext(messages.slice(0, consulting)) : undefined,
-    };
+    return loadCallStartContext(this.config!, peer, {
+      summaries: () => this.summaries?.recent(this.account.accountId, peer, policy) ?? Promise.resolve([]),
+      messages: native
+        ? (limit) => (this.dependencies.host ?? ensureNativeHost)(native).then((host) => host.client.messages(native.accountId, peer, { limit }))
+        : undefined,
+    });
+  }
+  /** Group members on the outbound allowlist, offered to an owner-level conference's voice model to invite. */
+  private async conferenceInvitees(active: Owned): Promise<CallPerson[] | undefined> {
+    const { groupId } = active;
+    const native = this.account.native;
+    const policy = groupId ? this.groupPolicy(groupId) : undefined;
+    if (
+      !groupId ||
+      !native ||
+      !policy ||
+      !this.prepared?.callControl ||
+      active.policyAtAdmission !== "owner" ||
+      policy.voice.outboundPolicy !== "allowlist" ||
+      !this.capabilities.conferenceInvite
+    )
+      return;
+    const host = await (this.dependencies.host ?? ensureNativeHost)(native);
+    // The members found before the time limit are offered; the lookups stop there.
+    const limit = AbortSignal.any([active.abort.signal, AbortSignal.timeout(INVITEE_LOOKUP_MS)]);
+    return resolveCallInvitees(host.client, native.accountId, groupId, policy.voice.outboundAllowTo, MAX_CALL_INVITEES, limit);
   }
   private async openVoice(active: Owned): Promise<void> {
     const runInBackgroundContext = this.dependencies.runInBackgroundContext;
@@ -651,11 +658,12 @@ export class NativeCallService {
       }
       await self;
     };
-    let [{ recentContext, consultContext }] = await Promise.all([
+    let [{ recentContext, consultContext }, , invitees] = await Promise.all([
       bounded(this.callContext(active.peer, active.policyAtAdmission), RECENT_CONTEXT_WAIT_MS).catch(
         (): { recentContext?: string; consultContext?: string } => ({}),
       ),
       bounded(metadata(), RECENT_CONTEXT_WAIT_MS).catch(() => {}),
+      bounded(this.conferenceInvitees(active), RECENT_CONTEXT_WAIT_MS).catch(() => undefined),
     ]);
     if (!this.current(active)) throw Error("Calling preflight superseded");
     {
@@ -669,6 +677,7 @@ export class NativeCallService {
       if (reduced !== active.policyAtAdmission) {
         recentContext = undefined;
         consultContext = undefined;
+        invitees = undefined;
         active.policyReason = "permission_reduced";
       }
       active.policyAtAdmission = reduced;
@@ -693,6 +702,24 @@ export class NativeCallService {
           transcript: (role, text, final, snapshot) => {
             if (!active.summarized) active.transcript.add(role, text, final, snapshot);
           },
+          control: {
+            // The goodbye plays out before the hang-up, as when the owner asks the agent to hang up.
+            hangup: async (reason, cancel) => {
+              if (!this.current(active) || !active.claimed || active.endStarted) throw Error("No owned call can be ended");
+              this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=voice-requested reason=${reason}`);
+              await waitForSpeechPlayed(() => active.output?.playbackState() ?? [], AbortSignal.any([active.abort.signal, cancel]));
+              if (cancel.aborted) this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=voice-cancelled`);
+              else if (this.current(active) && !active.endStarted) await this.end();
+            },
+            invite: async (contactIds, assertCurrent) => {
+              await this.invite(contactIds, {
+                assertCurrent: () => {
+                  if (!this.current(active)) throw Error("Calling invitation superseded");
+                  assertCurrent();
+                },
+              });
+            },
+          },
         },
         {
           senderId: active.peer,
@@ -707,6 +734,7 @@ export class NativeCallService {
           ...(active.groupId ? { conference: { groupId: active.groupId, inviterId: active.inviterId, policyAtAdmission: active.policyAtAdmission } } : {}),
           recentContext,
           consultContext,
+          invitees,
           channelAccountId: this.account.accountId,
           nativeAccountId: this.account.native?.accountId,
           logAudioTrace: this.logAudioTrace,

@@ -1,7 +1,7 @@
 //! Favorites sync: WeChat's Favorites and tags are stored in the official
 //! `favorite/favorite.db` the way the official client stores them, and read
 //! back from there for the API. Deleting favorites and changing tags is in
-//! `favorites_writes.rs`.
+//! `favorites_writes.rs`, and adding a chat message in `favorites_add.rs`.
 //!
 //! One run does what the official client does after a change: read the storage
 //! usage (CGI 438), page the tag stream and then the item stream (CGI 400),
@@ -35,6 +35,10 @@ pub use view::*;
 #[path = "favorites_writes.rs"]
 mod writes;
 pub use writes::*;
+
+#[path = "favorites_add.rs"]
+mod add;
+pub use add::*;
 
 /// Most pages read from one stream in one run.
 const MAX_PAGES: usize = 64;

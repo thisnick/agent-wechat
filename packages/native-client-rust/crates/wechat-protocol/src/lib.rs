@@ -14,7 +14,7 @@
 //! | Receive a sync page | [`NativeClient::sync`], [`wire::decode_add_message`] |
 //! | Send text | [`NativeClient::send_text`], [`TextSendResult`] |
 //! | Contacts and rooms | [`NativeClient::lookup_contacts`], [`NativeClient::lookup_room`] |
-//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`NativeClient::favorites_delete`], [`favorites`] |
+//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`NativeClient::favorites_delete`], [`NativeClient::favorites_add`], [`favorites`] |
 //! | Attachments | [`media`], [`media_send`], [`NativeClient::send_file`] |
 //! | Logout and shutdown | [`NativeClient::logout`], [`NativeClient::shutdown`] |
 //! | Classify a failure | [`ServiceRejected`], [`is_session_rejected`], [`AccountInterrupted`], [`NativeRequestNotSubmitted`] |
@@ -98,6 +98,7 @@ pub mod media;
 pub mod media_send;
 pub mod mmtls;
 pub mod moments;
+pub mod music_card;
 mod notice;
 pub mod openim;
 pub mod pat;

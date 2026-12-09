@@ -36,6 +36,8 @@ pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
+mod music_cards;
+pub use music_cards::{LinkMusic, MusicSendRequest, SUBTYPE_MUSIC_VIDEO};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
@@ -73,8 +75,8 @@ mod peer_classification;
 #[cfg(test)]
 mod peer_classification_tests;
 pub use peer_classification::{
-    PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification, PeerNamespace, PeerOpenIm,
-    PeerWording,
+    ContactGender, PeerApplication, PeerBusinessKind, PeerCategory, PeerClassification,
+    PeerNamespace, PeerOpenIm, PeerOpenImAction, PeerOpenImCustomInfo, PeerWording,
 };
 mod profile;
 mod profile_databases;

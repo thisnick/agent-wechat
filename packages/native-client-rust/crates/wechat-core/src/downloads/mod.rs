@@ -18,7 +18,10 @@ mod integration_tests;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use plan::MSG_TYPE_APP;
+pub(crate) use plan::{
+    MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_TEXT,
+    MSG_TYPE_VIDEO,
+};
 pub(crate) use registry::DownloadRegistry;
 pub use types::*;
 pub use zip_stream::extract_zip_file_to_new_dir;

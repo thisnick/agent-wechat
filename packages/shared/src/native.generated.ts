@@ -621,6 +621,35 @@ tags: Array<FavoriteTagEdit>,
  * when they were. The next sync stores them.
  */
 profileError: string | null, };
+export type FavoriteAdd = {
+/**
+ * Favorite ID. Null when WeChat has not reported one.
+ */
+id: number | null,
+/**
+ * `applied` when WeChat added the message, or moved the time of the
+ * favorite that already holds it, as adding a message again in WeChat
+ * does. `refused` when WeChat refused; `serviceCode` gives its result.
+ * `unconfirmed` when WeChat's answer was lost and the sync that followed
+ * did not show the favorite: adding the message again sends the same
+ * request with the same client ID, unless the favorite has arrived by
+ * then.
+ */
+outcome: FavoriteChangeOutcome,
+/**
+ * WeChat's result code when it refused; null otherwise.
+ */
+serviceCode: number | null,
+/**
+ * The favorite, as `GET /favorites/{id}` returns it. Null when it has no
+ * ID yet.
+ */
+favorite: Favorite | null,
+/**
+ * Why the profile could not be updated after WeChat answered; null when
+ * it was. The next sync updates it.
+ */
+profileError: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the
@@ -1597,7 +1626,82 @@ sourceName: string | null,
  * Length of a Channels video in seconds. Omitted for other cards and when the card does not
  * say.
  */
-durationSeconds?: number, };
+durationSeconds?: number,
+/**
+ * Song details of a music card (subtype 3 or 76). Omitted for other cards.
+ */
+music?: LinkMusic, };
+export type LinkMusic = {
+/**
+ * `3` for a song card, `76` for a music-video card.
+ */
+subtype: number,
+/**
+ * Singer: the card's song singer, else its description.
+ */
+singer: string | null,
+/**
+ * Album name.
+ */
+album: string | null,
+/**
+ * Song cover address. When the card has none, the official client shows the card's
+ * thumbnail instead, which comes with the message's media like any link card's.
+ */
+coverUrl: string | null,
+/**
+ * Audio stream address: the stream, else the lower-bitrate stream.
+ */
+dataUrl: string | null,
+/**
+ * Lower-bitrate audio stream address, as the card states it.
+ */
+lowDataUrl: string | null,
+/**
+ * Lower-bandwidth page address, as the card states it.
+ */
+lowUrl: string | null,
+/**
+ * App ID. WeChat shows the icon and name registered under it below the card.
+ */
+appId: string | null,
+/**
+ * App name as the card states it. WeChat doesn't show it.
+ */
+appName: string | null,
+/**
+ * Song ID in the source app.
+ */
+mid: string | null,
+/**
+ * Song length as the card's `musicDuration` gives it. Its unit is set by the source app and
+ * has not been verified.
+ */
+duration: number | null,
+/**
+ * Lyrics.
+ */
+lyric: string | null,
+/**
+ * Channels object ID of a music video.
+ */
+mvObjectId: string | null,
+/**
+ * Channels nonce ID of a music video.
+ */
+mvNonceId: string | null,
+/**
+ * Channels nickname of the music video's maker.
+ */
+mvMakerNickname: string | null,
+/**
+ * Channels username of the music video's maker.
+ */
+mvMakerUsername: string | null,
+/**
+ * Address that operates the music video.
+ */
+mvOperationUrl: string | null, };
 export type LocationCoordinateSystem = "unknown";
 export type LocationCard = {
 /**
@@ -1788,7 +1892,9 @@ isSelf?: boolean,
  */
 avatarAvailable?: boolean,
 /**
- * Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+ * Account-bound opaque handle accepted by `POST /contact-requests` for adding the
+ * person on an unsaved personal or WeCom (`@openim`) card. Populated on single-message
+ * reads when the card carries a friend-request ticket.
  */
 recipientRef?: string, } | { "kind": "call",
 /**
@@ -2086,6 +2192,52 @@ accountTypeId: string | null,
  * itself is not returned.
  */
 accountTypeCached: boolean, };
+export type PeerOpenImAction = {
+/**
+ * The action number WeCom gives the line. Null when only its details are saved.
+ */
+type: number | null,
+/**
+ * Web address to open. Null when none is saved.
+ */
+url: string | null,
+/**
+ * Phone number to call. Null when none is saved.
+ */
+tel: string | null,
+/**
+ * Email address to write to. Null when none is saved.
+ */
+mailTo: string | null,
+/**
+ * Name of the Mini Program or account to open. Null when none is saved.
+ */
+name: string | null,
+/**
+ * Page to open in that Mini Program. Null when none is saved.
+ */
+pagePath: string | null, };
+export type PeerOpenImCustomInfo = {
+/**
+ * The line's title.
+ */
+title: string,
+/**
+ * The line's text. A company wording the profile has saved replaces its ID.
+ */
+text: string,
+/**
+ * The line's icon. Null when none is saved.
+ */
+iconUrl: string | null,
+/**
+ * What tapping the line does. Absent when the line has no action.
+ */
+action?: PeerOpenImAction,
+/**
+ * Images shown with the line.
+ */
+imageUrls: Array<string>, };
 export type PeerOpenIm = {
 /**
  * ID of the WeCom application the peer belongs to. Null when none is saved.
@@ -2102,7 +2254,17 @@ wordings: Array<PeerWording>,
 /**
  * Account type references, one per language.
  */
-applications: Array<PeerApplication>, };
+applications: Array<PeerApplication>,
+/**
+ * The custom lines the peer's company shows on their profile, in order. Empty when none are
+ * saved.
+ */
+customInfo: Array<PeerOpenImCustomInfo>,
+/**
+ * The peer's Channels username. Null when none is saved.
+ */
+channelsUsername: string | null, };
+export type ContactGender = "male" | "female";
 export type PeerClassification = { category: PeerCategory, namespace: PeerNamespace,
 /**
  * Numeric service type saved for a business account: 0 official account, 1 service account, 2
@@ -2243,6 +2405,11 @@ remark: string | null,
  * The custom WeChat ID the contact chose, which they can change. Null when none is saved.
  */
 alias: string | null,
+/**
+ * The contact's gender from their saved details. Null when nothing is saved or the value
+ * is neither male nor female. Filled for WeCom (`@openim`) contacts.
+ */
+gender: ContactGender | null,
 /**
  * Relationship evidence: `friend` when membership is established, `non_contact` when
  * known flags do not establish membership, or `unknown` when flags are unavailable.
@@ -2448,9 +2615,17 @@ members: Array<string>,
 name?: string, };
 export type NativeContactSearchRequest = {
 /**
- * Exact WeChat ID query. Phone lookup has not been verified.
+ * Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup
+ * has not been verified.
  */
-query: string, };
+query: string,
+/**
+ * The `@chatroom` group a WeCom person is a member of, to find them there as the official
+ * client does when their member card opens. Only for an `@openim` query: without it, an
+ * `@openim` query uses the ticket saved for that person, and fails with
+ * `wecom_context_required` when none is saved.
+ */
+groupId?: string, };
 export type NativeContactSearch = {
 /**
  * Display query for the discovered identity.
@@ -2465,7 +2640,7 @@ recipientRef: string | null,
  */
 expiresAt: number,
 /**
- * Always `wechat` for this endpoint.
+ * `wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.
  */
 source: string,
 /**
@@ -3147,7 +3322,89 @@ description?: string,
  * Address of a preview image for the card. It must be an http or https address without a
  * port or fragment.
  */
-thumbnailUrl?: string, };
+thumbnailUrl?: string, } | { "kind": "music" } & MusicSendRequest;
+export type MusicSendRequest = {
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * `3` for a song card (the default) or `76` for a music-video card. The official Linux
+ * client can't send or show a music-video card, so how one looks to the recipient is
+ * unverified.
+ */
+subtype?: number,
+/**
+ * Card title. It must not be blank.
+ */
+title: string,
+/**
+ * Address the card opens. It must be an http or https address.
+ */
+url: string,
+/**
+ * Singer. Optional.
+ */
+singer?: string,
+/**
+ * Album name. Optional.
+ */
+album?: string,
+/**
+ * Cover image address: an http or https address without a port, a fragment or a private IP
+ * address. It is also the card's thumbnail address. Optional.
+ */
+coverUrl?: string,
+/**
+ * Audio stream the card plays. Optional.
+ */
+dataUrl?: string,
+/**
+ * Lower-bitrate audio stream. Optional.
+ */
+lowDataUrl?: string,
+/**
+ * Lower-bandwidth page address. Optional.
+ */
+lowUrl?: string,
+/**
+ * App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it
+ * below the card, and no footer without one. Optional.
+ */
+appId?: string,
+/**
+ * Song ID in the source app. Optional.
+ */
+mid?: string,
+/**
+ * Song length, written as given to the card's `musicDuration`. Its unit is set by the source
+ * app and has not been verified. Optional.
+ */
+duration?: number,
+/**
+ * Lyrics. Optional.
+ */
+lyric?: string,
+/**
+ * Channels object ID of the music video. Required on a music-video card.
+ */
+mvObjectId?: string,
+/**
+ * Channels nonce ID of the music video. Required on a music-video card.
+ */
+mvNonceId?: string,
+/**
+ * Channels nickname of the music video's maker. Optional.
+ */
+mvMakerNickname?: string,
+/**
+ * Channels username of the music video's maker. Optional.
+ */
+mvMakerUsername?: string,
+/**
+ * Address that operates the music video. Optional.
+ */
+mvOperationUrl?: string, };
 export type ContactCardSendRequest = { "kind": "contact_card",
 /**
  * ID of the chat to send to.
@@ -4000,7 +4257,9 @@ kind: MomentKind,
  */
 media: Array<MomentMediaItem>,
 /**
- * The shared link, article or Channels post, for a post that shares one.
+ * What the post shares, for a post that shares something: a link, an
+ * article, a Channels post or live stream, a song, a Ting item, a Mini
+ * Program, a LiteApp or a note.
  */
 share: MomentShare | null,
 /**
@@ -4019,7 +4278,7 @@ comments: Array<MomentComment>,
  * Whether this account likes the post, read from the like list.
  */
 likedByMe: boolean, };
-export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note" | "other";
 export type MomentMediaItem = {
 /**
  * Position in the post, used in the content route.
@@ -4048,7 +4307,7 @@ export type MomentShare = {
  */
 kind: MomentShareKind,
 /**
- * Title, or the Channels post's text.
+ * Title, or the Channels post's or live stream's text.
  */
 title: string,
 /**
@@ -4056,11 +4315,42 @@ title: string,
  */
 source: string | null,
 /**
- * The page address; article addresses keep only their public parameters.
- * Absent for Channels posts.
+ * The page address, http or https; article addresses keep only their
+ * public parameters. Absent for Channels posts and live streams, Ting
+ * items and notes, which open in WeChat rather than at an address.
  */
-url: string | null, };
-export type MomentShareKind = "link" | "article" | "channels";
+url: string | null,
+/**
+ * A second line: a song's singer, or the shared item's description.
+ */
+subtitle?: string,
+/**
+ * A song's album.
+ */
+album?: string,
+/**
+ * A song's audio address, http or https.
+ */
+audioUrl?: string,
+/**
+ * A song's low-bandwidth audio address, http or https.
+ */
+lowAudioUrl?: string,
+/**
+ * A cover image address given by the card itself, http or https. Photos
+ * stored with the post are served by the media route instead.
+ */
+coverUrl?: string,
+/**
+ * The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+ */
+appId?: string,
+/**
+ * The shared item's ID: a Ting item or category ID, or a Channels live
+ * stream ID.
+ */
+itemId?: string, };
+export type MomentShareKind = "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note";
 export type MomentLocation = {
 /**
  * Place name.

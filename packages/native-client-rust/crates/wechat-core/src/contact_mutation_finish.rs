@@ -10,6 +10,9 @@ impl Core {
         attempt: &Attempt,
         receipts: &mut Receipts,
     ) -> Result<()> {
+        if attempt.wecom.is_some() {
+            return self.finish_wecom_send(account, id, attempt, receipts);
+        }
         let mut op = self.store.contact_mutation(account, id)?.operation;
         if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)? {
             return Ok(());
@@ -251,7 +254,7 @@ impl Core {
     /// Sync can finish while the network permit is released. Reconcile the
     /// canonical row after publishing the waiting operation as well, then
     /// announce the change.
-    fn reconcile_contact_mutation(
+    pub(super) fn reconcile_contact_mutation(
         &self,
         account: &str,
         id: &str,
@@ -260,6 +263,11 @@ impl Core {
     ) -> Result<()> {
         let target = match &attempt.action {
             ContactMutation::AcceptRequest { .. } => {
+                attempt.target.as_ref().map(|t| t.username.as_str())
+            }
+            ContactMutation::SendRequest { .. }
+                if op.result["profileProjection"] == "awaiting_contact_sync" =>
+            {
                 attempt.target.as_ref().map(|t| t.username.as_str())
             }
             ContactMutation::RemoveContact { username } => Some(username.as_str()),
@@ -278,6 +286,7 @@ impl Core {
                     == matches!(
                         attempt.action,
                         ContactMutation::AcceptRequest { .. }
+                            | ContactMutation::SendRequest { .. }
                             | ContactMutation::UpdatePrivacy { .. }
                     )
                 {
@@ -376,10 +385,19 @@ impl Core {
                 continue;
             }
             let (a, _) = self.load_contact_attempt(&record)?;
+            // WeCom privacy isn't read back from the contact row, so a WeCom
+            // accept, or a WeCom request that added the person, settles once
+            // they are a saved contact.
+            let wecom = a.target.as_ref().is_some_and(|t| is_wecom(&t.username));
             let matches = match &a.action {
+                ContactMutation::SendRequest { .. } => {
+                    member
+                        && a.wecom.is_some()
+                        && a.target.as_ref().is_some_and(|t| t.username == username)
+                }
                 ContactMutation::AcceptRequest { privacy, .. } => {
                     member
-                        && privacy.is_none_or(|wanted| saved_privacy == Some(wanted))
+                        && (wecom || privacy.is_none_or(|wanted| saved_privacy == Some(wanted)))
                         && a.target.as_ref().is_some_and(|t| {
                             t.username == username
                                 || self
@@ -399,11 +417,16 @@ impl Core {
                 _ => false,
             };
             if matches {
+                // Finish at the step the operation reached: a WeCom card
+                // request ends at step 1 (lookup, then add), and the store
+                // refuses to move a step backwards.
+                let step = record.step;
                 let mut op = record.operation;
                 op.result["profileProjection"] = json!("complete");
                 op.result["relationship"] = json!(if member { "contact" } else { "removed" });
                 op.updated_at = now();
-                self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+                self.store
+                    .advance_contact_mutation(&op, "succeeded", step)?;
             }
         }
         Ok(())

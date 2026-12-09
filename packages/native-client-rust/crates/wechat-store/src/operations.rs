@@ -17,13 +17,13 @@ pub(crate) fn migrate(db: &mut Connection) -> Result<()> {
 /// The account `control.sqlite` schema version after every migration.
 pub const ACCOUNT_SCHEMA_VERSION: i64 = 16;
 /// One sync batch to stage, and where it came from.
-struct SyncStage<'a> {
-    id: &'a str,
-    payload: &'a [u8],
-    received_cursor: &'a [u8],
-    stream: &'a str,
+pub(crate) struct SyncStage<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) payload: &'a [u8],
+    pub(crate) received_cursor: &'a [u8],
+    pub(crate) stream: &'a str,
     /// Live or catchup, for a message batch fresh in this call.
-    origin: Option<&'a str>,
+    pub(crate) origin: Option<&'a str>,
 }
 pub fn unix_seconds() -> i64 {
     SystemTime::now()
@@ -770,23 +770,7 @@ impl Store {
         };
         self.stage_sync_stream(account, staged)
     }
-    pub fn stage_contact_sync(
-        &self,
-        account: &str,
-        id: &str,
-        payload: &[u8],
-        received_cursor: &[u8],
-    ) -> Result<()> {
-        let staged = SyncStage {
-            id,
-            payload,
-            received_cursor,
-            stream: "contact",
-            origin: None,
-        };
-        self.stage_sync_stream(account, staged).map(|_| ())
-    }
-    fn stage_sync_stream(&self, account: &str, staged: SyncStage<'_>) -> Result<bool> {
+    pub(crate) fn stage_sync_stream(&self, account: &str, staged: SyncStage<'_>) -> Result<bool> {
         let SyncStage {
             id,
             payload,
@@ -794,10 +778,10 @@ impl Store {
             stream,
             origin,
         } = staged;
-        let cursor_key = if stream == "contact" {
-            "contact-received-cursor"
-        } else {
-            "received-cursor"
+        let cursor_key = match stream {
+            "contact" => "contact-received-cursor",
+            "openim" => "openim-received-cursor",
+            _ => "received-cursor",
         };
         self.control(account,|db|{
         let tx=db.transaction()?;let fresh=tx.execute("INSERT OR IGNORE INTO apply_intents(id,payload,state,created_at,stream) VALUES(?1,?2,'pending',?3,?4)",params![id,payload,chrono::Utc::now().to_rfc3339(),stream])? == 1;
@@ -878,18 +862,6 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?)
-        })
-    }
-    pub fn pending_contact_sync(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        self.pending_sync_stream(account, "contact")
-    }
-    pub fn pending_contact_sync_count(&self, account: &str) -> Result<usize> {
-        self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM apply_intents WHERE stream='contact' AND state!='projected'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )? as usize)
         })
     }
     fn pending_sync_stream(&self, account: &str, stream: &str) -> Result<Vec<(String, Vec<u8>)>> {
@@ -1309,7 +1281,7 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(store.pending_sync("test").unwrap().is_empty());
-        assert!(store.pending_contact_sync("test").unwrap().is_empty());
+        assert!(store.pending_reliable_sync("test").unwrap().is_empty());
         store.finish_sync("test", "message").unwrap();
         assert!(store
             .retained_sync_batch("test", "message")
@@ -1317,7 +1289,7 @@ mod tests {
             .is_none());
         assert_eq!(store.pending_sync_count("test").unwrap(), 1);
         store.retry_blocked("test").unwrap();
-        assert_eq!(store.pending_contact_sync("test").unwrap().len(), 1);
+        assert_eq!(store.pending_reliable_sync("test").unwrap().len(), 1);
     }
 
     #[test]
@@ -1473,7 +1445,7 @@ mod runtime_prefix_tests {
             .unwrap();
         assert_eq!(store.pending_sync("test").unwrap().len(), 1);
         assert_eq!(
-            store.pending_contact_sync("test").unwrap()[0].0,
+            store.pending_reliable_sync("test").unwrap()[0].1,
             "contact:new"
         );
         assert_eq!(

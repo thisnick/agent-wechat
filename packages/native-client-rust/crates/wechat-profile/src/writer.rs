@@ -224,6 +224,15 @@ fn packed(from: i64, to: i64) -> Result<Vec<u8>> {
     Ok(v)
 }
 pub(crate) fn find_database(location: &ProfileLocation, basename: &str) -> Result<String> {
+    find_database_if_present(location, basename)?
+        .ok_or_else(|| ProfileError::UnsupportedSchema(basename.into()))
+}
+/// The one database named `basename`, or `None` when the profile has none.
+/// More than one is still an error.
+pub(crate) fn find_database_if_present(
+    location: &ProfileLocation,
+    basename: &str,
+) -> Result<Option<String>> {
     fn walk(
         root: &Path,
         here: &Path,
@@ -263,10 +272,10 @@ pub(crate) fn find_database(location: &ProfileLocation, basename: &str) -> Resul
         &mut found,
         0,
     )?;
-    if found.len() != 1 {
+    if found.len() > 1 {
         return Err(ProfileError::UnsupportedSchema(basename.into()));
     }
-    Ok(found.remove(0))
+    Ok(found.pop())
 }
 /// Refuse implicit rotation/routing when another ordinary shard is present.
 pub(crate) fn require_single_message_shard(location: &ProfileLocation) -> Result<()> {

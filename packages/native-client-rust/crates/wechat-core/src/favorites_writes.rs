@@ -139,7 +139,7 @@ fn outcome(id: u32, result: Option<&FavoriteChangeResult>) -> FavoriteChange {
 }
 
 /// True when a failed request stopped before it was handed to transport.
-fn not_sent(error: &anyhow::Error) -> bool {
+pub(super) fn not_sent(error: &anyhow::Error) -> bool {
     error.is::<wechat_protocol::NativeRequestNotSubmitted>()
         || codes::UNSUPPORTED_SIMULATOR_OPERATION.is(error)
         || codes::ACCOUNT_RUNTIME_REQUIRED.is(error)
@@ -160,7 +160,7 @@ fn change_error(error: anyhow::Error) -> anyhow::Error {
 }
 
 /// The code a failed local write after an applied change is reported with.
-fn profile_error(result: Result<()>) -> Option<String> {
+pub(super) fn profile_error(result: Result<()>) -> Option<String> {
     result
         .err()
         .map(|error| failure_code(&error, codes::FAVORITE_PROFILE_WRITE_FAILED).to_owned())

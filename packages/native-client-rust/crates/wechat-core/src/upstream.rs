@@ -345,6 +345,41 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Add a Favorites item (CGI 401). Sent once; a lost reply is an unknown
+    /// outcome, and a repeat carries the same client ID.
+    fn favorites_add(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::favorites::FavoriteAddRequest,
+    ) -> Result<wechat_protocol::favorites::FavoriteAddReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Ask whether Favorites files are already on the Favorites CDN (CGI 8756).
+    fn favorites_check_fast_upload(
+        &self,
+        _state: &mut AccountState,
+        _checks: &[wechat_protocol::favorites::FavoriteFastUploadCheck],
+    ) -> Result<Vec<wechat_protocol::favorites::FavoriteFastUploadResult>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload one file to the Favorites CDN storage, on the account's CDN.
+    fn favorites_upload(
+        &self,
+        state: &mut AccountState,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+    ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
+        self.media_transport_route(state, None)?
+            .upload_favorite(prepared)
+    }
+    /// Move a Favorites item's time (CGI 426, update-time index). Sent once.
+    fn favorites_touch(
+        &self,
+        _state: &mut AccountState,
+        _id: u32,
+        _update_time: u32,
+    ) -> Result<wechat_protocol::favorites::FavoriteTouchReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
         bail!(unavailable(self.kind()))
     }

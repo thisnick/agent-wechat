@@ -4,8 +4,8 @@
 use super::run_startup::Session;
 use super::*;
 
-#[path = "pat_send_cli.rs"]
-mod pat_send_cli;
+#[path = "request_send_cli.rs"]
+mod request_send_cli;
 use reqwest::Method;
 
 #[path = "group_note_cli.rs"]
@@ -62,9 +62,12 @@ async fn contacts(
             .await;
     };
     match command {
-        ContactCommand::Search { query } => {
-            r.post(&r.path("search/contacts")?, json!({"query":query}))
-                .await
+        ContactCommand::Search { query, group } => {
+            let mut body = json!({"query":query});
+            if let Some(group) = group {
+                body["groupId"] = json!(group);
+            }
+            r.post(&r.path("search/contacts")?, body).await
         }
         ContactCommand::Requests { command } => {
             contact_requests_cli::requests(r, settings, command).await
@@ -388,6 +391,7 @@ async fn send(
         title,
         description,
         thumbnail_url,
+        music,
         contact_card,
         text,
         group_note_title,
@@ -428,7 +432,19 @@ async fn send(
             user_id,
             reference_message_id: pat_message,
         };
-        return pat_send_cli::send(r, settings, request, idempotency_key, detach, wait).await;
+        request.validate()?;
+        let (thread, body) = (
+            request.thread_id().to_owned(),
+            serde_json::to_value(&request)?,
+        );
+        let send = request_send_cli::JsonSend::new("pat", thread, body, idempotency_key);
+        return send.run(r, settings, detach, wait).await;
+    }
+    if let Some(request) = music.request(&thread, title.clone()) {
+        request.validate()?;
+        let body = serde_json::to_value(&request)?;
+        let send = request_send_cli::JsonSend::new("music", thread, body, idempotency_key);
+        return send.run(r, settings, detach, wait).await;
     }
     client_actions::send_with_replay_status(
         r,
