@@ -32,13 +32,30 @@ fn updated(
     }
 }
 
-/// The event's once-only key for `change` of message `id`.
-fn change_key(change: MessageChange, id: &str) -> String {
-    match change {
-        MessageChange::FileUploadCompleted => format!("upload-completed:{id}"),
-        MessageChange::FileUploadRemoved => format!("upload-removed:{id}"),
-        // The other changes are announced where they happen, with keys of their own.
-        other => unreachable!("{other:?} is not an upload change"),
+/// How an upload notice changed, announced by `announce_change`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum UploadChange {
+    /// The notice became the file it announced.
+    Completed,
+    /// The notice was deleted.
+    Removed,
+}
+
+impl UploadChange {
+    /// The `change` the event reports.
+    fn change(self) -> MessageChange {
+        match self {
+            Self::Completed => MessageChange::FileUploadCompleted,
+            Self::Removed => MessageChange::FileUploadRemoved,
+        }
+    }
+
+    /// The event's once-only key for this change of message `id`.
+    fn key(self, id: &str) -> String {
+        match self {
+            Self::Completed => format!("upload-completed:{id}"),
+            Self::Removed => format!("upload-removed:{id}"),
+        }
     }
 }
 
@@ -76,10 +93,10 @@ impl Core {
         step: SyncStep<'_>,
         message: &AddMessage,
         id: &str,
-        change: MessageChange,
+        change: UploadChange,
     ) -> Result<()> {
-        let data = updated(id, message, step.origin, Some(change));
-        let key = change_key(change, id);
+        let data = updated(id, message, step.origin, Some(change.change()));
+        let key = change.key(id);
         let (account, receipt) = (step.account, step.receipt);
         self.store
             .append_event_once_and_put(account, &key, &data, receipt, b"1")?;
@@ -93,10 +110,10 @@ impl Core {
         step: SyncStep<'_>,
         message: &AddMessage,
         id: &str,
-        change: MessageChange,
+        change: UploadChange,
     ) -> Result<()> {
-        let data = updated(id, message, step.origin, Some(change));
-        let key = change_key(change, id);
+        let data = updated(id, message, step.origin, Some(change.change()));
+        let key = change.key(id);
         self.store.append_event_once(step.account, &key, &data)?;
         Ok(())
     }

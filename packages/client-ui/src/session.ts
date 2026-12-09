@@ -1,6 +1,7 @@
 import {
   NativeApiError,
   NativeWeChatClient,
+  isEventKind,
   isNativeTombstone,
   type NativeContact,
   type NativeGroup,
@@ -80,9 +81,13 @@ const initial = (): SessionState => ({
   error: null,
   capabilities: {},
 });
-/** A `contact.updated` event from a sync with WeChat; a contact-sync burst sends many. */
-function isContactSync(event: NativeEvent): boolean {
-  return event.kind === "contact.updated" && event.data.source === "remote_sync";
+/**
+ * A `contact.updated` that changes chat-list details rather than a contact card a
+ * person edited: a contact record from a sync with WeChat (a contact sync sends
+ * many) or a mute set on a contact's chat.
+ */
+export function isContactListChange(event: NativeEvent): boolean {
+  return isEventKind(event, "contact.updated") && (event.data.source === "remote_sync" || event.data.origin === "native_mutation");
 }
 function isSignOut(event: NativeEvent): boolean {
   return (
@@ -556,7 +561,7 @@ export class HubSession {
               } else if (
                 !(saved.signedOut && isSignOut(event)) &&
                 !["thread.read-state", "group.updated", "thread.updated", "metadata.changed"].includes(event.kind) &&
-                !isContactSync(event)
+                !isContactListChange(event)
               )
                 await this.consume(event, account, generation);
               if (!this.current(account, generation)) return;
@@ -1160,7 +1165,7 @@ export class HubSession {
       );
     } else if (["account.updated", "account.connection"].includes(event.kind)) {
       await this.accounts();
-    } else if (isContactSync(event) && event.data.origin === "contact_sync") {
+    } else if (isContactListChange(event) && event.data.origin === "contact_sync") {
       void this.refreshConversations(account, true).catch((error) => {
         if (this.current(account, generation)) this.publish({ error: readableError(error) });
       });
@@ -1209,7 +1214,7 @@ export class HubSession {
           if (signal.aborted || !this.current(account, generation)) return;
           const metadataOnly =
             ["thread.updated", "group.updated"].includes(event.kind) ||
-            isContactSync(event) ||
+            isContactListChange(event) ||
             (event.kind === "metadata.changed" && event.data.kind !== "avatar");
           const applied = this.consume(event, account, generation);
           if (metadataOnly) {

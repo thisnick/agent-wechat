@@ -273,7 +273,7 @@ impl Core {
             return Ok(());
         };
         let id = crate::message_id(&removed)?;
-        let change = crate::MessageChange::FileUploadRemoved;
+        let change = message_commit::UploadChange::Removed;
         self.announce_change_once(step, message, &id, change)
     }
 
@@ -326,7 +326,7 @@ impl Core {
             step,
             message,
             &id,
-            crate::MessageChange::FileUploadCompleted,
+            message_commit::UploadChange::Completed,
         )
     }
 

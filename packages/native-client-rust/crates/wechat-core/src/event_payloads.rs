@@ -222,17 +222,16 @@ pub struct ContactUpdatedEvent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relationship: Option<String>,
-    /// ID of a friend request the operation recorded, for an operation. Null when it recorded
-    /// none; omitted for other changes.
+    /// ID of a friend request the operation recorded, for an edit operation such as
+    /// `update_remark`. Null when it recorded none; omitted for other changes.
     #[ts(optional)]
     #[schemars(extend("x-sends-null" = true))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<Option<String>>,
-    /// Where the change came from: `remote_sync` for a contact record in a sync from WeChat (a
-    /// contact sync sends many), `openim` for a WeChat Work contact change. Omitted otherwise.
+    /// Where the change came from, for a change WeChat sent. Omitted otherwise.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
+    pub source: Option<ContactChangeSource>,
 }
 impl EventPayload for ContactUpdatedEvent {
     const KIND: EventKind = EventKind::ContactUpdated;
@@ -250,6 +249,16 @@ impl ContactUpdatedEvent {
             source: None,
         }
     }
+}
+
+/// Where a `contact.updated` change WeChat sent came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactChangeSource {
+    /// A contact record in a sync from WeChat. A contact sync sends many.
+    RemoteSync,
+    /// A WeChat Work contact change.
+    Openim,
 }
 
 /// Data of `friend_request.updated`. Which fields are present depends on what

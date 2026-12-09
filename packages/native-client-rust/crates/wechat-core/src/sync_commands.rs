@@ -499,7 +499,7 @@ impl Core {
             &format!("contact:{receipt}"),
             &crate::ContactUpdatedEvent {
                 origin: Some(origin.to_owned()),
-                source: Some("remote_sync".into()),
+                source: Some(crate::ContactChangeSource::RemoteSync),
                 ..crate::ContactUpdatedEvent::of(&contact.username)
             },
         )?;

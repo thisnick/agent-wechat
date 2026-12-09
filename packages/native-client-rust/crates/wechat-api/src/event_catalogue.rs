@@ -88,6 +88,7 @@ pub(crate) fn declarations() -> Vec<String> {
         EventKind::decl(),
         wechat_core::MessageDirection::decl(),
         wechat_core::MessageChange::decl(),
+        wechat_core::ContactChangeSource::decl(),
         wechat_store::ThreadReadEffect::decl(),
         wechat_store::ProfileProjection::decl(),
         wechat_core::ConnectionState::decl(),
