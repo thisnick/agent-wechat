@@ -4,46 +4,25 @@ name: Interfaces
 # See interfaces/README.md. The approval check lives in interfaces-approval.yml.
 on:
   pull_request:
-  # PR runs only read the Rust cache, so main fills it when the dependency set,
-  # compiler or this workflow changes. The weekly run renews entries GitHub
-  # deletes after seven days unread.
-  push:
-    branches: [main]
-    paths:
-      - 'packages/native-client-rust/Cargo.lock'
-      - 'packages/native-client-rust/Cargo.toml'
-      - 'packages/native-client-rust/crates/*/Cargo.toml'
-      - 'packages/native-client-rust/**/.cargo/config*'
-      - 'rust-toolchain.toml'
-      - '.cargo/config*'
-      - 'scripts/ci/cache-key*.py'
-      - '.github/workflows/interfaces.yml'
-      - '.github/actions/apt-install/**'
-      - '.github/actions/rust-cache/**'
-      - 'scripts/ci/apt-reuse.py'
-  schedule:
-    - cron: '11 10 * * 0'
 
 permissions:
   contents: read
 
 concurrency:
   group: interfaces-${{ github.ref }}
-  # Only cancel superseded PR runs so a Version Packages push never cancels
-  # the previous merge's main-branch cache-warming run.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  # Same compile settings as Native client so this job shares its Rust cache.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_LTO: 'off'
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   listings:
     name: Interfaces up to date
-    # Version Packages commits only bump versions (ignored by cache-key.py); skip
-    # redundant cache-warming pushes on main during releases.
-    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -63,12 +42,7 @@ jobs:
         env:
           INTERFACES_BASE: origin/${{ github.base_ref }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            # Main and scheduled runs populate the Rust cache that pull requests read.
-            listings="cli storage websocket http events crates"
-          else
-            listings=$(node scripts/interfaces/index.mjs --affected | xargs)
-          fi
+          listings=$(node scripts/interfaces/index.mjs --affected | xargs)
           echo "Listings to check: ${listings:-none}"
           {
             echo "listings=$listings"
@@ -90,14 +64,15 @@ jobs:
         id: rust
         with:
           toolchain: 1.93.1
-      # Covers the cargo-test build and the rustdoc builds in target/interfaces-rustdoc.
-      # Main-branch runs fill this cache and PRs read it without saving per-PR copies.
+      # Share the Linux x64 dependency cache that Native client's main-branch
+      # test job saves instead of keeping a separate interfaces copy.
       - if: steps.affected.outputs.rust == 'true'
         uses: ./.github/actions/rust-cache
         with:
-          key-prefix: interfaces-${{ steps.rust.outputs.cachekey }}
+          key-prefix: native-ubuntu-24.04-test-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-simtrue
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
-          save-if: ${{ github.event_name != 'pull_request' }}
+          shared-key: true
+          save-if: false
       # Reuses the cmake packages Native client's main-branch runs cache.
       - if: steps.affected.outputs.rust == 'true'
         name: Install native build tools

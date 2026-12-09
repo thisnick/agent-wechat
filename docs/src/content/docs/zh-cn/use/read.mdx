@@ -153,12 +153,12 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
   "$WX/accounts/$ACCOUNT/threads/CHAT_ID/pin"
 ```
 
-令牌需要 `admin` 权限范围。响应是一个操作。重新获取的聊天列表中，置顶的聊天排在最前面。
+令牌需要 `admin` 权限范围。响应是一个操作。新获取的聊天列表中，置顶的聊天排在最前面。
 
 </TabItem>
 </Tabs>
 
-置顶适用于单聊（包括企业微信（`@openim`）聊天）以及已在聊天列表中的群聊。企业微信聊天的置顶或静音会在微信将该联系人信息同步回来后完成。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
+置顶适用于单聊（包括企业微信（`@openim`）聊天）以及已在聊天列表中的群聊。企业微信聊天的置顶或静音会在微信将该联系人信息同步回来后完成。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并传入相同的键选项；群聊请参见[管理群聊](/use/groups/)。
 
 ## 折叠聊天 \{#fold-chats}
 

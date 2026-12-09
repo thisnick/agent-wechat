@@ -129,6 +129,30 @@ class AptReuseTest(unittest.TestCase):
         self.assertIn("::warning title=Cached Ubuntu packages not reused::CalledProcessError", output.getvalue())
         self.assertEqual(self.staged(), [])
 
+    def test_archive_digest_is_deterministic_across_identical_package_sets(self):
+        self.assertEqual(apt_reuse["archive_digest"](self.saved), "")
+        (self.saved / "ignored.txt").write_bytes(b"not a deb")
+        self.assertEqual(apt_reuse["archive_digest"](self.saved), "")
+
+        (self.saved / TREE).write_bytes(b"tree-v1")
+        (self.saved / DGA).write_bytes(b"dga-v1")
+        (self.archives / DGA).write_bytes(b"dga-v1")
+        (self.archives / TREE).write_bytes(b"tree-v1")
+
+        first = apt_reuse["archive_digest"](self.saved)
+        second = apt_reuse["archive_digest"](self.archives)
+        self.assertEqual(len(first), 16)
+        self.assertEqual(first, second)
+
+        # Updating a package or adding one produces a new deterministic key.
+        (self.archives / TREE).write_bytes(b"tree-v2")
+        self.assertNotEqual(first, apt_reuse["archive_digest"](self.archives))
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            apt_reuse["main"](["--digest", str(self.saved)])
+        self.assertEqual(output.getvalue().strip(), first)
+
 
 if __name__ == "__main__":
     unittest.main()
