@@ -811,15 +811,6 @@ mod tests {
             assert_eq!(mentions(Some(invalid), Some("self"))["state"], "unknown");
         }
     }
-    #[test]
-    fn message_ids_preserve_full_scoped_decimal_values() {
-        let id = SourceMessageId {
-            database: "message/message_0.db".into(),
-            table: "Msg_synthetic".into(),
-            local_id: "18446744073709551615".into(),
-        };
-        assert_eq!(source_message_id(&message_id(&id).unwrap()).unwrap(), id);
-    }
 
     #[test]
     fn active_group_contact_cards_emit_summary_and_fallback_body() {

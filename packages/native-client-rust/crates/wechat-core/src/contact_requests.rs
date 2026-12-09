@@ -275,6 +275,10 @@ impl Core {
                     privacy: Some(_),
                     ..
                 }
+        ) || matches!(
+            // An ordinary star or block copies the whole flag word too.
+            action,
+            ContactMutation::SetContactFlag { username, .. } if !is_wecom(username)
         ) {
             ensure!(
                 !self

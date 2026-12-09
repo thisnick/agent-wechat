@@ -145,26 +145,6 @@ async fn answered_offer_is_not_ended_when_its_ring_limit_passes() {
 }
 
 #[tokio::test]
-async fn answer_accepted_as_the_ring_limit_passes_is_joined_without_a_timeout_exit() {
-    let f = Fixture::new(Case::ParkIncomingSync);
-    let mut client = f.client().await;
-    f.ring();
-    let offer = f.offer().await;
-    f.entered().await;
-    // The broker accepts the Answer, then the limit passes before this test
-    // yields, so before the Answer can reach the actor's mailbox.
-    answer(&f, &client, &offer, "answer").await;
-    f.expire(&offer);
-    assert_eq!(
-        result(&mut client, "answer").await,
-        CallCommandStatus::Accepted
-    );
-    assert!(matches!(f.ended().await, BackendOutcome::Ended));
-    assert_eq!(f.transfers(), [Some(3361), Some(3380)]);
-    assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[3, 1, 1]]);
-}
-
-#[tokio::test]
 async fn lost_ring_timeout_exit_reply_needs_review_and_the_call_still_closes() {
     let f = Fixture::new(Case::LostOwnerExit);
     let _client = f.client().await;

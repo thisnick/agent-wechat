@@ -319,10 +319,8 @@ mod tests {
         let mut store = Arc::new(Store::open(&root).unwrap());
         store.create_account("one").unwrap();
         let mut core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
         let state = state();
-        core.install_login_state("one", &state, None).unwrap();
-        core.ensure_managed_profile("one", &state).unwrap();
+        core.test_managed_profile("one", &state).unwrap();
         // A blocked earlier batch must prevent even a valid later cursor from
         // touching the official account store or creating a commit event.
         let received = core

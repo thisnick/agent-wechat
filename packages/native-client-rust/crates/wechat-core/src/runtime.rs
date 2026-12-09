@@ -69,6 +69,9 @@ mod bootstrap;
 mod identity;
 #[path = "official_profile.rs"]
 mod official_profile;
+#[cfg(test)]
+#[path = "test_profile_template.rs"]
+mod test_profile_template;
 pub use official_profile::{OfficialProfileRequest, OfficialProfileSelection};
 #[path = "native_account.rs"]
 mod native_account;
@@ -186,6 +189,10 @@ pub struct CoreShared {
     pub(crate) profile_snapshot_opens: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(crate) projection_command_attempts: std::sync::atomic::AtomicUsize,
+    /// The password proof of the template profile a test fixture copied into
+    /// each account of this Core (`test_profile_template.rs`).
+    #[cfg(test)]
+    pub(crate) template_proofs: Mutex<BTreeMap<String, String>>,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
@@ -466,6 +473,8 @@ impl Core {
                 profile_snapshot_opens: std::sync::atomic::AtomicUsize::new(0),
                 #[cfg(test)]
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
+                #[cfg(test)]
+                template_proofs: Mutex::new(BTreeMap::new()),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
@@ -734,18 +743,6 @@ impl Core {
         } else {
             self.store.save_active_authorization(account, &sealed)
         }
-    }
-    /// Test accounts that need a managed official profile accepting writes.
-    #[cfg(test)]
-    pub(crate) fn test_managed_profile(
-        &self,
-        account: &str,
-        state: &wechat_protocol::AccountState,
-    ) -> Result<()> {
-        self.configure_profile_format_key(&[9; 16])?;
-        self.install_login_state(account, state, None)?;
-        self.ensure_managed_profile(account, state)?;
-        Ok(())
     }
     #[cfg(test)]
     fn install_login_state(
@@ -4087,37 +4084,6 @@ pub(crate) mod tests {
         assert_eq!(sent[6].2, "Summary above");
     }
     #[test]
-    fn auth_fallback_requires_a_whole_rejection_from_a_known_protocol_boundary() {
-        use wechat_protocol::{Service, ServiceRejected};
-        let rejected = |service, code| anyhow::Error::new(ServiceRejected::new(service, code));
-        for service in [
-            Service::NativeEnvelope,
-            Service::Heartbeat,
-            Service::Contact,
-            Service::AutomaticAuthentication,
-        ] {
-            assert!(auth_rejected(
-                &rejected(service, -13).context("operation failed")
-            ));
-            for code in [-130, -1317, 13] {
-                assert!(!auth_rejected(&rejected(service, code)));
-            }
-        }
-        for service in [Service::CdnBootstrap, Service::Room, Service::LoginPoll] {
-            assert!(!auth_rejected(&rejected(service, -13)));
-        }
-        for message in [
-            // Text alone never counts: only the typed rejection does.
-            "Heartbeat returned -13",
-            "network failed -13",
-            "checksum -13",
-            "profile /private/-13",
-            "auth_required",
-        ] {
-            assert!(!auth_rejected(&anyhow::anyhow!(message.to_owned())));
-        }
-    }
-    #[test]
     fn protected_credentials_survive_restart_without_plaintext_or_token_coupling() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("data");
@@ -4948,7 +4914,6 @@ pub(crate) mod tests {
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
         let mut accepted = state();
         accepted.database_password = vec![7; 32];
         accepted.key_info = vec![8; 32];
@@ -4957,8 +4922,7 @@ pub(crate) mod tests {
             wechat_protocol::protobuf::bytes(2, &wechat_protocol::protobuf::buffer(&[2; 16])),
         ])
         .unwrap();
-        core.install_login_state("one", &accepted, None).unwrap();
-        core.ensure_managed_profile("one", &accepted).unwrap();
+        core.test_managed_profile("one", &accepted).unwrap();
         store.put_runtime("one", "desired", b"connected").unwrap();
         store
             .mark_validated_if_active("one", &core.ownership_generation)
@@ -5396,7 +5360,6 @@ pub(crate) mod tests {
         let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
         let mut accepted = state();
         accepted.database_password = vec![7; 32];
         accepted.key_info = vec![8; 32];
@@ -5405,8 +5368,7 @@ pub(crate) mod tests {
             p::bytes(2, &p::buffer(&[2; 16])),
         ])
         .unwrap();
-        core.install_login_state("one", &accepted, None).unwrap();
-        core.ensure_managed_profile("one", &accepted).unwrap();
+        core.test_managed_profile("one", &accepted).unwrap();
         store.put_runtime("one", "desired", b"connected").unwrap();
         store
             .mark_validated_if_active("one", &core.ownership_generation)

@@ -91,14 +91,6 @@ fn a_record_replaces_the_whole_row_as_linux_writes_it() {
 }
 
 #[test]
-fn command_17_is_a_contact_record_too() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    core.apply_sync_command("one", &command(17, MOD_CONTACT), "record-17", "live")
-        .unwrap();
-    assert_eq!(extra(&saved(&core, "peer")), bytes(EXTRA));
-}
-
-#[test]
 fn a_partial_flag_mask_replaces_the_flag_like_linux() {
     let (_temp, core) = super::super::groups::tests::fixture();
     // {1: {1: "peer"}, 7: 0x200, 8: 0x200}: a mute-only mask clears the

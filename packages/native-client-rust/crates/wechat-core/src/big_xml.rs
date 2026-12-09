@@ -865,7 +865,12 @@ mod tests {
             .upstream = upstream;
         let state = AccountState {
             schema: 1,
-            device: wechat_protocol::DeviceProfile::generate("linux".into()).unwrap(),
+            // A fixed device, so every test copies the same template profile.
+            device: wechat_protocol::DeviceProfile {
+                device_id: b"l0123456789abcde".to_vec(),
+                device_type: "linux".into(),
+                client_version: -227271398,
+            },
             uin: 7,
             own_username: "account".into(),
             cookie: vec![1; 15],

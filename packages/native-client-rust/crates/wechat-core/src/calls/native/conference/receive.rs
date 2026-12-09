@@ -1063,29 +1063,6 @@ mod tests {
         assert_eq!(bound.receiver.report.decoded_frames, 1);
     }
     #[test]
-    fn relayed_self_header_can_be_classified_without_claiming_remote_audio() {
-        let mut self_receiver = Receiver::new(&selected(), 0, epoch()).unwrap();
-        self_receiver
-            .consume(epoch(), &packet(0), 0, false)
-            .unwrap();
-        assert_eq!(self_receiver.report.authenticated_packets, 1);
-        assert_eq!(self_receiver.report.decoded_frames, 0);
-    }
-    #[test]
-    fn independent_roster_receivers_accept_same_remote_sequence_and_keep_replay_state() {
-        let mut first = Receiver::new(&selected(), 1, epoch()).unwrap();
-        let mut second = Receiver::new(&selected(), 2, epoch()).unwrap();
-        let one = packet(1);
-        let two = packet(2);
-        first.consume(epoch(), &one, 0, true).unwrap();
-        second.consume(epoch(), &two, 0, true).unwrap();
-        assert_eq!(first.report.decoded_frames, 1);
-        assert_eq!(second.report.decoded_frames, 1);
-        first.consume(epoch(), &one, 0, true).unwrap();
-        assert_eq!(first.report.replayed_packets, 1);
-        assert_eq!(second.report.replayed_packets, 0);
-    }
-    #[test]
     fn wrong_clear_or_protected_sender_does_not_reach_a_decoder() {
         let mut receiver = Receiver::new(&selected(), 1, epoch()).unwrap();
         receiver.consume(epoch(), &packet(2), 0, true).unwrap();

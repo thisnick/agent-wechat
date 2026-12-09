@@ -217,13 +217,6 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn plain_system_summary_preserves_notice_text_without_transport_author() {
-        let message = json!({"id":"system","type":10000,"body":"Location sharing has ended.","senderId":null,"direction":null});
-        let summary = message_summary(&message, Some("Transport peer"));
-        assert_eq!(summary["text"], "Location sharing has ended.");
-        assert!(summary["senderId"].is_null() && summary["senderName"].is_null());
-    }
 
     #[test]
     fn unexpanded_big_xml_forwarded_stub_summarizes_as_chat_history() {

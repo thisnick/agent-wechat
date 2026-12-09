@@ -560,9 +560,7 @@ mod tests {
             long_host: "long.weixin.qq.com".into(),
             short_host: "short.weixin.qq.com".into(),
         };
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state, None).unwrap();
-        core.ensure_managed_profile("one", &state).unwrap();
+        core.test_managed_profile("one", &state).unwrap();
         let source = core
             .project_accepted_text(
                 "one",

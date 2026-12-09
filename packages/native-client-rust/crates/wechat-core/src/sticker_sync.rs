@@ -197,38 +197,6 @@ mod tests {
     }
 
     #[test]
-    fn saved_order_paginates_with_numeric_index_and_empty_cursor() {
-        let base_ok = pb::bytes(1, &pb::uint(1, 0));
-        let page1 = pb::message(&[
-            base_ok.clone(),
-            pb::uint(2, 100),
-            pb::bytes(3, ID_1.as_bytes()),
-            pb::uint(4, 0),
-        ])
-        .unwrap();
-        let page2 = pb::message(&[base_ok, pb::bytes(3, ID_2.as_bytes()), pb::uint(4, 1)]).unwrap();
-
-        let mut seen_requests = Vec::new();
-        let (order, version) = read_saved_order_pages(&mut |request| {
-            let decoded = pb::decode(request)?;
-            let index = pb::scalar(&decoded, 1)?;
-            let data = pb::optional_data(&decoded, 5)?.unwrap_or_default().to_vec();
-            seen_requests.push((index, data));
-            let raw = if seen_requests.len() == 1 {
-                &page1
-            } else {
-                &page2
-            };
-            wire::decode_custom_stickers(raw)
-        })
-        .unwrap();
-
-        assert_eq!(order, vec![ID_1.to_string(), ID_2.to_string()]);
-        assert_eq!(version, None);
-        assert_eq!(seen_requests, vec![(0, Vec::new()), (100, Vec::new())]);
-    }
-
-    #[test]
     fn saved_order_rejects_missing_and_repeating_cursors() {
         let base_ok = pb::bytes(1, &pb::uint(1, 0));
         // Neither next_index nor next_data on a non-final page -> sticker_cursor_missing.

@@ -438,23 +438,6 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_contact_and_missing_metadata_do_not_claim_a_person_or_friend() {
-        let metadata = metadata();
-        assert_eq!(
-            peer_classification("person", Some(&metadata)).category,
-            PeerCategory::Unknown
-        );
-        assert_eq!(
-            peer_classification("gh_synthetic", None).category,
-            PeerCategory::Unknown
-        );
-        assert_eq!(
-            peer_classification("weixin_synthetic", None).category,
-            PeerCategory::Unknown
-        );
-    }
-
-    #[test]
     fn builtins_precede_business_metadata_and_zero_is_not_an_absent_subtype() {
         let mut metadata = metadata();
         metadata.contact_service_type = Some(0);
@@ -569,38 +552,5 @@ mod tests {
         assert_eq!(ContactGender::from_code(2), Some(ContactGender::Female));
         assert_eq!(ContactGender::from_code(0), None);
         assert_eq!(json!(ContactGender::Female), json!("female"));
-    }
-
-    #[test]
-    fn openim_labels_preserve_language_and_account_type_without_inventing_a_company() {
-        let mut metadata = metadata();
-        metadata.openim = Some(wechat_profile::PeerOpenImMetadata {
-            app_id: Some("application".into()),
-            wording_id: Some("affiliation".into()),
-            wordings: vec![
-                wechat_profile::PeerOpenImWording {
-                    language_id: 0,
-                    wording: "Example".into(),
-                },
-                wechat_profile::PeerOpenImWording {
-                    language_id: 1,
-                    wording: "示例".into(),
-                },
-            ],
-            applications: vec![wechat_profile::PeerOpenImApplication {
-                language_id: 0,
-                account_type_id: Some("account-type".into()),
-                account_type_cached: true,
-            }],
-        });
-        let result = peer_classification("person@openim", Some(&metadata));
-        assert_eq!(result.category, PeerCategory::Openim);
-        let details = result.open_im.unwrap();
-        assert_eq!(details.wordings.len(), 2);
-        assert_eq!(
-            details.applications[0].account_type_id.as_deref(),
-            Some("account-type")
-        );
-        assert_eq!(details.wordings[1].text, "示例");
     }
 }

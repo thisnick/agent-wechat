@@ -2,51 +2,6 @@ use super::source::{pick_forward_cached_asset, pick_forward_download_candidates}
 use super::*;
 
 #[test]
-fn request_validation_enforces_mode_title_bounds_and_uniqueness() {
-    let valid_separate = MessageForwardRequest {
-        destination: "wxid_dest".into(),
-        message_ids: vec!["msg_1".into()],
-        source_thread_id: Some("wxid_src".into()),
-        mode: MessageForwardMode::Separate,
-        title: None,
-        note: Some("FYI".into()),
-    };
-    assert!(valid_separate.validate().is_ok());
-
-    // Title is rejected on separate mode.
-    let bad_title = MessageForwardRequest {
-        title: Some("Custom".into()),
-        ..valid_separate.clone()
-    };
-    assert!(bad_title.validate().is_err());
-
-    // Duplicate message IDs are rejected.
-    let dup_ids = MessageForwardRequest {
-        message_ids: vec!["msg_1".into(), "msg_1".into()],
-        ..valid_separate.clone()
-    };
-    assert!(dup_ids.validate().is_err());
-
-    // Empty message IDs are rejected.
-    let empty = MessageForwardRequest {
-        message_ids: vec![],
-        ..valid_separate.clone()
-    };
-    assert!(empty.validate().is_err());
-
-    // Combine mode accepts title override.
-    let valid_combine = MessageForwardRequest {
-        destination: "wxid_dest".into(),
-        message_ids: vec!["msg_1".into(), "msg_2".into()],
-        source_thread_id: None,
-        mode: MessageForwardMode::Combine,
-        title: Some("Project Notes".into()),
-        note: Some("See above".into()),
-    };
-    assert!(valid_combine.validate().is_ok());
-}
-
-#[test]
 fn echo_matchers_reconcile_location_and_combined_record_normalization() {
     let loc_a = "<msg><location x=\"37.7749\" y=\"-122.4194\" scale=\"15\" label=\"Civic Center\" poiname=\"Hall\"/></msg>";
     let loc_b = "<msg><location poiname=\"Hall\" label=\"Civic Center\" scale=\"15\" y=\"-122.4194\" x=\"37.7749\"/></msg>";

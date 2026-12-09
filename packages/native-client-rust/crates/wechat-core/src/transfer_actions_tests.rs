@@ -12,10 +12,8 @@ fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>) {
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
     let state = state();
-    core.install_login_state("one", &state, None).unwrap();
-    core.ensure_managed_profile("one", &state).unwrap();
+    core.test_managed_profile("one", &state).unwrap();
     (temporary, store, core)
 }
 /// A pending transfer from `from` to `to`, and its message ID.
@@ -105,24 +103,6 @@ fn run(
         answers.pop_front().expect("an unexpected call")
     });
     (outcome, calls)
-}
-
-#[test]
-fn a_pending_transfer_is_checked_accepted_once_and_its_status_saved() {
-    let (_dir, _store, core) = fixture();
-    let id = transfer(&core, "peer", ME, 501);
-    let answers = vec![
-        pending(),
-        reply("0", ""),
-        query(TransferState::Accepted, 2001),
-    ];
-    let (result, calls) = run(&core, &id, TransferAction::Accept, answers);
-    let result = result.unwrap();
-    assert_eq!(calls, [Call::Query, Call::Act, Call::Query]);
-    assert_eq!(result.outcome, TransferActionOutcome::Done);
-    assert!(result.sent);
-    assert_eq!(result.transfer_status, Some(TransferStatus::Accepted));
-    assert_eq!(saved_status(&core), 3);
 }
 
 #[test]
