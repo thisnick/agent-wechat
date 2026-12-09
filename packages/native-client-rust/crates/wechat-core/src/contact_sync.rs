@@ -3,6 +3,7 @@
 use super::*;
 use wechat_error::codes;
 use wechat_protocol::contact_sync::{self, ContactSyncBatch};
+use wechat_protocol::openim::ContactSyncScene;
 
 /// A sealed `rs_config` publication journal: the original MMKV files and the
 /// value to append. The WeCom stream (`sync_12`) uses the same shape.
@@ -62,15 +63,25 @@ impl Core {
         contact_sync::validate_cursor(&cursor)?;
         Ok(cursor)
     }
+    /// Run the contact drain (CGI 8674) from `scene`, following continue
+    /// flags with scene 4. `notify` is the push's notify sequence, 0 at
+    /// login; Linux sends it as field 3 on every page.
     pub(super) async fn drain_contact_sync(
         self: &Arc<Self>,
         account: &str,
         fence: &SessionFence,
+        scene: ContactSyncScene,
+        notify: u64,
     ) -> Result<()> {
         if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
             return Ok(());
         }
         for page in 0..32 {
+            let scene = if page == 0 {
+                scene
+            } else {
+                ContactSyncScene::Continuation
+            };
             let guard = self.lock_account(account).await?;
             let core = self.clone();
             let owned = account.to_owned();
@@ -83,7 +94,9 @@ impl Core {
                 let expected = core.store.runtime(&owned, "account-state")?.context(codes::AUTH_REQUIRED)?;
                 let cursor = core.contact_cursor(&owned)?;
                 let sync_cursor = core.cursor(&owned)?;
-                let batch = permit.transfer(&core, &owned, || core.account_upstream(&owned)?.contact_sync(&mut state, &cursor, &sync_cursor, page != 0))?;
+                let rpc = contact_sync::sync_request(&state, scene, notify, &cursor, &sync_cursor)?;
+                let raw = permit.transfer(&core, &owned, || core.account_upstream(&owned)?.contact_rpc_raw(&mut state, &rpc))?;
+                let batch = contact_sync::decode(&raw)?;
                 core.save_push_state(&owned, &state, &expected, &active)?;
                 let more = batch.continuation.iter().any(|value| *value != 0);
                 let stalled = more && batch.cursor == cursor;
