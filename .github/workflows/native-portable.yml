@@ -116,10 +116,12 @@ jobs:
         run: |
           if [ ! -x /c/Strawberry/perl/bin/perl.exe ]; then choco install strawberryperl --no-progress -y; fi
           echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH"
+      # PRs only restore main's executable cache; saving per-PR copies leaked
+      # ~27 MiB per PR commit and evicted macOS/Windows dependency caches.
       - name: Restore an executable built from identical Windows inputs
         if: runner.os == 'Windows'
         id: native-executable
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
           # No fallback keys: all native inputs and the build driver must match.
@@ -238,6 +240,12 @@ jobs:
           WX_DEV_BINARY: packages/native-client-rust/target/${{ matrix.target }}/debug/${{ runner.os == 'Windows' && 'wx-dev.exe' || 'wx-dev' }}
           WX_BINARY: packages/native-client-rust/target/${{ matrix.target }}/release/${{ runner.os == 'Windows' && 'wx.exe' || 'wx' }}
         run: node scripts/smoke/simulator.mjs
+      - name: Save the built Windows executable
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && steps.native-executable.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
+          key: ${{ steps.native-executable.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_prefix || 'native-validation' }}-${{ matrix.target }}

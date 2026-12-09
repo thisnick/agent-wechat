@@ -714,6 +714,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "moment_delete_uncertain",
     ),
     (
+        codes::MOMENT_MEDIA_FULL_NOT_OFFERED,
+        404,
+        "moment_media_full_not_offered",
+    ),
+    (
         codes::MOMENT_MEDIA_UNAVAILABLE,
         404,
         "moment_media_unavailable",

@@ -41,10 +41,9 @@ test("the pull request body lists counts, dropped items and the back-translation
   const body = prBody({
     work,
     report: { dropped: ["zh-CN: app.hello"], restored: ["README.md"] },
-    source: "12",
     backTranslation: "### zh-CN\n- `app.hello`: Hello",
   });
-  assert.match(body, /Translations for the English changes in #12/);
+  assert.match(body, /Translations for English changes on main\./);
   assert.match(body, /\| zh-CN \| 2 \| 1 \|/);
   assert.match(body, /- zh-CN: app.hello/);
   assert.match(body, /- `README.md`/);
