@@ -1,24 +1,36 @@
-name: Native distribution validation
+name: Native distribution · Linux
 on:
   pull_request:
     paths:
       - 'packages/desktop/**'
       - 'packages/client-ui/**'
+      - '!packages/client-ui/scenes/**'
+      - '!packages/client-ui/scripts/**'
+      - '!packages/client-ui/journeys/**'
       - 'packages/native-client-rust/**'
+      - '!packages/native-client-rust/**/tests/**'
+      - '!packages/native-client-rust/**/*_tests.rs'
+      - '!packages/native-client-rust/**/tests.rs'
       - 'rust-toolchain.toml'
       - 'packages/cli/**'
       - 'packages/shared/**'
-      - 'packages/openclaw-extension/**'
-      - 'scripts/ci/**'
-      - 'scripts/release/**'
-      - 'scripts/smoke/**'
+      - 'packages/openclaw-extension/test/smoke/host.mjs'
+      - 'scripts/ci/cache-key*.py'
+      - 'scripts/ci/apt-reuse.py'
+      - 'scripts/ci/artifact.mjs'
+      - 'scripts/ci/wait-artifact.mjs'
+      - 'scripts/release/build*'
+      - 'scripts/release/manifest.mjs'
+      - 'scripts/release/merge*'
+      - 'scripts/release/preflight*'
+      - 'scripts/smoke/container.py'
+      - 'scripts/smoke/package.mjs'
+      - 'scripts/smoke/service.py'
       - 'deploy/native/**'
-      - '.github/workflows/native-*'
+      - '.github/workflows/native-dist-linux.yml'
+      - '.github/workflows/native-release.yml'
       - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
-      - '.github/actions/rust-cache/**'
-      - '.github/workflows/windows-signing.yml'
-      - '.github/workflows/release.yml'
       - 'package.json'
       - '.node-version'
       - 'pnpm-lock.yaml'
@@ -42,18 +54,16 @@ on:
       - '.cargo/config*'
       - 'deploy/native/Dockerfile'
       - 'scripts/ci/cache-key*.py'
-      - '.github/workflows/native-distribution.yml'
-      - '.github/workflows/native-portable.yml'
+      - 'scripts/ci/apt-reuse.py'
+      - '.github/workflows/native-dist-linux.yml'
       - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
-      - '.github/actions/rust-cache/**'
-      - 'scripts/ci/apt-reuse.py'
   schedule:
     - cron: '41 10 * * 0'
 permissions:
   contents: read
 concurrency:
-  group: native-distribution-${{ github.ref }}
+  group: native-dist-linux-${{ github.ref }}
   # Only cancel superseded PR runs; never let a Version Packages push cancel
   # the previous merge's main-branch cache-warming run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -67,11 +77,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Main-branch runs exist to fill the caches, so they build everything that
-    # has one and skip the OpenClaw smoke tests.
+    # Main-branch runs exist to fill the caches, so they build both Linux
+    # release and Linux desktop targets.
     outputs:
       native: ${{ github.event_name != 'pull_request' || steps.filter.outputs.native == 'true' }}
-      openclaw: ${{ github.event_name == 'pull_request' && steps.filter.outputs.openclaw == 'true' }}
       desktop: ${{ github.event_name != 'pull_request' || steps.filter.outputs.desktop == 'true' }}
     steps:
       - uses: actions/checkout@v7
@@ -80,60 +89,57 @@ jobs:
         if: github.event_name == 'pull_request'
         id: filter
         with:
+          predicate-quantifier: 'some-with-excludes'
           filters: |
             native:
               - 'packages/native-client-rust/**'
+              - '!packages/native-client-rust/**/tests/**'
+              - '!packages/native-client-rust/**/*_tests.rs'
+              - '!packages/native-client-rust/**/tests.rs'
               - 'packages/cli/**'
+              - 'packages/openclaw-extension/test/smoke/host.mjs'
               - 'rust-toolchain.toml'
               - 'scripts/release/build*'
-              - 'scripts/ci/**'
-              - 'scripts/smoke/media-assertions*.mjs'
-              - 'scripts/smoke/container.py'
-              - 'scripts/release/merge*'
-              - 'scripts/smoke/package.mjs'
-              - 'scripts/smoke/platform.mjs'
-              - 'scripts/release/portable-build.mjs'
               - 'scripts/release/manifest.mjs'
+              - 'scripts/release/merge*'
               - 'scripts/release/preflight*'
+              - 'scripts/ci/cache-key*.py'
+              - 'scripts/ci/artifact.mjs'
+              - 'scripts/smoke/container.py'
+              - 'scripts/smoke/package.mjs'
               - 'scripts/smoke/service.py'
-              - 'scripts/smoke/simulator.mjs'
               - 'deploy/native/**'
-              - '.github/workflows/native-client.yml'
-              - '.github/workflows/native-distribution.yml'
-              - '.github/workflows/native-portable.yml'
+              - '.github/workflows/native-dist-linux.yml'
               - '.github/workflows/native-release.yml'
-              - '.github/actions/rust-cache/**'
               - 'package.json'
               - '.node-version'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - '.cargo/config*'
               - '.dockerignore'
-            openclaw:
-              - 'packages/openclaw-extension/**'
-              - 'packages/shared/**'
-              - '.github/workflows/native-distribution.yml'
-              - 'package.json'
-              - '.node-version'
-              - 'pnpm-lock.yaml'
-              - 'pnpm-workspace.yaml'
             desktop:
               - 'deploy/native/Dockerfile'
               - 'scripts/release/build.sh'
-              - 'scripts/release/portable-build.mjs'
               - 'scripts/release/manifest.mjs'
-              - '.github/workflows/native-portable.yml'
               - '.github/workflows/native-release.yml'
               - 'packages/desktop/**'
               - 'packages/client-ui/**'
+              - '!packages/client-ui/scenes/**'
+              - '!packages/client-ui/scripts/**'
+              - '!packages/client-ui/journeys/**'
               - 'packages/shared/**'
               - 'packages/native-client-rust/**'
+              - '!packages/native-client-rust/**/tests/**'
+              - '!packages/native-client-rust/**/*_tests.rs'
+              - '!packages/native-client-rust/**/tests.rs'
               - 'packages/cli/**'
-              - 'scripts/ci/**'
+              - 'scripts/ci/cache-key*.py'
+              - 'scripts/ci/apt-reuse.py'
+              - 'scripts/ci/artifact.mjs'
+              - 'scripts/ci/wait-artifact.mjs'
               - '.github/workflows/desktop.yml'
               - '.github/actions/apt-install/**'
-              - '.github/workflows/windows-signing.yml'
-              - '.github/workflows/native-distribution.yml'
+              - '.github/workflows/native-dist-linux.yml'
               - 'rust-toolchain.toml'
               - 'package.json'
               - '.node-version'
@@ -141,46 +147,6 @@ jobs:
               - 'pnpm-workspace.yaml'
               - 'turbo.json'
               - '.cargo/config*'
-
-  openclaw-smoke:
-    needs: changes
-    if: needs.changes.outputs.openclaw == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [model, media-model, tools, voice-current]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @agent-wechat/agent-wechat... build
-      - name: Install current Gateway for voice boundary regression
-        if: matrix.suite == 'voice-current'
-        run: npm install --prefix "$RUNNER_TEMP/openclaw-voice-current" --ignore-scripts --no-audit --no-fund openclaw@2026.11.1
-      - name: Validate pinned Gateway and model integration
-        env:
-          SMOKE_SUITE: ${{ matrix.suite }}
-        run: |
-          case "$SMOKE_SUITE" in
-            model|media-model) node "packages/openclaw-extension/test/smoke/${SMOKE_SUITE}.mjs" ;;
-            voice-current)
-              OPENCLAW_TEST_SDK_ROOT="$RUNNER_TEMP/openclaw-voice-current/node_modules/openclaw" node packages/openclaw-extension/test/smoke/conference-model.mjs
-              ;;
-            tools)
-              node packages/openclaw-extension/test/smoke/gateway.mjs
-              node packages/openclaw-extension/test/smoke/conference-model.mjs
-              node packages/openclaw-extension/test/smoke/history-model.mjs
-              node packages/openclaw-extension/test/smoke/recall-model.mjs
-              node packages/openclaw-extension/test/smoke/archive-tools.mjs
-              ;;
-            *) echo "Unknown smoke suite: $SMOKE_SUITE" >&2; exit 1 ;;
-          esac
 
   package:
     needs: changes
@@ -267,31 +233,18 @@ jobs:
           path: artifacts/native/*
           if-no-files-found: error
 
-  portable:
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    uses: ./.github/workflows/native-portable.yml
-    with:
-      windows_simulator: true
-      # Main-branch runs fill the caches PRs read; releases add Windows ARM64.
-      windows_arm64: false
-
-  # Unlike a release, waits for the CLI jobs before starting: a desktop job
-  # waiting for its CLI holds a runner, and several PR runs at once could fill
-  # the five macOS slots with waiting desktop jobs while their CLI jobs queue.
-  # The desktop steps are the same; the CLI wait just finds the job done.
   desktop:
-    needs: [changes, package, portable]
+    needs: [changes, package]
     permissions:
       contents: read
       id-token: write
       actions: read
     if: >-
       !cancelled() && needs.changes.outputs.desktop == 'true' &&
-      (needs.package.result == 'success' || needs.package.result == 'skipped') &&
-      (needs.portable.result == 'success' || needs.portable.result == 'skipped')
+      (needs.package.result == 'success' || needs.package.result == 'skipped')
     uses: ./.github/workflows/desktop.yml
     with:
+      platforms: linux-x64
+      run_format: true
       native_artifact_prefix: ${{ needs.changes.outputs.native == 'true' && 'native-validation' || '' }}
-      # The jobs above that upload those artifacts: Linux, then macOS/Windows.
-      native_artifact_jobs: package, portable / build
+      native_artifact_jobs: package

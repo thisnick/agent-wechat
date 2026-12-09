@@ -77,19 +77,59 @@ env:
   SIMULATOR_CHECKS: ${{ toJSON(inputs.simulator_checks) != 'false' }}
 
 jobs:
+  changes:
+    # Version Packages commits only bump versions (ignored by cache-key.py); skip
+    # redundant cache-warming pushes on main during releases.
+    if: toJSON(inputs.simulator_checks) == 'false' || github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ github.event_name != 'pull_request' || steps.filter.outputs.rust == 'true' }}
+      ts_smoke: ${{ github.event_name == 'pull_request' && steps.filter.outputs.ts_smoke == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+      - uses: dorny/paths-filter@v4
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            rust:
+              - 'packages/native-client-rust/**'
+              - 'rust-toolchain.toml'
+              - '.cargo/config*'
+              - 'scripts/generate-types.sh'
+              - 'scripts/smoke/simulator.mjs'
+              - 'scripts/smoke/soak*.mjs'
+              - '.github/workflows/soak.yml'
+              - 'scripts/ci/cache-key*.py'
+              - 'scripts/ci/apt-reuse.py'
+              - '.github/workflows/native-client.yml'
+              - '.github/actions/apt-install/**'
+              - '.github/actions/rust-cache/**'
+            ts_smoke:
+              - 'packages/client-ui/**'
+              - 'packages/openclaw-extension/src/calls*'
+              - 'packages/shared/src/native*'
+              - 'scripts/smoke/calls-api.mjs'
+              - '.node-version'
+              - 'pnpm-lock.yaml'
+
   # A short storage-growth soak against the simulator. It runs beside the
   # native jobs, which take longer, so it adds no wall-clock time; the nightly
   # run in soak.yml is longer.
   soak:
-    if: toJSON(inputs.simulator_checks) != 'false' && (github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main')))
+    needs: changes
+    if: toJSON(inputs.simulator_checks) != 'false' && needs.changes.outputs.rust == 'true'
     uses: ./.github/workflows/soak.yml
     with:
       rounds: 6
       seed: 1
   native:
-    # Version Packages commits only bump versions (ignored by cache-key.py); skip
-    # redundant cache-warming pushes on main during releases.
-    if: toJSON(inputs.simulator_checks) == 'false' || github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main'))
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -312,3 +352,89 @@ jobs:
       - name: Exercise interactive conference CLI with isolated generated audio
         if: matrix.suite == 'test' && runner.arch == 'X64' && env.SIMULATOR_CHECKS == 'true'
         run: bash scripts/cli-conference-smoke.sh target/debug/wx target/debug/wx-calls-fixture
+
+  # Fast path for UI/SDK/OpenClaw-calls PRs with zero Rust changes: reuses the
+  # shared native-ubuntu-24.04 test cache to build only the simulator, CLI and
+  # contract-generator binaries, then runs simulator, contract check, client:smoke and calls-api.
+  ts-smoke:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.rust != 'true' && needs.changes.outputs.ts_smoke == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FFMPEG_ARCH: x64
+      FFMPEG_SHA256: bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa
+      FFPROBE_SHA256: 25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067
+    defaults:
+      run:
+        working-directory: packages/native-client-rust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Identify native build dependencies
+        id: cache-key
+        run: python ../../scripts/ci/cache-key.py rust --github-output
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          toolchain: 1.93.1
+      - uses: ./.github/actions/rust-cache
+        with:
+          key-prefix: native-ubuntu-24.04-test-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-simtrue
+          lockfile-hash: ${{ steps.cache-key.outputs.rust }}
+          shared-key: true
+          save-if: false
+      - name: Install native build tools
+        uses: ./.github/actions/apt-install
+        with:
+          packages: cmake
+      - name: Restore pinned image decoder runtime
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/native-ffmpeg
+          key: native-ffmpeg-${{ runner.arch }}-${{ env.FFMPEG_RELEASE }}-${{ env.FFMPEG_SHA256 }}-${{ env.FFPROBE_SHA256 }}
+      - name: Install verified image decoder runtime
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/eugeneware/ffmpeg-static/releases/download/$FFMPEG_RELEASE"
+          mkdir -p "$RUNNER_TEMP/native-ffmpeg/bin"
+          for media_tool in ffmpeg ffprobe; do
+            archive="$RUNNER_TEMP/$media_tool.gz"
+            expected_sha="$FFMPEG_SHA256"
+            if [ "$media_tool" = ffprobe ]; then expected_sha="$FFPROBE_SHA256"; fi
+            curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 \
+              "$base/$media_tool-linux-$FFMPEG_ARCH.gz" --output "$archive"
+            printf '%s  %s\n' "$expected_sha" "$archive" | sha256sum --check
+            gzip --decompress --stdout "$archive" > "$RUNNER_TEMP/native-ffmpeg/bin/$media_tool"
+            chmod 755 "$RUNNER_TEMP/native-ffmpeg/bin/$media_tool"
+          done
+          curl --fail --location --retry 3 "$base/linux-$FFMPEG_ARCH.LICENSE" \
+            --output "$RUNNER_TEMP/native-ffmpeg/LICENSE"
+          printf '%s  %s\n' 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 \
+            "$RUNNER_TEMP/native-ffmpeg/LICENSE" | sha256sum --check
+      - name: Enable the pinned image decoder
+        run: |
+          "$RUNNER_TEMP/native-ffmpeg/bin/ffmpeg" -version
+          "$RUNNER_TEMP/native-ffmpeg/bin/ffprobe" -version
+          echo "$RUNNER_TEMP/native-ffmpeg/bin" >> "$GITHUB_PATH"
+      - name: Build simulator, CLI and contract generator binaries
+        run: cargo build --profile test --locked -p wx-native -p wechat-simulator -p wechat-api --bin wx --bin wx-dev --bin wx-calls-fixture --example generate_contracts
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Exercise the real hub through the local upstream simulator
+        run: node ../../scripts/smoke/simulator.mjs
+      - name: Verify generated native contracts match Rust definitions
+        env:
+          NATIVE_CONTRACTS_GENERATOR: ${{ github.workspace }}/packages/native-client-rust/target/debug/examples/generate_contracts
+        run: bash ../../scripts/generate-types.sh --check
+      - uses: pnpm/action-setup@v6
+      - name: Install browser-client test dependencies
+        working-directory: .
+        run: pnpm install --frozen-lockfile --filter @agent-wechat/client-ui... --filter @agent-wechat/agent-wechat...
+      - name: Exercise the connected session and UI launcher with synthetic accounts
+        working-directory: .
+        run: pnpm client:smoke
+      - name: Exercise calling through the real API, SDK, CLI and fake voice provider
+        working-directory: .
+        run: node --experimental-strip-types scripts/smoke/calls-api.mjs
