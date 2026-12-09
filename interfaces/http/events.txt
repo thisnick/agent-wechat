@@ -134,7 +134,7 @@ event moment_notice.removed | consumer, data MomentNoticeRemoved | A Moments not
 event moment_notice.removed.commentId | string, required, nullable | The deleted comment's ID, written in decimal, when the notice names it.
 event moment_notice.removed.id | string, required | The notice's ID, as `moment_notice.committed` and the notice list gave it.
 event moment_notice.removed.momentId | string, required | The post's ID, an unsigned 64-bit number written in decimal.
-event operation.updated | consumer, data OperationUpdatedEvent | An operation moved to a new state. Background `metadata` refresh operations do not emit this event.
+event operation.updated | consumer, data OperationUpdatedEvent | An operation moved to a new state. A `metadata` operation (a contact, avatar, label or group refresh or sync) announces only its final state.
 event operation.updated.id | string, required | ID of the operation. Read it with the operations route for its result.
 event operation.updated.kind | string, required | Kind of operation, such as `login`, `logout`, `recall`, `group_mutation` or `moment_post`.
 event operation.updated.state | string, required | The operation's new state, such as `running`, `succeeded`, `failed` or `needs_review`.

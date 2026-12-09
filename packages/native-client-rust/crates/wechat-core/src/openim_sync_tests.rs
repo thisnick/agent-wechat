@@ -536,7 +536,14 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
         .await
         .unwrap();
     // Counted, not logged as an event.
-    let failed = core.sync_counts().get(&crate::SyncWork::ContactSyncFailed).copied();
+    let failed = core
+        .sync_counts()
+        .get(&crate::SyncWork::ContactSyncFailed)
+        .copied();
     assert_eq!(failed, Some(1));
-    assert!(!store.events("one", 0, 200).unwrap().iter().any(|e| e.kind == "contacts.sync"));
+    assert!(!store
+        .events("one", 0, 200)
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == "contacts.sync"));
 }

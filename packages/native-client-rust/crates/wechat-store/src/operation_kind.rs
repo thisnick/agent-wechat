@@ -154,7 +154,12 @@ mod tests {
                 .events("test", 0, 100)
                 .unwrap()
                 .into_iter()
-                .map(|e| (e.data["id"].as_str().unwrap().to_owned(), e.data["state"].as_str().unwrap().to_owned()))
+                .map(|e| {
+                    (
+                        e.data["id"].as_str().unwrap().to_owned(),
+                        e.data["state"].as_str().unwrap().to_owned(),
+                    )
+                })
                 .collect::<Vec<_>>()
         };
 
@@ -180,7 +185,10 @@ mod tests {
         meta.state = "succeeded".into();
         meta.updated_at = "2026-01-01T00:00:02Z".into();
         store.save_operation(&meta).unwrap();
-        assert_eq!(operation_events(&store), [("meta-1".into(), "succeeded".into())]);
+        assert_eq!(
+            operation_events(&store),
+            [("meta-1".into(), "succeeded".into())]
+        );
 
         // An interrupted metadata operation's recovery to `failed` is
         // announced too.
@@ -192,7 +200,10 @@ mod tests {
         let recovered = store.operation("test", "meta-2").unwrap();
         assert_eq!(recovered.state, "failed");
         assert_eq!(recovered.result["code"], "operation_interrupted");
-        assert_eq!(operation_events(&store)[1], ("meta-2".into(), "failed".into()));
+        assert_eq!(
+            operation_events(&store)[1],
+            ("meta-2".into(), "failed".into())
+        );
 
         // Non-metadata operations still emit `operation.updated`.
         store
