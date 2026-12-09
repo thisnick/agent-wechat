@@ -8,26 +8,91 @@
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  DEFAULT_DETACHED_POLL_INTERVAL,
+  DEFAULT_DETACHED_TAIL_LINES,
+  DEFAULT_DETACHED_WAIT_TIMEOUT,
+  EXIT_CODE_STILL_RUNNING,
+  buildDetachedInspectScript,
+  buildDetachedStartScript,
+  generateJobId,
+  handleDetachedInspect,
+  launchDetachedJob,
+  parseDetachedInspectOutput,
+  parseDetachedStartOutput,
+  validateJobId,
+} from "./detached.mjs";
+import {
+  DEFAULT_REMOTE_DIR,
+  DEFAULT_REMOTE_LOCK_PATH,
+  buildLockAcquireScript,
+  buildLockMarkStoppingScript,
+  buildLockReleaseScript,
+  buildRemoteCommandScript,
+  buildStaleCmakeCleanupSnippet,
+  shellQuote,
+} from "./remote.mjs";
+import {
+  DEFAULT_EXCLUDES,
+  DEFAULT_MAX_SINGLE_UNTRACKED_BYTES,
+  DEFAULT_MAX_TOTAL_UNTRACKED_BYTES,
+  buildApplyScript,
+  buildProbeScript,
+  buildSeedUnpackSnippet,
+  createStandaloneSeedBundle,
+  filterUntrackedPaths,
+  findCommonBase,
+  parseBundlePrerequisites,
+  parseProbeOutput,
+  prepareLocalSync,
+  resolveStagingBaseDir,
+  runGit as runGitSync,
+} from "./sync.mjs";
+
+export {
+  DEFAULT_DETACHED_POLL_INTERVAL,
+  DEFAULT_DETACHED_TAIL_LINES,
+  DEFAULT_DETACHED_WAIT_TIMEOUT,
+  DEFAULT_EXCLUDES,
+  DEFAULT_MAX_SINGLE_UNTRACKED_BYTES,
+  DEFAULT_MAX_TOTAL_UNTRACKED_BYTES,
+  DEFAULT_REMOTE_DIR,
+  DEFAULT_REMOTE_LOCK_PATH,
+  EXIT_CODE_STILL_RUNNING,
+  buildApplyScript,
+  buildDetachedInspectScript,
+  buildDetachedStartScript,
+  buildLockAcquireScript,
+  buildLockMarkStoppingScript,
+  buildLockReleaseScript,
+  buildProbeScript,
+  buildRemoteCommandScript,
+  buildSeedUnpackSnippet,
+  buildStaleCmakeCleanupSnippet,
+  createStandaloneSeedBundle,
+  filterUntrackedPaths,
+  findCommonBase,
+  generateJobId,
+  parseBundlePrerequisites,
+  parseDetachedInspectOutput,
+  parseDetachedStartOutput,
+  parseProbeOutput,
+  prepareLocalSync,
+  resolveStagingBaseDir,
+  shellQuote,
+  validateJobId,
+};
+
 export const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 export const DEFAULT_BASE_NAME = "aw-build-base";
-export const DEFAULT_REMOTE_DIR = "agent-wechat";
-export const DEFAULT_EXCLUDES = ["work"];
-export const DEFAULT_MAX_SINGLE_UNTRACKED_BYTES = 10 * 1024 * 1024; // 10 MiB
-export const DEFAULT_MAX_TOTAL_UNTRACKED_BYTES = 50 * 1024 * 1024; // 50 MiB
 
 const RUNNING_STATES = new Set(["idle", "running", "ready"]);
 const BUSY_STATES = new Set(["busy"]);
 const TRANSITION_STATES = new Set(["stopping", "pending", "starting", "resuming"]);
 const FORKABLE_STATES = new Set(["stopped", "idle", "running", "busy", "ready"]);
-export const DEFAULT_REMOTE_LOCK_PATH = "/tmp/aw-boat-run.lock";
-
-export function shellQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
 
 export function parseRustToolchainChannel(tomlText) {
   const match = tomlText.match(/^\s*channel\s*=\s*"([^"]+)"/m);
@@ -39,6 +104,10 @@ export function parseRustToolchainChannel(tomlText) {
 
 export function resolvePreset(presetName, rustToolchain) {
   const manifest = "packages/native-client-rust/Cargo.toml";
+  const testTmpEnv = `TMPDIR="\${AW_TEST_TMPDIR:-\${TMPDIR:-/tmp}}"`;
+  const rustTest =
+    `${testTmpEnv} cargo +${rustToolchain} nextest run --workspace --locked --profile ci --manifest-path ${manifest} && ` +
+    `${testTmpEnv} cargo +${rustToolchain} test --workspace --locked --doc --manifest-path ${manifest}`;
   const presets = {
     "rust-fmt": `cargo +${rustToolchain} fmt --all --check --manifest-path ${manifest}`,
     "rust-clippy": `cargo +${rustToolchain} clippy --workspace --all-targets --locked --manifest-path ${manifest} -- -D warnings`,
@@ -46,12 +115,12 @@ export function resolvePreset(presetName, rustToolchain) {
       `cargo +${rustToolchain} fmt --all --check --manifest-path ${manifest} && ` +
       `cargo +${rustToolchain} clippy --workspace --all-targets --locked --manifest-path ${manifest} -- -D warnings`,
     "rust-build": "pnpm native:build",
-    "rust-test": "pnpm native:test",
+    "rust-test": rustTest,
     ts: "pnpm build && pnpm typecheck && pnpm --filter @agent-wechat/agent-wechat test",
     verify:
       `cargo +${rustToolchain} fmt --all --check --manifest-path ${manifest} && ` +
       `cargo +${rustToolchain} clippy --workspace --all-targets --locked --manifest-path ${manifest} -- -D warnings && ` +
-      "pnpm native:test && bash scripts/generate-types.sh --check && pnpm interfaces --check",
+      `${rustTest} && bash scripts/generate-types.sh --check && pnpm interfaces --check`,
   };
   if (!(presetName in presets)) {
     throw new Error(`Unknown preset "${presetName}". Available presets: ${Object.keys(presets).join(", ")}`);
@@ -98,24 +167,6 @@ export function toPublicHttpsUrl(remoteUrl) {
     return `https://${sshMatch[1]}/${sshMatch[2]}.git`;
   }
   return null;
-}
-
-export function filterUntrackedPaths(paths, { includeWork = false, excludes = [] } = {}) {
-  const effectiveExcludes = [...(includeWork ? [] : DEFAULT_EXCLUDES), ...excludes].map((entry) => entry.replace(/^\/+|\/+$/g, "")).filter(Boolean);
-
-  const included = [];
-  const skipped = [];
-
-  for (const relPath of paths) {
-    const normalized = relPath.replace(/^\/+/, "");
-    const isExcluded = effectiveExcludes.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`));
-    if (isExcluded) {
-      skipped.push(normalized);
-    } else {
-      included.push(normalized);
-    }
-  }
-  return { included, skipped };
 }
 
 export function parseJsonOutput(stdout) {
@@ -229,11 +280,16 @@ function parseStrictNonNegativeInt(raw, flagName, { min = 0 } = {}) {
   return value;
 }
 
+const KNOWN_SUBCOMMANDS = new Set(["run", "seed", "status", "stop", "delete", "wait", "attach", "logs", "help"]);
+
 export function parseArgs(argv) {
   const args = [...argv];
   let subcommand = "run";
-  if (args.length > 0 && !args[0].startsWith("-") && ["run", "seed", "status", "stop", "delete", "help"].includes(args[0])) {
-    subcommand = args.shift();
+  let subcommandExplicit = false;
+  if (args.length > 0 && !args[0].startsWith("-") && KNOWN_SUBCOMMANDS.has(args[0])) {
+    const rawSub = args.shift();
+    subcommand = rawSub === "attach" ? "wait" : rawSub;
+    subcommandExplicit = true;
   }
 
   const opts = {
@@ -244,6 +300,12 @@ export function parseArgs(argv) {
     typeExplicit: false,
     ttl: 3600,
     keep: false,
+    detach: false,
+    jobId: null,
+    waitTimeout: DEFAULT_DETACHED_WAIT_TIMEOUT,
+    pollInterval: DEFAULT_DETACHED_POLL_INTERVAL,
+    tail: DEFAULT_DETACHED_TAIL_LINES,
+    json: false,
     committed: false,
     ref: null,
     excludes: [],
@@ -262,6 +324,7 @@ export function parseArgs(argv) {
     command: [],
   };
 
+  let modeFlag = null;
   let i = 0;
   while (i < args.length) {
     const token = args[i];
@@ -297,6 +360,40 @@ export function parseArgs(argv) {
         break;
       case "--keep":
         opts.keep = true;
+        break;
+      case "--detach":
+        opts.detach = true;
+        break;
+      case "--job-id":
+        opts.jobId = validateJobId(nextValue());
+        break;
+      case "--attach":
+        if (modeFlag && modeFlag !== "--attach") {
+          throw new Error(`Cannot combine ${modeFlag} with --attach.`);
+        }
+        modeFlag = "--attach";
+        opts.subcommand = "wait";
+        opts.jobId = validateJobId(nextValue());
+        break;
+      case "--status":
+        if (modeFlag && modeFlag !== "--status") {
+          throw new Error(`Cannot combine ${modeFlag} with --status.`);
+        }
+        modeFlag = "--status";
+        opts.subcommand = "logs";
+        opts.jobId = validateJobId(nextValue());
+        break;
+      case "--wait-timeout":
+        opts.waitTimeout = parseStrictNonNegativeInt(nextValue(), "--wait-timeout", { min: 0 });
+        break;
+      case "--poll-interval":
+        opts.pollInterval = parseStrictNonNegativeInt(nextValue(), "--poll-interval", { min: 1 });
+        break;
+      case "--tail":
+        opts.tail = parseStrictNonNegativeInt(nextValue(), "--tail", { min: 0 });
+        break;
+      case "--json":
+        opts.json = true;
         break;
       case "--committed":
         opts.committed = true;
@@ -350,6 +447,19 @@ export function parseArgs(argv) {
     i += 1;
   }
 
+  if (modeFlag && subcommandExplicit && !["run", "wait", "logs"].includes(subcommand)) {
+    throw new Error(`Cannot combine ${subcommand} with ${modeFlag}.`);
+  }
+  if (opts.detach && opts.subcommand !== "run") {
+    throw new Error(`--detach is only valid when launching a command (not with ${opts.subcommand}).`);
+  }
+  if (opts.detach && opts.timeout > 0) {
+    throw new Error("--timeout cannot be combined with --detach; use --wait-timeout with wait/attach or wrap the remote command with timeout.");
+  }
+  if ((opts.subcommand === "wait" || opts.subcommand === "logs") && (opts.preset || opts.command.length > 0)) {
+    throw new Error(`Do not pass --preset or -- <command...> with ${opts.subcommand}.`);
+  }
+
   return opts;
 }
 
@@ -357,6 +467,11 @@ function usageText() {
   return `Usage:
   node scripts/boat/run.mjs [options] -- <command...>
   node scripts/boat/run.mjs --preset <name> [options]
+  node scripts/boat/run.mjs --detach [--job-id <id>] [options] -- <command...>
+  node scripts/boat/run.mjs wait [--name <sandbox>] [--job-id <id>] [--wait-timeout <secs>] [--keep] [--pull <remote[:local]>]
+  node scripts/boat/run.mjs --attach <job-id> [--name <sandbox>] [--wait-timeout <secs>] [--keep] [--pull <remote[:local]>]
+  node scripts/boat/run.mjs logs [--name <sandbox>] [--job-id <id>] [--tail <lines>] [--json]
+  node scripts/boat/run.mjs --status <job-id> [--name <sandbox>] [--tail <lines>] [--json]
   node scripts/boat/run.mjs seed [--type default|large|xlarge] [--skip-warm-build]
   node scripts/boat/run.mjs status [--name <sandbox>]
   node scripts/boat/run.mjs stop [--name <sandbox>]
@@ -367,7 +482,7 @@ Presets:
   rust-clippy   cargo clippy --workspace --all-targets --locked -- -D warnings
   rust-lint     rust-fmt + rust-clippy
   rust-build    pnpm native:build
-  rust-test     pnpm native:test
+  rust-test     cargo nextest run --workspace --locked --profile ci + cargo test --doc (tmpfs TMPDIR)
   ts            pnpm build && pnpm typecheck && pnpm --filter @agent-wechat/agent-wechat test
   verify        rust-lint + rust-test + generate-types --check + interfaces --check
 
@@ -376,14 +491,22 @@ Options:
   --base-name <name>        Warm seed sandbox to fork from (default: aw-build-base)
   --type <size>             Boat machine size: small, default, large, xlarge (default: large)
   --ttl <secs>              Auto-stop TTL in seconds (default: 3600)
-  --keep                    Leave sandbox running after command finishes (default: stop it)
+  --keep                    Leave sandbox running after command/wait finishes (default: stop it)
+  --detach                  Run command detached inside the Boat VM (keeps sandbox running while job executes; survives timeouts)
+  --job-id <id>             Detached job ID (optional on --detach; defaults to latest on wait/logs)
+  --attach <id>             Shorthand for: wait --job-id <id> (exits 124 if still running at timeout)
+  --status <id>             Shorthand for: logs --job-id <id> (non-blocking status + log tail)
+  --wait-timeout <secs>     Max seconds for wait/attach before returning exit 124 (default: 300)
+  --poll-interval <secs>    Seconds between status polls during wait/attach (default: 10)
+  --tail <lines>            Log tail lines for logs/wait initial context (0 = full log, default: 80)
+  --json                    Emit structured JSON for --detach, wait, logs, and status
   --committed               Sync committed HEAD only (ignore uncommitted working-tree changes)
-  --ref <git-ref>           Sync a specific committed git ref (implies --committed)
+  --ref <git-ref>           Sync a specific committed git ref (implies --committed; prefer origin/main)
   --exclude <path>          Exclude an untracked path prefix (repeatable; work/ excluded by default)
   --include-work            Include untracked files under work/ when syncing uncommitted files
   --allow-large-untracked   Allow untracked files over 10 MiB / 50 MiB total
   --no-fork                 Do not fork from aw-build-base when creating a new sandbox
-  --pull <remote[:local]>   Copy file from sandbox via boat scp after build (repeatable)
+  --pull <remote[:local]>   Copy file from sandbox via boat scp after build/wait succeeds (repeatable)
   --timeout <secs>          Remote command timeout in seconds (0 = no limit, default: 0)
   --with-env                Allow Boat account env/secrets (default uses --no-env --no-monitoring)
   --with-docs-fonts         Install fonts-noto-cjk during setup
@@ -394,57 +517,20 @@ Options:
 `;
 }
 
-export function parseBundlePrerequisites(bundlePath) {
-  // Git bundle headers are UTF-8 lines ending at the first blank line before the binary packfile.
-  const fd = fs.openSync(bundlePath, "r");
-  try {
-    const chunks = [];
-    const buf = Buffer.alloc(4096);
-    let total = 0;
-    while (total < 1024 * 1024) {
-      const n = fs.readSync(fd, buf, 0, buf.length, total);
-      if (n <= 0) break;
-      chunks.push(Buffer.from(buf.subarray(0, n)));
-      total += n;
-      const joined = Buffer.concat(chunks);
-      const sep = joined.indexOf("\n\n");
-      if (sep !== -1) {
-        const header = joined.subarray(0, sep).toString("utf8");
-        const prereqs = [];
-        for (const line of header.split("\n")) {
-          const m = line.match(/^-([0-9a-f]{40})(?:\s|$)/);
-          if (m) prereqs.push(m[1]);
-        }
-        return prereqs;
-      }
-    }
-    return [];
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function runGit(args, { cwd = REPO_ROOT, env = process.env, input, allowFail = false } = {}) {
-  const res = spawnSync("git", args, {
-    cwd,
-    env,
-    input,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (res.status !== 0 && !allowFail) {
-    throw new Error(`git ${args.join(" ")} failed (exit ${res.status}):\n${res.stderr || res.stdout}`);
-  }
-  return res;
+function runGit(args, opts = {}) {
+  return runGitSync(args, { cwd: REPO_ROOT, ...opts });
 }
 
 let activeStreamChild = null;
+let logInfo = (...args) => console.log(...args);
 
-function runBoat(args, { capture = true, stream = false } = {}) {
+function runBoat(args, { capture = true, stream = false, stdoutToStderr = false } = {}) {
   const fullArgs = ["--no-update", ...args];
   if (stream) {
     return new Promise((resolve, reject) => {
-      const child = spawn("boat", fullArgs, { stdio: "inherit" });
+      const child = spawn("boat", fullArgs, {
+        stdio: stdoutToStderr ? ["inherit", process.stderr, process.stderr] : "inherit",
+      });
       activeStreamChild = child;
       child.on("error", (err) => {
         activeStreamChild = null;
@@ -507,307 +593,6 @@ function getLocalGitInfo(repoRoot = REPO_ROOT) {
   };
 }
 
-function pathExistsOnDisk(fullPath) {
-  try {
-    fs.lstatSync(fullPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Prepare local git target (realHead + optional ephemeral worktree commit in a temp gitdir).
- * Never writes to the user's real `.git` directory.
- */
-export function prepareLocalSync({ repoRoot, gitCommonDir, committed, ref, excludes, includeWork, allowLargeUntracked }) {
-  const realHead = runGit(["rev-parse", "--verify", `${ref || "HEAD"}^{commit}`], {
-    cwd: repoRoot,
-  }).stdout.trim();
-  const headTree = runGit(["rev-parse", `${realHead}^{tree}`], { cwd: repoRoot }).stdout.trim();
-
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "aw-boat-"));
-  try {
-    const stageGitDir = path.join(tempDir, "gitdir");
-    const stageIndex = path.join(tempDir, "index");
-    fs.mkdirSync(path.join(stageGitDir, "objects", "info"), { recursive: true });
-    fs.mkdirSync(path.join(stageGitDir, "refs", "heads"), { recursive: true });
-    fs.writeFileSync(path.join(stageGitDir, "HEAD"), "ref: refs/heads/boat-target\n");
-    fs.writeFileSync(path.join(stageGitDir, "objects", "info", "alternates"), `${path.join(gitCommonDir, "objects")}\n`);
-
-    const stageEnv = {
-      ...process.env,
-      GIT_DIR: stageGitDir,
-      GIT_WORK_TREE: repoRoot,
-      GIT_INDEX_FILE: stageIndex,
-      GIT_AUTHOR_NAME: "boat-build",
-      GIT_AUTHOR_EMAIL: "boat-build@local",
-      GIT_COMMITTER_NAME: "boat-build",
-      GIT_COMMITTER_EMAIL: "boat-build@local",
-    };
-
-    let targetSha = realHead;
-    let isDirty = false;
-    const summary = {
-      realHead,
-      modified: 0,
-      deleted: 0,
-      added: 0,
-      skippedUntrackedCount: 0,
-      skippedUntrackedRoots: [],
-    };
-
-    if (!committed) {
-      // 1. Enumerate untracked non-ignored files and apply exclusions + size guard.
-      const untrackedRaw = runGit(["ls-files", "--others", "--exclude-standard", "-z"], {
-        cwd: repoRoot,
-      }).stdout;
-      const allUntracked = untrackedRaw ? untrackedRaw.split("\0").filter(Boolean) : [];
-      const { included: includedUntracked, skipped: skippedUntracked } = filterUntrackedPaths(allUntracked, { includeWork, excludes });
-
-      if (skippedUntracked.length > 0) {
-        summary.skippedUntrackedCount = skippedUntracked.length;
-        const roots = new Set(skippedUntracked.map((p) => p.split("/")[0]));
-        summary.skippedUntrackedRoots = [...roots].sort();
-      }
-
-      if (!allowLargeUntracked && includedUntracked.length > 0) {
-        let totalBytes = 0;
-        for (const rel of includedUntracked) {
-          const full = path.join(repoRoot, rel);
-          let stat;
-          try {
-            stat = fs.lstatSync(full);
-          } catch {
-            continue;
-          }
-          if (!stat.isFile()) continue;
-          if (stat.size > DEFAULT_MAX_SINGLE_UNTRACKED_BYTES) {
-            throw new Error(
-              `Refusing to sync large untracked file "${rel}" (${(stat.size / 1024 / 1024).toFixed(1)} MiB). ` +
-                "Exclude it with --exclude <path>, build committed files with --committed, or pass --allow-large-untracked.",
-            );
-          }
-          totalBytes += stat.size;
-        }
-        if (totalBytes > DEFAULT_MAX_TOTAL_UNTRACKED_BYTES) {
-          throw new Error(
-            `Refusing to sync ${(totalBytes / 1024 / 1024).toFixed(1)} MiB of untracked files (${includedUntracked.length} files). ` +
-              "Exclude scratch folders with --exclude <path>, use --committed, or pass --allow-large-untracked.",
-          );
-        }
-      }
-
-      // 2. Build clean temp index from realHead (immune to racy-git stat cache issues).
-      runGit(["read-tree", realHead], { cwd: repoRoot, env: stageEnv });
-      runGit(["add", "-u"], { cwd: repoRoot, env: stageEnv });
-
-      // 3. Include newly staged files (using --no-renames so copies/renames report as A) +
-      //    included untracked files. Use lstatSync so dangling symlinks are preserved, and
-      //    `git add -f` so force-staged ignored files succeed (untracked paths were already
-      //    filtered via --exclude-standard).
-      const stagedNewRaw = runGit(["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A", "-z"], { cwd: repoRoot }).stdout;
-      const stagedNew = stagedNewRaw ? stagedNewRaw.split("\0").filter((p) => p && pathExistsOnDisk(path.join(repoRoot, p))) : [];
-      const pathsToAdd = [...new Set([...stagedNew, ...includedUntracked])];
-      if (pathsToAdd.length > 0) {
-        runGit(["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"], {
-          cwd: repoRoot,
-          env: stageEnv,
-          input: `${pathsToAdd.join("\0")}\0`,
-        });
-      }
-
-      const treeSha = runGit(["write-tree"], { cwd: repoRoot, env: stageEnv }).stdout.trim();
-      if (treeSha !== headTree) {
-        isDirty = true;
-        targetSha = runGit(["commit-tree", treeSha, "-p", realHead, "-m", "boat-build-worktree"], { cwd: repoRoot, env: stageEnv }).stdout.trim();
-
-        const diffStats = runGit(["diff-tree", "--no-commit-id", "--name-status", "-r", realHead, targetSha], { cwd: repoRoot, env: stageEnv }).stdout;
-        for (const line of diffStats.split(/\r?\n/)) {
-          if (!line) continue;
-          const code = line[0];
-          if (code === "A") summary.added += 1;
-          else if (code === "D") summary.deleted += 1;
-          else summary.modified += 1;
-        }
-      }
-    }
-
-    runGit(["update-ref", "refs/heads/boat-head", realHead], { cwd: repoRoot, env: stageEnv });
-    runGit(["update-ref", "refs/heads/boat-target", targetSha], { cwd: repoRoot, env: stageEnv });
-
-    return {
-      tempDir,
-      stageGitDir,
-      stageEnv,
-      realHead,
-      targetSha,
-      isDirty,
-      summary,
-      cleanup() {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      },
-    };
-  } catch (err) {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    throw err;
-  }
-}
-
-export function buildSeedUnpackSnippet(bundlePath, realHead) {
-  return `
-git bundle unbundle ${shellQuote(bundlePath)} >/dev/null
-rm -f ${shellQuote(bundlePath)}
-if git cat-file -p ${shellQuote(realHead)} | grep -q '^parent '; then
-  _aw_missing_parent=0
-  for _aw_p in $(git cat-file -p ${shellQuote(realHead)} | awk '/^parent / {print $2}'); do
-    if ! git cat-file -e "$_aw_p^{commit}" 2>/dev/null; then
-      _aw_missing_parent=1
-      break
-    fi
-  done
-  if [ "$_aw_missing_parent" -eq 1 ]; then
-    touch .git/shallow
-    grep -qxF ${shellQuote(realHead)} .git/shallow || printf '%s\\n' ${shellQuote(realHead)} >> .git/shallow
-  fi
-fi
-git update-ref refs/boat/head ${shellQuote(realHead)}
-`;
-}
-
-export function buildApplyScript({
-  remoteDir = DEFAULT_REMOTE_DIR,
-  needSeedReset,
-  headAlreadyOnRemote,
-  realHead,
-  isDirty,
-  uploadedBundle,
-  seedBundlePath = "/tmp/aw-seed.bundle",
-  syncBundlePath = "/tmp/aw-sync.bundle",
-}) {
-  const fetchHeadLine = needSeedReset
-    ? buildSeedUnpackSnippet(seedBundlePath, realHead)
-    : headAlreadyOnRemote
-      ? `git update-ref refs/boat/head ${shellQuote(realHead)}`
-      : `git fetch -q ${shellQuote(syncBundlePath)} refs/heads/boat-head:refs/boat/head --force`;
-
-  const fetchTargetLine = isDirty
-    ? `git fetch -q ${shellQuote(syncBundlePath)} refs/heads/boat-target:refs/boat/target --force`
-    : "git update-ref refs/boat/target refs/boat/head";
-
-  return `
-set -euo pipefail
-cd ${shellQuote(remoteDir)}
-${fetchHeadLine}
-${fetchTargetLine}
-${uploadedBundle ? `rm -f ${shellQuote(syncBundlePath)}` : ""}
-
-TARGET_SHA="$(git rev-parse refs/boat/target)"
-LAST_SHA="$(git rev-parse --verify -q refs/boat/last 2>/dev/null || true)"
-
-if [ -n "$LAST_SHA" ] && git cat-file -e "$LAST_SHA^{tree}" 2>/dev/null; then
-  if [ "$LAST_SHA" != "$TARGET_SHA" ]; then
-    git symbolic-ref HEAD refs/heads/boat-build
-    git update-ref refs/heads/boat-build "$LAST_SHA"
-    git read-tree "$LAST_SHA"
-    git update-index -q --refresh || true
-    git read-tree -m -u "$LAST_SHA" "$TARGET_SHA" || git read-tree --reset -u "$TARGET_SHA"
-  else
-    git read-tree "$TARGET_SHA"
-  fi
-else
-  git checkout -q -f -B boat-build "$TARGET_SHA"
-fi
-
-# Restore only tracked files modified or deleted remotely (preserving unchanged file mtimes).
-git update-index -q --refresh || true
-if ! git diff-files --quiet; then
-  git diff-files --name-only -z | git checkout-index -f -z --stdin
-fi
-
-# Index is currently at TARGET_SHA (including synced untracked files), so git clean
-# removes only stray non-ignored files while preserving .gitignore'd target/ & node_modules/.
-git clean -fd -q
-
-git update-ref refs/boat/last "$TARGET_SHA"
-git symbolic-ref HEAD refs/heads/boat-build
-git update-ref refs/heads/boat-build refs/boat/head
-git read-tree refs/boat/head
-`;
-}
-
-function wrapWithMutex(lockPath, body) {
-  return `
-set -eu
-LOCK_STATE=${shellQuote(lockPath)}
-LOCK_FLOCK="${"${LOCK_STATE}"}.flock"
-LOCK_MUTEX="${"${LOCK_STATE}"}.mutex"
-_aw_run_locked() {
-${body}
-}
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"$LOCK_FLOCK"
-  flock -x 9
-  _aw_run_locked
-else
-  _aw_tries=0
-  while ! mkdir "$LOCK_MUTEX" 2>/dev/null; do
-    _aw_tries=$((_aw_tries + 1))
-    if [ "$_aw_tries" -gt 200 ]; then
-      echo "Timed out waiting for lock mutex" >&2
-      exit 1
-    fi
-    sleep 0.05
-  done
-  trap 'rmdir "$LOCK_MUTEX" 2>/dev/null || true' EXIT
-  _aw_run_locked
-fi
-`;
-}
-
-export function buildLockAcquireScript(lockPath, runId, { forceUnlock = false, allowStoppedLock = false } = {}) {
-  return wrapWithMutex(
-    lockPath,
-    `  CURRENT="$(cat "$LOCK_STATE" 2>/dev/null || true)"
-  if [ -z "$CURRENT" ] || [ ${forceUnlock ? "1" : "0"} -eq 1 ]; then
-    printf 'active:%s\\n' ${shellQuote(runId)} > "$LOCK_STATE"
-    echo "LOCK_ACQUIRED=1"
-    return 0
-  fi
-  if [ ${allowStoppedLock ? "1" : "0"} -eq 1 ]; then
-    case "$CURRENT" in
-      stopping:*)
-        printf 'active:%s\\n' ${shellQuote(runId)} > "$LOCK_STATE"
-        echo "LOCK_ACQUIRED=1"
-        return 0
-        ;;
-    esac
-  fi
-  echo "LOCK_ACQUIRED=0"
-  echo "LOCK_HOLDER=$CURRENT"`,
-  );
-}
-
-export function buildLockMarkStoppingScript(lockPath, runId) {
-  return wrapWithMutex(
-    lockPath,
-    `  CURRENT="$(cat "$LOCK_STATE" 2>/dev/null || true)"
-  if [ "$CURRENT" = ${shellQuote(`active:${runId}`)} ]; then
-    printf 'stopping:%s\\n' ${shellQuote(runId)} > "$LOCK_STATE"
-  fi`,
-  );
-}
-
-export function buildLockReleaseScript(lockPath, runId) {
-  return wrapWithMutex(
-    lockPath,
-    `  CURRENT="$(cat "$LOCK_STATE" 2>/dev/null || true)"
-  if [ "$CURRENT" = ${shellQuote(`active:${runId}`)} ]; then
-    rm -f "$LOCK_STATE"
-  fi`,
-  );
-}
-
 function acquireRemoteLock(sandboxId, targetName, runId, { forceUnlock = false, allowStoppedLock = false } = {}) {
   const out = runBoatExecCapture(sandboxId, buildLockAcquireScript(DEFAULT_REMOTE_LOCK_PATH, runId, { forceUnlock, allowStoppedLock }), { timeout: 60 });
   let acquired = false;
@@ -837,83 +622,14 @@ function releaseRemoteLock(sandboxId, runId) {
   });
 }
 
-export function parseProbeOutput(out) {
-  const info = {
-    remoteHome: null,
-    hasRepo: false,
-    isShallow: false,
-    remoteHead: null,
-    remoteLast: null,
-    remoteClean: false,
-    recentCommits: [],
-  };
-  let inRecent = false;
-  for (const rawLine of String(out || "").split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line === "RECENT_BEGIN") {
-      inRecent = true;
-      continue;
-    }
-    if (line === "RECENT_END") {
-      inRecent = false;
-      continue;
-    }
-    if (inRecent) {
-      if (/^[0-9a-f]{40}$/.test(line)) info.recentCommits.push(line);
-      continue;
-    }
-    if (line.startsWith("REMOTE_HOME=")) info.remoteHome = line.slice("REMOTE_HOME=".length) || null;
-    else if (line === "HAS_REPO=1") info.hasRepo = true;
-    else if (line === "IS_SHALLOW=true") info.isShallow = true;
-    else if (line.startsWith("REMOTE_HEAD=")) info.remoteHead = line.slice("REMOTE_HEAD=".length) || null;
-    else if (line.startsWith("REMOTE_LAST=")) info.remoteLast = line.slice("REMOTE_LAST=".length) || null;
-    else if (line === "REMOTE_CLEAN=1") info.remoteClean = true;
-  }
-  return info;
-}
-
 function probeRemoteRepo(sandboxId) {
-  const probeScript = `
-set -eu
-echo "REMOTE_HOME=$HOME"
-if [ ! -d "$HOME/${DEFAULT_REMOTE_DIR}/.git" ]; then
-  echo "HAS_REPO=0"
-  exit 0
-fi
-cd "$HOME/${DEFAULT_REMOTE_DIR}"
-echo "HAS_REPO=1"
-echo "IS_SHALLOW=$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)"
-echo "REMOTE_HEAD=$(git rev-parse --verify HEAD 2>/dev/null || true)"
-echo "REMOTE_LAST=$(git rev-parse --verify refs/boat/last 2>/dev/null || true)"
-if [ -z "$(git status --porcelain 2>/dev/null || true)" ]; then
-  echo "REMOTE_CLEAN=1"
-else
-  echo "REMOTE_CLEAN=0"
-fi
-echo "RECENT_BEGIN"
-git rev-list -n 200 HEAD 2>/dev/null || true
-echo "RECENT_END"
-`;
-  const out = runBoatExecCapture(sandboxId, probeScript, { timeout: 60 });
+  const out = runBoatExecCapture(sandboxId, buildProbeScript(DEFAULT_REMOTE_DIR), { timeout: 60 });
   return parseProbeOutput(out);
-}
-
-export function createStandaloneSeedBundle(repoRoot, realHead, tempDir) {
-  const shallowDir = path.join(tempDir, "shallow-seed");
-  const bundlePath = path.join(tempDir, "seed.bundle");
-  fs.rmSync(shallowDir, { recursive: true, force: true });
-  fs.mkdirSync(shallowDir, { recursive: true });
-  // Init + depth-1 fetch handles normal branches, detached HEAD, and arbitrary --ref commits uniformly.
-  runGit(["init", "-q"], { cwd: shallowDir });
-  runGit(["fetch", "--depth", "1", "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack", `file://${repoRoot}`, realHead], { cwd: shallowDir });
-  runGit(["update-ref", "refs/heads/boat-head", "FETCH_HEAD"], { cwd: shallowDir });
-  runGit(["bundle", "create", bundlePath, "refs/heads/boat-head"], { cwd: shallowDir });
-  return bundlePath;
 }
 
 function bootstrapRemoteRepo({ sandboxId, remoteRepoPath, remoteSeedPath, publicHttpsUrl, repoRoot, realHead, tempDir }) {
   if (publicHttpsUrl) {
-    console.log(`[boat] Cloning ${publicHttpsUrl} (depth 50) directly into sandbox ${sandboxId}...`);
+    logInfo(`[boat] Cloning ${publicHttpsUrl} (depth 50) directly into sandbox ${sandboxId}...`);
     const cloneScript = `
 set -euo pipefail
 rm -rf ${shellQuote(remoteRepoPath)}
@@ -923,14 +639,14 @@ GIT_TERMINAL_PROMPT=0 git clone --depth 50 ${shellQuote(publicHttpsUrl)} ${shell
       runBoatExecCapture(sandboxId, cloneScript, { timeout: 300 });
       return;
     } catch {
-      console.log("[boat] Public clone unavailable (private repo or unreachable); falling back to local seed bundle...");
+      logInfo("[boat] Public clone unavailable (private repo or unreachable); falling back to local seed bundle...");
     }
   }
 
-  console.log("[boat] Creating standalone 1-commit seed bundle...");
+  logInfo("[boat] Creating standalone 1-commit seed bundle...");
   const seedBundle = createStandaloneSeedBundle(repoRoot, realHead, tempDir);
   const sizeMiB = (fs.statSync(seedBundle).size / 1024 / 1024).toFixed(1);
-  console.log(`[boat] Uploading seed bundle (${sizeMiB} MiB) to ${sandboxId}...`);
+  logInfo(`[boat] Uploading seed bundle (${sizeMiB} MiB) to ${sandboxId}...`);
   runBoat(["scp", seedBundle, `${sandboxId}:${remoteSeedPath}`]);
   const initScript = `
 set -euo pipefail
@@ -942,24 +658,6 @@ git checkout -q -f -B boat-build refs/boat/head
 git update-ref refs/boat/last HEAD
 `;
   runBoatExecCapture(sandboxId, initScript, { timeout: 300 });
-}
-
-export function findCommonBase(repoRoot, remoteCommits, realHead, { isShallow = false } = {}) {
-  const remoteSet = new Set(remoteCommits);
-  for (const sha of remoteCommits) {
-    const exists = runGit(["cat-file", "-e", `${sha}^{commit}`], {
-      cwd: repoRoot,
-      allowFail: true,
-    });
-    if (exists.status !== 0) continue;
-    const mb = runGit(["merge-base", sha, realHead], { cwd: repoRoot, allowFail: true });
-    const candidate = mb.status === 0 ? mb.stdout.trim() : "";
-    if (!/^[0-9a-f]{40}$/.test(candidate)) continue;
-    // On shallow sandboxes, a merge-base older than the shallow boundary is absent remotely.
-    if (isShallow && !remoteSet.has(candidate)) continue;
-    return candidate;
-  }
-  return null;
 }
 
 function syncRepoToSandbox({ sandboxId, runId, localSync, gitInfo }) {
@@ -992,7 +690,7 @@ function syncRepoToSandbox({ sandboxId, runId, localSync, gitInfo }) {
     summary.skippedUntrackedCount > 0 ? `; skipped ${summary.skippedUntrackedCount} untracked in ${summary.skippedUntrackedRoots.join(", ")}` : "";
 
   if (!isDirty && remote.remoteHead === realHead && remote.remoteLast === realHead && remote.remoteClean) {
-    console.log(`[boat] Sync: already at ${shortHead} (0 B transferred${skipNote})`);
+    logInfo(`[boat] Sync: already at ${shortHead} (0 B transferred${skipNote})`);
     return { remoteRepoPath };
   }
 
@@ -1056,19 +754,19 @@ git update-ref refs/boat/head FETCH_HEAD
 
   if (base && base === realHead && !isDirty) {
     headAlreadyOnRemote = true;
-    console.log(`[boat] Sync: ${shortHead}${dirtyNote} (already present on sandbox, 0 B transferred${skipNote})`);
+    logInfo(`[boat] Sync: ${shortHead}${dirtyNote} (already present on sandbox, 0 B transferred${skipNote})`);
   } else if (base && incrementalBundlePath) {
     if (base === realHead) {
       headAlreadyOnRemote = true;
     }
     const bytes = fs.statSync(incrementalBundlePath).size;
     const sizeLabel = bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
-    console.log(`[boat] Sync: ${shortHead}${dirtyNote} (incremental bundle ${sizeLabel}${skipNote})`);
+    logInfo(`[boat] Sync: ${shortHead}${dirtyNote} (incremental bundle ${sizeLabel}${skipNote})`);
     runBoat(["scp", incrementalBundlePath, `${sandboxId}:${remoteSyncPath}`]);
     uploadedBundle = true;
   } else {
     needSeedReset = true;
-    console.log(`[boat] Sync: ${shortHead}${dirtyNote} (diverged shallow history; uploading fresh seed bundle${skipNote})`);
+    logInfo(`[boat] Sync: ${shortHead}${dirtyNote} (diverged shallow history; uploading fresh seed bundle${skipNote})`);
     const seedBundle = createStandaloneSeedBundle(REPO_ROOT, realHead, localSync.tempDir);
     runBoat(["scp", seedBundle, `${sandboxId}:${remoteSeedPath}`]);
     if (isDirty) {
@@ -1102,7 +800,7 @@ function sleepMs(ms) {
 
 async function waitForSandboxSettled(sandboxId, label, timeoutMs = 90_000) {
   const deadline = Date.now() + timeoutMs;
-  console.log(`[boat] Waiting for ${label} (${sandboxId}) to finish transitioning...`);
+  logInfo(`[boat] Waiting for ${label} (${sandboxId}) to finish transitioning...`);
   while (Date.now() < deadline) {
     await sleepMs(2000);
     const raw = runBoat(["info", sandboxId, "--json"]);
@@ -1138,7 +836,7 @@ async function ensureSandbox({ targetName, baseName, type, typeExplicit, ttl, no
     if (typeExplicit && plan.sandbox.type && plan.sandbox.type !== type) {
       console.warn(`[boat] Warning: reusing running sandbox ${plan.sandbox.name} of type "${plan.sandbox.type}" (--type "${type}" applies on resume/new).`);
     }
-    console.log(`[boat] Reusing running sandbox ${plan.sandbox.name} (${plan.sandbox.id})`);
+    logInfo(`[boat] Reusing running sandbox ${plan.sandbox.name} (${plan.sandbox.id})`);
     return {
       sandboxId: plan.sandbox.id,
       created: false,
@@ -1149,7 +847,7 @@ async function ensureSandbox({ targetName, baseName, type, typeExplicit, ttl, no
   }
 
   if (plan.action === "resume") {
-    console.log(`[boat] Resuming stopped sandbox ${plan.sandbox.name} (${plan.sandbox.id})${typeExplicit ? ` as ${type}` : ""}...`);
+    logInfo(`[boat] Resuming stopped sandbox ${plan.sandbox.name} (${plan.sandbox.id})${typeExplicit ? ` as ${type}` : ""}...`);
     const resumeArgs = ["resume", plan.sandbox.id, "--ttl", String(ttl), "--no-wait"];
     if (typeExplicit) {
       resumeArgs.push("--type", type);
@@ -1165,7 +863,7 @@ async function ensureSandbox({ targetName, baseName, type, typeExplicit, ttl, no
   }
 
   if (plan.action === "fork-base") {
-    console.log(`[boat] Forking warm base ${plan.baseSandbox.name} (${plan.baseSandbox.id}) -> ${targetName} (${type})...`);
+    logInfo(`[boat] Forking warm base ${plan.baseSandbox.name} (${plan.baseSandbox.id}) -> ${targetName} (${type})...`);
     const forkArgs = ["fork", plan.baseSandbox.id, "--type", type, "--ttl", String(ttl), "--wait", "--json"];
     if (!withEnv) {
       forkArgs.push("--no-env", "--no-monitoring");
@@ -1187,11 +885,11 @@ async function ensureSandbox({ targetName, baseName, type, typeExplicit, ttl, no
       }
       throw renameErr;
     }
-    console.log(`[boat] Ready: ${targetName} (${created.id})`);
+    logInfo(`[boat] Ready: ${targetName} (${created.id})`);
     return { sandboxId: created.id, created: true, forked: true };
   }
 
-  console.log(`[boat] Creating fresh sandbox ${targetName} (${type}, no-env=${!withEnv})...`);
+  logInfo(`[boat] Creating fresh sandbox ${targetName} (${type}, no-env=${!withEnv})...`);
   const newArgs = ["new", "--name", targetName, "--type", type, "--ttl", String(ttl), "--json"];
   if (!withEnv) {
     newArgs.push("--no-env", "--no-monitoring");
@@ -1201,33 +899,29 @@ async function ensureSandbox({ targetName, baseName, type, typeExplicit, ttl, no
   if (!created?.id) {
     throw new Error(`Unexpected boat new output: ${raw}`);
   }
-  console.log(`[boat] Ready: ${targetName} (${created.id})`);
+  logInfo(`[boat] Ready: ${targetName} (${created.id})`);
   return { sandboxId: created.id, created: true, forked: false };
 }
 
-async function runRemoteSetup(sandboxId, { withDocsFonts = false } = {}) {
+async function runRemoteSetup(sandboxId, { withDocsFonts = false, stdoutToStderr = false } = {}) {
   const flags = withDocsFonts ? ["--with-docs-fonts"] : [];
   const cmd = `bash scripts/boat/setup.sh ${flags.join(" ")}`.trim();
-  const code = await runBoat(["exec", sandboxId, "--cwd", DEFAULT_REMOTE_DIR, "--timeout", "0", "--stream", "--", "bash", "-lc", cmd], { stream: true });
+  const code = await runBoat(["exec", sandboxId, "--cwd", DEFAULT_REMOTE_DIR, "--timeout", "0", "--stream", "--", "bash", "-lc", cmd], {
+    stream: true,
+    stdoutToStderr,
+  });
   if (code !== 0) {
     throw new Error(`Remote setup failed with exit code ${code}`);
   }
 }
 
 async function runRemoteCommand(sandboxId, remoteCmd, { timeout = 0 } = {}) {
-  // Source env.sh without forcing `set -euo pipefail` onto arbitrary user commands.
-  const wrapped = `
-if [ -f "$HOME/.local/share/agent-wechat-boat/env.sh" ]; then
-  # shellcheck disable=SC1091
-  . "$HOME/.local/share/agent-wechat-boat/env.sh"
-fi
-${remoteCmd}
-`;
+  const wrapped = buildRemoteCommandScript(remoteCmd);
   return runBoat(["exec", sandboxId, "--cwd", DEFAULT_REMOTE_DIR, "--timeout", String(timeout), "--stream", "--", "bash", "-lc", wrapped], { stream: true });
 }
 
 function stopSandbox(sandboxId, label) {
-  console.log(`[boat] Stopping ${label} (${sandboxId}) to preserve cache at $0/hr...`);
+  logInfo(`[boat] Stopping ${label} (${sandboxId}) to preserve cache at $0/hr...`);
   runBoat(["stop", sandboxId, "-y"]);
 }
 
@@ -1236,9 +930,22 @@ function pullArtifacts(sandboxId, remoteRepoPath, pulls) {
     const fullRemote = remotePath.startsWith("/") ? remotePath : path.posix.join(remoteRepoPath, remotePath);
     const fullLocal = path.resolve(process.cwd(), localPath);
     fs.mkdirSync(path.dirname(fullLocal), { recursive: true });
-    console.log(`[boat] Pulling ${fullRemote} -> ${path.relative(process.cwd(), fullLocal) || fullLocal}`);
+    logInfo(`[boat] Pulling ${fullRemote} -> ${path.relative(process.cwd(), fullLocal) || fullLocal}`);
     runBoat(["scp", `${sandboxId}:${fullRemote}`, fullLocal]);
   }
+}
+
+function findExistingSandbox(targetName) {
+  const byNewest = (a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+  const matches = listSandboxes()
+    .filter((box) => box && box.name === targetName && box.state !== "error")
+    .sort(byNewest);
+  return (
+    matches.find((box) => RUNNING_STATES.has(box.state) || BUSY_STATES.has(box.state)) ||
+    matches.find((box) => TRANSITION_STATES.has(box.state)) ||
+    matches.find((box) => box.state === "stopped") ||
+    null
+  );
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -1247,6 +954,8 @@ async function main(argv = process.argv.slice(2)) {
     process.stdout.write(usageText());
     return 0;
   }
+
+  logInfo = opts.json ? (...args) => console.error(...args) : (...args) => console.log(...args);
 
   const gitInfo = getLocalGitInfo(REPO_ROOT);
   const rustToolchain = parseRustToolchainChannel(fs.readFileSync(path.join(REPO_ROOT, "rust-toolchain.toml"), "utf8"));
@@ -1268,6 +977,10 @@ async function main(argv = process.argv.slice(2)) {
     const mine = sandboxes.filter((b) => b.name === targetName);
     const base = sandboxes.filter((b) => b.name === opts.baseName);
     const allAw = sandboxes.filter((b) => String(b.name || "").startsWith("aw-build-"));
+    if (opts.json) {
+      console.log(JSON.stringify({ targetName, baseName: opts.baseName, target: mine, base, allAw }, null, 2));
+      return 0;
+    }
     console.log(`Target sandbox name: ${targetName}`);
     console.log(`  Target: ${mine.length ? mine.map((b) => `${b.id} (${b.state}, ${b.type})`).join(", ") : "none"}`);
     console.log(`  Seed (${opts.baseName}): ${base.length ? base.map((b) => `${b.id} (${b.state}, ${b.type})`).join(", ") : "none"}`);
@@ -1278,6 +991,21 @@ async function main(argv = process.argv.slice(2)) {
       }
     }
     return 0;
+  }
+
+  if (opts.subcommand === "wait" || opts.subcommand === "logs") {
+    return handleDetachedInspect(opts, targetName, {
+      transitionStates: TRANSITION_STATES,
+      findExistingSandbox,
+      waitForSandboxSettled,
+      runBoatExecCapture,
+      pullArtifacts,
+      stopSandbox,
+      sleepMs,
+      acquireRemoteLock,
+      markRemoteLockStopping,
+      releaseRemoteLock,
+    });
   }
 
   if (opts.subcommand === "stop" || opts.subcommand === "delete") {
@@ -1340,6 +1068,8 @@ async function main(argv = process.argv.slice(2)) {
     allowLargeUntracked: opts.allowLargeUntracked,
   });
 
+  const jobId = opts.detach ? opts.jobId || generateJobId() : null;
+
   if (opts.dryRun) {
     try {
       console.log(
@@ -1351,6 +1081,8 @@ async function main(argv = process.argv.slice(2)) {
             type: opts.type,
             withEnv: opts.withEnv,
             keep: opts.keep,
+            detach: opts.detach,
+            jobId,
             committed: opts.committed,
             realHead: localSync.realHead,
             isDirty: localSync.isDirty,
@@ -1367,9 +1099,10 @@ async function main(argv = process.argv.slice(2)) {
     }
   }
 
-  const runId = `${process.pid}-${randomBytes(4).toString("hex")}`;
+  const runId = opts.detach ? `detached-${jobId}` : `${process.pid}-${randomBytes(4).toString("hex")}`;
   let sandboxId = null;
   let lockAcquired = false;
+  let detachedLaunched = false;
   let interruptedSignal = null;
   let cleanedUp = false;
 
@@ -1379,6 +1112,10 @@ async function main(argv = process.argv.slice(2)) {
     localSync.cleanup();
     if (!sandboxId || !lockAcquired) {
       // Never touch or stop a sandbox whose lock we did not acquire.
+      return;
+    }
+    if (detachedLaunched) {
+      // Lock ownership transferred to the detached remote runner, which releases it on exit.
       return;
     }
     if (opts.keep) {
@@ -1448,7 +1185,22 @@ async function main(argv = process.argv.slice(2)) {
     const { remoteRepoPath } = syncRepoToSandbox({ sandboxId, runId, localSync, gitInfo });
 
     if (!opts.skipSetup) {
-      await runRemoteSetup(sandboxId, { withDocsFonts: opts.withDocsFonts });
+      await runRemoteSetup(sandboxId, { withDocsFonts: opts.withDocsFonts, stdoutToStderr: opts.json });
+    }
+
+    if (opts.detach) {
+      launchDetachedJob({
+        sandboxId,
+        targetName,
+        jobId,
+        runId,
+        remoteRepoPath,
+        remoteCommand,
+        opts,
+        runBoatExecCapture,
+      });
+      detachedLaunched = true;
+      return 0;
     }
 
     console.log(`[boat] Running: ${remoteCommand}`);
