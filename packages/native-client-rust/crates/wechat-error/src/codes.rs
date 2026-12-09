@@ -339,6 +339,7 @@ codes! {
     PAT_REFERENCE_UNAVAILABLE = "pat_reference_unavailable",
     PAT_SEND_REPLY_UNAVAILABLE = "pat_send_reply_unavailable",
     PIN_PROJECTION_TIMESTAMP_MISSING = "pin_projection_timestamp_missing",
+    PROFILE_BUSY = "profile_busy",
     PROFILE_CHECKPOINT_GENERATION_CHANGED = "profile_checkpoint_generation_changed",
     PROFILE_DATABASE_PASSWORD_REQUIRED = "profile_database_password_required",
     PROFILE_FORMAT_KEY_REQUIRED = "profile_format_key_required",

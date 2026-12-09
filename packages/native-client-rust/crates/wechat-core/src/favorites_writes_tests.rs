@@ -223,8 +223,9 @@ fn fixture(answers: Vec<Answer>) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) 
     (temporary, core, server)
 }
 
-fn stored_tags(core: &Core) -> Vec<(u32, String, u64)> {
-    core.favorite_tags("one").await
+async fn stored_tags(core: &Arc<Core>) -> Vec<(u32, String, u64)> {
+    core.favorite_tags("one")
+        .await
         .unwrap()
         .tags
         .into_iter()
@@ -375,7 +376,7 @@ async fn a_tag_change_sends_every_tag_at_once_and_stores_created_tags() {
     // The created tag is stored now; the item's own tag list follows with
     // the next sync, so its links are unchanged.
     assert_eq!(
-        stored_tags(&core),
+        stored_tags(&core).await,
         [
             (7, "work".into(), 2),
             (8, "home".into(), 1),
@@ -565,7 +566,7 @@ async fn renaming_and_deleting_tags_store_what_the_server_confirms() {
         core.delete_favorite_tag("one", 8).await.unwrap(),
         applied(8)
     );
-    assert_eq!(stored_tags(&core), [(7, "office".into(), 2)]);
+    assert_eq!(stored_tags(&core).await, [(7, "office".into(), 2)]);
     assert_eq!(
         server.sent(),
         [

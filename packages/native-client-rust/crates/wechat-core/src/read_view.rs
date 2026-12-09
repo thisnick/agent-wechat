@@ -144,17 +144,21 @@ impl Core {
             ) {
                 Ok(reader) => (reader, true),
                 Err(ProfileError::ParallelSnapshotUnavailable) => (
-                    slot.cache.as_mut().unwrap().read(
-                        location,
-                        keys,
-                        ReadOptions {
-                            stopped_or_consistent_snapshot: true,
-                            ..Default::default()
-                        },
-                    )?,
+                    slot.cache
+                        .as_mut()
+                        .unwrap()
+                        .read(
+                            location,
+                            keys,
+                            ReadOptions {
+                                stopped_or_consistent_snapshot: true,
+                                ..Default::default()
+                            },
+                        )
+                        .map_err(crate::profile::reader_error)?,
                     false,
                 ),
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(crate::profile::reader_error(error)),
             };
             let (reader, parallel) = reader;
             let store = Arc::new(core.store.read_snapshot(&account)?);

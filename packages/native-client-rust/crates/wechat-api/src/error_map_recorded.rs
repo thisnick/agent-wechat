@@ -874,6 +874,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::PROFILE_BUSY, 503, "profile_busy"),
     (
         codes::PROFILE_CHECKPOINT_GENERATION_CHANGED,
         500,
