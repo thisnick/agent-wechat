@@ -8,10 +8,11 @@ use crate::runtime::sync_projection::encrypted_roundtrip::state;
 use std::collections::VecDeque;
 use wechat_protocol::{
     favorites::{
-        favorite_note_body_digest, favorite_note_html, parse_favorite_note, FavoriteBatch,
-        FavoriteCdnFile, FavoriteEditReply, FavoriteFastUploadCheck, FavoriteFastUploadResult,
-        FavoriteItemChange, FavoriteObject, FavoriteTagChange, FavoritesInfo,
-        PreparedFavoriteUpload, EDIT_VERSION_CONFLICT,
+        favorite_note_body_digest, favorite_note_html, is_favorite_note_conflict_title,
+        parse_favorite_note, FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
+        FavoriteEditReply, FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteItemChange,
+        FavoriteObject, FavoriteTagChange, FavoritesInfo, PreparedFavoriteUpload,
+        ADD_MISSING_FILES, EDIT_VERSION_CONFLICT,
     },
     protobuf as p,
 };
@@ -28,7 +29,18 @@ enum Sent {
     Check(Vec<String>),
     Upload(u32),
     Edit(u32, String),
+    Add(FavoriteAddRequest),
     Details(Vec<u32>),
+}
+
+/// How the server answers the next conflict-copy CGI 401; with none left, it
+/// assigns the next server ID and stores the copy.
+enum AddAnswer {
+    Refused(i32, u32),
+    AcceptedWithoutId,
+    NotSent,
+    Lost,
+    LostAfterStoring(u32),
 }
 
 /// How the server answers the next edit; with none left, it stores it.
@@ -63,6 +75,8 @@ struct DetailEntry {
 struct Server {
     sent: Mutex<Vec<Sent>>,
     answers: Mutex<VecDeque<Answer>>,
+    add_answers: Mutex<VecDeque<AddAnswer>>,
+    next_add_id: Mutex<u32>,
     /// Item changes served on the next item page.
     items: Mutex<Vec<FavoriteItemChange>>,
     /// Tag changes served on the next tag page.
@@ -87,6 +101,8 @@ impl Default for Server {
         Self {
             sent: Mutex::default(),
             answers: Mutex::default(),
+            add_answers: Mutex::default(),
+            next_add_id: Mutex::new(42),
             items: Mutex::default(),
             tags: Mutex::default(),
             details: Mutex::default(),
@@ -112,6 +128,23 @@ impl Server {
                 _ => None,
             })
             .collect()
+    }
+
+    fn adds(&self) -> Vec<FavoriteAddRequest> {
+        self.sent()
+            .into_iter()
+            .filter_map(|sent| match sent {
+                Sent::Add(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn take_add_id(&self) -> u32 {
+        let mut id = self.next_add_id.lock().unwrap();
+        let current = *id;
+        *id += 1;
+        current
     }
 
     fn take_seq(&self) -> u32 {
@@ -238,6 +271,63 @@ impl crate::upstream::Upstream for Server {
                 let seq = self.take_seq();
                 self.change_note(copy, seq);
                 bail!("synthetic reply lost")
+            }
+        }
+    }
+    fn favorites_add(
+        &self,
+        _: &mut AccountState,
+        request: &FavoriteAddRequest,
+    ) -> Result<FavoriteAddReply> {
+        self.sent.lock().unwrap().push(Sent::Add(request.clone()));
+        let answer = self.add_answers.lock().unwrap().pop_front();
+        match answer {
+            None => {
+                let id = self.take_add_id();
+                let seq = self.take_seq();
+                self.set_detail(id, server_copy(&request.xml), seq);
+                Ok(FavoriteAddReply {
+                    ret: 0,
+                    id,
+                    update_seq: seq,
+                    version: 1,
+                    used_bytes: 0,
+                    failed_file_ids: vec![],
+                    raw: vec![],
+                })
+            }
+            Some(AddAnswer::Refused(ret, id)) => Ok(FavoriteAddReply {
+                ret,
+                id,
+                update_seq: 0,
+                version: 0,
+                used_bytes: 0,
+                failed_file_ids: vec![],
+                raw: vec![],
+            }),
+            Some(AddAnswer::AcceptedWithoutId) => Ok(FavoriteAddReply {
+                ret: 0,
+                id: 0,
+                update_seq: 0,
+                version: 0,
+                used_bytes: 0,
+                failed_file_ids: vec![],
+                raw: vec![],
+            }),
+            Some(AddAnswer::NotSent) => Err(anyhow::anyhow!("synthetic add not sent")
+                .context(wechat_protocol::NativeRequestNotSubmitted)),
+            Some(AddAnswer::Lost) => bail!("synthetic add reply lost"),
+            Some(AddAnswer::LostAfterStoring(id)) => {
+                let seq = self.take_seq();
+                self.items.lock().unwrap().push(FavoriteItemChange {
+                    id,
+                    kind: 18,
+                    flag: 0,
+                    update_time: seq,
+                    update_seq: seq,
+                });
+                self.set_detail(id, server_copy(&request.xml), seq);
+                bail!("synthetic add reply lost")
             }
         }
     }
@@ -556,7 +646,7 @@ async fn an_edit_uploads_a_new_body_and_replaces_the_whole_note() {
     let change = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
     assert_eq!(
         (change.id, change.outcome, change.service_code),
-        (NOTE_ID, FavoriteChangeOutcome::Applied, None)
+        (NOTE_ID, FavoriteNoteChangeOutcome::Applied, None)
     );
     assert_eq!(change.profile_error, None);
     let html = favorite_note_html(text);
@@ -616,7 +706,7 @@ async fn an_edit_uploads_a_new_body_and_replaces_the_whole_note() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_conflict_with_another_device_is_refused_and_nothing_is_stored() {
+async fn a_conflict_with_another_device_saves_a_conflict_copy_and_leaves_original_untouched() {
     let newer = stored_note(2, OTHER_DEVICE, "");
     let answer = Answer::Refused(EDIT_VERSION_CONFLICT, newer, OTHER_DEVICE.into());
     let (_temporary, core, server) =
@@ -627,14 +717,15 @@ async fn a_conflict_with_another_device_is_refused_and_nothing_is_stored() {
         .await
         .unwrap();
     assert_eq!(
-        (change.outcome, change.service_code),
-        (FavoriteChangeOutcome::Refused, Some(EDIT_VERSION_CONFLICT))
+        (change.outcome, change.conflict_copy_id, change.service_code),
+        (FavoriteNoteChangeOutcome::ConflictCopy, Some(42), None)
     );
     assert_eq!(server.edits().len(), 1);
+    assert_eq!(server.adds().len(), 1);
     assert_eq!(stored(&core).content, before.content);
 
-    // Same device and same version (v2), but a different body dataid: still
-    // refused, not mistaken for our own edit.
+    // Same device and same version (v2), but a different body dataid: still a
+    // true conflict (saves a conflict copy), not mistaken for our own edit.
     let other_own = stored_note(2, &own_device(), "");
     server.answers.lock().unwrap().push_back(Answer::Refused(
         EDIT_VERSION_CONFLICT,
@@ -646,9 +737,10 @@ async fn a_conflict_with_another_device_is_refused_and_nothing_is_stored() {
         .await
         .unwrap();
     assert_eq!(
-        (change.outcome, change.service_code),
-        (FavoriteChangeOutcome::Refused, Some(EDIT_VERSION_CONFLICT))
+        (change.outcome, change.conflict_copy_id, change.service_code),
+        (FavoriteNoteChangeOutcome::ConflictCopy, Some(43), None)
     );
+    assert_eq!(stored(&core).content, before.content);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -668,8 +760,10 @@ async fn a_conflict_with_our_own_edit_stores_the_xml_and_allows_a_follow_up_edit
         .unwrap();
     assert_eq!(
         (change.outcome, change.service_code, change.profile_error),
-        (FavoriteChangeOutcome::Applied, None, None)
+        (FavoriteNoteChangeOutcome::Applied, None, None)
     );
+    assert_eq!(change.conflict_copy_id, None);
+    assert!(server.adds().is_empty());
     let sent_xml = server.edits().remove(0);
     // The server copy from the -435 reply was stored immediately (even with
     // update_seq = 0 and edit_count 4 > sent XML version 2), while `version`
@@ -684,7 +778,7 @@ async fn a_conflict_with_our_own_edit_stores_the_xml_and_allows_a_follow_up_edit
         .edit_favorite_note("one", NOTE_ID, "after own conflict")
         .await
         .unwrap();
-    assert_eq!(second.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(second.outcome, FavoriteNoteChangeOutcome::Applied);
     let second_xml = server.edits()[1].clone();
     assert_eq!(parse_favorite_note(&second_xml).unwrap().version, 3);
     let after_second = stored(&core);
@@ -706,8 +800,10 @@ async fn another_refusal_is_reported_with_its_code() {
         .unwrap();
     assert_eq!(
         (change.outcome, change.service_code),
-        (FavoriteChangeOutcome::Refused, Some(-399))
+        (FavoriteNoteChangeOutcome::Refused, Some(-399))
     );
+    assert_eq!(change.conflict_copy_id, None);
+    assert!(_server.adds().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -723,7 +819,7 @@ async fn a_lost_reply_is_checked_with_one_sync() {
         .edit_favorite_note("one", NOTE_ID, "lost")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Unconfirmed);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
     assert_eq!(
         parse_favorite_note(&stored(&core).content).unwrap().version,
         1
@@ -734,7 +830,7 @@ async fn a_lost_reply_is_checked_with_one_sync() {
         .edit_favorite_note("one", NOTE_ID, "lost again")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     assert_eq!(stored(&core).content, server_copy(&server.edits()[1]));
     assert!(server.sent().contains(&Sent::Details(vec![NOTE_ID])));
 }
@@ -753,7 +849,7 @@ async fn a_lost_reply_where_another_edit_saved_the_same_version_is_unconfirmed()
         .edit_favorite_note("one", NOTE_ID, "mine")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Unconfirmed);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
     assert_eq!(
         parse_favorite_note(&stored(&core).content)
             .unwrap()
@@ -774,7 +870,7 @@ async fn a_lost_reply_where_another_edit_saved_the_same_version_is_unconfirmed()
         .edit_favorite_note("one", NOTE_ID, "mine again")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Unconfirmed);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -813,7 +909,7 @@ async fn a_tagged_note_keeps_its_tags_across_an_edit_and_sync() {
         .edit_favorite_note("one", NOTE_ID, "still tagged")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     let sent_xml = server.edits().remove(0);
     assert!(sent_xml.ends_with(
         "</datalist><taglist><tag>Work</tag><tag>Pinned</tag></taglist>\
@@ -858,7 +954,7 @@ async fn an_8756_hit_skips_the_upload() {
         .edit_favorite_note("one", NOTE_ID, "cached body")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     assert!(
         !server
             .sent()
@@ -884,7 +980,7 @@ async fn a_note_with_a_body_item_and_no_text_item_can_be_edited() {
         .edit_favorite_note("one", NOTE_ID, "now has text")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     let xml = server.edits().remove(0);
     let parsed = parse_favorite_note(&xml).unwrap();
     assert_eq!(
@@ -922,7 +1018,7 @@ async fn a_not_sent_error_runs_no_confirm_or_sync() {
         .edit_favorite_note("one", NOTE_ID, "actually sent")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
 }
 
@@ -940,7 +1036,7 @@ async fn an_empty_reply_xml_falls_back_to_the_sent_xml() {
         .unwrap();
     assert_eq!(
         (change.outcome, change.profile_error),
-        (FavoriteChangeOutcome::Applied, None)
+        (FavoriteNoteChangeOutcome::Applied, None)
     );
     let sent_xml = server.edits().remove(0);
     let after = stored(&core);
@@ -990,7 +1086,7 @@ async fn unknown_tag_refresh_runs_a_fresh_detail_read_and_does_not_roll_back() {
         .edit_favorite_note("one", NOTE_ID, "on top of v3")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     assert_eq!(
         server.sent()[..3],
         [
@@ -1072,7 +1168,7 @@ async fn a_stale_row_is_refreshed_before_editing_and_incomplete_rows_are_refused
         .edit_favorite_note("one", NOTE_ID, "fresh edit")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     let sent_xml = server.edits().remove(0);
     assert!(sent_xml.contains("<version>2</version>"));
     assert!(sent_xml.contains("<tag>Recipes</tag>"));
@@ -1105,7 +1201,7 @@ async fn a_stale_row_is_refreshed_before_editing_and_incomplete_rows_are_refused
         .edit_favorite_note("one", NOTE_ID, "after needs update")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     assert_eq!(parse_favorite_note(&server.edits()[0]).unwrap().version, 3);
 
     // If the row is still not Complete after 402 (e.g., 402 omitted the item
@@ -1178,7 +1274,7 @@ async fn a_row_changed_during_upload_is_rebuilt_or_refused_before_sending_edit()
         .edit_favorite_note("one", NOTE_ID, "rebuilt text")
         .await
         .unwrap();
-    assert_eq!(change.outcome, FavoriteChangeOutcome::Applied);
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
     assert_eq!(
         server
             .sent()
@@ -1289,3 +1385,6 @@ async fn only_a_stored_note_of_plain_text_is_edited() {
     assert!(codes::FAVORITE_NOT_A_NOTE.is(&error), "{error:#}");
     assert!(server.sent().is_empty());
 }
+
+#[path = "favorites_note_conflict_tests.rs"]
+mod conflict_tests;

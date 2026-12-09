@@ -247,7 +247,13 @@ fn notes_with_more_than_plain_text_are_not_edited_here() {
         "<title>Conflicting edit(2026-12-8)</title><deviceid>",
     );
     let note = parse_favorite_note(&titled).unwrap();
-    assert_eq!(note.other_fields, ["title"]);
+    assert_eq!(note.title, "Conflicting edit(2026-12-8)");
+    assert!(note.other_fields.is_empty());
+    assert!(!note.is_plain_text());
+
+    let described = stored(2, DEVICE, "").replace("<deviceid>", "<desc>note</desc><deviceid>");
+    let note = parse_favorite_note(&described).unwrap();
+    assert_eq!(note.other_fields, ["desc"]);
     assert!(!note.is_plain_text());
 
     let to_user = stored(2, DEVICE, "").replace("<createtime>", "<tousr>x</tousr><createtime>");
@@ -267,4 +273,121 @@ fn notes_with_more_than_plain_text_are_not_edited_here() {
     assert!(
         parse_favorite_note(&stored(1, DEVICE, "").replace("<version>1", "<version>x")).is_err()
     );
+}
+
+#[test]
+fn conflict_title_uses_unpadded_date_and_matches_official_prefixes() {
+    assert_eq!(
+        favorite_note_conflict_title("", 2026, 12, 9).unwrap(),
+        "Conflicting edit(2026-12-9)"
+    );
+    assert_eq!(
+        favorite_note_conflict_title("", 2026, 1, 5).unwrap(),
+        "Conflicting edit(2026-1-5)"
+    );
+    assert_eq!(
+        favorite_note_conflict_title("Existing", 2026, 12, 9).unwrap(),
+        "Conflicting edit(2026-12-9)Existing"
+    );
+    assert!(favorite_note_conflict_title("", 0, 12, 9).is_err());
+    assert!(favorite_note_conflict_title("", 2026, 0, 9).is_err());
+    assert!(favorite_note_conflict_title("", 2026, 13, 9).is_err());
+    assert!(favorite_note_conflict_title("", 2026, 12, 0).is_err());
+    assert!(favorite_note_conflict_title("", 2026, 12, 32).is_err());
+
+    for valid in [
+        "Conflicting edit(2026-12-9)",
+        "Conflicting edit(2026-1-5)",
+        "冲突的修改(2026-12-9)",
+        "衝突的修改(2026-12-9)",
+    ] {
+        assert!(is_favorite_note_conflict_title(valid, ""), "{valid}");
+        assert!(!is_favorite_note_conflict_title(valid, "Other"), "{valid}");
+    }
+    assert!(is_favorite_note_conflict_title(
+        "Conflicting edit(2026-12-9)My note",
+        "My note"
+    ));
+    for invalid in [
+        "",
+        "Conflicting edit",
+        "Conflicting edit (2026-12-9)",
+        "Conflicting edit(2026-12-09)",
+        "Conflicting edit(2026-01-5)",
+        "Conflicting edit(2026-13-9)",
+        "Conflicting edit(2026-12-32)",
+        "Conflicting edit(2026-12-9)extra",
+        "Other(2026-12-9)",
+    ] {
+        assert!(!is_favorite_note_conflict_title(invalid, ""), "{invalid}");
+    }
+}
+
+#[test]
+fn a_conflict_copy_writes_title_fresh_source_rolled_back_version_and_tags() {
+    // Expected XML is written by hand from static analysis of the official
+    // Linux client's conflict-copy builder (`<title>` immediately after
+    // `<version>` and before `<deviceid>`, pre-edit `<version>`, fresh random
+    // `sourceid`, kept `<createtime>`, body/text data items and tag lists).
+    const COPY_SOURCE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let xml = stored(3, "b3RoZXItZGV2aWNlLWlkLTE=", "").replace(
+        "<taglist></taglist><tagidlist></tagidlist>",
+        "<taglist><tag>Work &amp; home</tag></taglist><tagidlist><tagid>9</tagid></tagidlist>",
+    );
+    let note = parse_favorite_note(&xml).unwrap();
+    let text = "lab note line one\n\na < b & \"c\" 'd'\nedited line";
+    let mut edit = note
+        .edit(
+            text,
+            DEVICE,
+            "11111111111111111111111111111111",
+            "22222222222222222222222222222222",
+        )
+        .unwrap();
+    let html = favorite_note_html(text);
+    edit.item.body = Some(FavoriteCdnFile {
+        url: "synthetic-new-file-id".into(),
+        key: "ffeeddccbbaa99887766554433221100".into(),
+        digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
+    });
+    let title = favorite_note_conflict_title("", 2026, 12, 9).unwrap();
+    let copy = edit.conflict_copy(COPY_SOURCE, &title).unwrap();
+    let copy_xml = copy.xml().unwrap();
+    let expected = format!(
+        "<favitem type=\"18\"><ctrlflag>127</ctrlflag><version>3</version>\
+         <title>Conflicting edit(2026-12-9)</title>\
+         <deviceid>{DEVICE}</deviceid>\
+         <source sourcetype=\"6\" sourceid=\"{COPY_SOURCE}\">\
+         <fromusr>wxid_self</fromusr><createtime>1800000000</createtime></source>\
+         <datalist><dataitem datatype=\"8\" dataid=\"11111111111111111111111111111111\" \
+         datasourceid=\"{COPY_SOURCE}\" htmlid=\"WeNoteHtmlFile\">\
+         <datafmt>.htm</datafmt><datatitle>11111111111111111111111111111111.htm</datatitle>\
+         <datadesc>96B</datadesc><cdn_dataurl>synthetic-new-file-id</cdn_dataurl>\
+         <cdn_datakey>ffeeddccbbaa99887766554433221100</cdn_datakey>\
+         <head256md5>a3506176752a9773c59003b4e02a9fd6</head256md5>\
+         <fullmd5>a3506176752a9773c59003b4e02a9fd6</fullmd5>\
+         <fullsize>96</fullsize></dataitem>\
+         <dataitem datatype=\"1\" dataid=\"22222222222222222222222222222222\" htmlid=\"-1\">\
+         <datadesc>lab note line one\na &lt; b &amp; \"c\" 'd'\nedited line\n</datadesc>\
+         </dataitem></datalist>\
+         <taglist><tag>Work &amp; home</tag></taglist>\
+         <tagidlist><tagid>9</tagid></tagidlist></favitem>"
+    );
+    assert_eq!(copy_xml, expected);
+
+    // Round-trip through parse_favorite_note extracts the conflict title and
+    // body digest while still refusing to edit a titled note as plain text.
+    let parsed = parse_favorite_note(&copy_xml).unwrap();
+    assert_eq!(parsed.title, "Conflicting edit(2026-12-9)");
+    assert_eq!(parsed.version, 3);
+    assert_eq!(parsed.source_id, COPY_SOURCE);
+    assert_eq!(parsed.created_at, 1_800_000_000);
+    assert_eq!(parsed.body_full_md5, "a3506176752a9773c59003b4e02a9fd6");
+    assert_eq!(parsed.tags, ["Work & home"]);
+    assert_eq!(parsed.tag_ids, [9]);
+    assert!(!parsed.is_plain_text());
+
+    // Empty source ID or empty title is rejected.
+    assert!(edit.conflict_copy("", &title).is_err());
+    assert!(edit.conflict_copy(COPY_SOURCE, "").is_err());
 }

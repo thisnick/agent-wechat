@@ -28,6 +28,15 @@ use serde::{Deserialize, Serialize};
 /// than the server's. The reply carries the server's copy
 /// ([`FavoriteEditReply::xml`]) and the device that saved it.
 pub const EDIT_VERSION_CONFLICT: i32 = -435;
+/// English prefix the official client writes on a conflict-copy note's
+/// `<title>`, directly before `({year}-{month}-{day})` and any existing
+/// `<title>`.
+pub const CONFLICT_NOTE_TITLE_PREFIX: &str = "Conflicting edit";
+
+/// All localized conflict-copy title prefixes embedded in the official client
+/// (English, Simplified Chinese and Traditional Chinese).
+const CONFLICT_NOTE_TITLE_PREFIXES: &[&str] =
+    &[CONFLICT_NOTE_TITLE_PREFIX, "冲突的修改", "衝突的修改"];
 
 /// `ModFavIndex` key of the whole-object replacement.
 const OBJECT_INDEX: u64 = 1;
@@ -40,6 +49,65 @@ const TEXT_HTML_ID: &str = "-1";
 const MAX_FAILED_FILES: usize = 1024;
 /// Most tags one stored note may carry.
 const MAX_TAGS: usize = 1024;
+
+/// Format a conflict-copy note's `<title>`, as the official client builds it:
+/// [`CONFLICT_NOTE_TITLE_PREFIX`] followed immediately by `({year}-{month}-{day})`
+/// with unpadded month and day, followed immediately by `original_title`.
+pub fn favorite_note_conflict_title(
+    original_title: &str,
+    year: i32,
+    month: u32,
+    day: u32,
+) -> Result<String> {
+    ensure!(
+        year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day),
+        "Invalid date for conflict note title"
+    );
+    let title = format!("{CONFLICT_NOTE_TITLE_PREFIX}({year}-{month}-{day}){original_title}");
+    ensure!(
+        title.len() <= MAX_XML,
+        "Favorite conflict title is too long"
+    );
+    Ok(title)
+}
+
+/// True when `title` has the official client's conflict-copy form for a note
+/// whose `<title>` was `original_title`: a known official prefix (English or
+/// Chinese), immediately followed by `({year}-{month}-{day})` with unpadded
+/// numeric fields, immediately followed by `original_title`.
+pub fn is_favorite_note_conflict_title(title: &str, original_title: &str) -> bool {
+    let Some(rest) = CONFLICT_NOTE_TITLE_PREFIXES
+        .iter()
+        .find_map(|prefix| title.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let Some(after_open) = rest.strip_prefix('(') else {
+        return false;
+    };
+    let Some((date, suffix)) = after_open.split_once(')') else {
+        return false;
+    };
+    if suffix != original_title {
+        return false;
+    }
+    let mut parts = date.split('-');
+    let (Some(year), Some(month), Some(day), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let unpadded = |part: &str| {
+        !part.is_empty() && !part.starts_with('0') && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if !unpadded(year) || !unpadded(month) || !unpadded(day) {
+        return false;
+    }
+    matches!(
+        (year.parse::<i32>(), month.parse::<u32>(), day.parse::<u32>()),
+        (Ok(y), Ok(m), Ok(d)) if y > 0 && (1..=12).contains(&m) && (1..=31).contains(&d)
+    )
+}
 
 /// The reply to an edit (CGI 426 with the replace-object index).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +181,63 @@ impl FavoriteNoteEdit {
     /// `<title>` or `<desc>`, and none of the elements the server adds to its
     /// copy.
     pub fn xml(&self) -> Result<String> {
-        self.item.xml_with_tags(&self.tags, &self.tag_ids)
+        self.item
+            .xml_with_title_and_tags("", &self.tags, &self.tag_ids)
+    }
+
+    /// Build a conflict copy of this edit, as the official client does after a
+    /// true [`EDIT_VERSION_CONFLICT`]: keeps the edited text, uploaded body
+    /// file, data IDs, device ID, creation time and tags, rolls `<version>`
+    /// back by one (at least 1), sets the fresh `source_id`, and sets
+    /// `<title>` to `title` (from [`favorite_note_conflict_title`]).
+    pub fn conflict_copy(&self, source_id: &str, title: &str) -> Result<FavoriteNoteConflictCopy> {
+        ensure!(
+            !source_id.is_empty() && source_id.len() <= MAX_ID,
+            "Favorite conflict copy source ID is empty or too long"
+        );
+        ensure!(
+            !title.is_empty() && title.len() <= MAX_XML,
+            "Favorite conflict copy title is empty or too long"
+        );
+        let mut item = self.item.clone();
+        item.source_id = source_id.to_owned();
+        item.version = item.version.saturating_sub(1).max(1);
+        Ok(FavoriteNoteConflictCopy {
+            item,
+            title: title.to_owned(),
+            tags: self.tags.clone(),
+            tag_ids: self.tag_ids.clone(),
+        })
+    }
+}
+
+/// A conflict copy of an edited plain-text note, ready to be sent with CGI 401
+/// as a new note after a true [`EDIT_VERSION_CONFLICT`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteNoteConflictCopy {
+    /// The conflict copy's note fields: edited text, uploaded body file,
+    /// data IDs, device ID, fresh random source ID, original creation time,
+    /// and rolled-back pre-edit version.
+    pub item: FavoriteNoteItem,
+    /// The conflict copy's `<title>`, from [`favorite_note_conflict_title`].
+    pub title: String,
+    /// Names of the note's tags (`<taglist>`), kept from the edited note.
+    pub tags: Vec<String>,
+    /// IDs of the note's tags (`<tagidlist>`), kept with [`Self::tags`].
+    pub tag_ids: Vec<u32>,
+}
+
+impl FavoriteNoteConflictCopy {
+    /// The `<favitem>` XML the official client writes for a conflict copy:
+    /// `<ctrlflag>`, `<version>`, `<title>`, `<deviceid>`, `<source>`,
+    /// `<datalist>` and optional tag lists.
+    pub fn xml(&self) -> Result<String> {
+        ensure!(
+            !self.title.is_empty(),
+            "Favorite conflict copy title is empty"
+        );
+        self.item
+            .xml_with_title_and_tags(&self.title, &self.tags, &self.tag_ids)
     }
 }
 
@@ -126,6 +250,8 @@ pub struct FavoriteStoredNote {
     pub control_flags: String,
     /// `<version>`: how many times the note was saved.
     pub version: u32,
+    /// `<title>`, or empty.
+    pub title: String,
     /// `<deviceid>` of the device that saved it last, or empty.
     pub device_id: String,
     /// `<source sourceid>`.
@@ -153,17 +279,19 @@ pub struct FavoriteStoredNote {
     /// `<tagidlist><tagid>` values, in order.
     pub tag_ids: Vec<u32>,
     /// Elements and source fields an edit of plain text would not carry
-    /// over, such as `<title>` or `<desc>`, by name.
+    /// over, such as `<desc>`, by name.
     pub other_fields: Vec<String>,
 }
 
 impl FavoriteStoredNote {
     /// True when the note holds plain text only: one body file, at most one
-    /// text data item, no attachment, and nothing [`Self::edit`] would drop.
+    /// text data item, no attachment, no `<title>`, and nothing [`Self::edit`]
+    /// would drop.
     pub fn is_plain_text(&self) -> bool {
         self.body_items == 1
             && self.text_items <= 1
             && self.media_items == 0
+            && self.title.is_empty()
             && self.other_fields.is_empty()
             && self.control_flags == super::NOTE_CONTROL_FLAGS
             && self.source_type == "6"
@@ -260,6 +388,7 @@ pub fn parse_favorite_note(xml: &str) -> Result<FavoriteStoredNote> {
                     .parse()
                     .context("Favorite version is not a number")?;
             }
+            "title" => note.title = text(child)?,
             "deviceid" => note.device_id = text(child)?,
             "source" => read_source(child, &mut note)?,
             "datalist" => read_data_items(child, &mut note)?,

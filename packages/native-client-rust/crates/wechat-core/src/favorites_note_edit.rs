@@ -35,10 +35,12 @@
 //!   the server's copy was saved by this device with the version and body file
 //!   this edit sent, it is this edit, sent before with its reply lost: the
 //!   server's copy is stored on the row just like an applied reply, and it
-//!   counts as applied, as the official client counts it. Otherwise the edit
-//!   is refused with that service code and nothing is stored. The official
-//!   client then saves the edit as a separate "conflicting edit" note; this
-//!   daemon does not: the caller reads the note again and decides.
+//!   counts as applied, as the official client counts it. Otherwise (a true
+//!   conflict), the edit is saved as a separate conflict-copy note via CGI 401
+//!   titled `Conflicting edit({year}-{month}-{day})` in local time with a fresh
+//!   random source ID, reusing the uploaded body file and keeping the original
+//!   note's creation time and tags, and the original note is left untouched;
+//!   see `favorites_note_conflict.rs`.
 //! - Refused with another code, such as `-399` (CDN files not found): refused
 //!   with that service code; nothing is stored. Every edit uploads a new body
 //!   file, so editing again sends a fresh one.
@@ -46,17 +48,63 @@
 //!   now has this device's ID, the version and the body file this edit sent,
 //!   otherwise unconfirmed. Nothing is sent again.
 //!
-//! Unlike the official client, nothing is written to the row before the
-//! request: the official client keeps an edit pending locally so it can send
+//! Unlike the official client, nothing is written to the original row before
+//! CGI 426: the official client keeps an edit pending locally so it can send
 //! it again by itself, which this daemon never does, and a pending copy of
-//! the edit would make the check after a lost reply find it.
+//! the edit on the original row would make the check after a lost reply find
+//! it.
 use super::*;
+use ts_rs::TS;
 use wechat_protocol::favorites::{
     favorite_data_id, favorite_note_device_id, parse_favorite_note, FavoriteStoredNote,
+    EDIT_VERSION_CONFLICT,
 };
+
+#[path = "favorites_note_conflict.rs"]
+mod conflict;
 
 /// Durable intent of the profile writes an edit makes.
 const EDIT_INTENT: &str = "favorites-note-edit";
+
+/// What happened to a favorite note edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FavoriteNoteChangeOutcome {
+    /// WeChat replaced the note's text.
+    Applied,
+    /// The note changed elsewhere (service code -435): the edit was saved as a
+    /// new conflict-copy note (`conflictCopyId`) and the original note was left
+    /// untouched.
+    ConflictCopy,
+    /// WeChat refused the edit or the conflict copy; `serviceCode` gives its
+    /// result.
+    Refused,
+    /// WeChat's answer was lost and the sync that followed did not show the
+    /// change or conflict copy. Repeating the edit after a pending conflict
+    /// copy resends the copy with the same client ID instead of creating a
+    /// second one.
+    Unconfirmed,
+}
+
+/// The outcome of editing a favorite note's text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteNoteChange {
+    /// ID of the edited note.
+    pub id: u32,
+    /// What happened.
+    pub outcome: FavoriteNoteChangeOutcome,
+    /// Server ID of the new conflict-copy note when `outcome` is
+    /// `conflict_copy` (or returned by WeChat on a refused copy); null
+    /// otherwise.
+    pub conflict_copy_id: Option<u32>,
+    /// WeChat's result code when it refused the edit or the conflict copy;
+    /// null otherwise.
+    pub service_code: Option<i32>,
+    /// Why the profile could not be updated after WeChat answered; null when
+    /// it was, or when nothing needed storing. The next sync updates it.
+    pub profile_error: Option<String>,
+}
 
 /// The fields identifying one sent edit when matching a `-435` reply or a
 /// synced note after a lost reply.
@@ -69,16 +117,34 @@ struct EditIdentity {
 
 /// What one edit step decided.
 enum EditStep {
-    Done(FavoriteChange),
-    /// The reply was lost: check the stored note after a sync for this edit.
-    Unknown(EditIdentity),
+    Done(FavoriteNoteChange),
+    /// The CGI 426 reply was lost: check the stored note after a sync for this
+    /// edit.
+    UnknownEdit(EditIdentity),
+    /// The conflict copy's CGI 401 reply was lost: run one sync and look the
+    /// copy up by its `source_id`.
+    UnknownConflictCopy {
+        source_id: String,
+    },
 }
 
-/// The outcome of an edit with no service code or profile error.
-fn edit_outcome(id: u32, outcome: FavoriteChangeOutcome) -> FavoriteChange {
-    FavoriteChange {
+/// The outcome of an edit with no conflict copy, service code or profile error.
+fn note_outcome(id: u32, outcome: FavoriteNoteChangeOutcome) -> FavoriteNoteChange {
+    FavoriteNoteChange {
         id,
         outcome,
+        conflict_copy_id: None,
+        service_code: None,
+        profile_error: None,
+    }
+}
+
+/// The outcome of an edit saved as a conflict copy with server ID `copy_id`.
+fn conflict_copy_outcome(id: u32, copy_id: u32) -> FavoriteNoteChange {
+    FavoriteNoteChange {
+        id,
+        outcome: FavoriteNoteChangeOutcome::ConflictCopy,
+        conflict_copy_id: Some(copy_id),
         service_code: None,
         profile_error: None,
     }
@@ -101,7 +167,7 @@ impl Core {
         account: &str,
         id: u32,
         text: &str,
-    ) -> Result<FavoriteChange> {
+    ) -> Result<FavoriteNoteChange> {
         check_note_text(text)?;
         // Run as a task of its own, like an add: once the request may have
         // been sent, the caller giving up does not stop the step or the
@@ -118,7 +184,7 @@ impl Core {
         account: &str,
         id: u32,
         text: String,
-    ) -> Result<FavoriteChange> {
+    ) -> Result<FavoriteNoteChange> {
         let _editing = self.lock_operation(account, "favorite_note_edit").await?;
         let sent = Arc::new(AtomicBool::new(false));
         let synced = Arc::new(AtomicBool::new(false));
@@ -135,9 +201,14 @@ impl Core {
                         .await?;
                     match step {
                         EditStep::Done(change) => Ok(change),
-                        EditStep::Unknown(identity) => {
+                        EditStep::UnknownEdit(identity) => {
                             sync_marker.store(true, Ordering::Release);
                             core.confirm_note_edit(&account, fence, id, identity).await
+                        }
+                        EditStep::UnknownConflictCopy { source_id } => {
+                            sync_marker.store(true, Ordering::Release);
+                            core.confirm_conflict_copy(&account, fence, id, source_id)
+                                .await
                         }
                     }
                 }
@@ -290,6 +361,7 @@ impl Core {
         // changed while the lock was released, rebuild from the fresh row
         // while keeping the uploaded body.
         let (fresh_seq, fresh_content, fresh_note) = self.stored_plain_note(account, id)?;
+        let original_title = fresh_note.title.clone();
         if fresh_seq != snapshot_seq || fresh_content != snapshot_content {
             let body = edit.item.body.take();
             let mut rebuilt = fresh_note.edit(
@@ -305,7 +377,7 @@ impl Core {
         let identity = EditIdentity {
             device_id,
             version: edit.item.version,
-            body_data_id: edit.item.body_data_id,
+            body_data_id: edit.item.body_data_id.clone(),
             body_full_md5: edit
                 .item
                 .body
@@ -329,7 +401,7 @@ impl Core {
                 }
                 return Err(error);
             }
-            Err(_) => return Ok(EditStep::Unknown(identity)),
+            Err(_) => return Ok(EditStep::UnknownEdit(identity)),
         };
         let own_edit = reply.is_own_edit(
             &identity.device_id,
@@ -338,11 +410,24 @@ impl Core {
             &identity.body_full_md5,
         );
         if !reply.applied() && !own_edit {
-            let mut change = edit_outcome(id, FavoriteChangeOutcome::Refused);
+            if reply.ret == EDIT_VERSION_CONFLICT {
+                return self.save_conflict_copy_step(
+                    account,
+                    call,
+                    id,
+                    &original_title,
+                    &edit,
+                    &identity.body_full_md5,
+                    &location,
+                    &keys,
+                    &options,
+                );
+            }
+            let mut change = note_outcome(id, FavoriteNoteChangeOutcome::Refused);
             change.service_code = Some(reply.ret);
             return Ok(EditStep::Done(change));
         }
-        let mut change = edit_outcome(id, FavoriteChangeOutcome::Applied);
+        let mut change = note_outcome(id, FavoriteNoteChangeOutcome::Applied);
         let edited = wechat_profile::FavoriteEdited {
             id,
             // The server's copy, or the XML sent when the reply has none.
@@ -372,7 +457,7 @@ impl Core {
         fence: SessionFence,
         id: u32,
         identity: EditIdentity,
-    ) -> Result<FavoriteChange> {
+    ) -> Result<FavoriteNoteChange> {
         match self
             .sync_favorites(account, fence, FavoriteSyncScene::Notified)
             .await
@@ -393,12 +478,12 @@ impl Core {
                         &identity.body_full_md5,
                     )
                 });
-            Ok(edit_outcome(
+            Ok(note_outcome(
                 id,
                 if applied {
-                    FavoriteChangeOutcome::Applied
+                    FavoriteNoteChangeOutcome::Applied
                 } else {
-                    FavoriteChangeOutcome::Unconfirmed
+                    FavoriteNoteChangeOutcome::Unconfirmed
                 },
             ))
         })

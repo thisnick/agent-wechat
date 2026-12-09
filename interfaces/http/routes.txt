@@ -534,8 +534,8 @@ response FavoriteAdd.id | integer, required, nullable, min 0, format uint32 | Fa
 response FavoriteAdd.outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat added the message, or moved the time of the favorite that already holds it, as adding a message again in WeChat does. `refused` when WeChat refused; `serviceCode` gives its result. `unconfirmed` when WeChat's answer was lost and the sync that followed did not show the favorite: adding the message again sends the same request with the same client ID, unless the favorite has arrived by then. A note is different: adding the same text again makes another note.
 response FavoriteAdd.profileError | string, required, nullable | Why the profile could not be updated after WeChat answered; null when it was. The next sync updates it.
 response FavoriteAdd.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused; null otherwise.
-response FavoriteChange | object | The outcome of editing a favorite note's text, deleting a favorite, or renaming or deleting a tag.
-response FavoriteChange.id | integer, required, min 0, format uint32 | ID of the changed favorite, note or tag.
+response FavoriteChange | object | The outcome of deleting a favorite, or renaming or deleting a tag.
+response FavoriteChange.id | integer, required, min 0, format uint32 | Favorite or tag ID.
 response FavoriteChange.outcome | string, required, values applied|refused|unconfirmed | What happened.
 response FavoriteChange.profileError | string, required, nullable | Why the profile could not be updated after WeChat applied the change; null when it was, or when nothing needed storing. The next sync updates it.
 response FavoriteChange.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused the change; null otherwise.
@@ -562,6 +562,12 @@ response FavoriteList.nextCursor | string, required, nullable | Cursor of the ne
 response FavoriteList.usage | object, required, nullable | Storage usage, once WeChat has reported it since the daemon started. Null before that.
 response FavoriteList.usage.totalBytes | integer, required, min 0, format uint64 | Bytes available in total.
 response FavoriteList.usage.usedBytes | integer, required, min 0, format uint64 | Bytes in use.
+response FavoriteNoteChange | object | The outcome of editing a favorite note's text.
+response FavoriteNoteChange.conflictCopyId | integer, required, nullable, min 0, format uint32 | Server ID of the new conflict-copy note when `outcome` is `conflict_copy` (or returned by WeChat on a refused copy); null otherwise.
+response FavoriteNoteChange.id | integer, required, min 0, format uint32 | ID of the edited note.
+response FavoriteNoteChange.outcome | string, required, values applied|conflict_copy|refused|unconfirmed | What happened.
+response FavoriteNoteChange.profileError | string, required, nullable | Why the profile could not be updated after WeChat answered; null when it was, or when nothing needed storing. The next sync updates it.
+response FavoriteNoteChange.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused the edit or the conflict copy; null otherwise.
 response FavoriteTags | object | Every Favorites tag, in WeChat's order.
 response FavoriteTags.tags | array of object, required | The tags.
 response FavoriteTags.tags[] | object | A Favorites tag.
@@ -2829,7 +2835,7 @@ route POST /v1/accounts/{a}/uploads | scope send, request multipart, response un
 route POST /v1/daemon/shutdown | scope owner token, request untyped, response untyped | Stop the daemon. The body repeats the process ID, server ID and ownership generation from the status route, so a stale caller cannot stop a newer daemon.
 route POST /v1/profiles/official | scope admin, request OfficialProfileRequest, response OfficialProfileSelection, sdk request OfficialProfileRequest, sdk response OfficialProfileSelection | Find and attach an official WeChat profile on the daemon host as a new account. The token must cover every account.
 route POST /v1/tokens | scope owner token, request TokenRequest, response untyped, sdk request TokenRequest | Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.
-route PUT /v1/accounts/{a}/favorites/{id}/note | scope admin, request FavoriteNoteInput, response FavoriteChange, sdk response FavoriteChange | Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit.
+route PUT /v1/accounts/{a}/favorites/{id}/note | scope admin, request FavoriteNoteInput, response FavoriteNoteChange, sdk response FavoriteNoteChange | Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit. If the note changed elsewhere (-435), saves the edit as a conflict-copy note and leaves the original untouched.
 route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it. Takes no idempotency key: repeating it leaves the same state.

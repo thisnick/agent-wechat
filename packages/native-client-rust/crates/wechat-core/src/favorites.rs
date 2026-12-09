@@ -43,6 +43,7 @@ pub use add::*;
 
 #[path = "favorites_note_edit.rs"]
 mod note_edit;
+pub use note_edit::*;
 
 /// Most pages read from one stream in one run.
 const MAX_PAGES: usize = 64;

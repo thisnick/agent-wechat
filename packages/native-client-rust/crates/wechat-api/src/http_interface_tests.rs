@@ -64,6 +64,7 @@ payloads! {
     "FavoriteTagUpdate" => crate::favorites::FavoriteTagUpdate,
     "FavoriteTagsChange" => wechat_core::FavoriteTagsChange,
     "FavoriteChange" => wechat_core::FavoriteChange,
+    "FavoriteNoteChange" => wechat_core::FavoriteNoteChange,
     "StickerLanguageQuery" => crate::stickers::StickerLanguageQuery,
     "MomentsQuery" => crate::moments::MomentsQuery,
     "MomentQuery" => crate::moments::MomentQuery,

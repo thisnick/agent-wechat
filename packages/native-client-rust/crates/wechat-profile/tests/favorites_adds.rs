@@ -642,3 +642,94 @@ fn apply_favorite_edited_gates_on_xml_version_and_preserves_column_and_sync_stat
     assert!(!apply_favorite_edited(&location, &keys, &v5, &o).unwrap());
     assert_eq!(content_of(&db), bad_stored);
 }
+
+#[test]
+fn matching_rows_filters_by_type_and_needle_and_puts_server_rows_first() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let needle = "a3506176752a9773c59003b4e02a9fd6";
+    // Empty needle is rejected.
+    assert!(matches!(
+        reader(&location, &keys).favorite_rows_matching(18, ""),
+        Err(ProfileError::InvalidQuery)
+    ));
+    // Insert a pending note (server_id = 0), a different-type item with the
+    // same needle, and a synced note (server_id = 42).
+    let pending_xml = format!(
+        "<favitem type=\"18\"><title>Conflicting edit(2026-12-9)</title>\
+         <source sourcetype=\"6\" sourceid=\"s_pending\"/>\
+         <datalist><dataitem datatype=\"8\"><fullmd5>{needle}</fullmd5></dataitem></datalist></favitem>"
+    );
+    let pending_local = apply_favorite_new_item(
+        &location,
+        &keys,
+        &FavoriteNewItem {
+            item_type: 18,
+            source_id: "s_pending".into(),
+            from_user: "wxid_self".into(),
+            real_chat_name: String::new(),
+            xml: pending_xml.clone(),
+            update_time: 1_800_000_010,
+        },
+        &o,
+    )
+    .unwrap();
+    let other_type = apply_favorite_new_item(
+        &location,
+        &keys,
+        &FavoriteNewItem {
+            item_type: 1,
+            source_id: "s_text".into(),
+            from_user: "wxid_self".into(),
+            real_chat_name: String::new(),
+            xml: format!("<favitem type=\"1\"><desc>{needle}</desc></favitem>"),
+            update_time: 1_800_000_011,
+        },
+        &o,
+    )
+    .unwrap();
+    let synced_xml = format!(
+        "<favitem type=\"18\"><title>Conflicting edit(2026-12-9)</title>\
+         <source sourcetype=\"6\" sourceid=\"s_synced\"/>\
+         <datalist><dataitem datatype=\"8\"><fullmd5>{needle}</fullmd5></dataitem></datalist></favitem>"
+    );
+    let synced_local = apply_favorite_new_item(
+        &location,
+        &keys,
+        &FavoriteNewItem {
+            item_type: 18,
+            source_id: "s_synced".into(),
+            from_user: "wxid_self".into(),
+            real_chat_name: String::new(),
+            xml: synced_xml.clone(),
+            update_time: 1_800_000_012,
+        },
+        &o,
+    )
+    .unwrap();
+    apply_favorite_upload_result(
+        &location,
+        &keys,
+        synced_local,
+        &FavoriteUploadResult::Added {
+            id: 42,
+            update_seq: 100,
+            version: 1,
+            update_time: 1_800_000_013,
+        },
+        &o,
+    )
+    .unwrap();
+
+    let found = reader(&location, &keys)
+        .favorite_rows_matching(18, needle)
+        .unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].id, found[0].local_id), (42, synced_local));
+    assert_eq!((found[1].id, found[1].local_id), (0, pending_local));
+    assert_ne!(found[0].local_id, other_type);
+    assert!(reader(&location, &keys)
+        .favorite_rows_matching(18, "absent")
+        .unwrap()
+        .is_empty());
+}

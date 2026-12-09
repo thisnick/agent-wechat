@@ -203,12 +203,18 @@ impl FavoriteNoteItem {
     /// file's data item and, when the text has a line with text, one text
     /// data item. There is no `<title>` or `<desc>`.
     pub fn xml(&self) -> Result<String> {
-        self.xml_with_tags(&[], &[])
+        self.xml_with_title_and_tags("", &[], &[])
     }
 
-    /// The `<favitem>` XML the official editor sends, with optional tag lists
-    /// after `</datalist>` when editing a tagged note.
-    pub(super) fn xml_with_tags(&self, tags: &[String], tag_ids: &[u32]) -> Result<String> {
+    /// The `<favitem>` XML the official client writes, with an optional
+    /// `<title>` right after `<version>` and optional tag lists after
+    /// `</datalist>`.
+    pub(super) fn xml_with_title_and_tags(
+        &self,
+        title: &str,
+        tags: &[String],
+        tag_ids: &[u32],
+    ) -> Result<String> {
         for (value, what) in [
             (&self.own_username, "source user"),
             (&self.source_id, "source ID"),
@@ -241,6 +247,7 @@ impl FavoriteNoteItem {
         xml.open("favitem", &[("type", &NOTE_TYPE.to_string())])?;
         xml.leaf("ctrlflag", NOTE_CONTROL_FLAGS)?;
         xml.leaf("version", &self.version.to_string())?;
+        xml.optional("title", title)?;
         xml.optional("deviceid", &self.device_id)?;
         xml.open(
             "source",

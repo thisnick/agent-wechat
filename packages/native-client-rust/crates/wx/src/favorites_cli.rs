@@ -129,13 +129,17 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
             ..
         } => {
             let body = json!({ "text": note });
-            single(
+            let value = change(
                 remote,
                 reqwest::Method::PUT,
                 &format!("favorites/{id}/note"),
                 Some(body),
             )
-            .await
+            .await?;
+            if let Some(exit) = note_exit(&value)? {
+                outcome::set_exit(exit);
+            }
+            Ok(value)
         }
         FavoriteCommand::Set {
             id,
@@ -252,6 +256,18 @@ async fn remove(remote: &Remote, ids: &[u32]) -> Result<Value> {
 fn removal_exit(value: &Value) -> Result<Option<i32>> {
     let change: wechat_core::FavoriteChange = serde_json::from_value(value.clone())?;
     Ok(outcome_exit(change.outcome))
+}
+
+/// The exit status for a note edit: 9 when WeChat refused, 8 when it did not
+/// say; none when it applied the edit or saved a conflict copy.
+fn note_exit(value: &Value) -> Result<Option<i32>> {
+    let change: wechat_core::FavoriteNoteChange = serde_json::from_value(value.clone())?;
+    Ok(match change.outcome {
+        wechat_core::FavoriteNoteChangeOutcome::Applied
+        | wechat_core::FavoriteNoteChangeOutcome::ConflictCopy => None,
+        wechat_core::FavoriteNoteChangeOutcome::Refused => Some(9),
+        wechat_core::FavoriteNoteChangeOutcome::Unconfirmed => Some(8),
+    })
 }
 
 /// The exit status for an add: 9 when WeChat refused, 8 when it did not say.
@@ -474,7 +490,14 @@ mod tests {
                     |State(state): State<MockState>, Json(body): Json<Value>| async move {
                         state.seen.lock().unwrap().push(body);
                         let status = *state.outcome.lock().unwrap();
-                        Json(result(status))
+                        let copy_id = (status == "conflict_copy").then_some(42);
+                        Json(json!({
+                            "id": 7,
+                            "outcome": status,
+                            "conflictCopyId": copy_id,
+                            "serviceCode": null,
+                            "profileError": null
+                        }))
                     },
                 ),
             )
@@ -492,7 +515,12 @@ mod tests {
             Some("one".into()),
         );
 
-        for (status, expected_exit) in [("applied", 0), ("refused", 9), ("unconfirmed", 8)] {
+        for (status, expected_exit) in [
+            ("applied", 0),
+            ("conflict_copy", 0),
+            ("refused", 9),
+            ("unconfirmed", 8),
+        ] {
             *state.outcome.lock().unwrap() = status;
             outcome::set_exit(0);
             let value = run(
@@ -508,12 +536,16 @@ mod tests {
             .unwrap();
             assert_eq!(value["outcome"], status);
             assert_eq!(outcome::exit(), expected_exit);
+            if status == "conflict_copy" {
+                assert_eq!(value["conflictCopyId"], 42);
+            }
         }
         outcome::set_exit(0);
         assert_eq!(
             *state.seen.lock().unwrap(),
             vec![
                 json!({ "text": "body-applied" }),
+                json!({ "text": "body-conflict_copy" }),
                 json!({ "text": "body-refused" }),
                 json!({ "text": "body-unconfirmed" }),
             ]

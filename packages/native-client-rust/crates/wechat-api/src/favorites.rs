@@ -8,8 +8,8 @@
 use super::*;
 use axum::routing::{patch, put};
 use wechat_core::{
-    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
-    FavoriteTagsChange, FavoriteType,
+    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteNoteChange, FavoriteTagName,
+    FavoriteTags, FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
@@ -186,7 +186,7 @@ async fn set_note(
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
     Json(input): Json<FavoriteNoteInput>,
-) -> ApiResult<Json<FavoriteChange>> {
+) -> ApiResult<Json<FavoriteNoteChange>> {
     c.require(Some(&a), "admin")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
     Ok(Json(

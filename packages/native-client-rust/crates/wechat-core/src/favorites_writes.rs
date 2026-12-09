@@ -57,12 +57,11 @@ pub enum FavoriteChangeOutcome {
     Unconfirmed,
 }
 
-/// The outcome of editing a favorite note's text, deleting a favorite, or
-/// renaming or deleting a tag.
+/// The outcome of deleting a favorite, or renaming or deleting a tag.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteChange {
-    /// ID of the changed favorite, note or tag.
+    /// Favorite or tag ID.
     pub id: u32,
     /// What happened.
     pub outcome: FavoriteChangeOutcome,

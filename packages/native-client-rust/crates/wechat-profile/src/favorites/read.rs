@@ -197,6 +197,24 @@ fn item_row(row: &Row<'_>) -> rusqlite::Result<FavoriteItem> {
     })
 }
 
+fn source_row(row: &Row<'_>) -> rusqlite::Result<FavoriteSourceRow> {
+    let number = |index| Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(index)?.unwrap_or(0));
+    Ok(FavoriteSourceRow {
+        local_id: row.get(0)?,
+        id: number(1)? as u32,
+        item_type: number(2)? as i32,
+        update_time: number(3)? as u32,
+        content: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        upload_status: row
+            .get::<_, Option<i64>>(5)?
+            .and_then(FavoriteUploadStatus::from_stored),
+        trans_res_status: row
+            .get::<_, Option<i64>>(6)?
+            .and_then(FavoriteTransferStatus::from_stored),
+        upload_error_code: number(7)?,
+    })
+}
+
 fn with_tags(db: &Connection, mut item: FavoriteItem) -> Result<FavoriteItem> {
     let mut query = db.prepare_cached(
         "SELECT tag_server_id FROM fav_bind_tag_db_item WHERE fav_local_id=?1 ORDER BY rowid",
@@ -352,25 +370,38 @@ impl ProfileReader {
              ORDER BY COALESCE(server_id,0)=0, local_id LIMIT ?2",
         )?;
         let rows = statement
-            .query_map(params![source_id, MAX_SOURCE_ROWS as i64], |row| {
-                let number = |index| {
-                    Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(index)?.unwrap_or(0))
-                };
-                Ok(FavoriteSourceRow {
-                    local_id: row.get(0)?,
-                    id: number(1)? as u32,
-                    item_type: number(2)? as i32,
-                    update_time: number(3)? as u32,
-                    content: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    upload_status: row
-                        .get::<_, Option<i64>>(5)?
-                        .and_then(FavoriteUploadStatus::from_stored),
-                    trans_res_status: row
-                        .get::<_, Option<i64>>(6)?
-                        .and_then(FavoriteTransferStatus::from_stored),
-                    upload_error_code: number(7)?,
-                })
-            })?
+            .query_map(params![source_id, MAX_SOURCE_ROWS as i64], source_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Rows of `item_type` whose stored XML contains `needle`, rows on the
+    /// server first and newest row first within each group, including rows not
+    /// on the server yet (`id == 0`). Used to look up an existing conflict copy
+    /// by its body digest before creating another. Fails with
+    /// [`ProfileError::InvalidQuery`] when `needle` is empty.
+    pub fn favorite_rows_matching(
+        &self,
+        item_type: i32,
+        needle: &str,
+    ) -> Result<Vec<FavoriteSourceRow>> {
+        if needle.is_empty() {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let Some(db) = self.favorite_database()? else {
+            return Ok(Vec::new());
+        };
+        let mut statement = db.prepare(
+            "SELECT local_id,server_id,type,update_time,content,upload_status,trans_res_status,\
+             upload_error_code \
+             FROM fav_db_item WHERE type=?1 AND instr(content,?2)>0 \
+             ORDER BY COALESCE(server_id,0)=0, local_id DESC LIMIT ?3",
+        )?;
+        let rows = statement
+            .query_map(
+                params![item_type, needle, MAX_SOURCE_ROWS as i64],
+                source_row,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }

@@ -28,9 +28,9 @@ mod favorites;
 pub use favorites::{
     Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage,
     FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
-    FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
-    FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
-    FavoriteTagsChange, FavoriteType, FavoriteUsage,
+    FavoriteLocation, FavoriteNoteChange, FavoriteNoteChangeOutcome, FavoriteSource,
+    FavoriteStatus, FavoriteSummary, FavoriteTag, FavoriteTagAction, FavoriteTagEdit,
+    FavoriteTagName, FavoriteTagRef, FavoriteTags, FavoriteTagsChange, FavoriteType, FavoriteUsage,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;

@@ -570,7 +570,7 @@ export type FavoriteTagName = number | string;
 export type FavoriteChangeOutcome = "applied" | "refused" | "unconfirmed";
 export type FavoriteChange = {
 /**
- * ID of the changed favorite, note or tag.
+ * Favorite or tag ID.
  */
 id: number,
 /**
@@ -585,6 +585,32 @@ serviceCode: number | null,
  * Why the profile could not be updated after WeChat applied the change;
  * null when it was, or when nothing needed storing. The next sync
  * updates it.
+ */
+profileError: string | null, };
+export type FavoriteNoteChangeOutcome = "applied" | "conflict_copy" | "refused" | "unconfirmed";
+export type FavoriteNoteChange = {
+/**
+ * ID of the edited note.
+ */
+id: number,
+/**
+ * What happened.
+ */
+outcome: FavoriteNoteChangeOutcome,
+/**
+ * Server ID of the new conflict-copy note when `outcome` is
+ * `conflict_copy` (or returned by WeChat on a refused copy); null
+ * otherwise.
+ */
+conflictCopyId: number | null,
+/**
+ * WeChat's result code when it refused the edit or the conflict copy;
+ * null otherwise.
+ */
+serviceCode: number | null,
+/**
+ * Why the profile could not be updated after WeChat answered; null when
+ * it was, or when nothing needed storing. The next sync updates it.
  */
 profileError: string | null, };
 export type FavoriteTagAction = "add" | "remove";

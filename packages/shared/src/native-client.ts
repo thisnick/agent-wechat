@@ -325,9 +325,10 @@ export class NativeWeChatClient extends NativeSocialMethods {
   }
   /**
    * Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit.
-   * Sent once; a refusal with service code -435 means the note changed elsewhere: read it again before editing.
+   * Sent once; if the note changed elsewhere (-435), saves the edit as a conflict-copy note
+   * (`outcome: "conflict_copy"`, `conflictCopyId`) and leaves the original untouched.
    */
-  editFavoriteNote(accountId: string, favoriteId: number, text: string): Promise<import("./native.generated.js").FavoriteChange> {
+  editFavoriteNote(accountId: string, favoriteId: number, text: string): Promise<import("./native.generated.js").FavoriteNoteChange> {
     return this.favoriteChange(`favorites/${id(String(favoriteId))}/note`, accountId, "PUT", { text });
   }
   /** Rename a Favorites tag on WeChat. */
