@@ -293,7 +293,7 @@ impl EventPayload for AccountSettingsUpdatedEvent {
 /// A sticker collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum StickerCollection {
+pub enum StickerCollectionId {
     /// The account's saved stickers.
     Saved,
     /// The sticker packs the account added.
@@ -305,7 +305,7 @@ pub enum StickerCollection {
 #[serde(rename_all = "camelCase")]
 pub struct StickerCollectionsChangedEvent {
     /// Which collection changed.
-    pub collection_id: StickerCollection,
+    pub collection_id: StickerCollectionId,
     /// The collection's new revision.
     pub revision: String,
 }

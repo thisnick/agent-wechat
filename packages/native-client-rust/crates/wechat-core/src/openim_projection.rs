@@ -482,7 +482,16 @@ impl Core {
         };
         self.store.append_event(
             account,
-            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimJob, json!({"work":kind,"state":state,"attempts":job.attempts,"serviceCode":code,"error":wechat_error::ErrorCode::of(error).map(|code| code.to_string())})),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::ContactsOpenimJob,
+                json!({
+                    "work": kind,
+                    "state": state,
+                    "attempts": job.attempts,
+                    "serviceCode": code,
+                    "error": wechat_error::ErrorCode::of(error).map(|code| code.to_string()),
+                }),
+            ),
         )?;
         Ok(())
     }

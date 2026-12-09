@@ -64,13 +64,7 @@ export const steps = [
   {
     name: "events",
     label: "Event log",
-    sources: [
-      `${rust}crates/wechat-api/`,
-      `${rust}crates/wechat-core/`,
-      `${rust}crates/wechat-store/`,
-      "interfaces/http/events.txt",
-      ...rustShared,
-    ],
+    sources: [`${rust}crates/wechat-api/`, `${rust}crates/wechat-core/`, `${rust}crates/wechat-store/`, "interfaces/http/events.txt", ...rustShared],
     test: "events_interface",
   },
   {

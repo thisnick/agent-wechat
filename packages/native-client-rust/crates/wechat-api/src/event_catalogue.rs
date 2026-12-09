@@ -83,7 +83,7 @@ pub(crate) fn declarations() -> Vec<String> {
         wechat_core::RenewalOutcome::decl(),
         wechat_core::RenewalReport::decl(),
         wechat_core::FavoritesReport::decl(),
-        wechat_store::StickerCollection::decl(),
+        wechat_store::StickerCollectionId::decl(),
         wechat_store::MetadataKind::decl(),
     ];
     let payloads = payloads();

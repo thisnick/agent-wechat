@@ -2302,7 +2302,16 @@ impl Core {
                 self.store.finish_sync(account, &batch_id)?;
             } else {
                 self.store.block_sync(account, &batch_id)?;
-                self.store.append_event_once(account,&format!("blocked-v2:{batch_id}"),&wechat_store::Diagnostic::new(wechat_store::EventKind::ProjectionBlocked, json!({"batchId":batch_id,"reason":"unsupported_or_unavailable_profile","retryableAfterRepair":true,"commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50})))?;
+                let data = json!({
+                    "batchId": batch_id,
+                    "reason": "unsupported_or_unavailable_profile",
+                    "retryableAfterRepair": true,
+                    "commands": blockers,
+                    "blockedCommandCount": blocked_count,
+                    "truncated": blocked_count > 50,
+                });
+                let event = wechat_store::Diagnostic::new(wechat_store::EventKind::ProjectionBlocked, data);
+                self.store.append_event_once(account, &format!("blocked-v2:{batch_id}"), &event)?;
                 if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
                     held.push(json!({"batchId":batch_id,"stream":"message","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
                 }

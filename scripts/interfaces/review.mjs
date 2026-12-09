@@ -313,14 +313,14 @@ export function compareListing(kind, base, head) {
               : kind === "events"
                 ? "removed from the event log: consumers that read it break"
                 : kind === "routes"
-                ? "route removed: saved links and notifications that use it stop working"
-                : kind === "http" && item.startsWith("route ")
-                  ? "route removed: callers get 404"
-                  : kind === "http" && item.startsWith("request ")
-                    ? "removed from requests the daemon accepts"
-                    : kind === "http" && item.startsWith("response ")
-                      ? "removed from responses: callers that read it break"
-                      : "removed",
+                  ? "route removed: saved links and notifications that use it stop working"
+                  : kind === "http" && item.startsWith("route ")
+                    ? "route removed: callers get 404"
+                    : kind === "http" && item.startsWith("request ")
+                      ? "removed from requests the daemon accepts"
+                      : kind === "http" && item.startsWith("response ")
+                        ? "removed from responses: callers that read it break"
+                        : "removed",
     });
   }
   if (kind === "ws" && base && result.breaking.length && protocol(base) === protocol(head)) {

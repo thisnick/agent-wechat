@@ -533,10 +533,7 @@ test("event log fields break like server message fields, and diagnostic kinds ma
   assert.equal(surface("interfaces/http/events.txt").kind, "events");
   assert.deepEqual(
     result.breaking.map(({ item, reason }) => `${item}: ${reason}`),
-    [
-      "event message.committed.messageId: may now be absent",
-      "event message.committed.origin: removed from the event log: consumers that read it break",
-    ],
+    ["event message.committed.messageId: may now be absent", "event message.committed.origin: removed from the event log: consumers that read it break"],
   );
   assert.deepEqual(result.notes, [{ item: "event account.push", reason: "diagnostic event kind removed" }]);
 });

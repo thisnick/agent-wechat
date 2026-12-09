@@ -135,7 +135,7 @@ impl Store {
             let changed = tx.execute("UPDATE apply_intents SET state='projected' WHERE id=?1 AND stream='stickers' AND state!='projected'", [id])?;
             if changed != 0 {
                 let event = StickerCollectionsChangedEvent {
-                    collection_id: StickerCollection::Saved,
+                    collection_id: StickerCollectionId::Saved,
                     revision: revision.to_owned(),
                 };
                 crate::insert_event_now(&tx, &event)?;
@@ -186,7 +186,7 @@ impl Store {
             let tx=db.transaction()?;
             if tx.execute("UPDATE apply_intents SET state='projected' WHERE id=?1 AND stream='sticker_packs' AND state!='projected'",[id])? != 0 {
                 let event = StickerCollectionsChangedEvent {
-                    collection_id: StickerCollection::Packs,
+                    collection_id: StickerCollectionId::Packs,
                     revision: revision.to_owned(),
                 };
                 crate::insert_event_now(&tx, &event)?;

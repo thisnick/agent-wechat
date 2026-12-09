@@ -1,5 +1,6 @@
 //! Receipt-time hub downloads, independent of API clients and UI visibility.
 use super::*;
+use wechat_store::{Diagnostic, EventKind};
 use wechat_error::codes;
 
 // Keep the existing voice queue readable across daemon upgrades.
@@ -149,7 +150,16 @@ impl Core {
             })();
             match outcome {
                 Ok(Some((job, kind))) => {
-                    self.store.append_event_once(account, &format!("auto-media-job:{}", job.id), &wechat_store::Diagnostic::new(wechat_store::EventKind::MediaAutoDownload, json!({"messageId":message_id,"kind":kind,"quality":pending.request.quality,"jobId":job.id,"state":job.state})))?;
+                    let data = json!({
+                        "messageId": message_id,
+                        "kind": kind,
+                        "quality": pending.request.quality,
+                        "jobId": job.id,
+                        "state": job.state,
+                    });
+                    let event = Diagnostic::new(EventKind::MediaAutoDownload, data);
+                    let key = format!("auto-media-job:{}", job.id);
+                    self.store.append_event_once(account, &key, &event)?;
                     self.store.clear_runtime(account, &key)?;
                     admitted += 1;
                 }
