@@ -4835,7 +4835,15 @@ height: number | null,
 /**
  * Video length in seconds, when advertised.
  */
-durationSeconds: number | null, };
+durationSeconds: number | null,
+/**
+ * Whether the full photo or video is offered. False for a share card's
+ * media, which the official client shows only as its thumbnail: ask for
+ * the thumbnail, as the full file answers `moment_media_full_not_offered`.
+ * A share card with no thumbnail address falls back to its full
+ * address, which the image server may refuse.
+ */
+full: boolean, };
 export type MomentMediaKind = "image" | "video";
 export type MomentShare = {
 /**
@@ -5057,6 +5065,20 @@ items: Array<MomentNotice>,
  * The `before` value for the next page, or null at the end.
  */
 next: string | null, };
+export type MomentNoticeRemoved = {
+/**
+ * The notice's ID, as `moment_notice.committed` and the notice list gave
+ * it.
+ */
+id: string,
+/**
+ * The post's ID, an unsigned 64-bit number written in decimal.
+ */
+momentId: string,
+/**
+ * The deleted comment's ID, written in decimal, when the notice names it.
+ */
+commentId: string | null, };
 export type MomentCommentResult = {
 /**
  * The post's ID, written in decimal.

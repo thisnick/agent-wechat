@@ -130,7 +130,7 @@ async fn push_catchup(chunks: usize) -> BTreeMap<Caller, u64> {
     let fence = core.session_fence("one").unwrap();
     let before = core.account_lock_acquisitions();
     let connection = Box::new(OnePush(Some(backlog(chunks))));
-    core.drain_push_sync("one", connection, &fence, 6, "catchup")
+    core.drain_push_sync("one", connection, &fence, 6)
         .await
         .unwrap();
     assert_eq!(committed_events(&core), chunks * SYNC_REPLAY_CHUNK_SIZE);

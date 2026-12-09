@@ -87,6 +87,12 @@ pub struct MomentMediaItem {
     pub height: Option<u32>,
     /// Video length in seconds, when advertised.
     pub duration_seconds: Option<f64>,
+    /// Whether the full photo or video is offered. False for a share card's
+    /// media, which the official client shows only as its thumbnail: ask for
+    /// the thumbnail, as the full file answers `moment_media_full_not_offered`.
+    /// A share card with no thumbnail address falls back to its full
+    /// address, which the image server may refuse.
+    pub full: bool,
 }
 
 /// Whether a post's media item is a photo or a video.
@@ -322,6 +328,23 @@ pub struct MomentNoticePage {
     pub items: Vec<MomentNotice>,
     /// The `before` value for the next page, or null at the end.
     pub next: Option<String>,
+}
+
+/// The `data` of a `moment_notice.removed` event: a deleted comment took this
+/// notice off the notice list. It can name a notice no
+/// `moment_notice.committed` announced, for example one stored before
+/// notices were announced, or a comment and its deletion that arrived
+/// together; ignore an ID you don't know.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticeRemoved {
+    /// The notice's ID, as `moment_notice.committed` and the notice list gave
+    /// it.
+    pub id: String,
+    /// The post's ID, an unsigned 64-bit number written in decimal.
+    pub moment_id: String,
+    /// The deleted comment's ID, written in decimal, when the notice names it.
+    pub comment_id: Option<String>,
 }
 
 /// The `result` of a `moment_comment` operation.
