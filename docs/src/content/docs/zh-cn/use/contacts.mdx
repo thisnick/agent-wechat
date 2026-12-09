@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "d67eaccffadc"
+sourceHash: "d6ea578df0cf"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -196,6 +196,35 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 </Tabs>
 
 新名称可能需要几秒钟才会显示。在此之前，该联系人显示 `remarkPending: true`。企业微信联系人不显示 `remarkPending`：其备注会在微信将该联系人信息同步回来时出现，操作也会在那时完成。
+
+## 星标或加入黑名单 \{#star-or-block}
+
+将好友设为星标朋友，可将其标记为常用好友（官方客户端会将星标朋友排在最前面）；或将某人加入黑名单，以停止接收其消息和通话。被加入黑名单的联系人仍会留在你的联系人列表中，并显示 `blocked: true`，聊天记录也会保留。两项功能同样适用于企业微信联系人；群聊无法设为星标或加入黑名单。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts set CONTACT_ID --starred true
+wx contacts set CONTACT_ID --blocked true
+wx contacts set CONTACT_ID --blocked false
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+
+{ "starred": true, "expectedVersion": "PRIVACY_VERSION" }
+```
+
+`blocked` 的发送方式相同。每位联系人都有 `starred` 和 `blocked` 字段。`GET /v1/accounts/ACCOUNT_ID/contacts?blocked=true` 只列出被加入黑名单的联系人（传入 `false` 时则不包括它们）。
+
+</TabItem>
+</Tabs>
+
+星标或加入黑名单是设置一个值，因此不需要 `Idempotency-Key`：如果不确定是否已生效，请再次发送。企业微信联系人的星标或黑名单状态会在微信将该联系人信息同步回来后显示。
 
 ## 标签 \{#labels}
 

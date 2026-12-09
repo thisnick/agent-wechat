@@ -8,9 +8,9 @@ use std::sync::Arc;
 use wechat_store::Operation;
 
 /// Whether repeating this group change leaves the same result: a remark, save
-/// to Contacts, own display name, mute, pin or clearing the announcement sets a
-/// value, and a repeat posts nothing new. Such a change needs no idempotency
-/// key, and a lost reply can simply be retried.
+/// to Contacts, own display name, mute, pin, fold or clearing the announcement
+/// sets a value, and a repeat posts nothing new. Such a change needs no
+/// idempotency key, and a lost reply can simply be retried.
 pub fn group_change_is_repeatable(action: &GroupMutation) -> bool {
     matches!(
         action,
@@ -19,6 +19,7 @@ pub fn group_change_is_repeatable(action: &GroupMutation) -> bool {
             | GroupMutation::MyName { .. }
             | GroupMutation::Mute { .. }
             | GroupMutation::Pin { .. }
+            | GroupMutation::Fold { .. }
             | GroupMutation::ClearAnnouncement { .. }
     )
 }

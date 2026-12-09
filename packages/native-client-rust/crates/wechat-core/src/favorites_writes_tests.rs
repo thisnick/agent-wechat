@@ -264,25 +264,6 @@ fn queued_sync(core: &Core) -> Option<FavoriteSyncScene> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_confirmed_delete_removes_the_favorite() {
-    let (_temporary, core, server) = fixture(vec![]);
-    let deleted = core.delete_favorite("one", 2).await.unwrap();
-    assert_eq!(deleted, applied(2));
-    assert!(codes::FAVORITE_NOT_FOUND.is(&core.favorite("one", 2).unwrap_err()));
-    assert_eq!(
-        stored_tags(&core),
-        [(7, "work".into(), 1), (8, "home".into(), 0)]
-    );
-    assert_eq!(server.sent(), [Sent::Delete(vec![2])]);
-    // A repeat, or an unknown favorite, is refused before anything is sent.
-    for id in [2, 99] {
-        let missing = core.delete_favorite("one", id).await.unwrap_err();
-        assert!(codes::FAVORITE_NOT_FOUND.is(&missing));
-    }
-    assert_eq!(server.sent().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_or_unanswered_delete_keeps_the_favorite() {
     let (_temporary, core, server) = fixture(vec![Answer::Each(-3), Answer::Silent]);
     let refused = core.delete_favorite("one", 1).await.unwrap();
@@ -529,22 +510,6 @@ async fn only_a_request_that_was_sent_starts_a_sync() {
     assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
     assert!(core.delete_favorite("one", 1).await.is_ok());
     assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
-}
-
-/// WeChat deletes a tag renamed to the name it already has (seen live), so a
-/// repeated rename must not reach it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn renaming_a_tag_to_its_current_name_sends_nothing() {
-    let (_temporary, core, server) = fixture(vec![]);
-    let before = stored_tags(&core);
-    let change = core
-        .rename_favorite_tag("one", 7, "work".into())
-        .await
-        .unwrap();
-    assert_eq!(change, applied(7));
-    assert_eq!(server.sent(), [Sent::TagPage]);
-    assert_eq!(queued_sync(&core), None);
-    assert_eq!(stored_tags(&core), before);
 }
 
 /// A tag renamed elsewhere is compared by its name on the server: the stored

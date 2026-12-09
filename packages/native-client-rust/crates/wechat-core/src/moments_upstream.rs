@@ -25,12 +25,11 @@ pub enum MomentsRequest {
     Sync(Vec<u8>),
     /// A like or comment, sent once (CGI 213).
     Comment(CommentRequest),
-    /// An unlike or comment deletion on the post with this ID, sent once (CGI 218).
+    /// An unlike, a comment deletion, or deleting this account's own post,
+    /// on the post with this ID, sent once (CGI 218).
     ObjectOp(u64, ObjectOp),
     /// Publish a post, once (CGI 209). Boxed: it carries the post.
     Post(Box<PostRequest>),
-    /// Delete this account's own post with this ID, once (CGI 218).
-    DeletePost(u64),
     /// The Moments upload routes of `getcdndns` (CGI 379), a read.
     CdnRoutes,
 }
@@ -77,10 +76,6 @@ impl MomentsRequest {
                 MomentsReply::ObjectOp
             }
             Self::Post(post) => MomentsReply::Posted(Box::new(request.moments_post(post).await?)),
-            Self::DeletePost(id) => {
-                request.moments_delete_post(*id).await?;
-                MomentsReply::ObjectOp
-            }
             Self::CdnRoutes => {
                 MomentsReply::CdnRoutes(Box::new(request.moments_cdn_routes().await?))
             }

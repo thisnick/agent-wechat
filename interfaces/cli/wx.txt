@@ -296,10 +296,15 @@ wx chats | - | Find chats and change their read state and settings
 wx chats find | - | Find chats matching a name or ID
 wx chats find --kind | takes <KIND> | Only find chats of this kind: direct, group or system
 wx chats find <QUERY> | position 1, required | Name or ID text to search for
+wx chats fold | - | Fold a muted chat into "Minimized Groups"; a pinned chat is also unpinned
+wx chats fold --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx chats fold --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx chats fold <ID> | position 1, required | Chat ID from wx chats list
 wx chats get | - | Show one chat and its current read-state version
 wx chats get <ID> | position 1, required | Chat ID from wx chats list
 wx chats list | - | List chats with optional pagination and kind filtering
 wx chats list --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
+wx chats list --folded | takes <FOLDED>, values true|false | Only list folded chats (true) or only the others (false)
 wx chats list --kind | takes <KIND> | Only list chats of this kind: direct, group or system
 wx chats list --limit | takes <LIMIT> | Return at most this many items
 wx chats mute | - | Mute a direct chat or group
@@ -315,6 +320,10 @@ wx chats pin <ID> | position 1, required | Chat ID from wx chats list
 wx chats read | - | Mark the whole chat read using its current read-state version
 wx chats read --expected-version | required, takes <EXPECTED_VERSION> | Read-state version from wx chats get; refused if the chat changed since
 wx chats read <ID> | position 1, required | Chat ID from wx chats list
+wx chats unfold | - | Take a chat out of "Minimized Groups"
+wx chats unfold --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx chats unfold --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx chats unfold <ID> | position 1, required | Chat ID from wx chats list
 wx chats unmute | - | Unmute a direct chat or group
 wx chats unmute --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx chats unmute --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
@@ -445,7 +454,8 @@ wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipie
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
 wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
 wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
-wx contacts set | - | Change a contact's privacy settings, remark or labels; keep omitted settings
+wx contacts set | - | Change a contact's privacy settings, remark, labels, star or block; keep omitted settings
+wx contacts set --blocked | takes <BLOCKED>, values true|false | Block (true) or unblock (false) this contact; it stays in `wx contacts list`. Change other settings in a separate command
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
 wx contacts set --clear-labels | switch | Remove all labels from this contact
 wx contacts set --clear-remark | switch | Clear your private name for this contact
@@ -454,6 +464,7 @@ wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whe
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
+wx contacts set --starred | takes <STARRED>, values true|false | Star (true) or unstar (false) this contact. Change other settings in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts set <ID> | position 1, required | Exact existing contact ID
 wx contacts sync | - | Refresh the catalog from WeChat

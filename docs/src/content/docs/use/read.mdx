@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, read shared articles, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
+description: List and search chats and messages, read shared articles, pin and fold chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -25,7 +25,7 @@ Read your chats from the CLI or the HTTP API. Add `--json` to a `wx` command whe
 
    If another page is available, the output shows a cursor. Pass it with `--cursor CURSOR`.
 
-2. Read one chat, including its muted and pinned settings:
+2. Read one chat, including its muted, pinned and folded settings:
 
    ```bash
    wx chats get CHAT_ID
@@ -42,7 +42,7 @@ Read your chats from the CLI or the HTTP API. Add `--json` to a `wx` command whe
 </TabItem>
 <TabItem label="HTTP API">
 
-1. List chats. Each item includes `muted`, `pinned` and a `lastMessage` preview:
+1. List chats. Each item includes `muted`, `pinned`, `folded` and a `lastMessage` preview:
 
    ```bash
    curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?limit=20"
@@ -158,6 +158,42 @@ The token needs `admin` scope. The response is an operation. Pinned chats appear
 </Tabs>
 
 Pinning works on direct chats, including WeCom (`@openim`) chats, and groups already in your chat list. A WeCom chat's pin or mute finishes when WeChat syncs the contact back. To mute a direct chat, use `wx chats mute` or `wx chats unmute` with the same key option; for groups, see [Manage groups](/use/groups/).
+
+## Fold chats
+
+Folding moves a muted chat into "Minimized Groups", as the official client's Minimize option does. It works on direct chats, groups and WeCom (`@openim`) chats.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats mute CHAT_ID
+wx chats fold CHAT_ID
+wx chats unfold CHAT_ID
+wx chats list --folded true
+```
+
+A fold sets a value, so it takes no idempotency key. If the response is lost, run the command again.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"folded": true}' "$WX/accounts/$ACCOUNT/threads/CHAT_ID/fold"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?folded=true"
+```
+
+The token needs `admin` scope to fold. The response is an operation. `folded=false` lists the other chats; a chat whose `folded` is `null` counts as not folded.
+
+</TabItem>
+</Tabs>
+
+- **Only a muted chat can be folded.** Folding an unmuted chat fails with `fold_requires_mute` (HTTP 409). Unfolding always works. Unmuting a folded direct chat or group also unfolds it; a WeCom chat stays folded. A WeCom chat can be folded as soon as its mute is accepted, before sync brings it back.
+- **Folding a pinned chat also unpins it,** as the official client does. For a WeCom chat the unpin is a second request, sent only after WeChat accepts the fold.
+- **The new setting is saved once WeChat accepts it.** The official client saves it before WeChat replies. A WeCom chat's fold finishes when WeChat syncs the contact back.
+- **WeCom groups (`@im.chatroom`) can't be folded,** as in the official client.
+- **The profile's "Minimized Groups" row stays current.** Each message saved into a folded chat updates it, as the official client does, but chat lists leave it out.
 
 ## Follow new messages
 

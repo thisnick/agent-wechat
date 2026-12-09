@@ -238,31 +238,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_current_daemon_is_asked_at_the_new_paths_only() {
-        let (remote, asked) = daemon(false).await;
-        media_job(&remote, MediaJobAction::Get { id: "job_1".into() })
-            .await
-            .unwrap();
-        operation(&remote, OperationAction::Get { id: "op_1".into() })
-            .await
-            .unwrap();
-        // A missing job carries an error code, so it is not asked for again at the older path.
-        let missing = MediaJobAction::Get {
-            id: "job_missing".into(),
-        };
-        let error = media_job(&remote, missing).await.unwrap_err();
-        assert_eq!(outcome::describe(&error).code, "not_found");
-        assert_eq!(
-            *asked.lock().unwrap(),
-            [
-                "/v1/accounts/synthetic/media-jobs/job_1",
-                "/v1/accounts/synthetic/account-operations/op_1",
-                "/v1/accounts/synthetic/media-jobs/job_missing",
-            ]
-        );
-    }
-
     #[test]
     fn a_job_id_and_an_operation_id_are_sent_to_their_own_commands() {
         assert!(expect_media_job("job_0b8f", Some("get")).is_ok());

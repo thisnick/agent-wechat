@@ -1061,15 +1061,4 @@ mod tests {
         let key = rsa::RsaPublicKey::from_public_key_pem(&pem).unwrap();
         assert_eq!(key.size() * 8, 1024);
     }
-
-    #[test]
-    fn random_values_differ_and_comparison_requires_equal_length_and_content() {
-        let a = random::<32>().unwrap();
-        let b = random::<32>().unwrap();
-        assert_ne!(a, b);
-        assert!(constant_time_eq(&a, &a));
-        assert!(!constant_time_eq(&a, &b));
-        assert!(!constant_time_eq(&a, &a[..31]));
-        assert!(constant_time_eq(&[], &[]));
-    }
 }

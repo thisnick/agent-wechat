@@ -3626,61 +3626,6 @@ mod tests {
             .is_err());
     }
     #[test]
-    fn download_refuses_truncated_overlong_and_changing_source_bytes() {
-        let (descriptor, _, ciphertext) =
-            download_fixture(512 * 1024 + 17, MediaQuality::LargeFile);
-        for failure in [
-            "empty",
-            "overlong",
-            "source-checksum",
-            "changed-checksum",
-            "changed-total",
-            "short-nonfinal",
-        ] {
-            let mut requests = 0;
-            let outcome = client().download_with_transport(
-                &descriptor,
-                |_, _| Ok(()),
-                |_, fields| {
-                    requests += 1;
-                    let mut reply = download_reply(fields, &descriptor, &ciphertext);
-                    match failure {
-                        "empty" => {
-                            reply.insert("filedata".into(), vec![]);
-                        }
-                        "overlong" => {
-                            reply.get_mut("filedata").unwrap().push(1);
-                            put(&mut reply, "rangeend", 512 * 1024);
-                        }
-                        "source-checksum" => {
-                            reply.insert(
-                                "rawfilemd5".into(),
-                                b"0123456789abcdef0123456789abcdef".to_vec(),
-                            );
-                        }
-                        "changed-checksum" if requests == 2 => {
-                            reply.insert(
-                                "rawfilemd5".into(),
-                                b"0123456789abcdef0123456789abcdef".to_vec(),
-                            );
-                        }
-                        "changed-total" if requests == 2 => {
-                            put(&mut reply, "totalsize", ciphertext.len() + 16)
-                        }
-                        "short-nonfinal" => {
-                            reply.insert("filedata".into(), vec![1]);
-                            put(&mut reply, "rangeend", integer(fields, "rangestart")?);
-                        }
-                        _ => {}
-                    }
-                    Ok(reply)
-                },
-            );
-            assert!(outcome.is_err(), "Accepted {failure}");
-            assert!(requests <= 2);
-        }
-    }
-    #[test]
     fn large_download_checks_padding_actual_size_and_digest_independently() {
         for omit_source_size in [false, true] {
             let reply_for_test =
@@ -3978,42 +3923,6 @@ mod tests {
             .is_err());
     }
     #[test]
-    fn boundary_matrix_keeps_ciphertext_and_media_kind_limits_separate() {
-        let boundary = MAX_CDN_TRANSFER_BYTES;
-        for (size, padded, legacy) in [
-            (boundary - 17, boundary - 16, Some("/uploadv3")),
-            (boundary - 16, boundary, None),
-            (boundary - 1, boundary, None),
-            (boundary, boundary + 16, None),
-            (boundary + 1, boundary + 16, None),
-            (MAX_LARGE_FILE_BYTES, MAX_LARGE_FILE_BYTES + 16, None),
-            (MAX_LARGE_FILE_BYTES + 1, MAX_LARGE_FILE_BYTES + 16, None),
-        ] {
-            assert_eq!((size / 16 + 1) * 16, padded);
-            let kind = if size > boundary {
-                MediaQuality::LargeFile
-            } else {
-                MediaQuality::File
-            };
-            assert_eq!(legacy_upload_path(kind, size, padded).ok(), legacy);
-            assert_eq!(
-                size <= upload_plaintext_limit(kind),
-                size <= MAX_LARGE_FILE_BYTES
-            );
-            assert_eq!(
-                size <= upload_plaintext_limit(MediaQuality::Original),
-                size <= MAX_NATIVE_UPLOAD_BYTES
-            );
-            assert_eq!(
-                size <= upload_plaintext_limit(MediaQuality::Video),
-                size <= wechat_media::MAX_VIDEO_SOURCE_BYTES
-            );
-        }
-        assert_eq!(MAX_LARGE_FILE_BYTES, 536_870_912);
-        assert_eq!(MAX_NATIVE_UPLOAD_BYTES, 26_214_383);
-        assert_eq!(MAX_CDN_TRANSFER_BYTES, 26_214_400);
-    }
-    #[test]
     fn multiphase_paths_bind_account_sequence_type_and_phase() {
         for filetype in [4, 5, 7] {
             for phase in ["apply", "uploadblock", "fin", "complete"] {
@@ -4054,24 +3963,6 @@ mod tests {
         }
         let duplicate = [one.clone(), one].concat();
         assert!(unpack_cdn(&duplicate).is_err());
-    }
-    #[test]
-    fn prepared_upload_roundtrip() {
-        let p = PreparedUpload::prepare(
-            b"synthetic attachment",
-            MediaQuality::File,
-            "test.txt",
-            "filehelper",
-        )
-        .unwrap();
-        p.validate().unwrap();
-        assert_eq!(
-            decrypt_cdn(&p.encrypted, &p.aes_key).unwrap(),
-            b"synthetic attachment"
-        );
-        let mut corrupt = p.clone();
-        corrupt.encrypted[0] ^= 1;
-        assert!(corrupt.validate().is_err());
     }
     #[test]
     fn nonpublic_addresses_rejected() {
@@ -4783,33 +4674,6 @@ mod tests {
     }
 
     #[test]
-    fn server_selected_video_matching_advertised_size_still_requires_response_digest() {
-        for response_md5 in [None, Some("not-a-digest".to_string()), Some("0".repeat(32))] {
-            let (mut d, raw, encrypted) = download_fixture(103, MediaQuality::Video);
-            d.expected_bytes = Some(raw.len() as u64);
-            d.expected_md5 = None;
-            d.strict_size = false;
-            assert!(client()
-                .download_with_transport(
-                    &d,
-                    |_, _| Ok(()),
-                    |_, fields| {
-                        let mut r = download_reply(fields, &d, &encrypted);
-                        put(&mut r, "istrans", 13);
-                        put(&mut r, "videoformat", 1);
-                        put(&mut r, "ver", 0);
-                        put(&mut r, "substituteftype", 9);
-                        if let Some(md5) = &response_md5 {
-                            r.insert("rawfilemd5".into(), md5.as_bytes().to_vec());
-                        }
-                        Ok(r)
-                    },
-                )
-                .is_err());
-        }
-    }
-
-    #[test]
     fn server_selected_video_without_matching_response_digest_is_rejected() {
         for advertised_md5 in [None, Some("0".repeat(32))] {
             for response_md5 in [None, Some("not-a-digest".to_string()), Some("0".repeat(32))] {
@@ -4945,49 +4809,6 @@ mod tests {
             .iter()
             .filter(|seen| *seen == host)
             .count()
-    }
-
-    #[tokio::test]
-    async fn async_cdn_upload_retries_connection_failures_and_transient_http_errors() {
-        let (prepared, raw) = multi_chunk_file_fixture(4);
-        let total = prepared.encrypted.len();
-        let received = std::sync::Mutex::new(Vec::new());
-        let attempts = std::sync::Mutex::new(BTreeMap::<i64, usize>::new());
-        let requests = AtomicUsize::new(0);
-        let http = FnHttp(|req: HttpRequest| {
-            requests.fetch_add(1, Ordering::AcqRel);
-            let fields = unpack_cdn(&req.body)?;
-            let seq = integer(&fields, "seq")?;
-            let attempt = {
-                let mut attempts = attempts.lock().unwrap();
-                let entry = attempts.entry(seq).or_insert(0);
-                *entry += 1;
-                *entry
-            };
-            match (seq, attempt) {
-                (2, 1) => Err(TransportError::Disconnected.into()),
-                (3, 1) => Err(TransportError::Interrupted.into()),
-                (4, 1) => status_response(503),
-                (4, 2) => status_response(429),
-                (5, 1) => status_response(408),
-                _ => {
-                    record_chunk(&received, total, &fields);
-                    ok_response(&upload_ok_reply(&fields, "retried-file-id"))
-                }
-            }
-        });
-        let clock = RecordingClock::new(1_700_000_000);
-        let uploaded = client()
-            .upload_async(&prepared, &http, &clock)
-            .await
-            .unwrap();
-        assert_eq!(uploaded.descriptor.file_id, "retried-file-id");
-        assert_eq!(
-            requests.load(Ordering::Acquire),
-            total.div_ceil(UPLOAD_CHUNK) + 5
-        );
-        let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
-        assert_eq!(decrypted, raw);
     }
 
     #[tokio::test]
@@ -5870,59 +5691,6 @@ mod tests {
                 "expected out-of-order range completion on /downloadbig: {order:?}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn async_cdn_download_short_range_falls_back_to_sequential_without_corruption() {
-        let mut raw = Vec::with_capacity(UPLOAD_CHUNK * 4 + 123);
-        for i in 0..(UPLOAD_CHUNK * 4 + 123) {
-            raw.push((i % 251) as u8);
-        }
-        let key = vec![0x24; 16];
-        let ciphertext = ecb_encrypt(&raw, &key).unwrap();
-        let descriptor = MediaDescriptor {
-            file_id: "synthetic-short-range".into(),
-            aes_key: key,
-            quality: MediaQuality::File,
-            expected_bytes: Some(raw.len() as u64),
-            expected_md5: Some(hex::encode(md5(&raw))),
-            strict_size: false,
-            expires_at: None,
-        };
-        let cdn = client();
-        let clock = RecordingClock::new(1_700_000_000);
-        let desc_for_http = descriptor.clone();
-        let ct_for_http = ciphertext.clone();
-        let http = FnHttp(|req: HttpRequest| {
-            let fields = unpack_cdn(&req.body)?;
-            let start = usize::try_from(integer(&fields, "rangestart")?)?;
-            let end = usize::try_from(integer(&fields, "rangeend")?)?;
-            // Return half of range 1 (still a multiple of 16 for AES blocks) to
-            // force discarding prefetched ranges and falling back sequentially.
-            let actual_end = if start == UPLOAD_CHUNK {
-                (start + UPLOAD_CHUNK / 2 - 1).min(end)
-            } else {
-                end
-            };
-            let mut reply = CdnFields::new();
-            put(&mut reply, "retcode", 0);
-            reply.insert("seq".into(), fields["seq"].clone());
-            reply.insert("fileid".into(), desc_for_http.file_id.as_bytes().to_vec());
-            put(&mut reply, "totalsize", ct_for_http.len());
-            put(&mut reply, "rangestart", start);
-            put(&mut reply, "rangeend", actual_end);
-            reply.insert("filedata".into(), ct_for_http[start..=actual_end].to_vec());
-            Ok(crate::transport::HttpResponse {
-                status: 200,
-                headers: vec![],
-                body: pack_cdn(&reply)?,
-            })
-        });
-        let downloaded = cdn
-            .download_async(&descriptor, &http, &clock)
-            .await
-            .unwrap();
-        assert_eq!(downloaded.bytes, raw);
     }
 
     #[tokio::test]

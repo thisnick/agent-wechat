@@ -303,6 +303,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::FILE_UPLOAD_PENDING, 409, "file_upload_pending"),
+    (codes::FOLD_REQUIRES_MUTE, 409, "fold_requires_mute"),
     (codes::FORBIDDEN, 403, "forbidden"),
     (codes::FORWARD_DISABLED, 403, "forward_disabled"),
     (
@@ -1174,6 +1175,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::TEXT_SEND_ADMISSION_REVOKED, 500, "operation_failed"),
     (
+        codes::THREAD_FOLDING_UNAVAILABLE,
+        409,
+        "thread_folding_unavailable",
+    ),
+    (
         codes::THREAD_PINNING_UNAVAILABLE,
         409,
         "thread_pinning_unavailable",
@@ -1393,6 +1399,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "wecom_privacy_unsupported",
     ),
+    // An operation's result code, never raised as an API error.
+    (codes::WECOM_UNPIN_REJECTED, 500, "operation_failed"),
     (codes::ZIP_ARCHIVE_TOO_LARGE, 500, "operation_failed"),
     (codes::ZIP_CRC_MISMATCH, 500, "operation_failed"),
 ];

@@ -13,11 +13,17 @@ impl Core {
         if attempt.wecom.is_some() {
             return self.finish_wecom_send(account, id, attempt, receipts);
         }
-        let mut op = self.store.contact_mutation(account, id)?.operation;
-        if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)? {
+        let record = self.store.contact_mutation(account, id)?;
+        // A pinned WeCom chat's fold ends at its unpin, step 1.
+        let step = record.step;
+        let mut op = record.operation;
+        if !self.record_contact_remote_outcome(account, id, attempt, receipts, &mut op)?
+            || !self.record_wecom_unpin_outcome(account, id, attempt, receipts, &mut op)?
+        {
             return Ok(());
         }
-        self.store.advance_contact_mutation(&op, "projecting", 0)?;
+        self.store
+            .advance_contact_mutation(&op, "projecting", step)?;
         self.project_contact_mutation(account, id, attempt, receipts, &mut op)?;
         // A WeCom remark, pin or mute lands only when sync shows it, as on Linux.
         let wecom_edit = super::wecom_edits::wecom_edit_target(&attempt.action).is_some();
@@ -47,9 +53,11 @@ impl Core {
         }
         op.state = "succeeded".into();
         op.updated_at = now();
-        self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+        self.store
+            .advance_contact_mutation(&op, "succeeded", step)?;
         if wecom_edit && attempt.rpc.is_some() {
             self.supersede_wecom_edits(account, id, &attempt.action)?;
+            self.supersede_unpinned(account, id, attempt)?;
         }
         self.reconcile_contact_mutation(account, id, attempt, &op)
     }
@@ -83,7 +91,11 @@ impl Core {
                         path: rpc.path.clone(),
                         body: rpc.body.clone(),
                         opcode: Some(
-                            if matches!(attempt.action, ContactMutation::UpdateRemark { .. }) {
+                            if matches!(
+                                attempt.action,
+                                ContactMutation::UpdateRemark { .. }
+                                    | ContactMutation::SetContactFlag { .. }
+                            ) {
                                 2
                             } else {
                                 4
@@ -241,11 +253,19 @@ impl Core {
             | ContactMutation::SetLabels { .. } => {
                 self.project_label_mutation(account, attempt, receipts, op)?;
             }
-            ContactMutation::SetContactFlag { username, flag, on } => {
+            ContactMutation::SetContactFlag {
+                username, flag, on, ..
+            } => {
                 op.result["peerId"] = json!(username);
                 op.result["setting"] = json!(flag);
                 op.result["on"] = json!(on);
                 op.result["changed"] = json!(attempt.rpc.is_some());
+                // WeChat holds an ordinary star or block now, whether it
+                // accepted the write or already had it: save it. A WeCom
+                // contact's waits for sync.
+                if !super::wecom::is_wecom(username) {
+                    self.project_ordinary_mark(account, username, *flag, *on, id)?;
+                }
             }
             ContactMutation::UpdateRemark {
                 username, remark, ..

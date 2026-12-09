@@ -1,12 +1,14 @@
 //! Editing and removing WeCom (`@openim`) contacts with CGI 806, as Linux
 //! 4.1.13.26 does: one request per change, nothing written locally, and the
 //! operation finishes when sync shows the change (command 400 for a remark,
-//! pin or mute; command 402 for a removal). Labels aren't offered for WeCom
-//! contacts: Linux has no way to set them and stores none.
+//! pin, mute or fold; command 402 for a removal). Folding a pinned chat also
+//! unpins it with a second request (`contact_wecom_fold.rs`). Labels aren't
+//! offered for WeCom contacts: Linux has no way to set them and stores none.
 use super::*;
 use wechat_protocol::openim::{self, OpenImContactRecord, OpenImOplog};
 
-/// A setting of a WeCom contact's chat, changed with CGI 806.
+/// A contact setting kept as one `contact.flag` bit. A WeCom contact's is
+/// changed with CGI 806; an ordinary contact's star or block with CGI 681.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContactFlag {
@@ -14,15 +16,33 @@ pub enum ContactFlag {
     Pin,
     /// Mute the chat (type 5); `contact.flag` bit `0x200` after sync.
     Mute,
+    /// Star the contact (type 6); bit `0x40`.
+    Star,
+    /// Block the contact (type 2); bit `0x08`.
+    Block,
+    /// Fold the chat into "Minimized Groups" (type 17). A WeCom chat shows it
+    /// as bit `0x80` of the extension flag (`OpenIMContactExtData` field 7),
+    /// not in `contact.flag`.
+    Fold,
 }
 
 impl ContactFlag {
-    /// The `contact.flag` bit that shows the setting after sync.
+    /// The bit that shows the setting after sync: in `contact.flag`, or for
+    /// a fold in the extension flag.
     pub(in crate::runtime) fn bit(self) -> u32 {
         match self {
             Self::Pin => 0x800,
             Self::Mute => 0x200,
+            Self::Star => 0x40,
+            Self::Block => 0x08,
+            Self::Fold => 0x80,
         }
+    }
+
+    /// Whether a WeCom row with these flags shows the setting on.
+    fn shown(self, flag: u32, ext_flag: u32) -> bool {
+        let word = if self == Self::Fold { ext_flag } else { flag };
+        word & self.bit() != 0
     }
 
     fn change(self, username: &str, on: bool) -> OpenImOplog {
@@ -30,12 +50,15 @@ impl ContactFlag {
         match self {
             Self::Pin => OpenImOplog::SetTop { username, on },
             Self::Mute => OpenImOplog::SetMute { username, on },
+            Self::Star => OpenImOplog::SetStar { username, on },
+            Self::Block => OpenImOplog::SetBlackList { username, on },
+            Self::Fold => OpenImOplog::SetMsgFold { username, on },
         }
     }
 }
 
-/// The contact request for pinning or muting a WeCom (`@openim`) chat from
-/// the thread routes, or `None` for every other group route action.
+/// The contact request for pinning, muting or folding a WeCom (`@openim`)
+/// chat from the thread routes, or `None` for every other group route action.
 pub(in crate::runtime) fn wecom_chat_setting(
     action: &wechat_protocol::GroupMutation,
 ) -> Option<ContactMutation> {
@@ -43,22 +66,24 @@ pub(in crate::runtime) fn wecom_chat_setting(
     let (username, flag, on) = match action {
         GroupMutation::Pin { thread_id, pinned } => (thread_id, ContactFlag::Pin, *pinned),
         GroupMutation::Mute { thread_id, muted } => (thread_id, ContactFlag::Mute, *muted),
+        GroupMutation::Fold { thread_id, folded } => (thread_id, ContactFlag::Fold, *folded),
         _ => return None,
     };
     is_wecom(username).then(|| ContactMutation::SetContactFlag {
         username: username.clone(),
         flag,
         on,
+        expected_version: None,
     })
 }
 
-/// The WeCom contact a remark, pin or mute changes, or `None` for any other
-/// operation.
+/// The WeCom contact a remark, pin, mute or fold changes, or `None` for any
+/// other operation.
 pub(super) fn wecom_edit_target(action: &ContactMutation) -> Option<&str> {
     edited_setting(action).map(|(username, _)| username)
 }
 
-fn saved_flag(contact: &wechat_profile::Contact) -> Result<u32> {
+pub(super) fn saved_flag(contact: &wechat_profile::Contact) -> Result<u32> {
     match contact.raw_fields.get("flag") {
         Some(wechat_profile::SqlValue::Integer(value)) => Ok(value
             .parse::<u32>()
@@ -178,25 +203,151 @@ impl Core {
         Ok(Some(openim::oplog_request(&flag.change(username, on))?))
     }
 
-    /// Finish WeCom remark, pin and mute operations that a synced record
-    /// (command 400 or an 881 reply) now shows.
+    /// Fold or unfold a WeCom chat (type 17), as Linux offers from the chat
+    /// list. Folding needs the chat to be muted. Nothing is sent when the
+    /// saved row already shows the setting, no earlier fold of it is still
+    /// waiting for sync, and a fold has no pin to undo.
+    pub(super) fn wecom_fold_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        on: bool,
+    ) -> Result<Option<ContactRpc>> {
+        let reader = self.profile_reader_owned(account)?;
+        let contact = reader.contact(username)?;
+        ensure!(
+            matches!(contact.local_type, Some(5 | 6)),
+            codes::CONTACT_NOT_FOUND
+        );
+        let flag = saved_flag(&contact)?;
+        // A mute WeChat accepted counts before sync brings it back.
+        ensure!(
+            !on || self.wecom_setting(account, username, flag, ContactFlag::Mute)?,
+            codes::FOLD_REQUIRES_MUTE
+        );
+        self.authorized_contact_admission(account)?;
+        let folded = reader.thread_folded(&[username.to_owned()])?;
+        let folded = folded.get(username).copied().flatten();
+        let unpin = on && self.wecom_setting(account, username, flag, ContactFlag::Pin)?;
+        if folded == Some(on)
+            && !unpin
+            && !self.wecom_edit_awaiting(account, username, Setting::Flag(ContactFlag::Fold))?
+        {
+            return Ok(None);
+        }
+        Ok(Some(openim::oplog_request(
+            &ContactFlag::Fold.change(username, on),
+        )?))
+    }
+
+    /// The unpin (type 1, off) that follows folding a pinned WeCom chat, as
+    /// Linux sends it right after the fold. `None` for any other operation,
+    /// and when the fold sends nothing.
+    pub(super) fn wecom_fold_unpin(
+        &self,
+        account: &str,
+        action: &ContactMutation,
+        rpc: Option<&ContactRpc>,
+    ) -> Result<Option<ContactRpc>> {
+        let ContactMutation::SetContactFlag {
+            username,
+            flag: ContactFlag::Fold,
+            on: true,
+            ..
+        } = action
+        else {
+            return Ok(None);
+        };
+        if rpc.is_none() || !is_wecom(username) {
+            return Ok(None);
+        }
+        let contact = self.profile_reader_owned(account)?.contact(username)?;
+        if !self.wecom_setting(account, username, saved_flag(&contact)?, ContactFlag::Pin)? {
+            return Ok(None);
+        }
+        Ok(Some(openim::oplog_request(
+            &ContactFlag::Pin.change(username, false),
+        )?))
+    }
+
+    /// A WeCom chat's pin or mute as it will be once sync catches up: the
+    /// newest edit of it still waiting for sync, otherwise the saved bit.
+    fn wecom_setting(
+        &self,
+        account: &str,
+        username: &str,
+        flag: u32,
+        setting: ContactFlag,
+    ) -> Result<bool> {
+        let awaiting = self
+            .awaiting_wecom_edits(account, username)?
+            .into_iter()
+            .filter_map(|(stored, attempt)| match attempt.action {
+                ContactMutation::SetContactFlag { flag, on, .. } if flag == setting => {
+                    Some((stored.operation.created_at, on))
+                }
+                _ => None,
+            })
+            .max_by(|left, right| left.0.cmp(&right.0));
+        Ok(match awaiting {
+            Some((_, on)) => on,
+            None => flag & setting.bit() != 0,
+        })
+    }
+
+    /// Star or block a saved WeCom contact (type 6 or 2) against the version
+    /// returned with the contact. A setting already in place, with no earlier
+    /// edit of it still waiting for sync, sends nothing, so a repeat succeeds.
+    pub(super) fn wecom_mark_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        flag: ContactFlag,
+        on: bool,
+        expected_version: &str,
+    ) -> Result<Option<ContactRpc>> {
+        let contact = self.wecom_friend(account, username)?;
+        if (saved_flag(&contact)? & flag.bit() != 0) == on
+            && !self.wecom_edit_awaiting(account, username, Setting::Flag(flag))?
+        {
+            return Ok(None);
+        }
+        let snapshot = canonical_privacy(account, username, &contact)?;
+        ensure!(
+            snapshot.version == expected_version,
+            codes::STALE_CONTACT_PRIVACY
+        );
+        self.authorized_contact_admission(account)?;
+        Ok(Some(openim::oplog_request(&flag.change(username, on))?))
+    }
+
+    /// Finish WeCom remark, pin, mute and fold operations that a synced
+    /// record (command 400 or an 881 reply) now shows.
     pub(in crate::runtime) fn settle_wecom_contact_edits(
         &self,
         account: &str,
         record: &OpenImContactRecord,
     ) -> Result<()> {
-        self.settle_shown_wecom_edits(account, &record.username, &record.remark, record.flag)
+        let shown = (record.flag, record.ext_flag);
+        self.settle_shown_wecom_edits(account, &record.username, &record.remark, shown)
     }
 
     /// Finish WeCom edits for `username` that the saved row already shows:
     /// sync can save the change before the operation is published as waiting
     /// for it.
     pub(super) fn settle_saved_wecom_edits(&self, account: &str, username: &str) -> Result<()> {
-        let Ok(contact) = self.profile_reader_owned(account)?.contact(username) else {
+        let reader = self.profile_reader_owned(account)?;
+        let Ok(contact) = reader.contact(username) else {
             return Ok(());
         };
         let remark = contact.remark.clone().unwrap_or_default();
-        self.settle_shown_wecom_edits(account, username, &remark, saved_flag(&contact)?)
+        let folded = reader.thread_folded(&[username.to_owned()])?;
+        let ext_flag = match folded.get(username).copied().flatten() {
+            Some(true) => ContactFlag::Fold.bit(),
+            _ => 0,
+        };
+        let shown = (saved_flag(&contact)?, ext_flag);
+        self.settle_shown_wecom_edits(account, username, &remark, shown)
     }
 
     /// Mark earlier edits of the same setting that still wait for sync as
@@ -211,6 +362,28 @@ impl Core {
         let Some((username, setting)) = edited_setting(action) else {
             return Ok(());
         };
+        self.supersede_wecom_setting(account, id, username, setting)
+    }
+
+    /// Mark earlier pin edits of `username` still waiting for sync as
+    /// superseded by operation `id`, whose unpin WeChat has just accepted.
+    pub(super) fn supersede_wecom_pin_edits(
+        &self,
+        account: &str,
+        id: &str,
+        username: &str,
+    ) -> Result<()> {
+        let setting = Setting::Flag(ContactFlag::Pin);
+        self.supersede_wecom_setting(account, id, username, setting)
+    }
+
+    fn supersede_wecom_setting(
+        &self,
+        account: &str,
+        id: &str,
+        username: &str,
+        setting: Setting,
+    ) -> Result<()> {
         for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
             if stored.operation.id != id
                 && edited_setting(&attempt.action).map(|(_, s)| s) == Some(setting)
@@ -226,7 +399,7 @@ impl Core {
         account: &str,
         username: &str,
         shown_remark: &str,
-        shown_flag: u32,
+        (shown_flag, shown_ext_flag): (u32, u32),
     ) -> Result<()> {
         for (stored, attempt) in self.awaiting_wecom_edits(account, username)? {
             let shown = match &attempt.action {
@@ -234,7 +407,7 @@ impl Core {
                     shown_remark == remark.as_deref().unwrap_or("")
                 }
                 ContactMutation::SetContactFlag { flag, on, .. } => {
-                    (shown_flag & flag.bit() != 0) == *on
+                    flag.shown(shown_flag, shown_ext_flag) == *on
                 }
                 _ => false,
             };
@@ -308,13 +481,13 @@ enum Setting {
     Flag(ContactFlag),
 }
 
-/// The contact and setting a WeCom remark, pin or mute changes.
+/// The contact and setting a WeCom remark, pin, mute or fold changes.
 fn edited_setting(action: &ContactMutation) -> Option<(&str, Setting)> {
     match action {
         ContactMutation::UpdateRemark { username, .. } if is_wecom(username) => {
             Some((username, Setting::Remark))
         }
-        ContactMutation::SetContactFlag { username, flag, .. } => {
+        ContactMutation::SetContactFlag { username, flag, .. } if is_wecom(username) => {
             Some((username, Setting::Flag(*flag)))
         }
         _ => None,

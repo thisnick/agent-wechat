@@ -201,9 +201,15 @@ pub fn decode_comment(raw: &[u8], id: u64) -> Result<Option<SnsObject>> {
     )
 }
 
-/// One post operation the official client sends with CGI 218.
+/// One post operation the official client sends with CGI 218. More may be
+/// added: a match on it needs a wildcard arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ObjectOp {
+    /// Delete this account's own post (`OpType` 1, no `Ext`). The official
+    /// client sends it once, with no automatic retry; deleting a post that is
+    /// already gone is harmless.
+    Delete,
     /// Take this account's like back (`OpType` 5, no `Ext`).
     Unlike,
     /// Delete a comment (`OpType` 4); `Ext` holds a serialized
@@ -214,25 +220,18 @@ pub enum ObjectOp {
     },
 }
 
-/// Build a post operation request (`SnsObjectOpRequest`): `OpCount` 1 and one
-/// `SnsObjectOp` with the post's ID, the operation type and, to delete a
-/// comment, its `Ext`. `ExtSpamInfo` is not set.
+/// Build a post operation request (`SnsObjectOpRequest`, CGI 218
+/// `mmsnsobjectop`): `OpCount` 1 and one `SnsObjectOp` with the post's ID, the
+/// operation type and, to delete a comment, its `Ext`. `ExtSpamInfo` is not
+/// set. Its reply is read with [`decode_object_op`].
 pub fn object_op_request(state: &AccountState, id: u64, op: ObjectOp) -> Result<Vec<u8>> {
     match op {
+        ObjectOp::Delete => op_request(state, id, 1, None),
         ObjectOp::Unlike => op_request(state, id, 5, None),
         ObjectOp::DeleteComment { comment_id } => {
             op_request(state, id, 4, Some(&p::buffer(&p::int32(1, comment_id))))
         }
     }
-}
-
-/// Build the request deleting this account's own post: CGI 218
-/// (`mmsnsobjectop`) with `OpType` 1 and no `Ext`, encoded as
-/// [`object_op_request`] encodes the other operations. The official client
-/// sends it once, with no automatic retry; deleting a post that is already
-/// gone is harmless. Its reply is read with [`decode_object_op`].
-pub fn delete_post_request(state: &AccountState, id: u64) -> Result<Vec<u8>> {
-    op_request(state, id, 1, None)
 }
 
 /// One `SnsObjectOp` with the post's ID, `OpType` and optional `Ext`, in a

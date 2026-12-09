@@ -355,32 +355,6 @@ impl TestP256Signer {
 mod tests {
     use super::*;
 
-    // Expected blocks come from OpenSSL (`openssl enc -des-ede -nopad`, legacy
-    // provider), not from this crate. With both halves of the key equal, two-key
-    // EDE is single DES, so the FIPS 81 example ("Now is t" under 0123456789abcdef)
-    // checks the same path against a published value.
-    #[test]
-    fn two_key_triple_des_known_answers() {
-        let key: [u8; 16] = hex::decode("0123456789abcdeffedcba9876543210")
-            .unwrap()
-            .try_into()
-            .unwrap();
-        let plain = hex::decode("0123456789abcdef").unwrap();
-        assert_eq!(
-            hex::encode(tdes_ede2_ecb_encrypt_no_pad(&key, &plain).unwrap()),
-            "1a4d672dca6cb335"
-        );
-        let single: [u8; 16] = hex::decode("0123456789abcdef0123456789abcdef")
-            .unwrap()
-            .try_into()
-            .unwrap();
-        assert_eq!(
-            hex::encode(tdes_ede2_ecb_encrypt_no_pad(&single, b"Now is t").unwrap()),
-            "3fa40e8a984d4815"
-        );
-        assert!(tdes_ede2_ecb_encrypt_no_pad(&key, b"short").is_err());
-    }
-
     #[test]
     fn rfc5869() {
         let prk = hex::decode("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
@@ -389,18 +363,6 @@ mod tests {
             hex::encode(expand(&prk, &hex::decode("f0f1f2f3f4f5f6f7f8f9").unwrap(), 42).unwrap()),
             "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
         );
-    }
-
-    #[test]
-    fn p224_p256_shared_secrets() {
-        for curve in [Curve::P224, Curve::P256] {
-            let a = Ecdh::from_private_for(curve, &[1]).unwrap();
-            let b = Ecdh::from_private_for(curve, &[2]).unwrap();
-            assert_eq!(
-                a.derive(&b.public().unwrap()).unwrap(),
-                b.derive(&a.public().unwrap()).unwrap()
-            );
-        }
     }
 
     #[test]

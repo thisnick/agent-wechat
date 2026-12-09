@@ -139,6 +139,7 @@ const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened 
 const wechat_protocol::webview_a8key::SCENE_FAVORITES | u32 | Scene of a link opened from Favorites.
 enum wechat_protocol::AccountInterrupted | #[non_exhaustive] enum | Why the account owner ended a request or a notification wait. This says nothing about whether bytes were sent; check [`NativeRequestNotSubmitted`](crate::NativeRequestNotSubmitted) for that.
 enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
+enum wechat_protocol::ContactMark | enum | A contact setting kept as one `contact.flag` bit.
 enum wechat_protocol::GroupMutation | enum | MISSING DOC
 enum wechat_protocol::LoginStatus | enum | MISSING DOC
 enum wechat_protocol::Service | #[non_exhaustive] enum | The response boundary that reported a non-zero service code.
@@ -180,7 +181,7 @@ enum wechat_protocol::media::LargeFileUploadCause | enum | Why a large-file CDN 
 enum wechat_protocol::media::MediaQuality | enum | MISSING DOC
 enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::CommentKind | enum | What a [`CommentRequest`] does.
-enum wechat_protocol::moments::ObjectOp | enum | One post operation the official client sends with CGI 218.
+enum wechat_protocol::moments::ObjectOp | #[non_exhaustive] enum | One post operation the official client sends with CGI 218. More may be added: a match on it needs a wildcard arm.
 enum wechat_protocol::moments::PostContent | #[non_exhaustive] enum | What a post holds, and its photos or video as uploaded.
 enum wechat_protocol::moments::PostVisibility | #[non_exhaustive] enum | Who may see a post: the official composer's four choices.
 enum wechat_protocol::moments::SnsActionKind | enum | What an action does (`SnsAction.Type`), as the official client names the values it handles.
@@ -335,6 +336,8 @@ field wechat_protocol::GroupMutation::AddMembers::members | alloc::vec::Vec<allo
 field wechat_protocol::GroupMutation::ClearAnnouncement::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Create::members | alloc::vec::Vec<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMutation::Create::name | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_protocol::GroupMutation::Fold::folded | bool | True to fold the chat, false to unfold it.
+field wechat_protocol::GroupMutation::Fold::thread_id | alloc::string::String | An ordinary contact's username, or a joined group ending in `@chatroom`.
 field wechat_protocol::GroupMutation::Leave::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Mute::muted | bool | MISSING DOC
 field wechat_protocol::GroupMutation::Mute::thread_id | alloc::string::String | MISSING DOC
@@ -1763,9 +1766,8 @@ fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, r
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::moments_cdn_routes | async fn(&mut self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of `getcdndns`.
 fn wechat_protocol::AsyncAccountRequest::moments_comment | async fn(&mut self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once.
-fn wechat_protocol::AsyncAccountRequest::moments_delete_post | async fn(&mut self, id: u64) -> anyhow::Result<()> | Delete this account's own Moments post, once.
 fn wechat_protocol::AsyncAccountRequest::moments_object_detail | async fn(&mut self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post; `None` when the server returns no post.
-fn wechat_protocol::AsyncAccountRequest::moments_object_op | async fn(&mut self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post or delete one of its comments, once.
+fn wechat_protocol::AsyncAccountRequest::moments_object_op | async fn(&mut self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post, delete one of its comments or delete this account's own post, once.
 fn wechat_protocol::AsyncAccountRequest::moments_post | async fn(&mut self, request: &wechat_protocol::moments::post::PostRequest) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Post to Moments, once.
 fn wechat_protocol::AsyncAccountRequest::moments_sync | async fn(&mut self, key: &[u8]) -> anyhow::Result<wechat_protocol::moments::sync::SyncReply> | Run one Moments sync with the account's sync key.
 fn wechat_protocol::AsyncAccountRequest::moments_timeline | async fn(&mut self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
@@ -1813,6 +1815,7 @@ fn wechat_protocol::ChannelsMedia::decode_key | fn(&self) -> u64 | Seed of the p
 fn wechat_protocol::ChannelsMedia::transport | fn(&self) -> (&str, &str) | Address and token as returned, for building the download request.
 fn wechat_protocol::ChannelsPost::nonce_number | fn(&self) -> anyhow::Result<u64> | Numeric prefix of the nonce, before the first `_`.
 fn wechat_protocol::ChannelsPost::page_url | fn(&self) -> anyhow::Result<alloc::string::String> | The unsigned page address for the post, as the client builds it locally.
+fn wechat_protocol::ContactMark::bit | fn(self) -> u32 | The `contact.flag` bit that holds this setting.
 fn wechat_protocol::ContactPrivacySettings::contact_flags | const fn(&self) -> u32 | Selected privacy bits in the canonical contact flag representation.
 fn wechat_protocol::ContactPrivacySettings::from_contact_flags | const fn(flags: u32) -> Self | Read privacy selections from contact flags while ignoring unrelated bits.
 fn wechat_protocol::ContactPrivacySettings::verify_flags | const fn(&self) -> u32 | Compact privacy value used when sending or accepting verification.
@@ -1880,9 +1883,8 @@ fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &st
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
 fn wechat_protocol::NativeClient::moments_cdn_routes | async fn(&self) -> anyhow::Result<wechat_protocol::media::sns_upload::route::SnsCdnRoutes> | Read the Moments upload routes of a `getcdndns` reply (CGI 379), see [`moments::decode_sns_cdn_routes`].
 fn wechat_protocol::NativeClient::moments_comment | async fn(&self, request: &wechat_protocol::moments::actions::CommentRequest) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Like or comment on a Moments post, once. Returns the post as the server now has it, or `None` when the reply carries none.
-fn wechat_protocol::NativeClient::moments_delete_post | async fn(&self, id: u64) -> anyhow::Result<()> | Delete this account's own Moments post (CGI 218, `OpType` 1), once. A lost reply leaves the outcome unknown; deleting again is harmless.
 fn wechat_protocol::NativeClient::moments_object_detail | async fn(&self, id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Read one Moments post. `None` when the server returns no post for the ID.
-fn wechat_protocol::NativeClient::moments_object_op | async fn(&self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post or delete one of its comments, once. The reply carries no post: the caller removes the like or comment from its copy.
+fn wechat_protocol::NativeClient::moments_object_op | async fn(&self, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<()> | Unlike a Moments post, delete one of its comments or delete this account's own post (CGI 218), once. The reply carries no post: the caller removes the like, comment or post from its copy. A lost reply leaves the outcome unknown.
 fn wechat_protocol::NativeClient::moments_post | async fn(&self, request: &wechat_protocol::moments::post::PostRequest) -> anyhow::Result<wechat_protocol::moments::object::SnsObject> | Post to Moments, once. Returns the post as the server stored it, with its ID. A lost or unreadable reply leaves the outcome unknown: the post may have been created, so it is not sent again.
 fn wechat_protocol::NativeClient::moments_sync | async fn(&self, key: &[u8]) -> anyhow::Result<wechat_protocol::moments::sync::SyncReply> | Run one Moments sync with the account's sync key `key` (the key NewSync uses). The reply's key is returned for the caller to merge into its stored key; nothing is stored here.
 fn wechat_protocol::NativeClient::moments_timeline | async fn(&self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
@@ -2191,6 +2193,7 @@ fn wechat_protocol::contact_card::parse_channels_card | fn(content: &str) -> cor
 fn wechat_protocol::contact_card::parse_contact_card | fn(message_type: u32, content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a received contact card: the attribute-only `<msg .../>` body of a type `42`, `66` or `67` message, after any group sender prefix has been removed. None for other message types, child elements, namespaced attributes, a missing username or oversized input.
 fn wechat_protocol::contact_fields::contact_field_controls | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::vec::Vec<wechat_protocol::contact_fields::ContactFieldControl>>> | The field controls (field 89) of a ModContact record, in order. `None` when the record has no field 89, which on Linux also clears the saved controls.
 fn wechat_protocol::contact_fields::decode_deleted_contact | fn(payload: &[u8]) -> anyhow::Result<alloc::string::String> | The username a DelContact (sync command 4) removes: field 1 is a nested SKBuiltinString whose field 1 is the username; optional fields 2 and 3 must be 32-bit varints.
+fn wechat_protocol::contact_folding_requests | fn(record: &wechat_protocol::wire::ContactRecord, folded: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Build Linux's fold or unfold of an ordinary direct chat or a joined group from `record`, WeChat's current copy of it from an exact lookup. The requests are sent in order, each once.
 fn wechat_protocol::contact_labels::add_labels_request | fn(state: &wechat_protocol::client::AccountState, names: &[&str]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 635 request: `{1: BaseRequest, 2: count, 3: repeated {1: name, 2: 0xffffffff}}`.
 fn wechat_protocol::contact_labels::contact_label_list | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<alloc::string::String>> | The label ID string a ModContact carries in field 61, verbatim. `None` when the command does not carry the field, which is not the same as an empty string (no labels).
 fn wechat_protocol::contact_labels::decode_added_labels | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::contact_labels::ContactLabel>> | Decode a CGI 635 reply into the created labels with their new IDs.
@@ -2203,7 +2206,8 @@ fn wechat_protocol::contact_labels::modify_contact_labels_request | fn(state: &w
 fn wechat_protocol::contact_labels::parse_label_ids | fn(list: &str) -> anyhow::Result<alloc::vec::Vec<u32>> | Parse a comma-separated label ID string (ModContact field 61, or the profile's copy of it). Empty tokens are skipped; repeated IDs keep their first position; anything else that is not a non-zero `u32` is an error.
 fn wechat_protocol::contact_labels::rename_label_request | fn(state: &wechat_protocol::client::AccountState, label: &wechat_protocol::contact_labels::ContactLabel) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 637 request: `{1: BaseRequest, 2: {1: name, 2: id}}`.
 fn wechat_protocol::contact_labels::validate_label_name | fn(name: &str) -> anyhow::Result<()> | Check a label name against the official Contacts Manager rules: not blank, at most [`MAX_LABEL_NAME_UTF16`] UTF-16 units, no control characters and none of [`FORBIDDEN_LABEL_CHARS`]. Duplicate names need the current list and are the caller's check.
-fn wechat_protocol::contact_notification_request | fn(record: &wechat_protocol::wire::ContactRecord, muted: bool) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Direct contact writes use the official full-contact oplog shape. Fetch a current record first; change only the mute bit and preserve all other bytes.
+fn wechat_protocol::contact_mark_request | fn(record: &wechat_protocol::wire::ContactRecord, mark: wechat_protocol::client::contact_requests::contact_marks::ContactMark, on: bool) -> anyhow::Result<core::option::Option<wechat_protocol::client::contact_requests::ContactRpc>> | Build Linux's star or block write for an ordinary contact: the complete `ModContact` from `record`, which must be WeChat's current copy, with only the setting's bit in field 8 changed. Every other field is copied byte for byte. `None` when the bit already matches, so nothing needs sending.
+fn wechat_protocol::contact_notification_request | fn(record: &wechat_protocol::wire::ContactRecord, muted: bool) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Direct contact writes use the official full-contact oplog shape. Fetch a current record first; change only the mute bit and preserve all other bytes. Unmuting a folded chat also unfolds it in the same write, as Linux does: secondary bit 0x80 (field 83) is cleared and field 82 sent as all ones. That needs field 82 to cover the whole word (all ones in 32 or 64 bits); with a narrower mask, fields 82 and 83 are left as they are.
 fn wechat_protocol::contact_pinning_requests | fn(record: &wechat_protocol::wire::ContactRecord, pinned: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Ordinary Linux pin/unpin copies the complete contact, changes primary bit 0x800, and sends ModContact through oplog2. The secondary mask is a uint64. A folded group is removed from its message box in a preceding oplog74 step.
 fn wechat_protocol::contact_privacy_request | fn(state: &wechat_protocol::client::AccountState, username: &str, before: &wechat_protocol::client::contact_privacy::ContactPrivacySettings, after: &wechat_protocol::client::contact_privacy::ContactPrivacySettings) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare changed privacy masks only; an unchanged selection is not a request. Each mutation is submitted once, with its original request and reply retained by the caller.
 fn wechat_protocol::contact_remark_request | fn(record: &wechat_protocol::wire::ContactRecord, remark: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build the official personal-remark write for an existing ordinary contact: operation-log opcode 2 carrying the contact's complete current `ModContact` with only the remark (field 10) replaced and its phonetic fields (11, 12) sent empty. Every other field, including the flags, is copied byte for byte, so `record` must come from a fresh exact lookup. An empty remark clears it.
@@ -2429,13 +2433,12 @@ fn wechat_protocol::moments::decode_sns_cdn_routes | fn(input: &[u8], account: &
 fn wechat_protocol::moments::decode_sync | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::sync::SyncReply> | Decode a Moments sync reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded, or whose key is not a sync key, is raised with the code `moments_reply_invalid`. Commands are kept as received, unknown ones too; their payloads are decoded by the caller.
 fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`TimelinePage::skipped`]).
 fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`UserPage::skipped`]). Pinned posts are not read.
-fn wechat_protocol::moments::delete_post_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the request deleting this account's own post: CGI 218 (`mmsnsobjectop`) with `OpType` 1 and no `Ext`, encoded as [`object_op_request`] encodes the other operations. The official client sends it once, with no automatic retry; deleting a post that is already gone is harmless. Its reply is read with [`decode_object_op`].
 fn wechat_protocol::moments::download_sns_media_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<wechat_protocol::moments::media::SnsMediaReply> | Download one photo, thumbnail or video, as the server sent it.
 fn wechat_protocol::moments::download_sns_video_cdn | async fn(routes: &wechat_protocol::media::sns_upload::route::SnsCdnRoutes, source: &wechat_protocol::moments::media::SnsMediaSource, target: wechat_protocol::media::sns_upload::download::SnsDownloadTarget, streams: &dyn wechat_protocol::transport::StreamTransport, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<(wechat_protocol::moments::media::SnsMediaReply, wechat_protocol::media::sns_upload::download::SnsCdnDownloadNotes)> | Download `source` through the Moments CDN with command 10005, over TLS: see the module comment. `source` must use [`SnsDownloadCarrier::Cdn`] with `routes`. The reply is the file as sent, with its encrypted prefix (`X-encflag`/`X-enclen`) still to be removed by [`SnsMediaReply::into_plain`]. A refusal is a [`ServiceRejected`](crate::ServiceRejected) error under `moments_media_download_failed`; a route no longer valid is [`SnsRouteStale`]. `http` fetches an `https://` redirect address and must verify certificates and not follow redirects itself.
 fn wechat_protocol::moments::download_sns_video_thumb_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<wechat_protocol::moments::media::SnsMediaReply> | [`download_sns_media_async`] for a video post's thumbnail (an image), which the official client fetches with its video downloader: the reply's encrypted prefix (`X-encflag`/`X-enclen`) is read as for a video.
 fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. The address returned always uses HTTPS: photo addresses are upgraded as the official client does by default, and video addresses too, so `kind` no longer changes the result.
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
-fn wechat_protocol::moments::object_op_request | fn(state: &wechat_protocol::client::AccountState, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post operation request (`SnsObjectOpRequest`): `OpCount` 1 and one `SnsObjectOp` with the post's ID, the operation type and, to delete a comment, its `Ext`. `ExtSpamInfo` is not set.
+fn wechat_protocol::moments::object_op_request | fn(state: &wechat_protocol::client::AccountState, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post operation request (`SnsObjectOpRequest`, CGI 218 `mmsnsobjectop`): `OpCount` 1 and one `SnsObjectOp` with the post's ID, the operation type and, to delete a comment, its `Ext`. `ExtSpamInfo` is not set. Its reply is read with [`decode_object_op`].
 fn wechat_protocol::moments::post_client_id | fn(time: u32, content: &wechat_protocol::moments::post::PostContent) -> alloc::string::String | A post's client ID: the lowercase hex MD5 of `publish_<time>_<ui type>`, where the official client takes the time (in Unix seconds) when its composer opens and the type from [`PostContent::ui_type`].
 fn wechat_protocol::moments::post_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::post::PostRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post request with the fields the official Linux client sets, in field order: 1 `BaseRequest`, 2 `ObjectDesc` (the post XML), 3 and 4 the mentions, 5 `Privacy`, 6 `SyncFlag` 0, 7 `ClientId`, 9 0, then the hidden-from lists (13, 14, 36, 37) or the visible-to lists (16, 17, 38, 39). Field 28, the device report, is never set.
 fn wechat_protocol::moments::post_timeline_object | fn(object: &wechat_protocol::moments::post::PostObject, visibility: &wechat_protocol::moments::post::PostVisibility) -> anyhow::Result<alloc::string::String> | The post XML the official Linux client sends as `ObjectDesc` for this post: elements in its serializer's order, `<private>` 1 only for [`PostVisibility::OnlyMe`]. Width and height are written as pugixml writes a float, which for whole pixel counts is the integer.
@@ -2627,6 +2630,7 @@ impl core::clone::Clone for wechat_protocol::CdnHttpStatus | impl | -
 impl core::clone::Clone for wechat_protocol::ChannelsPost | impl | -
 impl core::clone::Clone for wechat_protocol::ChannelsTicket | impl | -
 impl core::clone::Clone for wechat_protocol::ContactLookup | impl | -
+impl core::clone::Clone for wechat_protocol::ContactMark | impl | -
 impl core::clone::Clone for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::clone::Clone for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::clone::Clone for wechat_protocol::ContactRecord | impl | -
@@ -2913,6 +2917,7 @@ impl core::cmp::Eq for wechat_protocol::AppAttachChunk | impl | -
 impl core::cmp::Eq for wechat_protocol::AppAttachRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::ChannelsPost | impl | -
+impl core::cmp::Eq for wechat_protocol::ContactMark | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberPinyin | impl | -
@@ -3101,6 +3106,7 @@ impl core::cmp::PartialEq for wechat_protocol::AppAttachChunk | impl | -
 impl core::cmp::PartialEq for wechat_protocol::AppAttachRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ChannelsPost | impl | -
+impl core::cmp::PartialEq for wechat_protocol::ContactMark | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberPinyin | impl | -
@@ -3373,6 +3379,7 @@ impl core::fmt::Debug for wechat_protocol::ChannelsMedia | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsPage | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsPost | impl | -
 impl core::fmt::Debug for wechat_protocol::ChannelsTicket | impl | -
+impl core::fmt::Debug for wechat_protocol::ContactMark | impl | -
 impl core::fmt::Debug for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::fmt::Debug for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::fmt::Debug for wechat_protocol::ContactRequestReply | impl | -
@@ -3610,6 +3617,7 @@ impl core::hash::Hash for wechat_protocol::favorites::FavoriteTagOperation | imp
 impl core::marker::Copy for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
 impl core::marker::Copy for wechat_protocol::CdnHttpStatus | impl | -
+impl core::marker::Copy for wechat_protocol::ContactMark | impl | -
 impl core::marker::Copy for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::marker::Copy for wechat_protocol::LoginStatus | impl | -
 impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
@@ -3692,6 +3700,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachChunk | imp
 impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::CdnHttpStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ChannelsPost | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::ContactMark | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberPinyin | impl | -
@@ -3904,6 +3913,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::AppAttachRequest | im
 impl serde_core::de::Deserialize<'de> for wechat_protocol::AuthSnapshot | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::AvatarBytes | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ContactLookup | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::ContactMark | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ContactPrivacyReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ContactPrivacySettings | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::ContactRecord | impl<'de> | -
@@ -4050,6 +4060,7 @@ impl serde_core::ser::Serialize for wechat_protocol::AppAttachRequest | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::AuthSnapshot | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::AvatarBytes | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ContactLookup | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::ContactMark | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ContactPrivacyReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ContactPrivacySettings | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::ContactRecord | impl | -
@@ -4559,9 +4570,12 @@ variant wechat_protocol::AccountInterrupted::Transferred | - | The credentials w
 variant wechat_protocol::AccountLifecycle::Active | - | MISSING DOC
 variant wechat_protocol::AccountLifecycle::Stopped | - | MISSING DOC
 variant wechat_protocol::AccountLifecycle::Transferred | - | MISSING DOC
+variant wechat_protocol::ContactMark::Block | - | Blocked, on the blacklist (Linux `SetContactBlacklist`): bit `0x08`.
+variant wechat_protocol::ContactMark::Star | - | Starred (Linux `SetContactStar`): bit `0x40`.
 variant wechat_protocol::GroupMutation::AddMembers | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::ClearAnnouncement | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Create | { public fields } | MISSING DOC
+variant wechat_protocol::GroupMutation::Fold | { public fields } | Fold a chat into "Minimized Groups", or take it out, as the official client offers for a muted chat. Folding a pinned chat also unpins it. An ordinary direct chat's fold needs WeChat's current copy of the contact: build it with [`contact_folding_requests`].
 variant wechat_protocol::GroupMutation::Leave | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Mute | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::MyName | { public fields } | MISSING DOC
@@ -4759,6 +4773,7 @@ variant wechat_protocol::media_send::SendStatus::Rejected | - | MISSING DOC
 variant wechat_protocol::media_send::SendStatus::ServerAccepted | - | MISSING DOC
 variant wechat_protocol::moments::CommentKind::Comment | - | Comment on the post or reply to a comment (`SnsAction.Type` 2).
 variant wechat_protocol::moments::CommentKind::Like | - | Like the post (`SnsAction.Type` 1).
+variant wechat_protocol::moments::ObjectOp::Delete | - | Delete this account's own post (`OpType` 1, no `Ext`). The official client sends it once, with no automatic retry; deleting a post that is already gone is harmless.
 variant wechat_protocol::moments::ObjectOp::DeleteComment | { public fields } | Delete a comment (`OpType` 4); `Ext` holds a serialized `SnsObjectOpDeleteComment` with only its 32-bit comment ID.
 variant wechat_protocol::moments::ObjectOp::Unlike | - | Take this account's like back (`OpType` 5, no `Ext`).
 variant wechat_protocol::moments::PostContent::Photos | (alloc::vec::Vec<wechat_protocol::moments::post::PostMedia>) | One to nine photos (`contentStyle` 1, each `<media>` type 2).

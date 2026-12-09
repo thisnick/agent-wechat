@@ -1073,9 +1073,9 @@ impl Core {
         } else {
             None
         };
-        wechat_profile::apply_message_session_projection(
-            &location,
-            &keys,
+        crate::message_sessions::project_message_session(
+            (&location, &keys, &options),
+            recalled.is_some(),
             &MessageSessionProjection {
                 source: source.clone(),
                 peer: destination.into(),
@@ -1090,7 +1090,6 @@ impl Core {
                 sender_display: None,
                 created_by_this_intent: true,
             },
-            &options,
         )?;
         let id = crate::message_id(&source)?;
         self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":destination,"origin":"local_send","direction":"outgoing"}))?;
@@ -1168,9 +1167,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&root).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let pin = "<msg><location x='12.5' y='-45.25' scale='15' label='Example address' poiname='Example park' maptype='supplied' poiid='example-poi' cityname='retained-extra'/></msg>";
         let group_pin = format!("member:\n{}", pin.replace("Example address", ""));
         let batch = wechat_protocol::wire::SyncBatch {
@@ -1316,9 +1313,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&root).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let key_file: Value = serde_json::from_slice(
             &std::fs::read(store.keys_file("one").unwrap().unwrap()).unwrap(),
         )
@@ -1533,9 +1528,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let batch = wechat_protocol::wire::SyncBatch {
             code: 0,
             flags: 0,
@@ -1662,9 +1655,7 @@ pub(crate) mod encrypted_roundtrip {
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
         let state = state();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state, None).unwrap();
-        core.ensure_managed_profile("one", &state).unwrap();
+        core.test_managed_profile("one", &state).unwrap();
         let keys_path = store.keys_file("one").unwrap().unwrap();
         let key_file: Value = serde_json::from_slice(&std::fs::read(keys_path).unwrap()).unwrap();
         let key = key_file["databases"]
@@ -1862,9 +1853,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         // An earlier version left session exit blocking; the other two were
         // applied.
         let exit = add(51, "synthetic_self", "peer",
@@ -1999,9 +1988,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let commands = [
             SyncCommand {
                 id: 1,
@@ -2104,9 +2091,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         core.apply_sync_command(
             "one",
             &add(1, "peer", "synthetic_self", b"First copy", 950, 100),
@@ -2143,9 +2128,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let local_type = || {
             core.profile_reader("one")
                 .unwrap()
@@ -2192,9 +2175,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let control = add(
             10002,
             "weixin",
@@ -2237,9 +2218,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         // Nothing blocked: nothing to retry.
         core.retry_blocked_projection("one").await;
         let batch = wechat_protocol::wire::SyncBatch {
@@ -2368,9 +2347,7 @@ pub(crate) mod encrypted_roundtrip {
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state(), None).unwrap();
-        core.ensure_managed_profile("one", &state()).unwrap();
+        core.test_managed_profile("one", &state()).unwrap();
         let key_file: Value = serde_json::from_slice(
             &std::fs::read(store.keys_file("one").unwrap().unwrap()).unwrap(),
         )
@@ -2624,9 +2601,7 @@ pub(crate) mod encrypted_roundtrip {
         store.create_account("one").unwrap();
         let core = Core::new(store.clone(), None).unwrap();
         let state = state();
-        core.configure_profile_format_key(&[9; 16]).unwrap();
-        core.install_login_state("one", &state, None).unwrap();
-        core.ensure_managed_profile("one", &state).unwrap();
+        core.test_managed_profile("one", &state).unwrap();
         let mut commands = vec![];
         for (name, flag) in [
             ("peer", 1),
@@ -3205,9 +3180,9 @@ impl Core {
         } else {
             None
         };
-        wechat_profile::apply_message_session_projection(
-            &location,
-            &keys,
+        crate::message_sessions::project_message_session(
+            (&location, &keys, &options),
+            recalled.is_some(),
             &MessageSessionProjection {
                 source: source.clone(),
                 peer: destination.into(),
@@ -3222,7 +3197,6 @@ impl Core {
                 sender_display: None,
                 created_by_this_intent: true,
             },
-            &options,
         )?;
         let id = crate::message_id(&source)?;
         self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":destination,"origin":"local_send","direction":"outgoing"}))?;

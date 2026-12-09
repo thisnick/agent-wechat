@@ -600,7 +600,12 @@ pub fn contact_profile(contact: &Contact) -> Result<ContactProfile> {
 
 /// A contact row's `extra_buffer` bytes, `None` when it has none.
 pub(crate) fn contact_extra(contact: &Contact) -> Result<Option<Vec<u8>>> {
-    match contact.raw_fields.get("extra_buffer") {
+    raw_extra(&contact.raw_fields)
+}
+
+/// The `extra_buffer` bytes of a raw contact row, `None` when it has none.
+pub(crate) fn raw_extra(fields: &RawFields) -> Result<Option<Vec<u8>>> {
+    match fields.get("extra_buffer") {
         None | Some(SqlValue::Null) => Ok(None),
         Some(SqlValue::Blob(value) | SqlValue::TextBytes(value)) => STANDARD
             .decode(value)

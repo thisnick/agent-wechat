@@ -393,11 +393,11 @@ const REPLY_INVALID_CODE: &str = "moments_reply_invalid";
 
 #[test]
 fn deleting_a_post_sends_op_type_one_without_ext() {
-    let raw = delete_post_request(&state(), ID).unwrap();
+    let raw = object_op_request(&state(), ID, ObjectOp::Delete).unwrap();
     // 2 OpCount 1; 3 SnsObjectOp {1 Id ID, 2 OpType 1}.
     let expected = hex("10011a0d08ef9bafcdf8acd19181011001");
     assert_eq!(after_base(&raw), expected.as_slice());
-    assert!(delete_post_request(&state(), 0).is_err());
+    assert!(object_op_request(&state(), 0, ObjectOp::Delete).is_err());
     decode_object_op(&hex("0a020800")).unwrap();
     let error = decode_object_op(&hex("0a0b08f3ffffffffffffffff01")).unwrap_err();
     assert_eq!(

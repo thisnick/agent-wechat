@@ -4,6 +4,7 @@ use super::*;
 use crate::moments_post_types::{MomentContent, MomentPostRequest, MomentVisibility};
 use crate::moments_upstream::{MomentsReply, MomentsRequest};
 use std::sync::Mutex;
+use wechat_protocol::moments::ObjectOp;
 use wechat_store::{MomentPostOutcome, MomentPostPhase, Store};
 
 const BIG: u64 = 1 << 63;
@@ -144,7 +145,7 @@ impl crate::upstream::Upstream for Server {
                 Answer::Refuse => Err(refused()),
                 Answer::Lose => bail!("reply lost"),
             },
-            MomentsRequest::DeletePost(..) => match *self.delete.lock().unwrap() {
+            MomentsRequest::ObjectOp(_, ObjectOp::Delete) => match *self.delete.lock().unwrap() {
                 Answer::Accept => {
                     self.accepted();
                     Ok(MomentsReply::ObjectOp)
@@ -623,7 +624,7 @@ async fn deleting_an_own_post_removes_it_and_others_are_refused() {
     let asked = server.asked.lock().unwrap().clone();
     assert!(asked
         .iter()
-        .any(|r| matches!(r, MomentsRequest::DeletePost(id) if *id == BIG + 1)));
+        .any(|r| matches!(r, MomentsRequest::ObjectOp(id, ObjectOp::Delete) if *id == BIG + 1)));
     // Then the own album's first page is read again.
     assert!(asked
         .iter()
@@ -1195,7 +1196,7 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
             .lock()
             .unwrap()
             .iter()
-            .filter(|r| matches!(r, MomentsRequest::DeletePost(..)))
+            .filter(|r| matches!(r, MomentsRequest::ObjectOp(_, ObjectOp::Delete)))
             .count()
     };
     let key = format!("moment-deleted:{}", BIG + 1);

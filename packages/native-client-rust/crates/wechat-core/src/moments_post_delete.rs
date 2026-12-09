@@ -2,6 +2,7 @@
 //! recording an accepted deletion: the receipt, the feed row removed as the
 //! official client removes it, then the own album's first page read again.
 use super::*;
+use wechat_protocol::moments::ObjectOp;
 
 impl Core {
     /// Delete this account's own post by its decimal ID. The post is read
@@ -65,7 +66,7 @@ impl Core {
                             core.moments_read(
                                 &account,
                                 &mut state,
-                                MomentsRequest::DeletePost(tid),
+                                MomentsRequest::ObjectOp(tid, ObjectOp::Delete),
                             )
                             .and_then(MomentsReply::object_op)
                         });

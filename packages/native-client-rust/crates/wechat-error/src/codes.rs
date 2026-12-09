@@ -102,6 +102,7 @@ codes! {
     FAVORITES_USAGE_FAILED = "favorites_usage_failed",
     FILE_RESERVATION_NEEDS_REVIEW = "file_reservation_needs_review",
     FILE_UPLOAD_PENDING = "file_upload_pending",
+    FOLD_REQUIRES_MUTE = "fold_requires_mute",
     FORBIDDEN = "forbidden",
     FORWARD_DISABLED = "forward_disabled",
     FORWARD_MEDIA_UNAVAILABLE = "forward_media_unavailable",
@@ -430,6 +431,7 @@ codes! {
     SUBMISSION_OUTCOME_UNKNOWN = "submission_outcome_unknown",
     SYNC_CONTROL_RECEIPT_CONFLICT = "sync_control_receipt_conflict",
     TEXT_SEND_ADMISSION_REVOKED = "text_send_admission_revoked",
+    THREAD_FOLDING_UNAVAILABLE = "thread_folding_unavailable",
     THREAD_PINNING_UNAVAILABLE = "thread_pinning_unavailable",
     THREAD_SESSION_UNAVAILABLE = "thread_session_unavailable",
     TRANSFER_STATUS_UNAVAILABLE = "transfer_status_unavailable",
@@ -498,6 +500,7 @@ codes! {
     WECOM_CONTEXT_REQUIRED = "wecom_context_required",
     WECOM_LABELS_UNSUPPORTED = "wecom_labels_unsupported",
     WECOM_PRIVACY_UNSUPPORTED = "wecom_privacy_unsupported",
+    WECOM_UNPIN_REJECTED = "wecom_unpin_rejected",
     ZIP_ARCHIVE_TOO_LARGE = "zip_archive_too_large",
     ZIP_CRC_MISMATCH = "zip_crc_mismatch",
 }

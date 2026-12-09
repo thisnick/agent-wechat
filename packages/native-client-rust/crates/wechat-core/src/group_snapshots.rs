@@ -1,5 +1,5 @@
 //! Group and thread changes the generic builder can't make alone. Pinning,
-//! muting a direct chat, and a group's remark or save-to-contacts setting
+//! folding, muting a direct chat, and a group's remark or save-to-contacts setting
 //! rewrite WeChat's current copy of a contact record, fetched by exact lookup
 //! before submitting. A text announcement needs the clock and fresh IDs. Each
 //! writes only its accepted change back to the profile.
@@ -11,7 +11,7 @@ type ProfileTarget<'a> = (&'a ProfileLocation, &'a KeyFile, &'a WriteOptions);
 
 impl Core {
     /// WeChat's current copy of one contact or group, from an exact lookup.
-    fn current_contact_record(&self, account: &str, id: &str) -> Result<ContactRecord> {
+    pub(super) fn current_contact_record(&self, account: &str, id: &str) -> Result<ContactRecord> {
         let mut reply = self.metadata_contact_reply(account, &[id.to_owned()])?;
         ensure!(
             reply.value.contacts.len() == 1
@@ -43,6 +43,9 @@ impl Core {
                         p::scalar(&fields, 83)? & 0x80 != 0
                     };
                 requests
+            }
+            GroupMutation::Fold { thread_id, folded } => {
+                return self.fold_snapshot_requests(account, thread_id, *folded);
             }
             GroupMutation::Mute { thread_id, muted } if !thread_id.ends_with("@chatroom") => {
                 let record = self.current_contact_record(account, thread_id)?;
@@ -131,18 +134,13 @@ impl Core {
                 self.store
                     .clear_runtime(account, &format!("contact-pinning-unresolved:{thread_id}"))?;
             }
+            GroupMutation::Fold { .. } => {
+                let target = (location, keys, options);
+                self.project_fold_step(target, attempt, receipts, rpc)?;
+            }
             GroupMutation::Mute { thread_id, muted } if !thread_id.ends_with("@chatroom") => {
-                ensure!(
-                    wechat_profile::apply_contact_mute_patch(
-                        location, keys, thread_id, *muted, options
-                    )?
-                    .is_some(),
-                    codes::CONTACT_STATE_INCOMPLETE
-                );
-                self.store.clear_runtime(
-                    account,
-                    &format!("contact-notifications-unresolved:{thread_id}"),
-                )?;
+                let target = (location, keys, options);
+                self.project_direct_mute(account, target, thread_id, *muted, rpc)?;
             }
             GroupMutation::Remark { group_id, remark } => {
                 // The accepted write sent the phonetic fields empty, and the
@@ -227,6 +225,7 @@ pub(super) fn projects_completely(action: &GroupMutation) -> bool {
     matches!(
         action,
         GroupMutation::Pin { .. }
+            | GroupMutation::Fold { .. }
             | GroupMutation::Remark { .. }
             | GroupMutation::SaveToContacts { .. }
             | GroupMutation::SetAnnouncement { .. }
@@ -235,12 +234,16 @@ pub(super) fn projects_completely(action: &GroupMutation) -> bool {
 
 /// Primary flags (field 8) of the `ModContact` an oplog opcode 2 request sent.
 fn sent_mod_contact_flag(rpc: &GroupRpc) -> Result<u32> {
+    Ok(u32::try_from(p::scalar(&sent_mod_contact(rpc)?, 8)?)?)
+}
+
+/// The fields of the `ModContact` an oplog opcode 2 request sent.
+pub(super) fn sent_mod_contact(rpc: &GroupRpc) -> Result<Vec<p::Field>> {
     let outer = p::decode(&rpc.body)?;
     let list = p::decode(p::data(&outer, 1)?)?;
     let item = p::decode(p::data(&list, 2)?)?;
     ensure!(p::scalar(&item, 1)? == 2, codes::INVALID_GROUP_OPERATION);
-    let contact = p::decode(&p::unbuffer(p::data(&item, 2)?)?)?;
-    Ok(u32::try_from(p::scalar(&contact, 8)?)?)
+    p::decode(&p::unbuffer(p::data(&item, 2)?)?)
 }
 
 fn patch_contact(

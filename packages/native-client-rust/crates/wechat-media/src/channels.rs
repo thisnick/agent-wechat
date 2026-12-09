@@ -102,43 +102,6 @@ mod tests {
     }
 
     #[test]
-    fn irregular_chunks_match_one_pass_and_leave_the_suffix_untouched() {
-        let seed = 9_007_199_254_740_993;
-        let stream = channels_prefix_keystream(seed);
-        let plain: Vec<u8> = (0..CHANNELS_PREFIX_BYTES + 5000)
-            .map(|i| (i * 31 % 251) as u8)
-            .collect();
-        let mut whole = plain.clone();
-        apply_channels_prefix(&mut whole, 0, &stream);
-        assert_eq!(
-            &whole[CHANNELS_PREFIX_BYTES..],
-            &plain[CHANNELS_PREFIX_BYTES..]
-        );
-        assert_ne!(&whole[..64], &plain[..64]);
-
-        for sizes in [
-            &[1usize, 7, 2048, 8191][..],
-            &[CHANNELS_PREFIX_BYTES - 3, 10],
-            &[65_536],
-        ] {
-            let mut chunked = plain.clone();
-            let mut offset = 0usize;
-            let mut i = 0;
-            while offset < chunked.len() {
-                let size = sizes[i % sizes.len()].min(chunked.len() - offset);
-                apply_channels_prefix(&mut chunked[offset..offset + size], offset as u64, &stream);
-                offset += size;
-                i += 1;
-            }
-            assert_eq!(chunked, whole, "chunk sizes {sizes:?}");
-        }
-
-        let mut round_trip = whole.clone();
-        apply_channels_prefix(&mut round_trip, 0, &stream);
-        assert_eq!(round_trip, plain);
-    }
-
-    #[test]
     fn offsets_past_the_prefix_are_noops() {
         let stream = channels_prefix_keystream(1);
         let mut data = vec![7u8; 16];

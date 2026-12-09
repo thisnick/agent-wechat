@@ -185,7 +185,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("quote_sender_unavailable", StatusCode::CONFLICT),
     ("quote_target_ambiguous", StatusCode::CONFLICT),
     ("quote_target_mismatch", StatusCode::CONFLICT),
+    ("thread_folding_unavailable", StatusCode::CONFLICT),
     ("thread_pinning_unavailable", StatusCode::CONFLICT),
+    // The official client offers folding only for a muted chat.
+    ("fold_requires_mute", StatusCode::CONFLICT),
     ("thread_session_unavailable", StatusCode::CONFLICT),
     ("quote_target_unavailable", StatusCode::NOT_FOUND),
     // The job is not a send that may reuse its finished upload, or the account

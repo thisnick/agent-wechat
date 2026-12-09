@@ -334,11 +334,9 @@ impl AsyncAccountRequest {
         /// Post to Moments, once.
         moments_post(request: &crate::moments::PostRequest) -> crate::moments::SnsObject);
     scoped!(
-        /// Unlike a Moments post or delete one of its comments, once.
+        /// Unlike a Moments post, delete one of its comments or delete this
+        /// account's own post, once.
         moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
-    scoped!(
-        /// Delete this account's own Moments post, once.
-        moments_delete_post(id: u64) -> ());
     scoped!(
         /// Read the Moments upload routes of `getcdndns`.
         moments_cdn_routes() -> crate::moments::SnsCdnRoutes);

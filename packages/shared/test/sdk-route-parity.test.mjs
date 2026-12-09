@@ -94,6 +94,7 @@ const CALLS = {
   clearGroupAnnouncement: (c) => c.clearGroupAnnouncement(A, "g@chatroom"),
   setThreadMuted: (c) => c.setThreadMuted(A, "t", true),
   setThreadPinned: (c) => c.setThreadPinned(A, "t", true),
+  setThreadFolded: (c) => c.setThreadFolded(A, "t", true),
   refreshAvatar: (c) => c.refreshAvatar(A, "u"),
   avatar: (c) => c.avatar(A, "u"),
   messageCardAvatar: (c) => c.messageCardAvatar(A, "m"),

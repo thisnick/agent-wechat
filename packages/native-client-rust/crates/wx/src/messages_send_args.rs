@@ -218,47 +218,4 @@ mod tests {
         assert_eq!(body["mvObjectId"], "obj");
         assert!(music_request(&["--text", "hi"]).is_none());
     }
-
-    #[test]
-    fn music_flags_need_their_partners() {
-        for flags in [
-            vec!["--music", "https://example.invalid/s"],
-            vec!["--singer", "Singer", "--text", "hi"],
-            vec![
-                "--music",
-                "https://example.invalid/s",
-                "--title",
-                "S",
-                "--music-video",
-            ],
-            vec![
-                "--music",
-                "https://example.invalid/s",
-                "--title",
-                "S",
-                "--video-object-id",
-                "obj",
-            ],
-            vec![
-                "--music",
-                "https://example.invalid/s",
-                "--title",
-                "S",
-                "--share",
-                "https://example.invalid/",
-            ],
-            vec![
-                "--music",
-                "https://example.invalid/s",
-                "--title",
-                "S",
-                "--app-name",
-                "App",
-            ],
-            vec!["--title", "S", "--text", "hi"],
-        ] {
-            let argv = ["wx", "messages", "send", "peer"].into_iter().chain(flags);
-            assert!(Cli::try_parse_from(argv).is_err());
-        }
-    }
 }

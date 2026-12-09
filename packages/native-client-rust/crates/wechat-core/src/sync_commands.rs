@@ -917,7 +917,7 @@ impl Core {
         let source = &row.source;
         let created_by_intent = row.created_by_intent;
         self.project_recall_marker(account, marker, receipt)?;
-        wechat_profile::apply_message_session_projection(
+        wechat_profile::apply_recalled_message_session_projection(
             location,
             keys,
             &MessageSessionProjection {

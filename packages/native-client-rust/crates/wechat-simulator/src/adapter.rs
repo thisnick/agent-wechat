@@ -244,11 +244,15 @@ impl Upstream for SimulatorUpstream {
                 text: (comment.kind == moments::CommentKind::Comment)
                     .then(|| comment.content.clone()),
             },
+            MomentsRequest::ObjectOp(id, moments::ObjectOp::Delete) => {
+                MomentsRpc::DeletePost { id: *id }
+            }
             MomentsRequest::ObjectOp(id, op) => MomentsRpc::ObjectOp {
                 id: *id,
                 comment: match op {
                     moments::ObjectOp::Unlike => None,
                     moments::ObjectOp::DeleteComment { comment_id } => Some(*comment_id),
+                    _ => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
                 },
             },
             MomentsRequest::Post(post) => MomentsRpc::Publish {
@@ -257,7 +261,6 @@ impl Upstream for SimulatorUpstream {
                 // The `ObjectDesc` the native client sends for this post.
                 xml: moments::post_timeline_object(&post.object, &post.visibility)?,
             },
-            MomentsRequest::DeletePost(id) => MomentsRpc::DeletePost { id: *id },
             MomentsRequest::Timeline(read) => MomentsRpc::Feed {
                 max_id: read.max_id,
             },
@@ -284,9 +287,7 @@ impl Upstream for SimulatorUpstream {
             MomentsRequest::Post(_) => MomentsReply::Posted(Box::new(moments::decode_post(&raw)?)),
             MomentsRequest::Timeline(_) => MomentsReply::Timeline(moments::decode_timeline(&raw)?),
             MomentsRequest::UserPage(_) => MomentsReply::UserPage(moments::decode_user_page(&raw)?),
-            MomentsRequest::ObjectOp(..)
-            | MomentsRequest::DeletePost(_)
-            | MomentsRequest::CdnRoutes => {
+            MomentsRequest::ObjectOp(..) | MomentsRequest::CdnRoutes => {
                 moments::decode_object_op(&raw)?;
                 MomentsReply::ObjectOp
             }

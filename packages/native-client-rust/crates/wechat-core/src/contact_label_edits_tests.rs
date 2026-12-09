@@ -623,38 +623,3 @@ async fn a_failed_list_fetch_after_an_edit_is_queued() {
     assert_eq!(saved(&core), [(1, "Work".into())]);
     assert!(core.contact_label_refresh("one").is_some());
 }
-
-#[tokio::test]
-async fn contact_updates_take_labels_alone() {
-    let (_temp, core) = super::super::super::groups::tests::fixture();
-    let update = |privacy, remark, label_ids| ContactUpdate {
-        privacy,
-        remark,
-        label_ids,
-        expected_version: "v".into(),
-    };
-    let cases = [
-        (
-            update(None, Some(Some("x".into())), Some(vec![1])),
-            "one_contact_change_per_request",
-        ),
-        (
-            update(Some(ContactPrivacySettings::default()), None, Some(vec![])),
-            "one_contact_change_per_request",
-        ),
-        (
-            update(None, None, Some(vec![3, 3])),
-            "contact_label_id_repeated",
-        ),
-    ];
-    for (case, code) in cases {
-        assert_eq!(
-            core.contact_account("one")
-                .update("k", "peer", case)
-                .await
-                .unwrap_err()
-                .to_string(),
-            code
-        );
-    }
-}

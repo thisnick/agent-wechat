@@ -33,6 +33,7 @@ const wechat_profile::PAT_LOCAL_TYPE | u64 | The stored `local_type` of a pat li
 const wechat_profile::TRANSFER_EXPIRED | i64 | Stored transfer status that means the transfer expired.
 enum wechat_profile::AppMessageExpansion | enum | Replacement payload or terminal failure status for an unexpanded subtype-40 app message.
 enum wechat_profile::ContactExtValue | #[non_exhaustive] enum | A value of one `ContactExtData` field.
+enum wechat_profile::ContactFoldWrite | #[non_exhaustive] enum | One accepted fold step, as it changes a chat's saved flags.
 enum wechat_profile::DatabaseState | enum | MISSING DOC
 enum wechat_profile::DecodeState | enum | MISSING DOC
 enum wechat_profile::FavoriteSearchReindex | enum | What [`apply_favorite_search_reindex`] did.
@@ -137,6 +138,8 @@ field wechat_profile::ContactFieldControl::fields | alloc::vec::Vec<u32> | The M
 field wechat_profile::ContactFieldControl::group_id | u32 | Group ID (field 1).
 field wechat_profile::ContactFieldControl::raw | alloc::vec::Vec<u8> | The entry's bytes, saved verbatim.
 field wechat_profile::ContactFieldControl::version | u64 | Version (field 2). 0 when absent.
+field wechat_profile::ContactFoldWrite::Contact::flag | u32 | The `contact.flag` the write sent.
+field wechat_profile::ContactFoldWrite::Contact::secondary | core::option::Option<u32> | The secondary flags the write sent.
 field wechat_profile::ContactPinyin::nick_name | core::option::Option<alloc::string::String> | Contact or group nickname (`nick_name`), when present.
 field wechat_profile::ContactPinyin::pin_yin_initial | core::option::Option<alloc::string::String> | Server-supplied pinyin initials for `nick_name` (`pin_yin_initial`), when present.
 field wechat_profile::ContactPinyin::quan_pin | core::option::Option<alloc::string::String> | Server-supplied full pinyin for `nick_name` (`quan_pin`), when present.
@@ -1009,6 +1012,7 @@ fn wechat_profile::ProfileReader::saved_stickers | fn(&self) -> wechat_profile::
 fn wechat_profile::ProfileReader::schemas | fn(&self) -> &[wechat_profile::schema::SchemaReport] | MISSING DOC
 fn wechat_profile::ProfileReader::sticker_pack_files | fn(&self, pack: &str) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sticker_packs::StickerPackFileRecord>> | Read bounded original/thumbnail slice descriptors in native ordinal order. The caller decrypts the complete aggregate before applying these offsets.
 fn wechat_profile::ProfileReader::thread_exists | fn(&self, username: &str) -> wechat_profile::Result<bool> | MISSING DOC
+fn wechat_profile::ProfileReader::thread_folded | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Read the saved fold ("Minimized Groups") setting for a page of chats in one query, as the official client tests it: a joined group's `contact.flag` bit `0x10000000`, an ordinary contact's `extra_buffer` field 37 bit `0x80`, and a WeCom chat's `extra_buffer` field 7 bit `0x80`. A direct contact whose row has no field 37 and was never rebuilt from a whole record, an unreadable `extra_buffer`, an incomplete identity or an unsupported built-in peer stays unknown.
 fn wechat_profile::ProfileReader::thread_muted | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Derive notification preferences for a page without refreshing contacts. Direct contacts and groups use different official fields; incomplete identities and unexpected values remain unknown.
 fn wechat_profile::ProfileReader::thread_pinned | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Read the saved pin bit for ordinary contacts and active groups in one query. Incomplete identities and unsupported built-in peers stay unknown.
 fn wechat_profile::ProfileReader::threads | fn(&self, q: &wechat_profile::model::ListQuery) -> wechat_profile::Result<wechat_profile::model::Page<wechat_profile::model::Thread>> | MISSING DOC
@@ -1026,6 +1030,8 @@ fn wechat_profile::account_mmkv_key | fn(username: &str) -> wechat_profile::Resu
 fn wechat_profile::account_sync_store_path | fn(location: &wechat_profile::snapshot::ProfileLocation, identity: &wechat_profile::mmkv::ProfileIdentity) -> wechat_profile::Result<std::path::PathBuf> | Select the observed account login store only after exact username/UIN binding.
 fn wechat_profile::apply_app_message_expansion | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, update: &wechat_profile::big_xml::AppMessageExpansion, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Update an existing subtype-40 message row in place after BigXml download completes or fails.
 fn wechat_profile::apply_avatar_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::media::AvatarProjection<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | MISSING DOC
+fn wechat_profile::apply_contact_flag_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, bit: u32, on: bool, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContact>> | Set or clear one `contact.flag` bit of a saved direct contact, such as mute `0x200`, star `0x40` or block `0x08`, leaving the other bits as they are. A missing, removed or incomplete contact is left untouched (`None`).
+fn wechat_profile::apply_contact_fold_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, write: wechat_profile::contact_fold::ContactFoldWrite, sort_timestamp: u32, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContactPin>> | Save one accepted fold step for an ordinary direct chat or a joined group. When the step clears the pin bit of a pinned chat, its session's `sort_timestamp` moves up to `sort_timestamp` (never back). A missing, removed or incomplete contact is left untouched (`None`). The session and contact commits are separate, session first, so a retry of the same step still sees the unpinning.
 fn wechat_profile::apply_contact_mute_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, muted: bool, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContact>> | Apply only a received direct-contact mute bit. Missing or incomplete contact identities cannot establish the other flag bits and are left untouched.
 fn wechat_profile::apply_contact_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::ContactProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedContact> | Sparse contact update. Existing rows preserve every omitted field. A new row starts with a zero deletion flag; other omitted nullable/no-default columns become SQL NULL. Explicit input values take precedence over these defaults.
 fn wechat_profile::apply_contact_pin_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, pinned: bool, clear_folded_primary: bool, sort_timestamp: u32, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::projection::AppliedContactPin>> | Apply a received ordinary pin preference. The caller retains a stable transition timestamp and retries the same intent after a partial local write. Session and contact commits are separate; session-first publication lets a retry recognize an unfinished flag transition without rewinding newer activity.
@@ -1056,7 +1062,7 @@ fn wechat_profile::apply_initialize_favorites | fn(location: &wechat_profile::sn
 fn wechat_profile::apply_initialize_moments | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, password: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::keys::DatabaseKey> | Create a missing `sns/sns.db` with the official layout. An existing file is never replaced. Returns the new database's key, which the caller adds to its protected key file; after a crash between creation and that update, derive the key again from the same password. Requires ownership and a durable intent.
 fn wechat_profile::apply_media_resource_variants | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::media::MediaResourceProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media::AppliedMediaResource> | Add one or more verified resource variants without erasing other qualities. Only a matching pending (status0,size0) detail can transition to downloaded.
 fn wechat_profile::apply_message_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedMessage> | MISSING DOC
-fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a committed message into a desktop session, preserving drafts, unrelated unread rows and preexisting counter/list discrepancies. It makes no server/phone read request and is retryable after a message-only commit.
+fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a committed message into a desktop session, preserving drafts, unrelated unread rows and preexisting counter/list discrepancies. It makes no server/phone read request and is retryable after a message-only commit. When the chat is folded and this intent saved the message, the folded-chats holder row (`@placeholder_foldgroup`) is merged in the same transaction.
 fn wechat_profile::apply_message_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The caller records the local calendar month before submission; no Saved or pack membership/metadata is created. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_message_sticker_cache_with_external_md5 | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], external_md5: core::option::Option<&str>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing sticker in the native local-month message asset cache keyed by canonical sticker `id`. When `external_md5` is supplied, the bytes must be a WXGF alternate whose MD5 matches `external_md5`. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_moment | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, row: &wechat_profile::sns::StagedMoment, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Store one post read on its own (the single-post request): only its `SnsTimeLine` row is written; no feed or album row changes. A row with no content (the server marked the post unchanged) keeps the stored row.
@@ -1075,6 +1081,7 @@ fn wechat_profile::apply_openim_pin_transition | fn(location: &wechat_profile::s
 fn wechat_profile::apply_payment_notice_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, peer: &str, server_seq: i64, content: &str, summary: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Replace a stored payment notice's text with a later one that arrived under the same server ID, keeping the row's identity, time and position. The official client refuses the later notice instead.
 fn wechat_profile::apply_recall_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, recalled_at: core::option::Option<i64>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Replace the live row while preserving its source/server identity and ordering. Media cache files and unknown official files have independent lifetimes.
 fn wechat_profile::apply_recall_projection_with_notice | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, recalled_at: core::option::Option<i64>, replacement_text: core::option::Option<&str>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Preserve the server's replacement text as XML text, never as markup.
+fn wechat_profile::apply_recalled_message_session_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a message saved already recalled, whose `summary` is the recall notice, into its desktop session as [`apply_message_session_projection`] does, without merging the folded-chats holder row: only the original message would have reached it, and this profile never held that message.
 fn wechat_profile::apply_red_packet_record | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::payments::RedPacketRecord, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Record a received or sent red packet message with the official initial status. An existing row is left alone.
 fn wechat_profile::apply_red_packet_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, send_id: &str, own: &str, update: wechat_profile::payments::RedPacketUpdate, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::RedPacketRecord>> | Apply a red packet status update to the recorded message with this send ID. Returns the updated row, or None when it isn't recorded.
 fn wechat_profile::apply_remove_sticker_pack_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, pack: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Remove only one pack's three known persisted caches, after membership SQL removal. Other files and every custom Saved cache are preserved. Files are unlinked separately in icon/thumbnail/original order; a partial error is reported for local replay, which never contacts the server. Missing files are satisfied no-ops; links and special files are refused.
@@ -1180,6 +1187,7 @@ impl core::clone::Clone for wechat_profile::ContactControlPlan | impl | -
 impl core::clone::Clone for wechat_profile::ContactExtField | impl | -
 impl core::clone::Clone for wechat_profile::ContactExtValue | impl | -
 impl core::clone::Clone for wechat_profile::ContactFieldControl | impl | -
+impl core::clone::Clone for wechat_profile::ContactFoldWrite | impl | -
 impl core::clone::Clone for wechat_profile::ContactPinyin | impl | -
 impl core::clone::Clone for wechat_profile::ContactProfile | impl | -
 impl core::clone::Clone for wechat_profile::ContactProjection | impl | -
@@ -1327,6 +1335,7 @@ impl core::cmp::Eq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtValue | impl | -
 impl core::cmp::Eq for wechat_profile::ContactFieldControl | impl | -
+impl core::cmp::Eq for wechat_profile::ContactFoldWrite | impl | -
 impl core::cmp::Eq for wechat_profile::ContactPinyin | impl | -
 impl core::cmp::Eq for wechat_profile::ContactProfile | impl | -
 impl core::cmp::Eq for wechat_profile::DatLayout | impl | -
@@ -1406,6 +1415,7 @@ impl core::cmp::PartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactFieldControl | impl | -
+impl core::cmp::PartialEq for wechat_profile::ContactFoldWrite | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactPinyin | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactProfile | impl | -
 impl core::cmp::PartialEq for wechat_profile::DatLayout | impl | -
@@ -1547,6 +1557,7 @@ impl core::fmt::Debug for wechat_profile::ContactControlPlan | impl | -
 impl core::fmt::Debug for wechat_profile::ContactExtField | impl | -
 impl core::fmt::Debug for wechat_profile::ContactExtValue | impl | -
 impl core::fmt::Debug for wechat_profile::ContactFieldControl | impl | -
+impl core::fmt::Debug for wechat_profile::ContactFoldWrite | impl | -
 impl core::fmt::Debug for wechat_profile::ContactPinyin | impl | -
 impl core::fmt::Debug for wechat_profile::ContactProfile | impl | -
 impl core::fmt::Debug for wechat_profile::ContactProjection | impl | -
@@ -1658,6 +1669,7 @@ impl core::fmt::Debug for wechat_profile::VideoQuality | impl | -
 impl core::fmt::Debug for wechat_profile::WalConversionReport | impl | -
 impl core::fmt::Debug for wechat_profile::WriteOptions | impl | -
 impl core::fmt::Display for wechat_profile::ProfileError | impl | -
+impl core::marker::Copy for wechat_profile::ContactFoldWrite | impl | -
 impl core::marker::Copy for wechat_profile::DatLayout | impl | -
 impl core::marker::Copy for wechat_profile::DecodeState | impl | -
 impl core::marker::Copy for wechat_profile::FavoritePending | impl | -
@@ -1688,6 +1700,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::ContactControlPlan | 
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtField | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactFieldControl | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::ContactFoldWrite | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactPinyin | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::DatLayout | impl | -
@@ -2031,6 +2044,9 @@ variant wechat_profile::AppMessageExpansion::Expanded | { public fields } | Repl
 variant wechat_profile::AppMessageExpansion::Failed | - | Record terminal download failure (`download_status = 3`) while keeping the stub intact.
 variant wechat_profile::ContactExtValue::Bytes | (alloc::vec::Vec<u8>) | A length-delimited field's bytes.
 variant wechat_profile::ContactExtValue::Varint | (u64) | A varint, as encoded. An int32 field's negative value is sign-extended to 64 bits.
+variant wechat_profile::ContactFoldWrite::Contact | { public fields } | A full-contact write (oplog opcode 2): the primary flags it sent and, for a direct chat, its secondary flags, saved in `extra_buffer` field 37. `None` leaves field 37 as it is.
+variant wechat_profile::ContactFoldWrite::FoldGroup | - | A group's fold (oplog opcode 74 with 1): sets `contact.flag` bit `0x10000000`. A pinned group's pin bit is cleared only by the full-contact write that follows it ([`Self::Contact`]).
+variant wechat_profile::ContactFoldWrite::UnfoldDirect | - | A direct chat's unfold whose request carried no secondary flags to save, such as an unmute that unfolded it: clears `contact.flag` bit `0x10000000` and, when `extra_buffer` has field 37, its bit `0x80`.
 variant wechat_profile::DatabaseState::KeyMismatch | - | MISSING DOC
 variant wechat_profile::DatabaseState::KeyUnavailable | - | MISSING DOC
 variant wechat_profile::DatabaseState::Readable | - | MISSING DOC
