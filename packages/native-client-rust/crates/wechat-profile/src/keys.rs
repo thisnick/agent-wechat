@@ -301,9 +301,39 @@ impl KeyFile {
     }
 }
 
+/// Page keys this process has already derived, by password and salt.
+///
+/// Creating a database, confirming the account password and admitting a
+/// profile each derive the same per-file keys again from one password, and one
+/// derivation is 256,000 PBKDF2 rounds (about 0.1 s). The derivation is
+/// deterministic, so a remembered key is the key a new derivation would give.
+/// Entries are found by a SHA-256 digest of the password and salt rather than
+/// the password itself, and the map is emptied when it reaches its limit.
+static DERIVED_KEYS: std::sync::Mutex<BTreeMap<[u8; 32], Zeroizing<[u8; 32]>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+const DERIVED_KEYS_LIMIT: usize = 4096;
+
 pub(crate) fn derive_key(password: &[u8], salt: &[u8; 16]) -> SecretBytes {
-    let mut key = Zeroizing::new(vec![0u8; 32]);
-    pbkdf2::pbkdf2_hmac::<sha2::Sha512>(password, salt, 256000, &mut key);
+    use sha2::Digest;
+    let mut digest = sha2::Sha256::new();
+    digest.update(b"wechat-profile page key\0");
+    digest.update((password.len() as u64).to_le_bytes());
+    digest.update(password);
+    digest.update(salt);
+    let id: [u8; 32] = digest.finalize().into();
+    if let Ok(known) = DERIVED_KEYS.lock() {
+        if let Some(key) = known.get(&id) {
+            return SecretBytes::new(key.to_vec());
+        }
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    pbkdf2::pbkdf2_hmac::<sha2::Sha512>(password, salt, 256000, &mut *key);
+    if let Ok(mut known) = DERIVED_KEYS.lock() {
+        if known.len() >= DERIVED_KEYS_LIMIT {
+            known.clear();
+        }
+        known.insert(id, key.clone());
+    }
     SecretBytes::new(key.to_vec())
 }
 

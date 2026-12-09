@@ -1,0 +1,9 @@
+# cargo-nextest settings for this workspace. CI runs the workspace tests with
+# `cargo nextest run --profile ci` (see .github/workflows/native-client.yml);
+# plain `cargo test` keeps working locally and runs the same tests.
+
+[profile.ci]
+# Run every test even after a failure, so one run reports all of them.
+fail-fast = false
+# Print the failing tests again at the end of the log.
+failure-output = "immediate-final"
