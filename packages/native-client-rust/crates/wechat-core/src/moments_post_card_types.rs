@@ -16,7 +16,7 @@ pub struct MomentCover {
     #[serde(default)]
     pub source: Option<String>,
     /// An `https://` image address (JPEG, PNG or BMP) on a public host, of at
-    /// most 20 MiB. An `http://` address is fetched as `https://`.
+    /// most 8 MiB. An `http://` address is fetched as `https://`.
     #[ts(optional)]
     #[serde(default)]
     pub url: Option<String>,

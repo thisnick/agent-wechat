@@ -615,6 +615,10 @@ mod tests {
         assert_eq!(card["content"]["kind"], "channels_live");
         assert_eq!(card["content"]["text"], "live");
         assert_eq!(card["content"]["liveId"], "1");
+        // A Channels card has no cover: refused before anything is uploaded.
+        assert!(post_args(&["--card", path, "--cover", "c.png"])
+            .body(&[])
+            .is_err());
         std::fs::write(file.path(), br#"{"kind": "text", "text": "x"}"#).unwrap();
         assert!(post_args(&["--card", path]).body(&[]).is_err());
         assert!(post_args(&["--link", "https://e.com/"]).body(&[]).is_err());
@@ -655,6 +659,10 @@ mod tests {
                 "a.jpg",
             ],
             vec!["wx", "moments", "post", "--account", "gh_x"],
+            // A cover or title needs something shared to belong to.
+            vec!["wx", "moments", "post", "--text", "x", "--cover", "c.png"],
+            vec!["wx", "moments", "post", "--text", "x", "--title", "T"],
+            vec!["wx", "moments", "post", "--card", "c.json", "--title", "T"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err());
         }

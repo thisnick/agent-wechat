@@ -371,7 +371,7 @@ Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`
 - **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. To find a post job after a lost response, read it with `GET /account-operations/{id}`, or send the same request again with the same `Idempotency-Key`; `wx moments post` keeps a receipt and returns the same job when run again with the same `--idempotency-key`. Deleting a post again is harmless.
 - **Photos and videos upload only over an encrypted connection.** If WeChat offers none for your account, or the host can't open one, the post fails before anything is sent (`moment_upload_unsupported`). The official client would fall back to an unencrypted connection; agent-wechat doesn't.
 - **Music, Ting, Mini Program and Channels long-video cards can't be posted.** The official desktop client can't publish them either; it only shows them.
-- **A cover that can't be downloaded fails the post before anything is sent** (`moment_cover_unavailable`). Addresses with a port, a sign-in part or a private host are refused (`invalid_moment_cover_url`).
+- **A cover address with a port, a sign-in part or a private IP address is refused right away** (`invalid_moment_cover_url`). A cover that can't be downloaded, including one whose host name leads to a private address, fails the post before anything is sent (`moment_cover_unavailable`).
 - **A deleted post drops out of your feed and album.** Read by its ID within 30 days, it comes back marked `deleted: true`, with only its ID, author and time once the profile no longer holds it; its photos and video aren't served.
 </Aside>
 

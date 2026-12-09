@@ -425,3 +425,24 @@ fn a_note_item_with_a_field_the_serializer_has_no_plain_element_for_is_refused()
         assert!(codes::INVALID_MOMENT_POST.is(&validate(&note(name)).unwrap_err()));
     }
 }
+
+#[test]
+fn a_channels_post_with_a_multi_line_description_is_admitted() {
+    let request = shared(MomentContent::ChannelsVideo {
+        text: String::new(),
+        object_id: "1".into(),
+        object_nonce_id: "n".into(),
+        feed_type: None,
+        nickname: None,
+        avatar: None,
+        description: Some("line one\nline two".into()),
+        media_count: None,
+        live_id: None,
+        username: None,
+        biz_username: None,
+        auth_icon_type: None,
+        auth_icon_url: None,
+        media: vec![],
+    });
+    assert!(validate(&request).is_ok());
+}

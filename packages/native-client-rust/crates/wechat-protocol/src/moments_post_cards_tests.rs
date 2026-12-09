@@ -506,3 +506,41 @@ fn a_note_writes_its_items_in_the_serializer_order_with_no_address() {
     let none = PostNote::new("T".into(), 7, vec![]);
     assert!(xml(PostContent::Note(none)).contains("<datalist count=\"0\"/></noteinfo>"));
 }
+
+#[test]
+fn free_text_keeps_line_breaks_and_tabs_but_ids_and_addresses_refuse_them() {
+    let mut feed = PostChannelsVideo::new("1".into(), "n".into());
+    feed.desc = "First line\nSecond line\r\n\tindented".into();
+    feed.nickname = "Two\nlines".into();
+    let written = xml(PostContent::ChannelsVideo(feed));
+    assert!(written.contains(
+        "<nickname>Two\nlines</nickname><desc>First line\nSecond line\r\n\tindented</desc>"
+    ));
+    let mut item = PostNoteItem::new(1);
+    item.fields = vec![("datadesc".into(), "Paragraph one.\n\nParagraph two.".into())];
+    let written = xml(PostContent::Note(PostNote::new(
+        "Trip\nnotes".into(),
+        1,
+        vec![item],
+    )));
+    assert!(written.contains("<title>Trip\nnotes</title>"));
+    assert!(written.contains("<datadesc>Paragraph one.\n\nParagraph two.</datadesc>"));
+    let refused = |content: PostContent| {
+        post_timeline_object(&object(content), &PostVisibility::Everyone).is_err()
+    };
+    // Other control characters stay refused in free text.
+    let mut bell = PostChannelsVideo::new("1".into(), "n".into());
+    bell.desc = "ring\u{7}".into();
+    assert!(refused(PostContent::ChannelsVideo(bell)));
+    // IDs and addresses refuse every control character.
+    assert!(refused(PostContent::ChannelsVideo(PostChannelsVideo::new(
+        "1\n".into(),
+        "n".into()
+    ))));
+    let mut live = PostChannelsLive::new("1".into(), "u".into(), "2".into(), "n".into());
+    live.cover_url = "https://example.com/c\n".into();
+    assert!(refused(PostContent::ChannelsLive(live)));
+    let mut link = web_link();
+    link.url = "https://example.com/\t".into();
+    assert!(refused(PostContent::Link(link)));
+}

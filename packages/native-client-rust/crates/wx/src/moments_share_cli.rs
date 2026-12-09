@@ -6,13 +6,23 @@ use super::*;
 #[derive(clap::Args, Default)]
 pub struct ShareArgs {
     /// Share this web page as a link card (with --title and optionally --cover).
-    #[arg(long, value_name = "URL", conflicts_with_all = ["image", "video", "article", "card"])]
+    #[arg(
+        long,
+        value_name = "URL",
+        groups = ["shared", "titled"],
+        conflicts_with_all = ["image", "video", "article", "card"]
+    )]
     link: Option<String>,
     /// Share this Official Account article (with --title, and --account and --account-name when known).
-    #[arg(long, value_name = "URL", conflicts_with_all = ["image", "video", "card"])]
+    #[arg(
+        long,
+        value_name = "URL",
+        groups = ["shared", "titled"],
+        conflicts_with_all = ["image", "video", "card"]
+    )]
     article: Option<String>,
-    /// The shared link's or article's title.
-    #[arg(long, value_name = "TITLE")]
+    /// The title of the --link or --article card.
+    #[arg(long, value_name = "TITLE", requires = "titled")]
     title: Option<String>,
     /// The article's Official Account WeChat ID (gh_…).
     #[arg(long, value_name = "ID", requires = "article")]
@@ -29,11 +39,11 @@ pub struct ShareArgs {
     /// For a photo-set article, the photo set's cover: an image file or an https:// address.
     #[arg(long, value_name = "FILE|URL", requires = "photo_count")]
     photo_cover: Option<String>,
-    /// Share the post this JSON file describes: an HTTP API `content` object of kind link, article, channels_video, channels_live, lite_app or note. --text and --cover replace its text and cover.
-    #[arg(long, value_name = "FILE", conflicts_with_all = ["image", "video"])]
+    /// Share the post this JSON file describes: an HTTP API `content` object of kind link, article, channels_video, channels_live, lite_app or note. --text replaces its text, and --cover its cover (not for Channels posts and live streams, which have none).
+    #[arg(long, value_name = "FILE", group = "shared", conflicts_with_all = ["image", "video"])]
     card: Option<PathBuf>,
-    /// The shared post's cover: an image file (JPEG, PNG or BMP) or an https:// address the daemon downloads.
-    #[arg(long, value_name = "FILE|URL")]
+    /// The cover of the --link, --article or --card post: an image file (JPEG, PNG or BMP) or an https:// address the daemon downloads.
+    #[arg(long, value_name = "FILE|URL", requires = "shared")]
     cover: Option<String>,
 }
 
@@ -99,6 +109,15 @@ impl ShareArgs {
                     | wechat_core::MomentContent::Video { .. }
             ) {
                 bail!("--card takes a shared kind; use --text, --image or --video otherwise");
+            }
+            if self.cover.is_some()
+                && matches!(
+                    card,
+                    wechat_core::MomentContent::ChannelsVideo { .. }
+                        | wechat_core::MomentContent::ChannelsLive { .. }
+                )
+            {
+                bail!("a Channels post or live stream has no cover; leave out --cover");
             }
             let mut card = serde_json::to_value(card)?;
             if !text.is_empty() {

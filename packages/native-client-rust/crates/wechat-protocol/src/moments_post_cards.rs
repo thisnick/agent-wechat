@@ -347,8 +347,19 @@ impl PostNote {
     }
 }
 
+/// An address, ID or other value with no control character.
 fn field(value: &str, max: usize) -> bool {
     value.len() <= max && !value.chars().any(char::is_control)
+}
+
+/// Free text (a title, name or description): tab, line feed and carriage
+/// return are kept, as the official serializer writes them; other control
+/// characters are refused.
+fn text_field(value: &str, max: usize) -> bool {
+    value.len() <= max
+        && !value
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
 }
 
 fn address(value: &str) -> bool {
@@ -358,16 +369,16 @@ fn address(value: &str) -> bool {
 
 fn check_link(link: &PostLink) -> Result<()> {
     ensure!(
-        !link.title.is_empty() && field(&link.title, MAX_FIELD_BYTES),
+        !link.title.is_empty() && text_field(&link.title, MAX_FIELD_BYTES),
         "Moments post title missing or invalid"
     );
     ensure!(address(&link.url), "Moments post address invalid");
-    for value in [&link.source_username, &link.source_nickname, &link.app_id] {
-        ensure!(
-            field(value, super::MAX_IDENTITY_BYTES),
-            "Moments post attribution invalid"
-        );
-    }
+    ensure!(
+        field(&link.source_username, super::MAX_IDENTITY_BYTES)
+            && field(&link.app_id, super::MAX_IDENTITY_BYTES)
+            && text_field(&link.source_nickname, super::MAX_IDENTITY_BYTES),
+        "Moments post attribution invalid"
+    );
     Ok(())
 }
 
@@ -376,6 +387,16 @@ fn check_strings(values: &[&String]) -> Result<()> {
         ensure!(
             field(value, MAX_FIELD_BYTES),
             "Moments post card value invalid"
+        );
+    }
+    Ok(())
+}
+
+fn check_texts(values: &[&String]) -> Result<()> {
+    for value in values {
+        ensure!(
+            text_field(value, MAX_FIELD_BYTES),
+            "Moments post card text invalid"
         );
     }
     Ok(())
@@ -390,15 +411,14 @@ fn check_channels(feed: &PostChannelsVideo) -> Result<()> {
         &feed.object_id,
         &feed.object_nonce_id,
         &feed.feed_type,
-        &feed.nickname,
         &feed.avatar,
-        &feed.desc,
         &feed.media_count,
         &feed.live_id,
         &feed.username,
         &feed.biz_username,
         &feed.auth_icon_url,
     ])?;
+    check_texts(&[&feed.nickname, &feed.desc])?;
     ensure!(
         feed.media.len() <= 32,
         "Moments post Channels media too many"
@@ -432,12 +452,11 @@ fn check_live(live: &PostChannelsLive) -> Result<()> {
         &live.object_id,
         &live.nonce_id,
         &live.cover_url,
-        &live.nickname,
         &live.head_url,
-        &live.desc,
         &live.live_status,
         &live.auth_icon_url,
-    ])
+    ])?;
+    check_texts(&[&live.nickname, &live.desc])
 }
 
 fn check_lite_app(lite: &PostLiteApp) -> Result<()> {
@@ -449,8 +468,8 @@ fn check_lite_app(lite: &PostLiteApp) -> Result<()> {
         lite.url.is_empty() || address(&lite.url),
         "Moments post address invalid"
     );
+    check_texts(&[&lite.title])?;
     check_strings(&[
-        &lite.title,
         &lite.app_id,
         &lite.lite_app_id,
         &lite.path,
@@ -466,7 +485,8 @@ fn check_note(note: &PostNote) -> Result<()> {
         note.items.len() <= MAX_NOTE_ITEMS,
         "Moments post note has too many items"
     );
-    check_strings(&[&note.title, &note.author, &note.editor, &note.edit_user])?;
+    check_texts(&[&note.title, &note.author, &note.editor])?;
+    check_strings(&[&note.edit_user])?;
     for item in &note.items {
         check_strings(&[&item.data_id, &item.data_source_id, &item.html_id])?;
         let mut seen = std::collections::BTreeSet::new();
@@ -475,8 +495,9 @@ fn check_note(note: &PostNote) -> Result<()> {
                 NOTE_ITEM_FIELDS.contains(&name.as_str()) && seen.insert(name),
                 "Moments post note item field not allowed"
             );
+            // Item values include free text (`datadesc`, `datatitle`).
             ensure!(
-                field(value, MAX_FIELD_BYTES),
+                text_field(value, MAX_FIELD_BYTES),
                 "Moments post card value invalid"
             );
         }
