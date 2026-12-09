@@ -108,7 +108,9 @@ async fn a_note_whose_reply_is_lost_stays_pending() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_note_whose_add_was_not_sent_leaves_no_row() {
     let (_temporary, core, server) = fixture(vec![Answer::NotSubmitted]);
-    core.add_favorite_note("one", "never sent").await.unwrap_err();
+    core.add_favorite_note("one", "never sent")
+        .await
+        .unwrap_err();
     let request = &server.adds()[0];
     assert!(source_rows(&core, &request.source_id).is_empty());
 }
@@ -116,7 +118,12 @@ async fn a_note_whose_add_was_not_sent_leaves_no_row() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn note_text_outside_the_editor_limits_is_refused_before_anything_is_sent() {
     let (_temporary, core, server) = fixture(vec![]);
-    for text in [String::new(), "\n\n".into(), "a\0b".into(), "x".repeat(10_001)] {
+    for text in [
+        String::new(),
+        "\n\n".into(),
+        "a\0b".into(),
+        "x".repeat(10_001),
+    ] {
         let error = core.add_favorite_note("one", &text).await.unwrap_err();
         assert!(codes::INVALID_FAVORITE_TEXT.is(&error), "{error:#}");
     }

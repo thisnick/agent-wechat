@@ -384,7 +384,8 @@ fn only_a_row_not_on_the_server_is_removed_as_unsent() {
     let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
     let db = raw(&location);
     // A row the server has is kept.
-    db.execute("UPDATE fav_db_item SET server_id=3", []).unwrap();
+    db.execute("UPDATE fav_db_item SET server_id=3", [])
+        .unwrap();
     assert!(!apply_favorite_unsent_removed(&location, &keys, local, &o).unwrap());
     let count = |db: &Connection| -> i64 {
         db.query_row("SELECT count(*) FROM fav_db_item", [], |r| r.get(0))
@@ -392,7 +393,8 @@ fn only_a_row_not_on_the_server_is_removed_as_unsent() {
     };
     assert_eq!(count(&db), 1);
     // A pending row is removed.
-    db.execute("UPDATE fav_db_item SET server_id=0", []).unwrap();
+    db.execute("UPDATE fav_db_item SET server_id=0", [])
+        .unwrap();
     assert!(apply_favorite_unsent_removed(&location, &keys, local, &o).unwrap());
     assert_eq!(count(&db), 0);
     assert!(!apply_favorite_unsent_removed(&location, &keys, local, &o).unwrap());
