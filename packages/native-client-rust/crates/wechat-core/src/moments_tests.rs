@@ -558,17 +558,20 @@ fn store_post(core: &Arc<Core>, id: u64, content: &str) {
     wechat_profile::apply_moment(&location, &keys, &staged, &options).unwrap();
 }
 
-/// A photo item with a full photo on the article host and, unless `thumb` is
-/// false, a thumbnail on the Moments host.
+/// A photo item with a thumbnail on the Moments host and a full photo on
+/// the article host; with `thumb` false, only a full photo on the Moments
+/// host.
 fn cover(n: u32, thumb: bool) -> String {
-    let thumb = if thumb {
-        format!("<thumb type=\"1\">http://mmsns.qpic.cn/sns/cover{n}/150</thumb>")
+    let addresses = if thumb {
+        format!(
+            "<url type=\"1\">http://mmbiz.qpic.cn/mmbiz_jpg/cover{n}/0?wx_fmt=jpeg</url>\
+             <thumb type=\"1\">http://mmsns.qpic.cn/sns/cover{n}/150</thumb>"
+        )
     } else {
-        String::new()
+        format!("<url type=\"1\">http://mmsns.qpic.cn/sns/cover{n}/0</url>")
     };
     format!(
-        "<media><id>{n}</id><type>2</type>\
-         <url type=\"1\">http://mmbiz.qpic.cn/mmbiz_jpg/cover{n}/0?wx_fmt=jpeg</url>{thumb}\
+        "<media><id>{n}</id><type>2</type>{addresses}\
          <size width=\"900\" height=\"500\" totalSize=\"40000\"/></media>"
     )
 }
@@ -608,6 +611,13 @@ async fn a_share_card_offers_only_its_thumbnail() {
         ),
     );
     let urls = || server.http.urls.lock().unwrap().clone();
+    // A missing item stays unavailable.
+    let error = core
+        .moment_media("one", &link.to_string(), 5, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_MEDIA_UNAVAILABLE.is(&error), "{error:#}");
     // The full photo of a share card: refused without a request.
     for id in [link, bare] {
         let error = core
@@ -636,10 +646,30 @@ async fn a_share_card_offers_only_its_thumbnail() {
         urls(),
         [
             "https://mmsns.qpic.cn/sns/cover1/150",
-            "https://mmbiz.qpic.cn/mmbiz_jpg/cover4/0?wx_fmt=jpeg",
+            "https://mmsns.qpic.cn/sns/cover4/0",
             "https://mmbiz.qpic.cn/mmbiz_jpg/cover2/0?wx_fmt=jpeg",
         ]
     );
+    // A share card's full photo already in the cache is served from it.
+    let post = core.stored_moment("one", link).await.unwrap().unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "moments-fixture").unwrap();
+    wechat_profile::apply_moment_media(
+        &location,
+        &keys,
+        &post,
+        0,
+        wechat_profile::MomentMediaVariant::Full,
+        &png(),
+        &options,
+    )
+    .unwrap();
+    let cached = core
+        .moment_media("one", &link.to_string(), 0, false)
+        .await
+        .unwrap();
+    assert_eq!(cached.bytes, png());
+    assert_eq!(urls().len(), 3);
     // The listing says which items offer their full file.
     let full = |id: u64| {
         let core = core.clone();

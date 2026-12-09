@@ -742,7 +742,7 @@ response Moment.location.name | string, required, nullable | Place name.
 response Moment.media | array of object, required | Photos or the video, in post order. Their content is at `/moments/{id}/media/{index}/content`.
 response Moment.media[] | object | One photo or video of a post.
 response Moment.media[].durationSeconds | number, required, nullable, format double | Video length in seconds, when advertised.
-response Moment.media[].full | boolean, required | Whether the full photo or video is offered. False for a share card's media, which the official client shows only as its thumbnail: ask for the thumbnail, as the full file answers `moment_media_full_not_offered`.
+response Moment.media[].full | boolean, required | Whether the full photo or video is offered. False for a share card's media, which the official client shows only as its thumbnail: ask for the thumbnail, as the full file answers `moment_media_full_not_offered`. A share card with no thumbnail address falls back to its full address, which the image server may refuse.
 response Moment.media[].height | integer, required, nullable, min 0, format uint32 | Height in pixels, when advertised.
 response Moment.media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response Moment.media[].kind | string, required, values image|video | Photo or video.
@@ -848,7 +848,7 @@ response MomentPage.items[].location.name | string, required, nullable | Place n
 response MomentPage.items[].media | array of object, required | Photos or the video, in post order. Their content is at `/moments/{id}/media/{index}/content`.
 response MomentPage.items[].media[] | object | One photo or video of a post.
 response MomentPage.items[].media[].durationSeconds | number, required, nullable, format double | Video length in seconds, when advertised.
-response MomentPage.items[].media[].full | boolean, required | Whether the full photo or video is offered. False for a share card's media, which the official client shows only as its thumbnail: ask for the thumbnail, as the full file answers `moment_media_full_not_offered`.
+response MomentPage.items[].media[].full | boolean, required | Whether the full photo or video is offered. False for a share card's media, which the official client shows only as its thumbnail: ask for the thumbnail, as the full file answers `moment_media_full_not_offered`. A share card with no thumbnail address falls back to its full address, which the image server may refuse.
 response MomentPage.items[].media[].height | integer, required, nullable, min 0, format uint32 | Height in pixels, when advertised.
 response MomentPage.items[].media[].index | integer, required, min 0, format uint32 | Position in the post, used in the content route.
 response MomentPage.items[].media[].kind | string, required, values image|video | Photo or video.

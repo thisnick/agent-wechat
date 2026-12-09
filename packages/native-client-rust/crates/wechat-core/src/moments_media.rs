@@ -25,8 +25,8 @@ impl Core {
     /// The content of one photo or video of a post, or its thumbnail with
     /// `thumb`: from the profile's cache when present, otherwise downloaded,
     /// decrypted and cached first. Never starts an upload. A share card's
-    /// full photo, which the official client never requests, is refused
-    /// without asking WeChat.
+    /// full photo that is not cached, which the official client never
+    /// requests, is refused without asking WeChat.
     pub async fn moment_media(
         self: &Arc<Self>,
         account: &str,
@@ -58,9 +58,6 @@ impl Core {
         );
         // Cached verified bytes come first, without asking WeChat.
         if let Some(post) = self.stored_moment(account, id).await? {
-            if !thumb {
-                self.ensure_full_offered(account, &post).await?;
-            }
             if let Some(cached) = self
                 .cached_moment_media(account, post, index, thumb)
                 .await?
@@ -72,9 +69,6 @@ impl Core {
         // A deleted post's media are not served.
         ensure!(!read.deleted, codes::MOMENT_NOT_FOUND);
         let post = read.post;
-        if !thumb {
-            self.ensure_full_offered(account, &post).await?;
-        }
         let media = post
             .media
             .get(index)
@@ -87,9 +81,14 @@ impl Core {
         {
             return Ok(cached);
         }
+        // Not in the cache: the network decides. A share card's full file is
+        // not asked for.
+        if !thumb {
+            self.ensure_full_offered(account, &post).await?;
+        }
         let address = if thumb {
             // As the official client, a photo with no thumbnail address shows
-            // its full photo instead.
+            // its full photo instead, a share card's too.
             let shown = media.thumbs.first().filter(|u| !u.url.is_empty());
             shown.or_else(|| media.url.as_ref().filter(|_| !media.is_video()))
         } else {
