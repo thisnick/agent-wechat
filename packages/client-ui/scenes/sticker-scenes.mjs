@@ -248,19 +248,6 @@ function pointIn(box, x, y) {
   return { x: Math.round(box.x + box.width * x), y: Math.round(box.y + box.height * y) };
 }
 
-/**
- * Moves the pointer from `start` to `end` in eight steps of whole pixels, as a mouse
- * reports them. The drag preview follows the pointer on its own compositor layer. With
- * Playwright's `steps`, the pointer passes fractional positions, and the preview's edges
- * in the final frame differed slightly from run to run, depending on which of those
- * positions had been drawn.
- */
-async function glide(page, start, end) {
-  for (let step = 1; step <= 8; step++) {
-    await page.mouse.move(Math.round(start.x + ((end.x - start.x) * step) / 8), Math.round(start.y + ((end.y - start.y) * step) / 8));
-  }
-}
-
 export const stickerScenes = [
   "picker",
   "edit",
@@ -439,7 +426,7 @@ export const stickerScenes = [
       const to = await last.boundingBox(),
         end = { x: Math.round(to.x + to.width - 4), y: Math.round(to.y + to.height / 3) },
         ghost = page.locator(".sticker-drag-preview");
-      await glide(page, start, end);
+      await page.mouse.move(end.x, end.y, { steps: 8 });
       await expect(ghost).toBeVisible();
       await expect(ghost).toHaveAttribute("data-sticker-drag-id", moving);
       await expect(ghost.locator("img")).toHaveAttribute("src", src);
@@ -457,7 +444,7 @@ export const stickerScenes = [
         await expect(page.getByRole("region", { name: "Sticker picker" })).toBeVisible();
         await page.mouse.move(start.x, start.y);
         await page.mouse.down();
-        await glide(page, start, end);
+        await page.mouse.move(end.x, end.y, { steps: 8 });
         await page.mouse.up();
         await expect(ghost).toHaveCount(0);
         await expect(page.locator(".sticker-cell").last()).toHaveAttribute("data-sticker-id", moving);
