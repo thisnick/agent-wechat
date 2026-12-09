@@ -170,6 +170,11 @@ impl Core {
         if self.stopping.load(Ordering::Acquire) {
             bail!(codes::SERVICE_STOPPING);
         }
+        // A WeCom chat is pinned and muted with CGI 806, a contact request,
+        // as the official client does.
+        if let Some(action) = super::contact_requests::wecom_chat_setting(&action) {
+            return self.mutate_contact(account, action, key).await;
+        }
         let operation_guard = self.lock_operation(account, "group_recall").await?;
         let (op, created, guard) = self.admit_group_guarded(account, action, key).await?;
         if created {

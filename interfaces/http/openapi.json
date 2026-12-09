@@ -5835,14 +5835,14 @@
             ]
           },
           "privacyUnavailable": {
-            "description": "Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:\n`contact_privacy_unresolved` (refresh the contact),\n`ordinary_contact_required` (not supported for this contact),\n`profile_identity_unavailable` or `contact_flags_unresolved`.",
+            "description": "Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:\n`contact_privacy_unresolved` (refresh the contact),\n`ordinary_contact_required` (no privacy settings for this contact; a\nWeCom contact still has a `privacyVersion` for its remark),\n`profile_identity_unavailable` or `contact_flags_unresolved`.",
             "type": [
               "string",
               "null"
             ]
           },
           "privacyVersion": {
-            "description": "Version to send as `expectedVersion` when changing this contact's privacy\nor remark. It changes when the privacy or the relationship changes.",
+            "description": "Version to send as `expectedVersion` when changing this contact's privacy\nor remark. It changes when the privacy or the relationship changes. A\nWeCom contact has one too, for its remark, alongside `privacyUnavailable`.",
             "type": [
               "string",
               "null"
@@ -6408,7 +6408,7 @@
             "type": "string"
           },
           "labelIds": {
-            "description": "The contact's complete new set of labels, as IDs from\n`GET /contact-labels`; `[]` removes all of them. The contact's `labels`\nchange when WeChat sends the contact back through contact sync.",
+            "description": "The contact's complete new set of labels, as IDs from\n`GET /contact-labels`; `[]` removes all of them. The contact's `labels`\nchange when WeChat sends the contact back through contact sync. WeCom\ncontacts take no labels (`wecom_labels_unsupported`).",
             "items": {
               "format": "uint32",
               "minimum": 0,
@@ -6431,7 +6431,7 @@
             "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark` and `labelIds` in one request."
           },
           "remark": {
-            "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed.",
+            "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed. For a WeCom\ncontact, the operation finishes when contact sync brings the remark.",
             "type": [
               "string",
               "null"
@@ -11985,7 +11985,7 @@
             "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": true,
+            "required": false,
             "schema": {
               "maxLength": 200,
               "minLength": 1,
@@ -12018,7 +12018,7 @@
             ]
           }
         ],
-        "summary": "Remove this account contact relationship, preserving chat history.",
+        "summary": "Remove this contact, ordinary or WeCom, keeping chat history. With an Idempotency-Key, a repeat returns the original operation.",
         "tags": [
           "contacts"
         ],
@@ -12110,7 +12110,7 @@
             "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": true,
+            "required": false,
             "schema": {
               "maxLength": 200,
               "minLength": 1,
@@ -12153,7 +12153,7 @@
             ]
           }
         ],
-        "summary": "Change relationship privacy, the remark or the labels against the inspected version.",
+        "summary": "Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. With an Idempotency-Key, a repeat returns the original operation.",
         "tags": [
           "contacts"
         ],
@@ -18431,7 +18431,7 @@
             ]
           }
         ],
-        "summary": "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
+        "summary": "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
         "tags": [
           "threads"
         ],
@@ -18500,7 +18500,7 @@
             ]
           }
         ],
-        "summary": "Pin or unpin a chat.",
+        "summary": "Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
         "tags": [
           "threads"
         ],

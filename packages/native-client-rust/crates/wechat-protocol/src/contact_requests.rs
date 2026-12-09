@@ -238,6 +238,7 @@ pub(crate) fn validate_contact_rpc(request: &ContactRpc) -> Result<()> {
         407 => "getopenimchatroomcontact",
         453 => "getopenimresource",
         667 => "addopenimcontact",
+        806 => "openimoplog",
         810 => "openimsync",
         853 => "verifyopenimcontact",
         15031 => "openimcontactsync",

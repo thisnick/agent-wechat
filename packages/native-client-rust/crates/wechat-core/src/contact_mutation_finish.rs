@@ -19,14 +19,16 @@ impl Core {
         }
         self.store.advance_contact_mutation(&op, "projecting", 0)?;
         self.project_contact_mutation(account, id, attempt, receipts, &mut op)?;
+        // A WeCom remark, pin or mute lands only when sync shows it, as on Linux.
+        let wecom_edit = super::wecom_edits::wecom_edit_target(&attempt.action).is_some();
         let awaits_contact_sync =
             matches!(
                 attempt.action,
                 ContactMutation::AcceptRequest { .. } | ContactMutation::RemoveContact { .. }
-            ) || matches!(attempt.action, ContactMutation::UpdatePrivacy { .. })
+            ) || (matches!(attempt.action, ContactMutation::UpdatePrivacy { .. }) || wecom_edit)
                 && attempt.rpc.is_some();
         let awaits_remark_refresh = match &attempt.action {
-            ContactMutation::UpdateRemark { username, .. } => {
+            ContactMutation::UpdateRemark { username, .. } if !wecom_edit => {
                 self.remark_refresh_pending(account, username)?
             }
             _ => false,
@@ -44,6 +46,9 @@ impl Core {
         op.state = "succeeded".into();
         op.updated_at = now();
         self.store.advance_contact_mutation(&op, "succeeded", 0)?;
+        if wecom_edit && attempt.rpc.is_some() {
+            self.supersede_wecom_edits(account, id, &attempt.action)?;
+        }
         self.reconcile_contact_mutation(account, id, attempt, &op)
     }
     /// Read WeChat's sealed reply into the operation. Returns false when WeChat
@@ -229,6 +234,21 @@ impl Core {
             | ContactMutation::SetLabels { .. } => {
                 self.project_label_mutation(account, attempt, receipts, op)?;
             }
+            ContactMutation::SetContactFlag { username, flag, on } => {
+                op.result["peerId"] = json!(username);
+                op.result["setting"] = json!(flag);
+                op.result["on"] = json!(on);
+                op.result["changed"] = json!(attempt.rpc.is_some());
+            }
+            ContactMutation::UpdateRemark {
+                username, remark, ..
+            } if super::wecom::is_wecom(username) => {
+                // Linux writes nothing locally; the next sync brings the
+                // remark with its pinyin.
+                op.result["peerId"] = json!(username);
+                op.result["remark"] = json!(remark);
+                op.result["changed"] = json!(attempt.rpc.is_some());
+            }
             ContactMutation::UpdateRemark {
                 username, remark, ..
             } => {
@@ -277,10 +297,17 @@ impl Core {
             _ => None,
         };
         if let Some(target) = target {
-            if let Some(contact) = self
+            let contact = self
                 .profile_reader_owned(account)?
-                .contact_for_request(target)?
+                .contact_for_request(target)?;
+            if contact.is_none()
+                && is_wecom(target)
+                && matches!(attempt.action, ContactMutation::RemoveContact { .. })
             {
+                // Command 402 deletes a WeCom row: a missing row is the removal.
+                self.settle_contact_relationship(account, target, false, id)?;
+            }
+            if let Some(contact) = contact {
                 let member = flag(&contact);
                 if member
                     == matches!(
@@ -294,9 +321,15 @@ impl Core {
                 }
             }
         }
+        if let Some(username) = super::wecom_edits::wecom_edit_target(&attempt.action) {
+            if attempt.rpc.is_some() {
+                self.settle_saved_wecom_edits(account, username)?;
+            }
+        }
         let event = match attempt.action {
             ContactMutation::UpdatePrivacy { .. }
             | ContactMutation::UpdateRemark { .. }
+            | ContactMutation::SetContactFlag { .. }
             | ContactMutation::SetLabels { .. } => "contact.updated",
             // Saving the fetched label list announces `contacts.labels.updated`.
             ContactMutation::CreateLabel { .. }

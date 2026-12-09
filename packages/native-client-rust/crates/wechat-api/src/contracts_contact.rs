@@ -34,7 +34,8 @@ pub struct NativeContact {
     #[ts(optional)]
     pub privacy: Option<NativeContactPrivacySettings>,
     /// Version to send as `expectedVersion` when changing this contact's privacy
-    /// or remark. It changes when the privacy or the relationship changes.
+    /// or remark. It changes when the privacy or the relationship changes. A
+    /// WeCom contact has one too, for its remark, alongside `privacyUnavailable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy_version: Option<String>,
@@ -50,7 +51,8 @@ pub struct NativeContact {
     pub remark_pending: Option<bool>,
     /// Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:
     /// `contact_privacy_unresolved` (refresh the contact),
-    /// `ordinary_contact_required` (not supported for this contact),
+    /// `ordinary_contact_required` (no privacy settings for this contact; a
+    /// WeCom contact still has a `privacyVersion` for its remark),
     /// `profile_identity_unavailable` or `contact_flags_unresolved`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

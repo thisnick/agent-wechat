@@ -71,7 +71,8 @@ pub struct NativeContactUpdate {
     #[ts(optional)]
     pub privacy: Option<NativeContactPrivacySettings>,
     /// New personal remark: a string sets it, `null` clears it, and omitting
-    /// it keeps the current remark. Outer whitespace is removed.
+    /// it keeps the current remark. Outer whitespace is removed. For a WeCom
+    /// contact, the operation finishes when contact sync brings the remark.
     #[serde(
         default,
         deserialize_with = "present_value",
@@ -82,7 +83,8 @@ pub struct NativeContactUpdate {
     pub remark: Option<Option<String>>,
     /// The contact's complete new set of labels, as IDs from
     /// `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
-    /// change when WeChat sends the contact back through contact sync.
+    /// change when WeChat sends the contact back through contact sync. WeCom
+    /// contacts take no labels (`wecom_labels_unsupported`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub label_ids: Option<Vec<u32>>,

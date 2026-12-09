@@ -135,6 +135,11 @@ test("thread pinning preserves target, desired state, stable key and operation i
   });
   await client.setThreadPinned("a", "peer/exact", true, "pin-key");
   await client.setThreadPinned("a", "room@chatroom", false, "unpin-key");
+  // A WeCom chat's pin comes back as a contact operation.
+  const wecomPin = { id: "wecom-pin", accountId: "a", kind: "contact_mutation", result: { action: "pin", targetId: "w@openim" } };
+  const wecom = new NativeWeChatClient({ ...options, fetch: async () => Response.json(wecomPin) });
+  assert.equal((await wecom.setThreadPinned("a", "w@openim", true)).id, "wecom-pin");
+  await assert.rejects(async () => wecom.renameGroup("a", "w@openim", "x", "key"), /identity/);
   assert.deepEqual(calls, [
     { path: "/v1/accounts/a/threads/peer%2Fexact/pin", method: "PUT", key: "pin-key", body: { pinned: true } },
     { path: "/v1/accounts/a/threads/room%40chatroom/pin", method: "PUT", key: "unpin-key", body: { pinned: false } },
