@@ -42,6 +42,7 @@ on:
       - 'packages/native-client-rust/Cargo.toml'
       - 'packages/native-client-rust/crates/*/Cargo.toml'
       - 'packages/native-client-rust/**/.cargo/config*'
+      - 'packages/native-client-rust/crates/wechat-audio/tests/pulse/**'
       - 'rust-toolchain.toml'
       - '.cargo/config*'
       - 'scripts/ci/cache-key*.py'
@@ -238,10 +239,11 @@ jobs:
       # The audio fixture image installs PulseAudio from the Ubuntu mirror, which
       # has taken up to six minutes. Keep the built image in the Actions cache,
       # keyed by its build files, and rebuild only when they change.
+      # Only main saves it, like the other caches here (see save-if above).
       - name: Restore the audio fixture image
         if: matrix.suite == 'test' && runner.arch == 'X64'
         id: audio-fixture-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/audio-fixture-image.tar
           key: audio-fixture-${{ runner.arch }}-${{ hashFiles('packages/native-client-rust/crates/wechat-audio/tests/pulse/**') }}
@@ -254,9 +256,18 @@ jobs:
             docker load --input "$archive"
           else
             docker build --tag "$image" crates/wechat-audio/tests/pulse
-            docker save --output "$archive" "$image"
+            # Pull requests don't save the cache, so only main needs the archive.
+            if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+              docker save --output "$archive" "$image"
+            fi
           fi
           echo "AUDIO_FIXTURE_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Save the audio fixture image
+        if: matrix.suite == 'test' && runner.arch == 'X64' && github.event_name != 'pull_request' && steps.audio-fixture-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/audio-fixture-image.tar
+          key: ${{ steps.audio-fixture-cache.outputs.cache-primary-key }}
       - name: Exercise generated audio through an isolated sound server
         if: matrix.suite == 'test' && runner.arch == 'X64'
         run: bash crates/wechat-audio/tests/pulse-loopback.sh target/debug/examples/isolated_loopback
