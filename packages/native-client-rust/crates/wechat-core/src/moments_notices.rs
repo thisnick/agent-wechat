@@ -6,8 +6,9 @@
 //! The event log announces them: `moment_notice.committed` carries a notice
 //! the Moments sync stored, as the list shows it, and
 //! `moment_notice.removed` a notice a deleted comment took off the list. Both
-//! are appended after the `sns.db` write commits, once per notice ID, so
-//! applying a staged reply again after a restart appends only what is
+//! are appended after the `sns.db` write commits, once per notice, keyed by a
+//! digest of the notice's content (`notice_identity`), never by its row
+//! ID, so applying a staged reply again after a restart appends only what is
 //! missing.
 use crate::moments::coded;
 use crate::moments_types::{
@@ -145,9 +146,9 @@ impl Core {
     /// Append an event for each notice Moments sync `writes` name, as the
     /// profile now holds it: a stored notice as `moment_notice.committed`, a
     /// notice a deleted comment marked as `moment_notice.removed`. Each is
-    /// keyed by its notice ID, so naming the same notices again appends
-    /// nothing twice. Called under the account lock, right after the writes
-    /// commit.
+    /// keyed by a digest of the notice's content, so naming the same notices
+    /// again appends nothing twice. Called under the account lock, right
+    /// after the writes commit.
     pub(crate) fn announce_moment_notices(
         &self,
         account: &str,
