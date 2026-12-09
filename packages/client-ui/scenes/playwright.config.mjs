@@ -34,7 +34,7 @@ export default defineConfig({
     reducedMotion: "reduce",
     deviceScaleFactor: 1,
     trace: "retain-on-failure",
-    // The first three reduce text rendering differences between machines.
+    // All but the last reduce text rendering differences between machines.
     //
     // --disable-partial-raster: by default Chromium redraws only the changed rectangle of
     // a raster tile, and Skia clips curves that cross that rectangle's edge, so a
