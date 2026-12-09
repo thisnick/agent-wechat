@@ -592,15 +592,19 @@ async fn stored_notices_are_announced_once_as_the_list_shows_them() {
     assert_eq!(events_of(&core, MOMENT_NOTICE_COMMITTED).len(), 2);
 }
 
+/// The notices announced as `moment_notice.committed`, in order.
+fn committed(core: &Core) -> Vec<crate::MomentNotice> {
+    let kind = crate::moments_notices::MOMENT_NOTICE_COMMITTED;
+    events_of(core, kind)
+        .into_iter()
+        .map(|data| serde_json::from_value(data).unwrap())
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_notice_stored_before_its_event_was_appended_is_announced_on_replay() {
-    use crate::moments_notices::MOMENT_NOTICE_COMMITTED;
+async fn a_notice_stored_before_a_stop_is_announced_on_replay_even_when_its_post_is_gone() {
     let lab = Arc::new(MomentsLab::default());
     let (_temporary, core) = fixture(lab.clone());
-    lab.posts
-        .lock()
-        .unwrap()
-        .insert(BIG + 1, post(BIG + 1, OWN));
     let reply = SyncReply {
         commands: vec![item(
             SYNC_CMD_ACTION_GROUP,
@@ -608,27 +612,32 @@ async fn a_notice_stored_before_its_event_was_appended_is_announced_on_replay() 
         )],
         ..Default::default()
     };
-    // The notice reaches the profile, then the daemon stops before the event
+    // The notice reaches the profile, then the daemon stops before its event
     // is appended.
     let staged = SnsActionGroup::decode(&reply.commands[0].payload).unwrap();
-    let notice = wechat_profile::stage_moment_notice(&action_input(&staged), OWN);
-    core.write_moments("one", vec![MomentSyncWrite::Notice(notice)])
+    let write = notice_write(&staged, OWN);
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", INTENT).unwrap();
+    wechat_profile::apply_moments_sync(&location, &keys, &[write], &options).unwrap();
+    assert!(committed(&core).is_empty());
+    // After the restart the post can no longer be read (the lab has no such
+    // post), so the reply writes nothing, but the stored notice is announced.
+    core.apply_moments_reply("one", "replayed", reply.clone())
         .await
         .unwrap();
-    assert!(events_of(&core, MOMENT_NOTICE_COMMITTED).is_empty());
-    // The staged reply applied after the restart finds the notice stored and
-    // announces it.
+    let announced = committed(&core);
+    assert_eq!(announced.len(), 1);
+    assert_eq!(announced[0].id, notices(&core)[0].local_id.to_string());
+    // Applied again, nothing more.
     core.apply_moments_reply("one", "replayed", reply)
         .await
         .unwrap();
-    let announced = events_of(&core, MOMENT_NOTICE_COMMITTED);
-    assert_eq!(announced.len(), 1);
-    assert_eq!(announced[0]["id"], notices(&core)[0].local_id.to_string());
+    assert_eq!(committed(&core).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_deleted_comment_announces_its_notice_removed_once() {
-    use crate::moments_notices::{MOMENT_NOTICE_COMMITTED, MOMENT_NOTICE_REMOVED};
+    use crate::moments_notices::MOMENT_NOTICE_REMOVED;
     let lab = Arc::new(MomentsLab::default());
     let (_temporary, core) = fixture(lab.clone());
     lab.posts
@@ -644,7 +653,7 @@ async fn a_deleted_comment_announces_its_notice_removed_once() {
     };
     core.stage_moments_reply("one", &first).unwrap();
     core.apply_staged_moments("one").await.unwrap();
-    let id = events_of(&core, MOMENT_NOTICE_COMMITTED)[0]["id"].clone();
+    let id = committed(&core)[0].id.clone();
     let second = SyncReply {
         commands: vec![item(
             SYNC_CMD_ACTION_GROUP,
@@ -663,7 +672,7 @@ async fn a_deleted_comment_announces_its_notice_removed_once() {
         .map(|data| serde_json::from_value(data).unwrap())
         .collect();
     assert_eq!(removed.len(), 1);
-    assert_eq!(serde_json::json!(removed[0].id), id);
+    assert_eq!(removed[0].id, id);
     assert_eq!(removed[0].moment_id, (BIG + 1).to_string());
     assert_eq!(removed[0].comment_id.as_deref(), Some("12"));
     assert!(notices(&core).is_empty());

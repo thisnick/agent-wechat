@@ -92,9 +92,16 @@ impl Skipped {
 /// would fail again, so its command is skipped as handled. Any other failure
 /// (a busy or unowned profile, a file error) may pass later.
 fn refused_for_good(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ProfileError>()
+        .is_some_and(profile_refused)
+}
+
+/// [`refused_for_good`] for a profile error itself.
+fn profile_refused(error: &ProfileError) -> bool {
     matches!(
-        error.downcast_ref::<ProfileError>(),
-        Some(ProfileError::ResourceLimit | ProfileError::UnsupportedSchema(_))
+        error,
+        ProfileError::ResourceLimit | ProfileError::UnsupportedSchema(_)
     )
 }
 
@@ -434,6 +441,7 @@ impl Core {
         groups.sort_by_key(|(_, group)| group.object_create_time);
         let mut read: BTreeMap<u64, bool> = BTreeMap::new();
         let mut later = Vec::new();
+        let mut unread_posts = Vec::new();
         for (index, group) in &groups {
             let index = *index;
             let kind = group.current.action_kind();
@@ -452,15 +460,13 @@ impl Core {
                 }
             };
             if !stored {
+                // Not written; a notice an earlier apply stored before a stop
+                // is still announced below.
+                unread_posts.push(notice_write(group, &own));
                 continue;
             }
             if kind == Some(SnsActionKind::DeleteComment) {
-                let retract = MomentSyncWrite::RetractComment {
-                    feed_id: group.id,
-                    comment_id: group.current.comment_id,
-                    comment64_id: group.current.comment_id2,
-                };
-                later.push((index, retract));
+                later.push((index, notice_write(group, &own)));
                 continue;
             }
             let muted = group.current.comment_flag & MOMENT_COMMENT_FLAG_MUTED != 0;
@@ -470,23 +476,25 @@ impl Core {
             };
             self.write_commands(account, id, &reply, vec![(index, mute)])
                 .await?;
-            let notice = wechat_profile::stage_moment_notice(&action_input(group), &own);
-            later.push((index, MomentSyncWrite::Notice(notice)));
+            later.push((index, notice_write(group, &own)));
         }
         // New notices first, then deleted comments, as the official client
         // writes them after reading every post: it collects deleted comments
         // and marks them after its loop, so a comment and its deletion in one
         // reply end deleted.
         later.sort_by_key(|(_, write)| matches!(write, MomentSyncWrite::RetractComment { .. }));
-        self.write_commands(account, id, &reply, later).await
+        self.write_commands(account, id, &reply, later).await?;
+        self.announce_stored_moment_notices(account, unread_posts)
+            .await
     }
 
     /// Write changes from the reply's commands, each paired with its
-    /// command's index, in one transaction. When the profile refuses them for
-    /// good, each is written alone and a refused one's command is skipped as
-    /// handled, its raw bytes kept as for any command this build can't apply:
-    /// one command never holds the reply, and the profile checkpoint, back.
-    /// Any other failure is returned, and the reply is applied again later.
+    /// command's index, in one transaction, and announce the notices they
+    /// name. When the profile refuses them for good, each is written alone
+    /// and a refused one's command is skipped as handled, its raw bytes kept
+    /// as for any command this build can't apply: one command never holds the
+    /// reply, and the profile checkpoint, back. Any other failure is
+    /// returned, and the reply is applied again later.
     async fn write_commands(
         self: &Arc<Self>,
         account: &str,
@@ -497,22 +505,14 @@ impl Core {
         if writes.is_empty() {
             return Ok(());
         }
-        // A write that succeeds announces its notices; only a write the
-        // profile refuses for good is retried alone and skipped.
-        let all: Vec<_> = writes.iter().map(|(_, write)| write.clone()).collect();
-        match self.write_moments(account, all.clone()).await {
-            Ok(()) => return self.announce_moment_notices(account, all).await,
-            Err(error) if refused_for_good(&error) => {}
-            Err(error) => return Err(error),
+        let all = writes.iter().map(|(_, write)| write.clone()).collect();
+        if self.write_moments(account, all).await? {
+            return Ok(());
         }
         for (index, write) in writes {
-            match self.write_moments(account, vec![write.clone()]).await {
-                Ok(()) => self.announce_moment_notices(account, vec![write]).await?,
-                Err(error) if refused_for_good(&error) => {
-                    let item = &reply.commands[index];
-                    self.skip_moments_command(account, batch, index, item, Skipped::Unwritable)?;
-                }
-                Err(error) => return Err(error),
+            if !self.write_moments(account, vec![write]).await? {
+                let item = &reply.commands[index];
+                self.skip_moments_command(account, batch, index, item, Skipped::Unwritable)?;
             }
         }
         Ok(())
@@ -538,21 +538,27 @@ impl Core {
         }
     }
 
-    /// Apply Moments sync writes to the profile in one transaction.
+    /// Apply Moments sync writes to the profile in one transaction, then
+    /// announce the notices they name, both under the account lock. `false`
+    /// when the profile refuses the writes for good and nothing was written.
     async fn write_moments(
         self: &Arc<Self>,
         account: &str,
         writes: Vec<MomentSyncWrite>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let account = account.to_owned();
-        tokio::task::spawn_blocking(move || -> Result<()> {
+        tokio::task::spawn_blocking(move || -> Result<bool> {
             let _guard = guard;
             let (location, keys) = core.profile_location_keys(&account)?;
             let options = core.write_options(&account, INTENT)?;
-            wechat_profile::apply_moments_sync(&location, &keys, &writes, &options)?;
-            Ok(())
+            match wechat_profile::apply_moments_sync(&location, &keys, &writes, &options) {
+                Err(error) if profile_refused(&error) => return Ok(false),
+                result => result?,
+            }
+            core.announce_moment_notices(&account, &writes)?;
+            Ok(true)
         })
         .await
         .context("account worker stopped")?
@@ -639,6 +645,22 @@ fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<(usize, Moment
 }
 
 /// Copy a notice field for field into the profile's input.
+/// The write a like, comment, mention or comment deletion makes: its notice
+/// row, or the deletion of the comment's notices.
+fn notice_write(group: &SnsActionGroup, own: &str) -> MomentSyncWrite {
+    if group.current.action_kind() == Some(SnsActionKind::DeleteComment) {
+        return MomentSyncWrite::RetractComment {
+            feed_id: group.id,
+            comment_id: group.current.comment_id,
+            comment64_id: group.current.comment_id2,
+        };
+    }
+    MomentSyncWrite::Notice(wechat_profile::stage_moment_notice(
+        &action_input(group),
+        own,
+    ))
+}
+
 fn action_input(group: &SnsActionGroup) -> MomentActionGroupInput {
     let a = &group.current;
     MomentActionGroupInput {

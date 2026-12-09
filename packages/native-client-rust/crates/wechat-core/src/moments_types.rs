@@ -325,7 +325,10 @@ pub struct MomentNoticePage {
 }
 
 /// The `data` of a `moment_notice.removed` event: a deleted comment took this
-/// notice off the notice list.
+/// notice off the notice list. It can name a notice no
+/// `moment_notice.committed` announced, for example one stored before
+/// notices were announced, or a comment and its deletion that arrived
+/// together; ignore an ID you don't know.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentNoticeRemoved {
