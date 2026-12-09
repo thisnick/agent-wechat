@@ -21,11 +21,13 @@ impl Core {
         self.project_contact_mutation(account, id, attempt, receipts, &mut op)?;
         // A WeCom remark, pin or mute lands only when sync shows it, as on Linux.
         let wecom_edit = super::wecom_edits::wecom_edit_target(&attempt.action).is_some();
-        let awaits_contact_sync =
-            matches!(
+        // A removal of someone already removed sends nothing and has nothing
+        // to wait for.
+        let awaits_contact_sync = matches!(attempt.action, ContactMutation::AcceptRequest { .. })
+            || (matches!(
                 attempt.action,
-                ContactMutation::AcceptRequest { .. } | ContactMutation::RemoveContact { .. }
-            ) || (matches!(attempt.action, ContactMutation::UpdatePrivacy { .. }) || wecom_edit)
+                ContactMutation::UpdatePrivacy { .. } | ContactMutation::RemoveContact { .. }
+            ) || wecom_edit)
                 && attempt.rpc.is_some();
         let awaits_remark_refresh = match &attempt.action {
             ContactMutation::UpdateRemark { username, .. } if !wecom_edit => {
@@ -219,7 +221,12 @@ impl Core {
             }
             ContactMutation::RemoveContact { username } => {
                 op.result["peerId"] = json!(username);
-                op.result["relationship"] = json!("awaiting_contact_sync");
+                op.result["changed"] = json!(attempt.rpc.is_some());
+                op.result["relationship"] = json!(if attempt.rpc.is_some() {
+                    "awaiting_contact_sync"
+                } else {
+                    "removed"
+                });
             }
             ContactMutation::UpdatePrivacy {
                 username, privacy, ..

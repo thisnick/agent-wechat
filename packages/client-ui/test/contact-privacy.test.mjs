@@ -57,9 +57,10 @@ test("the card adapter keeps privacy with the send and acceptance, and versions 
   assert.deepEqual(calls, [
     ["sendContactRequest", "account", { recipientRef: "discovery", message: "Hello", privacy }, "send-key"],
     ["acceptContactRequest", "account", "request", { expectedVersion: "request-v1", privacy }, "accept-key"],
-    ["updateContact", "account", "peer", { privacy, expectedVersion: "privacy-v1" }, "privacy-key"],
-    ["updateContact", "account", "peer", { remark: null, expectedVersion: "privacy-v1" }, "remark-key"],
-    ["deleteContactRequest", "account", "request", "request-v2", "delete-key"],
+    // Setters and the local history delete take no key.
+    ["updateContact", "account", "peer", { privacy, expectedVersion: "privacy-v1" }],
+    ["updateContact", "account", "peer", { remark: null, expectedVersion: "privacy-v1" }],
+    ["deleteContactRequest", "account", "request", "request-v2"],
   ]);
 });
 

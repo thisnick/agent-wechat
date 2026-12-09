@@ -408,9 +408,8 @@ wx contacts refresh --wait | takes <WAIT>, default 30 | Seconds to wait for comp
 wx contacts refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx contacts remove | - | Remove this account's contact relationship while preserving chat history
 wx contacts remove --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx contacts remove --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts remove --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx contacts remove <ID> | position 1, required | Exact existing ordinary contact ID
+wx contacts remove <ID> | position 1, required | Exact existing contact ID, ordinary or WeCom
 wx contacts requests | - | Inspect, send, accept or locally delete friend-request conversations
 wx contacts requests accept | - | Accept the exact inspected version of an incoming request. When any privacy flag is supplied, omitted privacy flags default to false
 wx contacts requests accept --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
@@ -424,7 +423,6 @@ wx contacts requests accept <ID> | position 1, required | Request ID from list/g
 wx contacts requests delete | - | Delete local request conversation/history. Does not reject or cancel on WeChat
 wx contacts requests delete --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts requests delete --expected-version | required, takes <EXPECTED_VERSION> | Current version returned by list/get
-wx contacts requests delete --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts requests delete --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests delete <ID> | position 1, required | Request ID from list/get
 wx contacts requests get | - | Inspect one request, its verification history and current version
@@ -454,7 +452,6 @@ wx contacts set --clear-remark | switch | Clear your private name for this conta
 wx contacts set --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whether to hide your posts from this contact (true or false)
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
-wx contacts set --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends

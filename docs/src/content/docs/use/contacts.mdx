@@ -144,9 +144,8 @@ Open the contact and choose **Remove contact**. The app asks you to confirm.
 <TabItem label="CLI">
 
 ```bash
-wx contacts remove CONTACT_ID --idempotency-key remove-alice-1
-wx contacts requests delete REQUEST_ID --expected-version VERSION \
-  --idempotency-key delete-alice-history-1
+wx contacts remove CONTACT_ID
+wx contacts requests delete REQUEST_ID --expected-version VERSION
 ```
 
 </TabItem>
@@ -157,7 +156,7 @@ DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 DELETE /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID
 ```
 
-The request delete takes an `Idempotency-Key` header and `expectedVersion`. Removing a contact takes an optional `Idempotency-Key`: with one, repeating the request returns the original operation.
+The request delete also takes `expectedVersion`. Neither takes an `Idempotency-Key`: repeating either leaves the same result, so if you're unsure it went through, send it again.
 
 </TabItem>
 </Tabs>
@@ -190,7 +189,7 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 { "remark": "Monster", "expectedVersion": "PRIVACY_VERSION" }
 ```
 
-`PRIVACY_VERSION` is the contact's `privacyVersion`. Send `null` as the remark to clear it. An `Idempotency-Key` header is optional.
+`PRIVACY_VERSION` is the contact's `privacyVersion`. Send `null` as the remark to clear it.
 
 </TabItem>
 </Tabs>
@@ -224,7 +223,7 @@ DELETE /v1/accounts/ACCOUNT_ID/contact-labels/7
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID     { "labelIds": [7, 9], "expectedVersion": "PRIVACY_VERSION" }
 ```
 
-Each change returns an operation. Creating, renaming and deleting a label take no `Idempotency-Key`; changing a contact's labels takes an optional one, like its other settings. A finished create has the label's ID and name in its `result.label`. `labelIds` replaces all of the contact's labels; `[]` removes them. Each contact has a `labels` list with the ID and name of each of its labels.
+Each change returns an operation. Creating, renaming and deleting a label take no `Idempotency-Key`, and neither does changing a contact's labels or its other settings. A finished create has the label's ID and name in its `result.label`. `labelIds` replaces all of the contact's labels; `[]` removes them. Each contact has a `labels` list with the ID and name of each of its labels.
 
 </TabItem>
 </Tabs>
@@ -254,8 +253,7 @@ Open the contact card from a contact's **Details** button, a sender's avatar in 
 Change only the options you name:
 
 ```bash
-wx contacts set CONTACT_ID --chats-only true \
-  --idempotency-key privacy-alice-1
+wx contacts set CONTACT_ID --chats-only true
 ```
 
 Use `--hide-my-posts true|false` and `--hide-their-posts true|false` for the other two. To set privacy with a request, add the same flags to `contacts requests send` or `contacts requests accept`.
@@ -267,7 +265,6 @@ Send the complete `privacy` object and the contact's current `privacyVersion`:
 
 ```http
 PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
-Idempotency-Key: privacy-alice-1
 
 {
   "privacy": { "chatsOnly": true, "hideMyPosts": false, "hideTheirPosts": false },
@@ -280,7 +277,7 @@ Idempotency-Key: privacy-alice-1
 
 <Aside title="Good to know">
 - If a friend has no `privacyVersion`, refresh the contact first. Some contact types can't be edited.
-- Reusing an idempotency key replays the original edit, even if you have changed the settings since.
+- Contact edits take no idempotency key. If you're unsure an edit went through, read the contact again and resend against its current `privacyVersion`.
 - Discovery works by WeChat ID only. Email and nickname search aren't supported, and phone lookup isn't verified.
 - "Sent" means the request was recorded. It doesn't prove the request is still pending on WeChat.
 - Deleting request history doesn't cancel the request or notify the other person.
