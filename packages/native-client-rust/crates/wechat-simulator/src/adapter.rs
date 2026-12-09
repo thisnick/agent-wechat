@@ -293,6 +293,17 @@ impl Upstream for SimulatorUpstream {
             }
         })
     }
+    /// Only the synthetic article pages are served: no request leaves the process.
+    fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
+        Some(Arc::new(crate::article_fixture::Pages))
+    }
+    fn resolve_web_a8key(
+        &self,
+        _state: &mut AccountState,
+        request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        crate::article_fixture::authorize(request)
+    }
     fn download_sticker(
         &self,
         state: &mut AccountState,
