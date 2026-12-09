@@ -567,6 +567,10 @@ struct PageQuery {
     /// Contact lists only: `true` lists only blocked friends, `false` only
     /// unblocked ones.
     blocked: Option<bool>,
+    /// Chat lists only: `true` lists only folded chats (in "Minimized
+    /// Groups"), `false` only the others. A chat whose fold setting is
+    /// unknown counts as unfolded.
+    folded: Option<bool>,
 }
 impl PageQuery {
     fn catalog(&self) -> ApiResult<wechat_core::CatalogQuery> {
@@ -585,6 +589,7 @@ impl PageQuery {
             thread_kind: self.kind.clone(),
             relation: self.relation.clone(),
             blocked: self.blocked,
+            folded: self.folded,
         })
     }
     fn profile(&self) -> ApiResult<wechat_profile::ListQuery> {

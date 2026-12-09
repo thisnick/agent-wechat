@@ -15,10 +15,14 @@ mod label_edits;
 mod marks;
 #[path = "contact_mutation.rs"]
 mod mutation;
+#[path = "contact_rechecks.rs"]
+mod rechecks;
 #[path = "contact_wecom.rs"]
 mod wecom;
 #[path = "contact_wecom_edits.rs"]
 mod wecom_edits;
+#[path = "contact_wecom_fold.rs"]
+mod wecom_fold;
 pub use mutation::ContactMutation;
 pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};

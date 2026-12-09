@@ -8129,6 +8129,14 @@
               "null"
             ]
           },
+          "folded": {
+            "default": null,
+            "description": "Saved fold setting: true when the chat is folded into \"Minimized Groups\" and false when it\nis not. Null means the profile cannot establish it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "history": {
             "description": "How complete the saved history is. It currently always reports partial coverage and no local\nmessage count."
           },
@@ -8193,6 +8201,7 @@
           "unreadCount",
           "muted",
           "pinned",
+          "folded",
           "readStateVersion",
           "avatarMembers",
           "history"
@@ -8214,6 +8223,20 @@
         "required": [
           "id",
           "displayName"
+        ],
+        "type": "object"
+      },
+      "NativeThreadFoldRequest": {
+        "additionalProperties": false,
+        "description": "Request to fold a chat into \"Minimized Groups\" or take it out.",
+        "properties": {
+          "folded": {
+            "description": "True to fold the chat, which must be muted, and false to unfold it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folded"
         ],
         "type": "object"
       },
@@ -8556,6 +8579,13 @@
             "description": "The `nextCursor` of the previous page, up to 8192 characters. Send it\nwith the same query.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "folded": {
+            "description": "Chat lists only: `true` lists only folded chats (in \"Minimized\nGroups\"), `false` only the others. A chat whose fold setting is\nunknown counts as unfolded.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -19028,6 +19058,75 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeThread"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/threads/{id}/fold": {
+      "put": {
+        "operationId": "setThreadFold",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Chat ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeThreadFoldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Fold a chat into \"Minimized Groups\" or take it out. Only a muted chat can be folded (`fold_requires_mute`), and folding a pinned chat also unpins it. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
+        "tags": [
+          "threads"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
           }
         ]
       }

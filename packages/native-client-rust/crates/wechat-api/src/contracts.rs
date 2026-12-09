@@ -212,6 +212,11 @@ pub struct NativeThread {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub pinned: Option<bool>,
+    /// Saved fold setting: true when the chat is folded into "Minimized Groups" and false when it
+    /// is not. Null means the profile cannot establish it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub folded: Option<bool>,
     /// Version of the chat's read state. Send it as `expectedVersion` when marking the chat read;
     /// the request is refused if the chat changed since.
     pub read_state_version: String,
@@ -472,6 +477,13 @@ pub struct NativeThreadNotificationsRequest {
 pub struct NativeThreadPinRequest {
     /// True to pin the chat and false to unpin it.
     pub pinned: bool,
+}
+/// Request to fold a chat into "Minimized Groups" or take it out.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeThreadFoldRequest {
+    /// True to fold the chat, which must be muted, and false to unfold it.
+    pub folded: bool,
 }
 /// Stands in for a resource that was in the list when it was first read but is no longer in the
 /// saved profile. It keeps the resource's place in the list.
@@ -911,6 +923,7 @@ pub fn typescript() -> String {
         NativeGroupAnnouncementRequest::decl(),
         NativeThreadNotificationsRequest::decl(),
         NativeThreadPinRequest::decl(),
+        NativeThreadFoldRequest::decl(),
         NativeTombstone::decl(),
         NativePageItem::<String>::decl(),
         NativePage::<String>::decl(),

@@ -3,6 +3,38 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use wechat_profile::ProfileReader;
 
+/// The session row the official client keeps for its folded chats
+/// ("Minimized Groups"). It is not a chat, so chat lists leave it out.
+pub(crate) const FOLD_HOLDER: &str = "@placeholder_foldgroup";
+
+/// Keep only the chats whose saved fold setting is `folded`, reading it 200
+/// chats at a time. A chat whose setting is unknown counts as unfolded. A
+/// failed read fails the page rather than leaving chats out of it.
+pub(crate) fn retain_folded(
+    reader: &ProfileReader,
+    rows: Vec<Value>,
+    folded: bool,
+) -> Result<Vec<Value>> {
+    let mut kept = Vec::with_capacity(rows.len());
+    for chunk in rows.chunks(200) {
+        let ids: Vec<_> = chunk
+            .iter()
+            .filter_map(|row| row["id"].as_str().map(str::to_owned))
+            .collect();
+        let saved = reader.thread_folded(&ids)?;
+        kept.extend(
+            chunk
+                .iter()
+                .filter(|row| {
+                    let id = row["id"].as_str().unwrap_or_default();
+                    saved.get(id).copied().flatten().unwrap_or(false) == folded
+                })
+                .cloned(),
+        );
+    }
+    Ok(kept)
+}
+
 impl Core {
     /// Enrich only the returned page, using the same profile snapshot as its
     /// catalog rows. No network refresh, media retrieval or new stored records.
@@ -21,6 +53,7 @@ impl Core {
             .collect();
         let muted = reader.thread_muted(&ids).unwrap_or_default();
         let pinned = reader.thread_pinned(&ids).unwrap_or_default();
+        let folded = reader.thread_folded(&ids).unwrap_or_default();
         let unresolved = self.store.runtime_keys(
             account,
             &ids.iter()
@@ -68,6 +101,7 @@ impl Core {
             } else {
                 json!(pinned.get(&id).copied().flatten())
             };
+            row["folded"] = json!(folded.get(&id).copied().flatten());
             let members = avatar_members.remove(&id).unwrap_or_default();
             row["avatarMembers"] = json!(members
                 .iter()

@@ -64,6 +64,8 @@ export type { NativeClientOptions, NativeListOptions } from "./native-transport.
 export type { NativeBinaryContent, NativeImageQuality } from "./native-images.ts";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */
 export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all"; blocked?: boolean };
+/** Chat lists can keep only folded chats (in "Minimized Groups") or only the others. */
+export type NativeThreadListOptions = NativeListOptions & { folded?: boolean };
 import type { NativeListOptions } from "./native-transport.ts";
 export function isNativeTombstone(value: unknown): value is NativeTombstone {
   const item = value as Partial<NativeTombstone> | null;
@@ -241,7 +243,7 @@ export class NativeWeChatClient extends NativeSocialMethods {
       body: JSON.stringify({ confirm: true }),
     });
   }
-  threads(accountId: string, options?: string | NativeListOptions): Promise<NativePage<NativeThread>> {
+  threads(accountId: string, options?: string | NativeThreadListOptions): Promise<NativePage<NativeThread>> {
     return this.request(`v1/accounts/${id(accountId)}/threads${listQuery(options)}`);
   }
   contacts(accountId: string, options?: string | NativeContactListOptions, signal?: AbortSignal): Promise<NativePage<NativeContact>> {

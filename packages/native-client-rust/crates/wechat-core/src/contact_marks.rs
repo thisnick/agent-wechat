@@ -11,7 +11,7 @@ use super::*;
 use wechat_protocol::ContactMark;
 
 impl Core {
-    /// The request for one `contact.flag` setting: a WeCom chat's pin or mute
+    /// The request for one flag setting: a WeCom chat's pin, mute or fold
     /// from the thread routes, or a contact's star or block.
     pub(super) fn flag_rpc(
         &self,
@@ -25,6 +25,7 @@ impl Core {
             ContactFlag::Pin | ContactFlag::Mute => {
                 self.wecom_flag_rpc(account, username, flag, on)
             }
+            ContactFlag::Fold => self.wecom_fold_rpc(account, username, on),
             ContactFlag::Star | ContactFlag::Block => {
                 let version = expected_version.context(codes::INVALID_CONTACT_INPUT)?;
                 if is_wecom(username) {

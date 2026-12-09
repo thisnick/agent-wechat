@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，阅读分享的文章，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
-sourceHash: "08dd0db0e1ff"
+description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
+sourceHash: "7acee82b6b05"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -43,7 +43,7 @@ import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 </TabItem>
 <TabItem label="HTTP API">
 
-1. 列出聊天。每一项都包含 `muted`、`pinned` 和 `lastMessage` 预览：
+1. 列出聊天。每一项都包含 `muted`、`pinned`、`folded` 和 `lastMessage` 预览：
 
    ```bash
    curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?limit=20"
@@ -159,6 +159,41 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
 </Tabs>
 
 置顶适用于单聊（包括企业微信（`@openim`）聊天）以及已在聊天列表中的群聊。企业微信聊天的置顶或静音会在微信将该联系人信息同步回来后完成。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
+
+## 折叠聊天 \{#fold-chats}
+
+折叠会将已免打扰的聊天移入“折叠的群聊”，与官方客户端的“折叠”选项相同。适用于单聊、群聊和企业微信（`@openim`）聊天。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats mute CHAT_ID
+wx chats fold CHAT_ID
+wx chats unfold CHAT_ID
+wx chats list --folded true
+```
+
+折叠只是设置一个值，因此不接受幂等键。如果响应丢失，请再次运行该命令。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"folded": true}' "$WX/accounts/$ACCOUNT/threads/CHAT_ID/fold"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?folded=true"
+```
+
+折叠需要令牌具有 `admin` 权限范围。响应是一个操作。`folded=false` 会列出其他聊天；`folded` 为 `null` 的聊天视为未折叠。
+
+</TabItem>
+</Tabs>
+
+- **只有已免打扰的聊天可以折叠。** 折叠未免打扰的聊天会失败，并返回 `fold_requires_mute`（HTTP 409）。取消折叠始终可行。取消免打扰一个已折叠的单聊或群聊时，也会同时取消折叠；企业微信聊天则保持折叠。企业微信聊天的免打扰一经微信接受，即可折叠，无需等待同步将其带回。
+- **折叠置顶的聊天也会取消置顶**，与官方客户端相同。对于企业微信聊天，取消置顶是第二个请求，仅在微信接受折叠后发送。
+- **新设置在微信接受后才会保存。** 官方客户端会在微信回复前保存。企业微信聊天的折叠会在微信将该联系人信息同步回来后完成。
+- **企业微信群聊（`@im.chatroom`）无法折叠**，与官方客户端相同。
 
 ## 关注新消息 \{#follow-new-messages}
 
