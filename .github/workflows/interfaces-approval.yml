@@ -17,7 +17,7 @@ permissions:
 # another label waits for the approval to be recorded instead of cancelling the
 # run that records it (#1122).
 concurrency:
-  group: interfaces-approval-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name == 'interfaces-approved' && github.run_id || 'check' }}
+  group: interfaces-approval-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name == 'documentation' && github.run_id || 'check' }}
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
