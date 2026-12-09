@@ -26,9 +26,7 @@ pub(crate) fn fixture() -> (tempfile::TempDir, Arc<Core>) {
         long_host: "long.weixin.qq.com".into(),
         short_host: "short.weixin.qq.com".into(),
     };
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.install_login_state("one", &state, None).unwrap();
-    core.ensure_managed_profile("one", &state).unwrap();
+    core.test_managed_profile("one", &state).unwrap();
     let (loc, keys) = core.profile_location_keys("one").unwrap();
     let o = core.write_options("one", "fixture").unwrap();
     for name in ["peer", "other"] {
