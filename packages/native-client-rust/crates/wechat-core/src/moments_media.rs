@@ -7,7 +7,7 @@ use crate::Core;
 use anyhow::{ensure, Context, Result};
 use std::sync::Arc;
 use wechat_error::codes;
-use wechat_profile::{MomentMediaVariant, MomentPost, ProfileError};
+use wechat_profile::{MomentMediaFiles, MomentMediaVariant, MomentPost, ProfileError};
 use wechat_protocol::moments::{
     sns_download_carrier, SnsCdnDownloadNotes, SnsDownloadCarrier, SnsDownloadTarget, SnsMediaKind,
     SnsMediaReply, SnsMediaSource, SnsRouteStale,
@@ -24,7 +24,9 @@ pub(crate) fn cached_after_download(variant: MomentMediaVariant, image_key: bool
 impl Core {
     /// The content of one photo or video of a post, or its thumbnail with
     /// `thumb`: from the profile's cache when present, otherwise downloaded,
-    /// decrypted and cached first. Never starts an upload.
+    /// decrypted and cached first. Never starts an upload. A share card's
+    /// full photo that is not cached, which the official client never
+    /// requests, is refused without asking WeChat.
     pub async fn moment_media(
         self: &Arc<Self>,
         account: &str,
@@ -79,8 +81,16 @@ impl Core {
         {
             return Ok(cached);
         }
+        // Not in the cache: the network decides. A share card's full file is
+        // not asked for.
+        if !thumb {
+            self.ensure_full_offered(account, &post).await?;
+        }
         let address = if thumb {
-            media.thumbs.first()
+            // As the official client, a photo with no thumbnail address shows
+            // its full photo instead, a share card's too.
+            let shown = media.thumbs.first().filter(|u| !u.url.is_empty());
+            shown.or_else(|| media.url.as_ref().filter(|_| !media.is_video()))
         } else {
             media.url.as_ref()
         }
@@ -113,6 +123,25 @@ impl Core {
             self.download_moment_media(account, fence, &source, post, index, variant)
         })
         .await
+    }
+
+    /// Refuse the full file of a share card's media, which the official
+    /// client never requests (it shows the thumbnail), without asking WeChat.
+    async fn ensure_full_offered(self: &Arc<Self>, account: &str, post: &MomentPost) -> Result<()> {
+        let a = account.to_owned();
+        let post = post.clone();
+        let files = self
+            .read(account, move |core| {
+                Ok(core
+                    .profile_reader_owned(&a)?
+                    .moment_media_files(&[(post.id, &post)])?)
+            })
+            .await?;
+        ensure!(
+            files.first().map(|(_, files)| *files) != Some(MomentMediaFiles::ThumbnailOnly),
+            codes::MOMENT_MEDIA_FULL_NOT_OFFERED
+        );
+        Ok(())
     }
 
     /// The cached file of a stored post's photo, video or thumbnail, when the
