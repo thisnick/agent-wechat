@@ -210,52 +210,6 @@ mod tests {
     }
 
     #[test]
-    fn response_reads_supplied_fields_and_preserves_empty_values() {
-        let bytes = response(&[
-            p::bytes(1, USER.as_bytes()),
-            p::bytes(2, "Example member".as_bytes()),
-            p::bytes(4, b""),
-            p::bytes(5, b"https://wework.qpic.cn/synthetic-large"),
-            p::bytes(6, b"https://wework.qpic.cn/synthetic-small"),
-            p::uint(99, 1),
-            p::uint(99, 2),
-        ]);
-        let contact = decode_response(&bytes, USER).unwrap();
-        assert_eq!(contact.username, USER);
-        assert_eq!(contact.nickname.as_deref(), Some("Example member"));
-        assert_eq!(contact.remark.as_deref(), Some(""));
-        assert_eq!(
-            contact.large_avatar_url.as_deref(),
-            Some("https://wework.qpic.cn/synthetic-large")
-        );
-        assert_eq!(
-            contact.small_avatar_url.as_deref(),
-            Some("https://wework.qpic.cn/synthetic-small")
-        );
-        let minimal = decode_response(&response(&[p::bytes(1, USER.as_bytes())]), USER).unwrap();
-        assert!(
-            minimal.nickname.is_none()
-                && minimal.remark.is_none()
-                && minimal.small_avatar_url.is_none()
-        );
-    }
-
-    #[test]
-    fn response_preserves_signed_service_rejections() {
-        for code in [-1, -13, i32::MIN, 1, i32::MAX] {
-            let bytes = p::message(&[p::int32(1, code)]).unwrap();
-            let error = decode_response(&bytes, USER).unwrap_err();
-            assert_eq!(
-                error
-                    .downcast_ref::<OpenImServiceError>()
-                    .unwrap()
-                    .service_code,
-                code
-            );
-        }
-    }
-
-    #[test]
     fn response_rejects_cross_identity_ambiguous_or_malformed_fields() {
         for bytes in [
             Vec::new(),

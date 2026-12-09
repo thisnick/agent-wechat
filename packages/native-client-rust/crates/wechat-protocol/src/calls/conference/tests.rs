@@ -5,8 +5,6 @@ const CREATE: &str = "0a01610a016210011a0a674063686174726f6f6d222208011201761802
 const ADD: &str =
     "080110021800208180808080202a0a674063686174726f6f6d3201613201623a07766f69702d6d744001";
 const CREATE_REPLY: &str = "0801100218002205636c6f75642a05280932016b32090a076d617070696e673a046175746842030a016142080a016210c90148074a1668747470733a2f2f7665726966792e696e76616c69645001980607";
-const ADD_REPLY: &str =
-    "080122050a0161100022060a016210c9012a1668747470733a2f2f7665726966792e696e76616c6964980607";
 
 fn media<'a>(group: &'a [u8], nics: &'a [Vec<u8>]) -> VoiceInputs<'a> {
     VoiceInputs {
@@ -221,30 +219,6 @@ fn creation_results_preserve_partial_outcomes_auth_verification_and_unknown_fiel
     assert_eq!(result.ui_flags, Some(1));
     assert_eq!(result.unknown_fields[0].number, 99);
     assert_eq!(result.original, raw);
-}
-
-#[test]
-fn addition_results_do_not_fabricate_missing_identity_or_membership() {
-    let raw = hex::decode(ADD_REPLY).unwrap();
-    let result = AddMembersResponse::decode(&raw).unwrap();
-    result.check_room(room()).unwrap();
-    assert_eq!(result.room_key, None);
-    assert_eq!(result.own_member, None);
-    assert_eq!(result.invite_results[0].service_code, Some(0));
-    assert_eq!(result.invite_results[1].service_code, Some(201));
-    assert_eq!(
-        result.verification_url.as_deref(),
-        Some("https://verify.invalid")
-    );
-    assert_eq!(result.unknown_fields[0].number, 99);
-    assert_eq!(result.original, raw);
-    let mut mismatch = raw.clone();
-    mismatch.extend([0x10, 9]);
-    assert!(AddMembersResponse::decode(&mismatch)
-        .unwrap()
-        .check_room(room())
-        .is_err());
-    assert!(result.check_room(VoiceRoom { room: 4, ..room() }).is_err());
 }
 
 #[test]

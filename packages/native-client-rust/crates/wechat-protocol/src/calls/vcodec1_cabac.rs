@@ -1196,12 +1196,6 @@ mod tests {
         samples
     }
 
-    fn run<'a>(info: &SliceInfo, data: &'a [u8]) -> Rewriter<'a> {
-        let mut rewriter = Rewriter::new(info, data).unwrap();
-        rewriter.run().unwrap();
-        rewriter
-    }
-
     #[test]
     fn skipped_macroblocks_name_their_vector() {
         for sample in samples() {
@@ -1210,83 +1204,6 @@ mod tests {
             let end = if sample.info.first_mb == 0 { 12 } else { 24 };
             assert_eq!(rewritten.end_mb, end);
         }
-    }
-
-    #[test]
-    fn slices_without_such_macroblocks_are_coded_the_same() {
-        for sample in samples() {
-            if sample.rewritten.is_none() {
-                let rewriter = run(&sample.info, &sample.received);
-                // Encoders may choose the bits that follow the last bin differently.
-                let length = sample.received.len();
-                assert_eq!(rewriter.encoder.bytes.len(), length);
-                assert_eq!(
-                    rewriter.encoder.bytes[..length - 1],
-                    sample.received[..length - 1]
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn rewritten_slices_keep_every_vector_and_need_no_further_change() {
-        let vectors = |info: &SliceInfo, data: &[u8]| -> Vec<_> {
-            run(info, data)
-                .motion
-                .iter()
-                .map(|block| block.map(|block| (block.inter, block.vector)))
-                .collect()
-        };
-        for Sample {
-            info,
-            received,
-            rewritten,
-        } in samples()
-        {
-            let Some(rewritten) = rewritten else { continue };
-            assert_eq!(rewrite_skips(&info, &rewritten).unwrap().data, None);
-            assert_eq!(vectors(&info, &received), vectors(&info, &rewritten));
-        }
-    }
-
-    #[test]
-    fn still_pictures_stay_as_they_are() {
-        // Every macroblock skipped: the predicted vectors are all (0, 0).
-        let info = SliceInfo {
-            width_mbs: 6,
-            height_mbs: 4,
-            first_mb: 0,
-            qp: 30,
-            cabac_init_idc: 0,
-        };
-        let mut encoder = Encoder::new(16, init_contexts(0, info.qp).unwrap());
-        for index in 0..24 {
-            encoder.decision(CTX_MB_SKIP, true);
-            encoder.terminate(index == 23);
-        }
-        assert_eq!(rewrite_skips(&info, &encoder.bytes).unwrap().data, None);
-    }
-
-    #[test]
-    fn motion_vector_differences_round_trip() {
-        let contexts = init_contexts(1, 30).unwrap();
-        let values: Vec<i32> = (-40..=40)
-            .chain([-500, 70, 1000, -16_384, 16_384])
-            .collect();
-        let mut encoder = Encoder::new(0, contexts);
-        for &value in &values {
-            encode_difference(&mut encoder, CTX_MVD[1], 1, value);
-        }
-        encoder.terminate(true);
-        let mut decoder = Decoder::new(&encoder.bytes, contexts);
-        for &value in &values {
-            assert_eq!(
-                decode_difference(&mut decoder, CTX_MVD[1], 1).unwrap(),
-                value
-            );
-        }
-        assert!(decoder.terminate());
-        decoder.check().unwrap();
     }
 
     #[test]

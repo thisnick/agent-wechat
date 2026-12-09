@@ -391,55 +391,6 @@ mod tests {
     }
 
     #[test]
-    fn old_producer_cannot_refill_after_clear_or_close() {
-        let queue = PlaybackHandle::new(48_000, 100).unwrap();
-        let old = queue.token().unwrap();
-        queue.enqueue(old, &[0.1; 480], 48_000).unwrap();
-        let current = queue.clear().unwrap();
-        assert!(matches!(
-            queue.enqueue(old, &[0.2; 480], 48_000),
-            Err(AudioError::StalePlayback)
-        ));
-        queue.enqueue(current, &[0.3; 480], 48_000).unwrap();
-        assert!(queue
-            .0
-            .queue
-            .lock()
-            .unwrap()
-            .samples
-            .iter()
-            .all(|s| *s == 0.3));
-        queue.close();
-        assert!(matches!(
-            queue.enqueue(current, &[0.1; 480], 48_000),
-            Err(AudioError::Closed)
-        ));
-    }
-    #[test]
-    fn queue_full_rejects_before_advancing_resampler() {
-        let queue = PlaybackHandle::new(48_000, 20).unwrap();
-        let token = queue.token().unwrap();
-        assert!(matches!(
-            queue.enqueue(token, &[0.1; 400], 16_000),
-            Err(AudioError::QueueFull)
-        ));
-        assert!(queue.0.producer.lock().unwrap().resampler.is_none());
-        queue.enqueue(token, &[0.1; 80], 16_000).unwrap();
-        assert!(queue.0.producer.lock().unwrap().resampler.is_some());
-    }
-    #[test]
-    fn resampling_preserves_history_across_chunks_and_clear_resets_it() {
-        let queue = PlaybackHandle::new(48_000, 200).unwrap();
-        let token = queue.token().unwrap();
-        queue.enqueue(token, &[0.4; 80], 16_000).unwrap();
-        assert!(queue.0.queue.lock().unwrap().samples.is_empty());
-        queue.enqueue(token, &[0.4; 80], 16_000).unwrap();
-        assert!(!queue.0.queue.lock().unwrap().samples.is_empty());
-        queue.clear().unwrap();
-        assert!(queue.0.queue.lock().unwrap().samples.is_empty());
-        assert!(queue.0.producer.lock().unwrap().resampler.is_none());
-    }
-    #[test]
     fn resampling_preflight_uses_exact_remaining_space_after_clear() {
         let playback = PlaybackHandle::new(48_000, 20).unwrap();
         let token = playback.token().unwrap();

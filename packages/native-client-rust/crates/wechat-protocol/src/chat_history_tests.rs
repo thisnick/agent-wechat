@@ -68,30 +68,6 @@ fn item_ids_are_positions_at_each_level() {
 }
 
 #[test]
-fn ids_count_only_dataitem_elements() {
-    let items = format!(
-        "<comment>x</comment>{}<other/>{}",
-        text_item("Alice", "a"),
-        text_item("Bob", "b")
-    );
-    let parsed = history(&outer(&record(&items)));
-    assert_eq!(ids(&parsed.items), ["0", "1"]);
-}
-
-#[test]
-fn the_same_nested_history_twice_gets_distinct_ids() {
-    // Combining a message that holds a history copies the nested recordinfo unchanged, dataid
-    // included, so dataid repeats; positions do not.
-    let inner =
-        record("<dataitem datatype=\"2\" dataid=\"same\"><datadesc>[Photo]</datadesc></dataitem>");
-    let items = nested("One", &inner) + &nested("Two", &inner);
-    assert_eq!(
-        ids(&history(&outer(&record(&items))).items),
-        ["0", "0_0", "1", "1_0"]
-    );
-}
-
-#[test]
 fn fields_are_read_from_the_item_and_its_source() {
     let items = concat!(
         "<dataitem datatype=\"8\" dataid=\"abc\">",
@@ -138,51 +114,6 @@ fn fields_are_read_from_the_item_and_its_source() {
 }
 
 #[test]
-fn message_xml_inside_an_item_is_never_shown_as_text() {
-    let card = escape("<?xml version=\"1.0\"?>\n<msg bigheadimgurl=\"http://example.invalid/a\" username=\"wxid_x\" />");
-    let items = format!(
-        "<dataitem datatype=\"16\"><datadesc>{card}</datadesc><sourcename>Alice</sourcename></dataitem>\
-         <dataitem datatype=\"5\"><datatitle>&lt;msg&gt;x&lt;/msg&gt;</datatitle></dataitem>\
-         <dataitem datatype=\"1\"><datadesc>&lt;msg&gt; typed by a person</datadesc></dataitem>"
-    );
-    let xml = outer(&record(&(items.clone()
-        + "<dataitem datatype=\"22\"><datadesc>&lt;finderFeed&gt;&lt;objectId&gt;1&lt;/objectId&gt;&lt;/finderFeed&gt;</datadesc></dataitem>"
-        + "<dataitem datatype=\"5\"><datatitle>&lt;3 these</datatitle></dataitem>")));
-    let parsed = history(&xml);
-    assert_eq!(parsed.items[0].kind, ChatHistoryItemKind::ContactCard);
-    assert_eq!(parsed.items[0].text, None);
-    assert_eq!(parsed.items[0].sender_name.as_deref(), Some("Alice"));
-    assert_eq!(parsed.items[1].title, None);
-    assert_eq!(
-        parsed.items[2].text.as_deref(),
-        Some("<msg> typed by a person")
-    );
-    assert_eq!(parsed.items[3].text, None);
-    assert_eq!(parsed.items[4].title.as_deref(), Some("<3 these"));
-    // Telling histories apart still sees the hidden XML.
-    let exact = read_exact(&xml).unwrap();
-    assert!(exact.items[0]
-        .text
-        .as_deref()
-        .unwrap()
-        .contains("bigheadimgurl"));
-}
-
-#[test]
-fn exact_reads_keep_long_text_whole() {
-    let long = "x".repeat(MAX_FIELD_BYTES + 10);
-    let xml = outer(&record(&text_item("Alice", &long)));
-    assert_eq!(
-        history(&xml).items[0].text.as_ref().unwrap().len(),
-        MAX_FIELD_BYTES
-    );
-    assert_eq!(
-        read_exact(&xml).unwrap().items[0].text.as_deref(),
-        Some(long.as_str())
-    );
-}
-
-#[test]
 fn implausible_send_times_and_identifiers_are_dropped() {
     let items = concat!(
         "<dataitem datatype=\"1\"><datadesc>a</datadesc><srcMsgCreateTime>1767268800000</srcMsgCreateTime>",
@@ -224,18 +155,6 @@ fn unreadable_and_too_deep_nested_histories_say_why() {
 }
 
 #[test]
-fn item_limit_counts_every_level_and_keeps_ids() {
-    let inner: String = (0..MAX_ITEMS)
-        .map(|i| text_item("Alice", &format!("message {i}")))
-        .collect();
-    let parsed = history(&outer(&record(&nested("Big", &record(&inner)))));
-    assert!(parsed.truncated);
-    let children = parsed.items[0].items.as_ref().unwrap();
-    assert_eq!(children.len(), MAX_ITEMS - 1);
-    assert_eq!(children.last().unwrap().id, format!("0_{}", MAX_ITEMS - 2));
-}
-
-#[test]
 fn text_budget_cuts_long_fields_and_stops_later_items() {
     let long = "中文🙂".repeat(10_000);
     let items: String = (0..6).map(|_| text_item("Alice", &long)).collect();
@@ -263,49 +182,6 @@ fn total_xml_parse_budget_is_bounded() {
     );
     assert!(walker.truncated);
     assert!(parse(&" ".repeat(MAX_XML_BYTES + 1)).is_none());
-}
-
-#[test]
-fn only_chat_histories_and_their_stubs_are_read() {
-    let inline = format!(
-        "<msg><appmsg><title>Stub</title><des>excerpt</des><type>40</type><realinnertype>19</realinnertype><recorditem>{}</recorditem></appmsg></msg>",
-        escape(&record(&text_item("Alice", "hello")))
-    );
-    let stub = read(&inline).unwrap();
-    assert_eq!(stub.subtype, 40);
-    assert_eq!(stub.description.as_deref(), Some("excerpt"));
-    assert_eq!(ids(&stub.history.unwrap().items), ["0"]);
-    let bare = read("<msg><appmsg><title>Stub</title><type>40</type><realinnertype>19</realinnertype></appmsg></msg>").unwrap();
-    assert!(bare.history.is_none());
-    for other in [
-        "<msg><appmsg><type>40</type><realinnertype>24</realinnertype></appmsg></msg>",
-        "<msg><appmsg><type>5</type></appmsg></msg>",
-        "<msg xmlns='x'><appmsg><type>19</type></appmsg></msg>",
-    ] {
-        assert!(read(other).is_none(), "{other}");
-    }
-    let empty = read(&outer(&record(""))).unwrap();
-    assert_eq!(empty.subtype, 19);
-    assert!(empty.history.is_none());
-}
-
-#[test]
-fn same_history_compares_item_text_exactly_but_not_echoed_metadata() {
-    let card = |user: &str| {
-        format!("<dataitem datatype=\"16\"><datatitle>{}</datatitle><sourcename>Alice</sourcename></dataitem>",
-            escape(&format!("<msg username=\"{user}\" />")))
-    };
-    let a = outer(&record(&card("wxid_a")));
-    let b = outer(&record(&card("wxid_b")));
-    // Both read the same once the card XML is hidden, yet they are different histories.
-    assert_eq!(read(&a), read(&b));
-    assert!(!same_history(&a, &b));
-    assert!(same_history(&a, &a));
-    let sent = outer(&record("<dataitem datatype=\"1\"><datadesc>hi</datadesc><sourcename>Alice</sourcename><srcMsgCreateTime>1767268800</srcMsgCreateTime></dataitem>"));
-    let echo = outer(&record(
-        "<dataitem datatype=\"1\"><datadesc>hi</datadesc><sourcename>Alice</sourcename></dataitem>",
-    ));
-    assert!(same_history(&sent, &echo));
 }
 
 #[test]

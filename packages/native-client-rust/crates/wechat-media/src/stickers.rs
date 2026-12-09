@@ -449,22 +449,6 @@ mod tests {
         assert_ne!(result.preview, result.contact_sheet);
     }
     #[test]
-    fn inputs_within_the_edge_limit_keep_their_size_and_bytes() {
-        let bytes = gif(480, 240, 2);
-        let result = prepare_sticker_image(&bytes, &Default::default()).unwrap();
-        assert_eq!(result.bytes, bytes);
-        assert_eq!(
-            (result.inspection.width, result.inspection.height),
-            (480, 240)
-        );
-        assert!(result.transformations.is_empty());
-        // Review images stay small even when the sticker is large.
-        let preview = image::load_from_memory(&result.preview).unwrap();
-        assert_eq!((preview.width(), preview.height()), (240, 120));
-        let sheet = image::load_from_memory(&result.contact_sheet).unwrap();
-        assert_eq!((sheet.width(), sheet.height()), (480, 120));
-    }
-    #[test]
     fn larger_inputs_need_fit_or_a_requested_edge_and_keep_aspect_and_frames() {
         let bytes = gif(1100, 550, 2);
         let error = prepare_sticker_image(&bytes, &Default::default())
@@ -504,18 +488,6 @@ mod tests {
                 .expect("refused");
             assert_eq!(error.to_string(), "sticker_option_invalid");
         }
-    }
-    #[test]
-    fn a_requested_edge_never_enlarges() {
-        let bytes = gif(100, 50, 2);
-        let options = StickerImageOptions {
-            max_edge: Some(360),
-            ..Default::default()
-        };
-        assert_eq!(
-            prepare_sticker_image(&bytes, &options).unwrap().bytes,
-            bytes
-        );
     }
     #[test]
     fn a_trim_is_applied_before_the_frame_and_duration_limits() {

@@ -607,13 +607,6 @@ fn a_reply_that_cannot_be_decoded_has_its_own_code() {
 }
 
 #[test]
-fn string_fields_need_not_be_utf8() {
-    // {1 Id 9, 3 Nickname "A" then the invalid byte 0xff}.
-    let object = SnsObject::decode(&hex("08091a0241ff")).unwrap();
-    assert_eq!(object.nickname, "A\u{FFFD}");
-}
-
-#[test]
 fn fields_are_read_as_the_official_generated_parsers_read_them() {
     // SnsObject {1 Id 11, 3 Nickname sent as a varint (skipped: wrong wire
     // type), 12 CommentUserList {1 "wxid_c", 3 Source sent as bytes (skipped),

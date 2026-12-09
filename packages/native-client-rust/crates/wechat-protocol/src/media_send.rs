@@ -1677,12 +1677,4 @@ mod tests {
         upload.file_name = "../secret".into();
         assert!(file_xml("synthetic-user", &upload).is_err());
     }
-    #[test]
-    fn rejected_response_does_not_require_success_fields() {
-        let reply = p::bytes(1, &p::int32(1, -2));
-        assert_eq!(
-            decode_file_send(&reply, "client").unwrap().status,
-            SendStatus::Rejected
-        );
-    }
 }

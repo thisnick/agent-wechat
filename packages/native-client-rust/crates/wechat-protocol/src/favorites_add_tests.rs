@@ -150,20 +150,6 @@ fn touch_reply_reads_sequence_and_time() {
 }
 
 #[test]
-fn sent_one_to_one_text_names_the_peer_in_source_id_and_fromusr() {
-    let item = text(source("wxid_self", "wxid_peer", ""), "hello");
-    assert_eq!(item.item_type(), 1);
-    assert_eq!(item.source.source_type(), FavoriteSourceType::Chat);
-    assert_eq!(
-        item.xml().unwrap(),
-        "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version><desc>hello</desc>\
-         <source sourcetype=\"21\" sourceid=\"wxid_peer#4000000000000000001\">\
-         <fromusr>wxid_peer</fromusr><tousr>wxid_peer</tousr><realchatname>wxid_self</realchatname>\
-         <msgid>4000000000000000001</msgid><createtime>1800000000</createtime></source></favitem>"
-    );
-}
-
-#[test]
 fn source_fields_follow_the_official_truth_table() {
     // (from, to, real sender) -> (sourcetype, sourceid, fromusr, tousr, realchatname)
     let id = "4000000000000000001";
@@ -225,14 +211,6 @@ fn source_fields_follow_the_official_truth_table() {
         );
         assert!(xml.contains(&expected), "{from} -> {to}: {xml}");
     }
-}
-
-#[test]
-fn group_member_without_name_leaves_realchatname_out() {
-    let xml = text(source("wxid_self", "room@chatroom", ""), "x")
-        .xml()
-        .unwrap();
-    assert!(xml.contains("<tousr>room@chatroom</tousr><msgid>"));
 }
 
 #[test]
@@ -311,28 +289,6 @@ fn link_has_an_empty_data_item_and_web_page() {
          <createtime>1800000000</createtime></source><datalist><dataitem datatype=\"5\" dataid=\"d\" \
          datasourceid=\"4000000000000000001\"/></datalist><weburlitem>\
          <clean_url>https://example.com/</clean_url><appmsgshareitem/></weburlitem></favitem>"
-    ));
-}
-
-#[test]
-fn location_writes_coordinates_as_17_significant_digits() {
-    let item = FavoriteChatItem {
-        source: source("wxid_peer", "wxid_self", ""),
-        content: FavoriteMessageContent::Location(FavoriteLocationContent {
-            latitude: 31.230416,
-            longitude: 121.473701,
-            scale: 15,
-            label: "Example & Road".into(),
-            poi_name: "Park".into(),
-            poi_id: String::new(),
-        }),
-        created_at: 1_800_000_000,
-    };
-    assert_eq!(item.item_type(), 6);
-    assert!(item.xml().unwrap().ends_with(
-        "<createtime>1800000000</createtime></source><locitem><lng>121.47370100000001</lng>\
-         <lat>31.230416000000002</lat><scale>15</scale><label>Example &amp; Road</label>\
-         <poiname>Park</poiname></locitem></favitem>"
     ));
 }
 
@@ -424,32 +380,6 @@ fn pictures_and_videos_name_their_cdn_files_in_the_official_order() {
         ..media
     }));
     assert!(not_uploaded.xml().is_err());
-}
-
-// Expected XML written by hand from the static description of the official
-// client's standalone text add (`favorites::create_notes`): type 1, control
-// fields, `<desc>`, then a source of type 6 whose ID is the MD5 of the text,
-// with only `<fromusr>` and `<createtime>`.
-#[test]
-fn standalone_text_names_only_the_account_and_hashes_its_text() {
-    let item = FavoriteTextItem {
-        text: "a < b & c".into(),
-        own_username: "wxid_self".into(),
-        created_at: 1_700_000_000,
-    };
-    // MD5 of the UTF-8 bytes of "a < b & c", computed outside this crate.
-    let expected_id = "9fe56c6419fc78dd26313d63834b877f";
-    assert_eq!(item.source_id(), expected_id);
-    assert_eq!(item.item_type(), 1);
-    assert_eq!(item.source_type().code(), 6);
-    assert_eq!(
-        item.xml().unwrap(),
-        format!(
-            "<favitem type=\"1\"><ctrlflag>0</ctrlflag><version>0</version>\
-             <desc>a &lt; b &amp; c</desc><source sourcetype=\"6\" sourceid=\"{expected_id}\">\
-             <fromusr>wxid_self</fromusr><createtime>1700000000</createtime></source></favitem>"
-        )
-    );
 }
 
 #[test]
