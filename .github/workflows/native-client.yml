@@ -68,6 +68,7 @@ env:
   # Debug assertions remain enabled; large debug symbols only slow CI linking.
   CARGO_PROFILE_DEV_OPT_LEVEL: 1
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_LTO: 'off'
   CARGO_PROFILE_TEST_DEBUG: 0
   FFMPEG_RELEASE: b6.1.1
   NEXTEST_VERSION: 0.9.152
@@ -123,14 +124,17 @@ jobs:
           targets: ${{ matrix.suite == 'test' && runner.arch == 'X64' && 'wasm32-unknown-unknown' || '' }}
       - uses: ./.github/actions/rust-cache
         with:
-          # A release skips the simulator and so builds a different set. The
-          # lint job also builds wechat-protocol's tests, which its older
-          # entries (clippy metadata only) lack; `lint-tests` gives it a new key.
-          key-prefix: native-${{ matrix.runner }}-${{ matrix.suite == 'lint' && 'lint-tests' || matrix.suite }}-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ env.SIMULATOR_CHECKS }}
+          # One shared dependency cache per runner architecture: main's test job
+          # saves it (simtrue), and lint, soak, interfaces, ui-screenshots, and
+          # rust-crates restore it without saving duplicate 300-680 MiB copies.
+          # Releases with simulator_checks=false use simfalse and never overwrite simtrue.
+          key-prefix: native-${{ matrix.runner }}-test-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ env.SIMULATOR_CHECKS }}
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
+          shared-key: true
           # Each PR saving its own copy filled the repository's 10 GB cache
-          # limit and evicted the others. PRs read what main saved.
-          save-if: ${{ github.event_name != 'pull_request' }}
+          # limit and evicted the others. Only main's test job saves; PRs and
+          # lint read what it saved.
+          save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test' }}
       - name: Install native build tools
         uses: ./.github/actions/apt-install
         with:

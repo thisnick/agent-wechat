@@ -24,7 +24,7 @@ inputs:
   shared-key:
     description: >-
       Pass the key through Swatinem/rust-cache's shared-key input so multiple
-      jobs in the workflow share one cache entry without the job ID suffix.
+      jobs or workflows share one cache entry without the job ID suffix.
     default: 'false'
   save-if:
     description: Whether Swatinem/rust-cache should save a new cache entry.
@@ -93,4 +93,5 @@ runs:
         # Cargo.toml/Cargo.lock with identical toolchain, target, flags and profile.
         key: v0-rust-${{ inputs.key-prefix }}-${{ inputs.lockfile-hash }}
         restore-keys: |
+          v0-rust-${{ inputs.key-prefix }}-${{ inputs.lockfile-hash }}-
           v0-rust-${{ inputs.key-prefix }}-
