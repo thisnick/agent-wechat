@@ -11,8 +11,11 @@
 //! - A legacy `<voipinvitemsg>` is a call invitation. The client doesn't save
 //!   it. When it is at least 61 seconds old, the client saves a "Not answered"
 //!   record it builds itself ([`local_record_xml`]), under the invitation's
-//!   room ID until a server bubble replaces it, at the AddMsg's time. A newer
-//!   one rings, which this daemon doesn't do.
+//!   room ID, at the AddMsg's time. A newer one rings, which this daemon
+//!   doesn't do. The client replaces such a record with a later server bubble
+//!   for the same call only while it remembers, in memory, that it built it;
+//!   this daemon keeps no such state, so the bubble is saved as its own row,
+//!   as in the client after a restart.
 //! - Content that isn't XML, any other root, or a record whose invite ID and
 //!   room ID are both 0 is not saved. Neither is a server ID already saved.
 //!
@@ -20,8 +23,7 @@
 //! A server bubble counts as unread only when its `<red_dot>` is set and bit 0
 //! of AddMsg field 15 is clear; an expired invitation counts when it is
 //! incoming. Call records are never added to the message search index.
-use crate::readonly_summaries::parse_call_message;
-use crate::CallMedia;
+use crate::readonly_summaries::{parse_xml_bounded, strip_xml_prolog};
 use wechat_protocol::protobuf as p;
 
 /// The AddMsg and stored message type of a call record.
@@ -85,14 +87,21 @@ impl CallBubble {
     }
 }
 
-/// The fields of a legacy invitation the client reads when saving a missed
-/// call for it.
+/// The fields of a legacy invitation, or of a record the client built, that
+/// the client reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LegacyInvite {
     /// `<roomid>`.
     pub room_id: u64,
-    /// `<invite_type>` (or `<invitetype>`) is 0: a video call.
-    pub video: bool,
+    /// `<invite_type>` (or `<invitetype>`): 0 is a video call, 1 a voice call.
+    pub invite_type: u64,
+}
+
+impl LegacyInvite {
+    /// Whether the call was a video call.
+    pub(crate) fn video(&self) -> bool {
+        self.invite_type == 0
+    }
 }
 
 /// The first element child named `name`, as the client's XML reader finds it.
@@ -118,27 +127,6 @@ fn number(node: Option<roxmltree::Node<'_, '_>>) -> u64 {
     parsed.unwrap_or(0)
 }
 
-/// Parse a document without a DTD, within the size and depth the other
-/// readers allow.
-fn parse_bounded(xml: &str) -> Option<roxmltree::Document<'_>> {
-    let upper = xml.to_ascii_uppercase();
-    if xml.len() > MAX_CALL_XML + 32 || upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY") {
-        return None;
-    }
-    let doc = roxmltree::Document::parse_with_options(
-        xml,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 4096,
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    doc.descendants()
-        .all(|node| node.ancestors().take(34).count() <= 32)
-        .then_some(doc)
-}
-
 /// Read a type-50 AddMsg's content as the client does when choosing whether
 /// and how to save it. `None` means it saves nothing: the content isn't XML,
 /// or its first element is neither form.
@@ -146,14 +134,12 @@ pub(crate) fn parse(content: &str) -> Option<CallRecordXml> {
     if content.len() > MAX_CALL_XML {
         return None;
     }
-    let mut body = content.trim();
-    if let Some(rest) = body.strip_prefix("<?xml") {
-        body = rest[rest.find("?>")? + 2..].trim_start();
-    }
-    // The client's reader accepts several top-level elements and looks at the
-    // first; wrapping them gives the same first element.
+    let body = strip_xml_prolog(content);
+    // The client's XML loader accepts several top-level elements, skips text
+    // between them and looks at the first element (as for pats,
+    // `pats_tests.rs`); wrapping them gives the same first element.
     let wrapped = format!("<_call_record>{body}</_call_record>");
-    let doc = parse_bounded(&wrapped)?;
+    let doc = parse_xml_bounded(&wrapped, MAX_CALL_XML + 32)?;
     let root = doc.root_element().children().find(|n| n.is_element())?;
     if root.tag_name().namespace().is_some() {
         return None;
@@ -182,7 +168,7 @@ pub(crate) fn parse(content: &str) -> Option<CallRecordXml> {
             let kind = first_child(root, "invite_type").or_else(|| first_child(root, "invitetype"));
             Some(CallRecordXml::LegacyInvite(LegacyInvite {
                 room_id: number(first_child(root, "roomid")),
-                video: number(kind) == 0,
+                invite_type: number(kind),
             }))
         }
         _ => None,
@@ -217,18 +203,20 @@ pub(crate) fn session_summary(video: bool) -> &'static str {
     }
 }
 
-/// The chat-list summary for a call record read back from the profile: the
-/// saved `<room_type>` or `<invite_type>` taken as it is, so a value other
-/// than 0 or 1 is unsupported.
+/// The chat-list summary for a call record read back from the profile. The
+/// client reads the saved `<room_type>` or `<invite_type>` as it is, so a
+/// value other than 0 or 1 is unsupported, where saving took any value but 0
+/// as a voice call.
 pub(crate) fn stored_session_summary(content: &str) -> String {
-    let media = match parse_call_message(i64::from(CALL_RECORD_TYPE), content) {
-        Some(crate::MessageSummary::Call { media, .. }) => media,
-        _ => CallMedia::Unknown,
+    let kind = match parse(content) {
+        Some(CallRecordXml::Bubble(bubble)) => Some(bubble.room_type),
+        Some(CallRecordXml::LegacyInvite(invite)) => Some(invite.invite_type),
+        None => None,
     };
-    match media {
-        CallMedia::Video => session_summary(true),
-        CallMedia::Voice => session_summary(false),
-        CallMedia::Unknown => "[Unsupported Message]",
+    match kind {
+        Some(0) => session_summary(true),
+        Some(1) => session_summary(false),
+        _ => "[Unsupported Message]",
     }
     .to_owned()
 }

@@ -131,7 +131,7 @@ fn parse_i32_text(raw: &str) -> Option<i32> {
     raw.trim().parse::<i32>().ok()
 }
 
-fn parse_xml_bounded(xml: &str, max_bytes: usize) -> Option<roxmltree::Document<'_>> {
+pub(crate) fn parse_xml_bounded(xml: &str, max_bytes: usize) -> Option<roxmltree::Document<'_>> {
     if xml.len() > max_bytes {
         return None;
     }
@@ -190,7 +190,7 @@ fn map_wording_type(code: u32) -> CallOutcome {
     }
 }
 
-fn strip_xml_prolog(content: &str) -> &str {
+pub(crate) fn strip_xml_prolog(content: &str) -> &str {
     let trimmed = content.trim();
     if let Some(rest) = trimmed.strip_prefix("<?xml") {
         if let Some(end) = rest.find("?>") {

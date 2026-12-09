@@ -75,11 +75,11 @@ impl Core {
                     server_id: invite.room_id.to_string(),
                     created_at,
                     content: call_records::local_record_xml(
-                        invite.video,
+                        invite.video(),
                         call_records::NOT_ANSWERED_WORDING,
                         0,
                     ),
-                    video: invite.video,
+                    video: invite.video(),
                     unread: !message.outgoing,
                 }
             }
@@ -146,7 +146,6 @@ impl Core {
             }
         };
         for name in [&message.from, &message.to] {
-            identity(name)?;
             wechat_profile::apply_contact_patch(
                 &location,
                 &keys,

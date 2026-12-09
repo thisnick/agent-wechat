@@ -70,7 +70,7 @@ fn call_rows(core: &Core, thread: &str) -> Vec<wechat_profile::Message> {
         .unwrap()
         .items
         .into_iter()
-        .filter(|row| row.message_type == 50)
+        .filter(|row| row.message_type == i64::from(crate::call_records::CALL_RECORD_TYPE))
         .collect()
 }
 
@@ -164,6 +164,9 @@ fn missed_call_is_the_official_row_and_counts_as_unread() {
     assert_eq!(call_rows(&core, "peer").len(), 1);
     assert_eq!(events(&store, "message.committed").len(), 1);
     assert!(store.runtime("one", "missed-again").unwrap().is_some());
+    let observed = events(&store, "account.control_observed");
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0]["classification"], "call_record_already_saved");
 }
 
 #[test]
@@ -234,6 +237,11 @@ fn records_the_client_saves_nothing_for_finish_without_a_row() {
         ("no-ids", no_ids, 710),
         ("not-xml", "voip_content_voice", 711),
         ("other-root", "<sysmsg type=\"voip\"/>", 712),
+        (
+            "legacy-no-room",
+            "<voipinvitemsg><roomid>0</roomid><invitetype>1</invitetype></voipinvitemsg>",
+            713,
+        ),
     ] {
         core.apply_sync_command(
             "one",
@@ -264,7 +272,8 @@ fn records_the_client_saves_nothing_for_finish_without_a_row() {
         [
             "call_record_without_call",
             "unreadable_call_record",
-            "unreadable_call_record"
+            "unreadable_call_record",
+            "call_record_without_call"
         ]
     );
 }
@@ -340,9 +349,10 @@ fn ringing_invitations_and_group_records_are_skipped() {
 }
 
 #[test]
-fn a_call_record_keeps_earlier_unread() {
-    // A call record after a text leaves the text's unread, and the summary
-    // read back from the saved row names the call kind.
+fn a_pat_delete_restores_the_call_kind_to_the_chat_list() {
+    // A text, then a call record, then a pat. Recalling the pat deletes its
+    // row and moves the chat list back to the call record, whose summary is
+    // read back from the saved row. The text's unread stays.
     let (_temporary, _store, core) = fixture();
     core.apply_sync_command(
         "one",
@@ -359,12 +369,72 @@ fn a_call_record_keeps_earlier_unread() {
         "live",
     )
     .unwrap();
-    let thread = session(&core, "peer").unwrap();
-    assert_eq!(thread.unread_count, Some(1));
-    assert_eq!(field(&thread.raw_fields, "summary"), "Video Call");
-    let [row] = call_rows(&core, "peer").try_into().unwrap();
+    // The pat's sysmsg in the layout `pat_tests.rs` uses, as an AddMsg of
+    // type 10002.
+    let pat = "<sysmsg type=\"pat\">\n<pat>\n  <fromusername>peer</fromusername>\n  <chatusername>synthetic_self</chatusername>\n  <pattedusername>synthetic_self</pattedusername>\n  <patsuffix><![CDATA[]]></patsuffix>\n  <patsuffixversion>0</patsuffixversion>\n\n\n\n\n  <template><![CDATA[\"${peer}\" tickled me]]></template>\n\n\n\n\n</pat>\n</sysmsg>";
+    core.apply_sync_command(
+        "one",
+        &add(10002, "peer", OWN, pat.as_bytes(), 741, 101),
+        "pat",
+        "live",
+    )
+    .unwrap();
     assert_eq!(
-        crate::call_records::stored_session_summary(row.content.text.as_deref().unwrap()),
-        "Video Call"
+        field(&session(&core, "peer").unwrap().raw_fields, "summary"),
+        "\"peer\" tickled me"
     );
+    let recall = add(
+        10002,
+        "peer",
+        OWN,
+        b"<sysmsg type=\"revokemsg\"><revokemsg><session>peer</session><newmsgid>741</newmsgid></revokemsg></sysmsg>",
+        900,
+        110,
+    );
+    core.apply_sync_command("one", &recall, "recall", "live")
+        .unwrap();
+    let thread = session(&core, "peer").unwrap();
+    assert_eq!(field(&thread.raw_fields, "summary"), "Video Call");
+    assert_eq!(field(&thread.raw_fields, "last_msg_type"), "50");
+    assert_eq!(thread.unread_count, Some(1));
+}
+
+#[test]
+fn a_retry_after_the_row_was_written_finishes_it_once() {
+    let (_temporary, store, core) = fixture();
+    let xml = bubble(1, 1, "Not answered", 1_800_000_500_000);
+    let call = call_command("peer", OWN, &xml, 750, 500, None);
+    core.apply_sync_command("one", &call, "retry", "live")
+        .unwrap();
+    // As if it stopped after writing the row: the receipt is gone, its
+    // started phase is still there.
+    store.clear_runtime("one", "retry").unwrap();
+    assert!(store
+        .runtime("one", "retry:message-started")
+        .unwrap()
+        .is_some());
+    core.apply_sync_command("one", &call, "retry", "live")
+        .unwrap();
+    assert!(store.runtime("one", "retry").unwrap().is_some());
+    assert_eq!(call_rows(&core, "peer").len(), 1);
+    assert_eq!(events(&store, "message.committed").len(), 1);
+    // It was finished as this receipt's own row, not dropped as a duplicate.
+    assert!(events(&store, "account.control_observed").is_empty());
+    assert_eq!(session(&core, "peer").unwrap().unread_count, Some(1));
+}
+
+#[test]
+fn a_record_from_a_profile_import_adds_no_unread() {
+    let (_temporary, store, core) = fixture();
+    let xml = bubble(1, 1, "Not answered", 1_800_000_600_000);
+    core.apply_sync_command(
+        "one",
+        &call_command("peer", OWN, &xml, 760, 600, None),
+        "imported",
+        "profile_import",
+    )
+    .unwrap();
+    assert_eq!(call_rows(&core, "peer").len(), 1);
+    assert_eq!(session(&core, "peer").unwrap().unread_count, Some(0));
+    assert_eq!(events(&store, "message.committed").len(), 1);
 }

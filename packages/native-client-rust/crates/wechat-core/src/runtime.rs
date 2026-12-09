@@ -368,8 +368,8 @@ struct SendOptions {
     pat: Option<crate::pats::ResolvedPatSend>,
 }
 #[cfg(test)]
-#[path = "call_record_tests.rs"]
-mod call_record_tests;
+#[path = "sync_call_records_tests.rs"]
+mod sync_call_records_tests;
 #[path = "group_note_intent.rs"]
 mod group_note_intent;
 #[path = "pat_send.rs"]

@@ -1,4 +1,6 @@
 use super::*;
+use crate::readonly_summaries::parse_call_message;
+use crate::CallMedia;
 use wechat_protocol::protobuf as p;
 
 // A server call bubble with the elements, in the order, that the official
@@ -107,7 +109,7 @@ fn legacy_invitation_reads_its_room_and_media() {
         parse(voice),
         Some(CallRecordXml::LegacyInvite(LegacyInvite {
             room_id: 55_667_788,
-            video: false,
+            invite_type: 1,
         }))
     );
     let video = "<voipinvitemsg><roomid>1</roomid><invite_type>0</invite_type></voipinvitemsg>";
@@ -115,7 +117,7 @@ fn legacy_invitation_reads_its_room_and_media() {
         parse(video),
         Some(CallRecordXml::LegacyInvite(LegacyInvite {
             room_id: 1,
-            video: true,
+            invite_type: 0,
         }))
     );
 }
@@ -153,6 +155,10 @@ fn field_15_bit_0_suppresses_unread() {
     assert!(!unread_suppressed(&with(2)));
     assert!(!unread_suppressed(&p::message(&[p::uint(4, 50)]).unwrap()));
     assert!(!unread_suppressed(b"\xff"));
+    // Written by hand from the protobuf wire format, not by our encoder:
+    // field 4 (tag 0x20) = 50, then field 15 (tag 0x78) = 1 or 2.
+    assert!(unread_suppressed(b"\x20\x32\x78\x01"));
+    assert!(!unread_suppressed(b"\x20\x32\x78\x02"));
 }
 
 #[test]
@@ -166,4 +172,13 @@ fn summaries_name_the_call_kind() {
         stored_session_summary(&bubble(2, 0, 0, 0)),
         "[Unsupported Message]"
     );
+    // A bubble without `<room_type>` reads as 0, a video call, both ways.
+    let without = bubble(0, 0, 0, 0).replace("<room_type>0</room_type>", "");
+    assert_eq!(stored_session_summary(&without), "Video Call");
+    // A record the client built reads its `<invite_type>`.
+    assert_eq!(
+        stored_session_summary(&local_record_xml(false, NOT_ANSWERED_WORDING, 0)),
+        "Voice Call"
+    );
+    assert_eq!(stored_session_summary("not xml"), "[Unsupported Message]");
 }
