@@ -183,6 +183,8 @@ pub struct CoreShared {
     pub(crate) cursor_vault: Arc<Vault>,
     pub(crate) password_proofs: Mutex<BTreeMap<String, String>>,
     pub(crate) recall_sync_cache: Mutex<BTreeMap<String, crate::recall_evidence::RecallSyncCache>>,
+    /// Calls a server call-record bubble was saved for since start-up.
+    pub(crate) seen_call_bubbles: Mutex<crate::call_records::SeenCallBubbles>,
     pub(crate) profile_readers:
         Mutex<BTreeMap<String, (std::time::Instant, wechat_profile::OwnedReaderCache)>>,
     #[cfg(test)]
@@ -471,6 +473,7 @@ impl Core {
                 cursor_vault: Arc::new(cursor_vault),
                 password_proofs: Mutex::new(BTreeMap::new()),
                 recall_sync_cache: Mutex::new(BTreeMap::new()),
+                seen_call_bubbles: Mutex::new(Default::default()),
                 profile_readers: Mutex::new(BTreeMap::new()),
                 #[cfg(test)]
                 profile_snapshot_opens: std::sync::atomic::AtomicUsize::new(0),

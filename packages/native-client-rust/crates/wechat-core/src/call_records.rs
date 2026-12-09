@@ -87,6 +87,45 @@ impl CallBubble {
     }
 }
 
+/// Most calls [`SeenCallBubbles`] remembers before it starts over.
+const MAX_SEEN_CALLS: usize = 4096;
+
+/// The calls this daemon saved a server bubble for since it started, by
+/// account and invite ID or room ID. The official client keeps the same in
+/// memory and saves no second bubble for a call it already has one for; like
+/// it, this is forgotten on restart.
+#[derive(Default)]
+pub(crate) struct SeenCallBubbles {
+    keys: std::collections::BTreeSet<(String, bool, u64)>,
+}
+
+impl SeenCallBubbles {
+    /// The keys a bubble is remembered under: its invite ID and its room ID,
+    /// each when not 0.
+    fn keys(account: &str, bubble: &CallBubble) -> Vec<(String, bool, u64)> {
+        [(true, bubble.invite_id), (false, bubble.room_id)]
+            .into_iter()
+            .filter(|(_, id)| *id != 0)
+            .map(|(invite, id)| (account.to_owned(), invite, id))
+            .collect()
+    }
+
+    /// Whether a bubble for the same call was already saved.
+    pub(crate) fn seen(&self, account: &str, bubble: &CallBubble) -> bool {
+        Self::keys(account, bubble)
+            .iter()
+            .any(|key| self.keys.contains(key))
+    }
+
+    /// Remember a saved bubble's call.
+    pub(crate) fn remember(&mut self, account: &str, bubble: &CallBubble) {
+        if self.keys.len() >= MAX_SEEN_CALLS {
+            self.keys.clear();
+        }
+        self.keys.extend(Self::keys(account, bubble));
+    }
+}
+
 /// The fields of a legacy invitation, or of a record the client built, that
 /// the client reads.
 #[derive(Clone, Debug, PartialEq, Eq)]

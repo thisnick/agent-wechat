@@ -10,9 +10,12 @@ const OWN: &str = "synthetic_self";
 
 // A server call bubble with the elements the official Linux 4.1.13.26 reader
 // takes (see `call_records_tests.rs`); values synthetic.
+// A server bubble; each timestamp names its own call (room and invite IDs).
 fn bubble(room_type: u32, red_dot: u32, text: &str, timestamp_ms: u64) -> String {
+    let room = 4_242_424_242 + timestamp_ms / 1000;
+    let invite = 12_345 + timestamp_ms / 1000;
     format!(
-        "<voipmsg type=\"VoIPBubbleMsg\"><VoIPBubbleMsg><msg><![CDATA[{text}]]></msg><room_type>{room_type}</room_type><red_dot>{red_dot}</red_dot><roomid>4242424242</roomid><roomkey>1717171717</roomkey><business>0</business><inviteid64>0</inviteid64><inviteid>12345</inviteid><timestamp>{timestamp_ms}</timestamp><duration>0</duration></VoIPBubbleMsg></voipmsg>"
+        "<voipmsg type=\"VoIPBubbleMsg\"><VoIPBubbleMsg><msg><![CDATA[{text}]]></msg><room_type>{room_type}</room_type><red_dot>{red_dot}</red_dot><roomid>{room}</roomid><roomkey>1717171717</roomkey><business>0</business><inviteid64>0</inviteid64><inviteid>{invite}</inviteid><timestamp>{timestamp_ms}</timestamp><duration>0</duration></VoIPBubbleMsg></voipmsg>"
     )
 }
 
@@ -160,7 +163,8 @@ fn missed_call_is_the_official_row_and_counts_as_unread() {
     assert_eq!(committed[0]["threadId"], "peer");
     assert_eq!(committed[0]["direction"], "incoming");
 
-    // The same record again saves nothing and isn't announced again.
+    // The same record again saves nothing and isn't announced again: its
+    // call already has a saved bubble.
     core.apply_sync_command("one", &call, "missed-again", "live")
         .unwrap();
     assert_eq!(call_rows(&core, "peer").len(), 1);
@@ -168,7 +172,15 @@ fn missed_call_is_the_official_row_and_counts_as_unread() {
     assert!(store.runtime("one", "missed-again").unwrap().is_some());
     let observed = events(&store, "account.control_observed");
     assert_eq!(observed.len(), 1);
-    assert_eq!(observed[0]["classification"], "call_record_already_saved");
+    assert_eq!(observed[0]["classification"], "call_record_for_saved_call");
+    // After a restart, which forgets saved calls, the saved server ID still
+    // keeps it out.
+    *core.seen_call_bubbles.lock().unwrap() = Default::default();
+    core.apply_sync_command("one", &call, "missed-after-restart", "live")
+        .unwrap();
+    assert_eq!(call_rows(&core, "peer").len(), 1);
+    let observed = events(&store, "account.control_observed");
+    assert_eq!(observed[1]["classification"], "call_record_already_saved");
 }
 
 #[test]
@@ -379,6 +391,40 @@ fn a_record_without_a_server_id_never_holds_the_batch() {
     .unwrap();
     let [row] = call_rows(&core, "peer").try_into().unwrap();
     assert_eq!(row.server_message_id.as_deref(), Some("55667788"));
+}
+
+#[test]
+fn a_second_bubble_for_a_saved_call_is_not_saved() {
+    let (_temporary, store, core) = fixture();
+    // Two server bubbles for one call (same room and invite IDs) under
+    // different server IDs, as a live missed call delivered them.
+    let xml = bubble(1, 1, "Not answered", 1_800_000_700_000);
+    for (receipt, sid) in [("first", 760), ("second", 761)] {
+        core.apply_sync_command(
+            "one",
+            &call_command("peer", OWN, &xml, sid, 700, None),
+            receipt,
+            "live",
+        )
+        .unwrap();
+        assert!(store.runtime("one", receipt).unwrap().is_some());
+    }
+    let [row] = call_rows(&core, "peer").try_into().unwrap();
+    assert_eq!(row.server_message_id.as_deref(), Some("760"));
+    assert_eq!(events(&store, "message.committed").len(), 1);
+    assert_eq!(session(&core, "peer").unwrap().unread_count, Some(1));
+    let observed = events(&store, "account.control_observed");
+    assert_eq!(observed[0]["classification"], "call_record_for_saved_call");
+    // Another call is saved.
+    let other = bubble(1, 1, "Not answered", 1_800_000_800_000);
+    core.apply_sync_command(
+        "one",
+        &call_command("peer", OWN, &other, 762, 800, None),
+        "third",
+        "live",
+    )
+    .unwrap();
+    assert_eq!(call_rows(&core, "peer").len(), 2);
 }
 
 #[test]

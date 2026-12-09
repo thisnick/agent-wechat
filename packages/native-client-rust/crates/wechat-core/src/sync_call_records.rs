@@ -13,10 +13,15 @@ enum NotSaved {
     CallRecordWithoutCall,
     /// A row with the same server ID is already saved.
     CallRecordAlreadySaved,
+    /// A bubble for the same call (invite ID or room ID) was already saved
+    /// since this daemon started.
+    CallRecordForSavedCall,
 }
 
 /// The row a call record is saved as.
-struct CallRow {
+struct CallRow<'a> {
+    /// The server bubble it is saved from, remembered once it is saved.
+    bubble: Option<&'a call_records::CallBubble>,
     /// The AddMsg's server ID, or the room ID an expired invitation is saved
     /// under.
     server_id: String,
@@ -43,7 +48,7 @@ impl Core {
         let parsed = std::str::from_utf8(&message.content)
             .ok()
             .and_then(call_records::parse);
-        let row = match parsed {
+        let row = match &parsed {
             None => return self.call_record_not_saved(step, NotSaved::UnreadableCallRecord),
             Some(CallRecordXml::Bubble(bubble)) => {
                 if !bubble.names_call() {
@@ -54,7 +59,17 @@ impl Core {
                 let Some(sid) = message.server_message_id.as_deref() else {
                     return Err(message_blocker(message).into());
                 };
+                // A retry of this receipt, which started writing its own row,
+                // is finished below, not skipped.
+                let retry = self
+                    .store
+                    .runtime(step.account, &format!("{}:message-started", step.receipt))?
+                    .is_some();
+                if !retry && self.seen_call_bubble(step.account, bubble)? {
+                    return self.call_record_not_saved(step, NotSaved::CallRecordForSavedCall);
+                }
                 CallRow {
+                    bubble: Some(bubble),
                     server_id: sid.to_owned(),
                     created_at: bubble.created_at().unwrap_or(now),
                     content: String::from_utf8(message.content.clone())?,
@@ -73,6 +88,7 @@ impl Core {
                     return self.call_record_not_saved(step, NotSaved::CallRecordWithoutCall);
                 }
                 CallRow {
+                    bubble: None,
                     server_id: invite.room_id.to_string(),
                     created_at,
                     content: call_records::local_record_xml(
@@ -86,7 +102,23 @@ impl Core {
             }
         };
         self.retain_control_raw(step.account, step.command, step.receipt)?;
-        self.save_call_record(step, message, &row)
+        self.save_call_record(step, message, &row)?;
+        if let Some(bubble) = row.bubble {
+            self.seen_call_bubbles
+                .lock()
+                .map_err(|_| anyhow::anyhow!("call record memory unavailable"))?
+                .remember(step.account, bubble);
+        }
+        Ok(())
+    }
+
+    /// Whether a bubble for the same call was already saved since start-up.
+    fn seen_call_bubble(&self, account: &str, bubble: &call_records::CallBubble) -> Result<bool> {
+        let seen = self
+            .seen_call_bubbles
+            .lock()
+            .map_err(|_| anyhow::anyhow!("call record memory unavailable"))?;
+        Ok(seen.seen(account, bubble))
     }
 
     /// Write the record's row and chat-list update, then announce it.
