@@ -11,9 +11,14 @@ permissions:
   pull-requests: write
   issues: write
 
+# The run for an added interfaces-approved label records the approval, so it gets
+# a group of its own and nothing cancels or replaces it. The other runs of a PR
+# share one group, and only a push cancels the run in progress: a run started by
+# another label waits for the approval to be recorded instead of cancelling the
+# run that records it (#1122).
 concurrency:
-  group: interfaces-approval-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: interfaces-approval-${{ github.event.pull_request.number }}-${{ github.event.action == 'labeled' && github.event.label.name == 'interfaces-approved' && github.run_id || 'check' }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   approval:

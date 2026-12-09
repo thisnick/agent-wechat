@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { compareListing, parseChangesets, parseListing, renderComment, surface } from "./review.mjs";
-import { decide } from "./approval.mjs";
+import { decide, unrecorded } from "./approval.mjs";
 
 const listing = (rows) => parseListing(`# header\n${rows.join("\n")}\n`);
 const compare = (kind, before, after) => compareListing(kind, before && listing(before), listing(after));
@@ -235,7 +235,14 @@ test("approval follows the label and resets when the listings change afterwards"
   const reset = decide({ changed: true, labeled: true, approvedTree: "aaa", currentTree: "bbb" });
   assert.equal(reset.pass, false);
   assert.equal(reset.action, "reset");
-  assert.equal(decide({ changed: true, labeled: true, currentTree: "bbb" }).action, "reset");
+  // The label is on the PR but its approval isn't recorded yet (#1122): wait, never reset.
+  assert.deepEqual(decide({ changed: true, labeled: true, currentTree: "bbb" }), {
+    pass: false,
+    action: "wait",
+    message: "The interfaces-approved label has no recorded approval yet.",
+  });
+  assert.equal(unrecorded().pass, false);
+  assert.equal(unrecorded().action, "none");
 });
 
 test("SQL schema listings flag migrations, version bumps and risky column changes", () => {
