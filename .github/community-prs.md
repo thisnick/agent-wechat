@@ -11,7 +11,7 @@ Fork pull requests run with a read-only `GITHUB_TOKEN`, which prevents the **Int
 
 ## Preserving contributor credit and GitHub Contributors attribution
 
-GitHub builds the repository's **Contributors** graph and commit history from commit authors and `Co-authored-by:` trailers merged into `main`. Follow these steps when rebuilding a fork PR (`#<N>`) on a same-repo branch:
+GitHub builds the repository's **Contributors** graph from commit authors merged into `main` and links `Co-authored-by:` trailers in commit history to contributors' accounts. Follow these steps when rebuilding a fork PR (`#<N>`) on a same-repo branch:
 
 1. **Start from the contributor's PR head** so their original commits remain in the branch's Git history:
 
@@ -20,13 +20,13 @@ GitHub builds the repository's **Contributors** graph and commit history from co
    git checkout <branch>
    ```
 
-2. **Record the contributor's exact author identity before merging `origin/main`:**
+2. **List every distinct contributor author identity before merging `origin/main`:**
 
    ```bash
-   git log -1 --format='%an <%ae>' HEAD
+   git log --format='%an <%ae>' origin/main..HEAD | sort -u
    ```
 
-   Keep the exact `Name <email>` string (for example, their GitHub `noreply` address) so GitHub links every co-authored commit to their account.
+   Keep each contributor's exact `Name <email>` string (for example, their GitHub `noreply` address) so GitHub links every co-authored commit to their account, excluding unrelated merge or maintainer-only commits.
 
 3. **Merge `origin/main` in** rather than squashing away their commits:
 
@@ -34,13 +34,13 @@ GitHub builds the repository's **Contributors** graph and commit history from co
    git merge origin/main
    ```
 
-4. **Add a `Co-authored-by:` trailer on rebuild and merge commits:**
+4. **Add a `Co-authored-by:` trailer for each contributor on rebuild and merge commits:**
 
    ```text
    Co-authored-by: Name <email>
    ```
 
-   Copy the `Name <email>` from step 2 verbatim, including the angle brackets around the email.
+   Copy each `Name <email>` from step 2 verbatim, including the angle brackets around the email.
 
 5. **Credit the contributor in the PR and changeset:**
    - Mention `@<contributor>` and write `Supersedes #<N>` in the same-repo PR description.
