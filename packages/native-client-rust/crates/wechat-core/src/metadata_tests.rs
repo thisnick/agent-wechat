@@ -47,13 +47,20 @@ fn catalog_checkpoint_accepts_legacy_progress_and_preserves_explicit_rejections(
 }
 #[test]
 fn catalog_drain_is_separate_from_successful_contact_hydration() {
-    let result = contact_catalog_result(99, 1, true, 1);
+    let result = contact_catalog_result(99, 1, true, 1, 0);
     assert_eq!(result["catalogComplete"], true);
     assert_eq!(result["complete"], false);
     assert_eq!(result["unavailableCount"], 1);
     assert_eq!(result["profileProjection"], "partial");
     assert_eq!(result["resumeAvailable"], true);
-    assert_eq!(contact_catalog_result(100, 1, true, 0)["complete"], true);
+    assert_eq!(contact_catalog_result(100, 1, true, 0, 0)["complete"], true);
+    // A record given up as unreadable leaves the pass partial with nothing to
+    // resume.
+    let result = contact_catalog_result(100, 1, true, 0, 1);
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["failedItems"], 1);
+    assert_eq!(result["reason"], "contact_record_unreadable");
+    assert_eq!(result["resumeAvailable"], false);
 }
 #[test]
 fn malformed_raw_contact_receipt_and_rejection_rotation_survive_restart() {
@@ -929,4 +936,129 @@ fn project_metadata_roster_clears_stale_pinyin_only_on_nickname_change() {
         added.raw_fields.get("pin_yin_initial"),
         Some(&SqlValue::Null)
     );
+}
+
+/// A looked-up record for "peer" whose field controls this build can't read
+/// (the list count is text). Made-up values.
+fn unreadable_peer() -> Vec<u8> {
+    super::super::contact_remarks::tests::unreadable("Name").payload
+}
+
+#[test]
+fn an_unreadable_record_is_failed_rather_than_settled() {
+    let requested = vec!["peer".into(), "friend".into()];
+    let reply = ContactLookup {
+        contacts: vec![synthetic_record("peer"), synthetic_record("friend")],
+        results: vec![0, 0],
+    };
+    let mut outcome = contact_hydration(&requested, &reply, 1);
+    outcome.take_unreadable(vec!["peer".into()]);
+    assert_eq!(outcome.settled, vec!["friend"]);
+    assert_eq!((outcome.failed, outcome.unresolved), (1, 0));
+    assert_eq!(outcome.unreadable, vec!["peer"]);
+}
+
+#[test]
+fn the_contact_refresh_reports_an_unreadable_record_as_a_failed_item() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    super::super::contact_remarks::tests::answer(&mut core, unreadable_peer());
+    let report = core
+        .run_metadata(
+            "one",
+            "refresh",
+            MetadataAction::Contact {
+                contact_id: "peer".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(report["recordCount"], 0);
+    assert_eq!(report["failedItems"], 1);
+    assert_eq!(report["profileProjection"], "partial");
+}
+
+#[test]
+fn an_unreadable_answer_leaves_a_refused_contact_in_the_unavailable_ledger() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    let refused = contact_hydration(
+        &["peer".into()],
+        &ContactLookup {
+            contacts: vec![],
+            results: vec![1],
+        },
+        0,
+    );
+    core.record_contact_hydration("one", &refused).unwrap();
+    let mut unreadable = contact_hydration(
+        &["peer".into()],
+        &ContactLookup {
+            contacts: vec![synthetic_record("peer")],
+            results: vec![0],
+        },
+        0,
+    );
+    unreadable.take_unreadable(vec!["peer".into()]);
+    core.record_contact_hydration("one", &unreadable).unwrap();
+    let ledger = core.contact_unavailable("one").unwrap();
+    assert_eq!(ledger.len(), 1);
+    assert_eq!(ledger[0].username, "peer");
+}
+
+#[test]
+fn the_catalog_retries_an_unreadable_record_then_gives_it_up() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let lookups = super::super::contact_remarks::tests::answer(&mut core, unreadable_peer());
+    let page = MetadataReply {
+        value: InitContactPage {
+            contact_sequence: 7,
+            room_sequence: 0,
+            more: false,
+            usernames: vec!["peer".into()],
+        },
+        raw: vec![],
+    };
+    let id = core
+        .stage_metadata_body("one", ReceiptBody::ContactCatalog(page))
+        .unwrap();
+    let checkpoint = format!("metadata-hydrated:{id}");
+    let deadline = || Instant::now() + Duration::from_secs(60);
+    let attempts = usize::from(super::super::contact_remarks::MAX_ATTEMPTS);
+    // Each pass asks again and leaves the page, and its checkpoint, unfinished.
+    for pass in 1..attempts {
+        let result = core
+            .sync_metadata_contacts("one", "catalog", 1, deadline())
+            .unwrap();
+        assert_eq!(result["reason"], "unreadable_contact_records");
+        assert_eq!(result["unreadableCount"], 1);
+        assert_eq!(result["resumeAvailable"], true);
+        assert!(core.store.runtime("one", &checkpoint).unwrap().is_some());
+        assert!(core
+            .store
+            .runtime("one", "metadata-contacts-cursor")
+            .unwrap()
+            .is_none());
+        assert_eq!(lookups.load(Ordering::SeqCst), pass);
+    }
+    // The last pass gives the record up, finishes the page and reports it.
+    let result = core
+        .sync_metadata_contacts("one", "catalog", 1, deadline())
+        .unwrap();
+    assert_eq!(lookups.load(Ordering::SeqCst), attempts);
+    assert_eq!(result["catalogComplete"], true);
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["unreadableCount"], 1);
+    assert_eq!(result["reason"], "contact_record_unreadable");
+    assert!(core.store.runtime("one", &checkpoint).unwrap().is_none());
+    assert!(core
+        .store
+        .runtime("one", "metadata-contacts-cursor")
+        .unwrap()
+        .is_some());
+    let dropped = core
+        .store
+        .events("one", 0, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == "contacts.lookup" && event.data["source"] == "catalog")
+        .count();
+    assert_eq!(dropped, 1);
 }
