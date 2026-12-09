@@ -795,14 +795,24 @@ wx moments notices --before | takes <BEFORE> | Continue below this notice ID: th
 wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
 wx moments notices --unread | switch | Only unread notices
 wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
+wx moments post --account | takes <ID> | The article's Official Account WeChat ID (gh_…)
+wx moments post --account-name | takes <NAME> | The article's Official Account name
+wx moments post --article | takes <URL> | Share this Official Account article (with --title, and --account and --account-name when known)
+wx moments post --brand-type | takes <TYPE> | The account's brand type as the article view reports it; 6 is a public photo account
+wx moments post --card | takes <FILE> | Share the post this JSON file describes: an HTTP API `content` object of kind link, article, channels_video, channels_live, lite_app or note. --text replaces its text, and --cover its cover (not for Channels posts and live streams, which have none)
+wx moments post --cover | takes <FILE|URL> | The cover of the --link, --article or --card post: an image file (JPEG, PNG or BMP) or an https:// address the daemon downloads
 wx moments post --detach | switch | Return as soon as the post job is queued instead of waiting for it
 wx moments post --hidden-from | takes <WXID>, repeatable | Hide the post from this WeChat ID; repeat for more people
 wx moments post --hidden-from-label | takes <ID>, repeatable | Hide the post from contacts with this label ID (from wx labels); repeat for more labels
 wx moments post --idempotency-key | takes <KEY> | Reuse this key when retrying so the daemon publishes the post only once
 wx moments post --image | takes <FILE>, repeatable | Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order
+wx moments post --link | takes <URL> | Share this web page as a link card (with --title and optionally --cover)
 wx moments post --mention | takes <WXID>, repeatable | Mention this WeChat ID; repeat for up to 10 people
 wx moments post --only-me | switch | Show the post only to you
-wx moments post --text | takes <TEXT> | The post text; optional with photos or a video
+wx moments post --photo-count | takes <N> | For a photo-set article, how many photos it has (with --photo-cover)
+wx moments post --photo-cover | takes <FILE|URL> | For a photo-set article, the photo set's cover: an image file or an https:// address
+wx moments post --text | takes <TEXT> | The post text; optional with photos, a video or a shared post
+wx moments post --title | takes <TITLE> | The title of the --link or --article card
 wx moments post --video | takes <FILE> | Post this video (MP4, MOV or 3GP, more than 1 and at most 30 seconds)
 wx moments post --visible-to | takes <WXID>, repeatable | Show the post only to this WeChat ID; repeat for more people
 wx moments post --visible-to-label | takes <ID>, repeatable | Show the post only to contacts with this label ID (from wx labels); repeat for more labels

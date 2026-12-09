@@ -27,11 +27,15 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 31] {
+pub(crate) fn declarations() -> [String; 35] {
     use ts_rs::TS;
     [
         wechat_core::MomentPostRequest::decl(),
         wechat_core::MomentContent::decl(),
+        wechat_core::MomentCover::decl(),
+        wechat_core::MomentPhotoSet::decl(),
+        wechat_core::MomentChannelsMedia::decl(),
+        wechat_core::MomentNoteItem::decl(),
         wechat_core::MomentVisibility::decl(),
         wechat_core::MomentDeletion::decl(),
         wechat_store::MomentPostJob::decl(),

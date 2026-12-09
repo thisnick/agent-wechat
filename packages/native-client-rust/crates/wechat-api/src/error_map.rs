@@ -77,6 +77,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_moment_cover_url", StatusCode::BAD_REQUEST),
     ("invalid_moment_post", StatusCode::BAD_REQUEST),
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),

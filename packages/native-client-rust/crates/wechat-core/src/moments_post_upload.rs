@@ -84,7 +84,7 @@ impl Core {
             MomentContent::Video { .. } => wechat_media::MAX_VIDEO_SOURCE_BYTES as u64,
             _ => MAX_PHOTO_SOURCE_BYTES,
         };
-        for source in request.content.sources() {
+        for source in &request.content.sources() {
             let meta = self.store.media_source_metadata(account, source)?;
             ensure!(
                 meta.byte_length <= limit,
@@ -94,14 +94,48 @@ impl Core {
         Ok(())
     }
 
+    /// Prepare a shared post's covers as photos: from their uploads, or
+    /// fetched from their addresses over HTTPS.
+    fn prepare_moment_covers(
+        &self,
+        account: &str,
+        request: &MomentPostRequest,
+    ) -> Result<Vec<PreparedMedia>> {
+        let mut prepared = Vec::new();
+        for cover in request.content.covers() {
+            let bytes = match (&cover.source, &cover.url) {
+                (Some(source), _) => {
+                    let (meta, file) = self.source_file(account, source)?;
+                    ensure!(
+                        meta.byte_length <= MAX_PHOTO_SOURCE_BYTES,
+                        codes::MOMENT_POST_MEDIA_TOO_LARGE
+                    );
+                    std::fs::read(&file.path)?
+                }
+                (None, Some(url)) => {
+                    let address = super::cards::cover_address(url)?;
+                    self.upstream
+                        .download_moment_cover(&address)
+                        .context(codes::MOMENT_COVER_UNAVAILABLE)?
+                }
+                (None, None) => bail!(codes::INVALID_MOMENT_POST),
+            };
+            prepared.push(PreparedMedia::Photo(prepare_photo(&bytes)?));
+        }
+        Ok(prepared)
+    }
+
     /// Prepare the post's photos or video from their uploads.
     fn prepare_moment_media(
         &self,
         account: &str,
         request: &MomentPostRequest,
     ) -> Result<Vec<PreparedMedia>> {
+        if !request.content.covers().is_empty() {
+            return self.prepare_moment_covers(account, request);
+        }
         let mut prepared = Vec::new();
-        for source in request.content.sources() {
+        for source in &request.content.sources() {
             let (meta, file) = self.source_file(account, source)?;
             prepared.push(match request.content {
                 MomentContent::Video { .. } => PreparedMedia::Video(prepare_video(&file.path)?),
@@ -126,7 +160,7 @@ impl Core {
         id: &str,
         plan: &mut PostPlan,
     ) -> Result<Vec<PreparedMedia>> {
-        if plan.request.content.sources().is_empty() {
+        if super::media_count(&plan.request) == 0 {
             return Ok(vec![]);
         }
         let (core, owned, request) = (self.clone(), account.to_owned(), plan.request.clone());
