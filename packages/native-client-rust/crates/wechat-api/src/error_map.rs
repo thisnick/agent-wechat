@@ -52,6 +52,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // A Favorites change was sent but its outcome is unknown; it is not sent
     // again, and the next sync shows what the server holds.
     ("favorite_change_uncertain", StatusCode::BAD_GATEWAY),
+    // Refreshing a favorite's details from WeChat before editing failed.
+    ("favorite_details_failed", StatusCode::BAD_GATEWAY),
+    // A favorite's stored details are not complete yet, even after refreshing.
+    ("favorite_details_incomplete", StatusCode::CONFLICT),
     // A picture's or video's file could not be read before an add.
     ("favorite_media_unavailable", StatusCode::CONFLICT),
     // A picture's or video's upload failed; nothing was added.
@@ -60,6 +64,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_not_a_note", StatusCode::BAD_REQUEST),
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
+    // WeChat asked for a security check on the phone before returning details.
+    ("favorites_security_check_required", StatusCode::CONFLICT),
     ("forbidden", StatusCode::FORBIDDEN),
     ("forward_disabled", StatusCode::FORBIDDEN),
     ("forward_media_unavailable", StatusCode::CONFLICT),

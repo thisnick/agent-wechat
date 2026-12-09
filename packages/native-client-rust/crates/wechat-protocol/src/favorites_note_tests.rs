@@ -101,8 +101,6 @@ fn note(text: &str) -> FavoriteNoteItem {
             digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
         }),
         text_data_id: "fedcba9876543210fedcba9876543210".into(),
-        tags: vec![],
-        tag_ids: vec![],
     }
 }
 

@@ -268,7 +268,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "favorite_change_uncertain",
     ),
-    (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_DETAILS_FAILED,
+        502,
+        "favorite_details_failed",
+    ),
+    (
+        codes::FAVORITE_DETAILS_INCOMPLETE,
+        409,
+        "favorite_details_incomplete",
+    ),
     (
         codes::FAVORITE_MEDIA_UNAVAILABLE,
         409,
@@ -289,8 +298,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::FAVORITE_TAG_NOT_FOUND, 404, "favorite_tag_not_found"),
     (
         codes::FAVORITES_SECURITY_CHECK_REQUIRED,
-        500,
-        "operation_failed",
+        409,
+        "favorites_security_check_required",
     ),
     (
         codes::FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS,

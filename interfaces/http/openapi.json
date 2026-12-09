@@ -2232,10 +2232,10 @@
         "type": "object"
       },
       "FavoriteChange": {
-        "description": "The outcome of deleting a favorite, or renaming or deleting a tag.",
+        "description": "The outcome of editing a favorite note's text, deleting a favorite, or\nrenaming or deleting a tag.",
         "properties": {
           "id": {
-            "description": "Favorite or tag ID.",
+            "description": "ID of the changed favorite, note or tag.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -2931,6 +2931,29 @@
         ],
         "type": "object"
       },
+      "FavoriteTagsUpdate": {
+        "additionalProperties": false,
+        "description": "Tags to add to a favorite and to remove from it, sent to WeChat together.",
+        "properties": {
+          "addTags": {
+            "default": [],
+            "description": "Tags to add: a stored tag's ID, or a name. A name no stored tag has\ncreates the tag; it may have at most 28 characters.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagName"
+            },
+            "type": "array"
+          },
+          "removeTags": {
+            "default": [],
+            "description": "Tags to remove: a stored tag's ID or exact name.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagName"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "FavoriteType": {
         "description": "What a favorite is.",
         "oneOf": [
@@ -3005,53 +3028,6 @@
             "type": "string"
           }
         ]
-      },
-      "FavoriteUpdate": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/FavoriteTagsChange",
-            "description": "Tags were added or removed."
-          },
-          {
-            "$ref": "#/components/schemas/FavoriteChange",
-            "description": "A note's text was replaced."
-          }
-        ],
-        "description": "The outcome of changing a favorite: of its tags, or of a note's text."
-      },
-      "FavoriteUpdateInput": {
-        "additionalProperties": false,
-        "description": "A change to a favorite: tags to add to it and to remove from it, sent to\nWeChat together, or a note's new text. A note edit and a tag change are\nseparate requests: a body with both is refused.",
-        "properties": {
-          "addTags": {
-            "default": [],
-            "description": "Tags to add: a stored tag's ID, or a name. A name no stored tag has\ncreates the tag; it may have at most 28 characters.",
-            "items": {
-              "$ref": "#/components/schemas/FavoriteTagName"
-            },
-            "type": "array"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FavoriteNoteInput"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The note's new text, replacing all of it, as WeChat's note editor\nsaves an edit. Only a note of text can be edited, not one with\npictures, videos or files."
-          },
-          "removeTags": {
-            "default": [],
-            "description": "Tags to remove: a stored tag's ID or exact name.",
-            "items": {
-              "$ref": "#/components/schemas/FavoriteTagName"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
       },
       "FavoriteUsage": {
         "description": "Favorites storage usage, as WeChat last reported it to this daemon.",
@@ -14320,7 +14296,7 @@
         ]
       },
       "patch": {
-        "operationId": "updateFavorite",
+        "operationId": "updateFavoriteTags",
         "parameters": [
           {
             "description": "Account ID or alias.",
@@ -14345,7 +14321,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FavoriteUpdateInput"
+                "$ref": "#/components/schemas/FavoriteTagsUpdate"
               }
             }
           },
@@ -14356,7 +14332,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FavoriteUpdate"
+                  "$ref": "#/components/schemas/FavoriteTagsChange"
                 }
               }
             },
@@ -14376,14 +14352,80 @@
             ]
           }
         ],
-        "summary": "Change a favorite on WeChat: add tags to it and remove tags from it in one request (names no tag has create tags), or replace a note's text. A note edit and a tag change are separate requests.",
+        "summary": "Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.",
         "tags": [
           "favorites"
         ],
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteTagsChange"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/note": {
+      "put": {
+        "operationId": "setFavoriteNote",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteNoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteChange"
           }

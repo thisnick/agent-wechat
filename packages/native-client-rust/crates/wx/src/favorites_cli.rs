@@ -128,11 +128,11 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
             note: Some(note),
             ..
         } => {
-            let body = json!({ "note": { "text": note } });
+            let body = json!({ "text": note });
             single(
                 remote,
-                reqwest::Method::PATCH,
-                &format!("favorites/{id}"),
+                reqwest::Method::PUT,
+                &format!("favorites/{id}/note"),
                 Some(body),
             )
             .await
@@ -384,5 +384,140 @@ mod tests {
             &[result("applied")],
         );
         assert!(format!("{later:#}").starts_with("favorites before 6 were handled: [{"));
+    }
+
+    #[test]
+    fn set_note_parses_and_conflicts_with_tag_flags() {
+        let cli = Cli::try_parse_from(["wx", "favorites", "set", "7", "--note", "line 1\nline 2"])
+            .unwrap();
+        match cli.command {
+            Command::Favorites {
+                command:
+                    FavoriteCommand::Set {
+                        id,
+                        note,
+                        add_tags,
+                        remove_tags,
+                    },
+            } => {
+                assert_eq!(id, 7);
+                assert_eq!(note.as_deref(), Some("line 1\nline 2"));
+                assert!(add_tags.is_empty());
+                assert!(remove_tags.is_empty());
+            }
+            _ => panic!("expected favorites set"),
+        }
+
+        for argv in [
+            [
+                "wx",
+                "favorites",
+                "set",
+                "7",
+                "--note",
+                "x",
+                "--add-tag",
+                "Work",
+            ]
+            .as_slice(),
+            [
+                "wx",
+                "favorites",
+                "set",
+                "7",
+                "--note",
+                "x",
+                "--remove-tag",
+                "Work",
+            ]
+            .as_slice(),
+            [
+                "wx",
+                "favorites",
+                "set",
+                "7",
+                "--note",
+                "x",
+                "--add-tag",
+                "A",
+                "--remove-tag",
+                "B",
+            ]
+            .as_slice(),
+        ] {
+            assert!(
+                Cli::try_parse_from(argv).is_err(),
+                "expected conflict for {argv:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn set_note_calls_put_note_route_and_sets_outcome_exit_codes() {
+        use axum::{extract::State, routing::put, Json, Router};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone)]
+        struct MockState {
+            seen: Arc<Mutex<Vec<Value>>>,
+            outcome: Arc<Mutex<&'static str>>,
+        }
+
+        let state = MockState {
+            seen: Arc::new(Mutex::new(vec![])),
+            outcome: Arc::new(Mutex::new("applied")),
+        };
+        let app = Router::new()
+            .route(
+                "/v1/accounts/one/favorites/7/note",
+                put(
+                    |State(state): State<MockState>, Json(body): Json<Value>| async move {
+                        state.seen.lock().unwrap().push(body);
+                        let status = *state.outcome.lock().unwrap();
+                        Json(result(status))
+                    },
+                ),
+            )
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "test-token",
+            Some("one".into()),
+        );
+
+        for (status, expected_exit) in [("applied", 0), ("refused", 9), ("unconfirmed", 8)] {
+            *state.outcome.lock().unwrap() = status;
+            outcome::set_exit(0);
+            let value = run(
+                &remote,
+                FavoriteCommand::Set {
+                    id: 7,
+                    note: Some(format!("body-{status}")),
+                    add_tags: vec![],
+                    remove_tags: vec![],
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(value["outcome"], status);
+            assert_eq!(outcome::exit(), expected_exit);
+        }
+        outcome::set_exit(0);
+        assert_eq!(
+            *state.seen.lock().unwrap(),
+            vec![
+                json!({ "text": "body-applied" }),
+                json!({ "text": "body-refused" }),
+                json!({ "text": "body-unconfirmed" }),
+            ]
+        );
+        server.abort();
     }
 }

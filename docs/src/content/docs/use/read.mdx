@@ -323,9 +323,9 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
-curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"note":{"text":"Packing list\nTent\nStove\nLamp"}}' \
-  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Packing list\nTent\nStove\nLamp"}' \
+  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/note"
 ```
 
 </TabItem>
@@ -337,7 +337,7 @@ You can also save a piece of text that isn't in any chat: give `text` instead of
 
 To make a note, give `note` with its `text` (`--note` in the CLI). It is made the way WeChat's note editor makes a note of plain text: each line becomes a paragraph and empty lines are kept. A note can hold up to 100,000 characters, with up to 10,000 in one line. Unlike a message or `text`, every add makes a new note, even with the same text.
 
-To change a note's text, send `note` with the new `text` to the favorite (`wx favorites set FAVORITE_ID --note`). The new text replaces all of the old, with the same limits, and is saved the way WeChat's note editor saves an edit, so the note keeps its place, creation time and tags. Only a note of plain text can be edited; a note with pictures, videos or files is refused with `unsupported_favorite_note`, and any other favorite with `favorite_not_a_note`. A note edit and a tag change are separate requests. If the note was changed elsewhere since the daemon last read it (on your phone, say), WeChat refuses the edit with code `-435`: read the note again and decide what to keep before you send your edit again.
+To change a note's text, send `PUT .../favorites/FAVORITE_ID/note` with the new `text` (`wx favorites set FAVORITE_ID --note`). The new text replaces all of the old, with the same limits, and is saved the way WeChat's note editor saves an edit, so the note keeps its place, creation time and tags. Before uploading, the daemon refreshes the note from WeChat so its tags and version are current; if the note's details are still incomplete, it refuses with `favorite_details_incomplete`. Only a note of plain text can be edited; a note with pictures, videos or files is refused with `unsupported_favorite_note`, and any other favorite with `favorite_not_a_note`. If the note was changed elsewhere since the daemon last read it (on your phone, say), WeChat refuses the edit with code `-435`: read the note again and decide what to keep before you send your edit again.
 
 The token needs `admin` scope. Each result says whether WeChat `applied` the change, `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
 

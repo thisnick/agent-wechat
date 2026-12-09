@@ -818,7 +818,6 @@ pub fn typescript() -> String {
         wechat_core::FavoriteTagAction::decl(),
         wechat_core::FavoriteTagEdit::decl(),
         wechat_core::FavoriteTagsChange::decl(),
-        wechat_core::FavoriteUpdate::decl(),
         wechat_core::FavoriteAdd::decl(),
         wechat_core::call_types::CallClientHello::decl(),
         wechat_core::call_types::CallParticipant::decl(),

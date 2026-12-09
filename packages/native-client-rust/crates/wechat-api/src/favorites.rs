@@ -6,10 +6,10 @@
 //! and never retried; see `wechat_core`'s `favorites_writes.rs` and
 //! `favorites_add.rs`.
 use super::*;
-use axum::routing::patch;
+use axum::routing::{patch, put};
 use wechat_core::{
     FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
-    FavoriteType, FavoriteUpdate,
+    FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
@@ -18,8 +18,9 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/favorites", get(list).post(add))
         .api_route(
             "/v1/accounts/{a}/favorites/{id}",
-            get(item).patch(update).delete(delete),
+            get(item).patch(update_tags).delete(delete),
         )
+        .api_route("/v1/accounts/{a}/favorites/{id}/note", put(set_note))
         .api_route("/v1/accounts/{a}/favorite-tags", get(tags))
         .api_route(
             "/v1/accounts/{a}/favorite-tags/{id}",
@@ -57,12 +58,10 @@ pub(crate) struct FavoriteNoteInput {
     text: String,
 }
 
-/// A change to a favorite: tags to add to it and to remove from it, sent to
-/// WeChat together, or a note's new text. A note edit and a tag change are
-/// separate requests: a body with both is refused.
+/// Tags to add to a favorite and to remove from it, sent to WeChat together.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FavoriteUpdateInput {
+pub(crate) struct FavoriteTagsUpdate {
     /// Tags to add: a stored tag's ID, or a name. A name no stored tag has
     /// creates the tag; it may have at most 28 characters.
     #[serde(default)]
@@ -70,11 +69,6 @@ pub(crate) struct FavoriteUpdateInput {
     /// Tags to remove: a stored tag's ID or exact name.
     #[serde(default)]
     remove_tags: Vec<FavoriteTagName>,
-    /// The note's new text, replacing all of it, as WeChat's note editor
-    /// saves an edit. Only a note of text can be edited, not one with
-    /// pictures, videos or files.
-    #[serde(default)]
-    note: Option<FavoriteNoteInput>,
 }
 
 /// A tag's new name.
@@ -172,30 +166,32 @@ async fn delete(
     Ok(Json(app.core.delete_favorite(&a, id).await?))
 }
 
-async fn update(
+async fn update_tags(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    Json(input): Json<FavoriteUpdateInput>,
-) -> ApiResult<Json<FavoriteUpdate>> {
+    Json(input): Json<FavoriteTagsUpdate>,
+) -> ApiResult<Json<FavoriteTagsChange>> {
     c.require(Some(&a), "admin")?;
-    let tags = !input.add_tags.is_empty() || !input.remove_tags.is_empty();
-    let update = match input.note {
-        Some(_) if tags => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
-        Some(note) => {
-            let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
-            FavoriteUpdate::Note(app.core.edit_favorite_note(&a, id, &note.text).await?)
-        }
-        None => {
-            let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
-            FavoriteUpdate::Tags(
-                app.core
-                    .update_favorite_tags(&a, id, input.add_tags, input.remove_tags)
-                    .await?,
-            )
-        }
-    };
-    Ok(Json(update))
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    Ok(Json(
+        app.core
+            .update_favorite_tags(&a, id, input.add_tags, input.remove_tags)
+            .await?,
+    ))
+}
+
+async fn set_note(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(input): Json<FavoriteNoteInput>,
+) -> ApiResult<Json<FavoriteChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    Ok(Json(
+        app.core.edit_favorite_note(&a, id, &input.text).await?,
+    ))
 }
 
 async fn rename_tag(

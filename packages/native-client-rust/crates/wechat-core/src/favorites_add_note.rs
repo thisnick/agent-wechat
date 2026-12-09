@@ -76,8 +76,6 @@ pub(super) fn note_draft(text: &str, state: &AccountState) -> Result<AddDraft> {
         body_data_id: favorite_data_id(now, random()),
         body: None,
         text_data_id: favorite_data_id(now, random()),
-        tags: vec![],
-        tag_ids: vec![],
     };
     Ok(AddDraft {
         item: AddItem::Note(Box::new(item)),

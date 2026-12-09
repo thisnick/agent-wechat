@@ -92,6 +92,7 @@ codes! {
     FAVORITE_CHANGE_REJECTED = "favorite_change_rejected",
     FAVORITE_CHANGE_UNCERTAIN = "favorite_change_uncertain",
     FAVORITE_DETAILS_FAILED = "favorite_details_failed",
+    FAVORITE_DETAILS_INCOMPLETE = "favorite_details_incomplete",
     FAVORITE_MEDIA_UNAVAILABLE = "favorite_media_unavailable",
     FAVORITE_MEDIA_UPLOAD_FAILED = "favorite_media_upload_failed",
     FAVORITE_NOT_A_NOTE = "favorite_not_a_note",

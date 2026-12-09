@@ -77,7 +77,9 @@ fn an_edit_reply_reads_the_server_copy_sequence_time_and_device() {
 }
 
 #[test]
-fn a_version_conflict_is_our_own_edit_only_for_our_device_and_version() {
+fn a_version_conflict_is_our_own_edit_only_for_our_device_version_and_body() {
+    const BODY_ID: &str = "0123456789abcdef0123456789abcdef";
+    const BODY_MD5: &str = "0661a2dbfc34f8e85366ed486fdc0f76";
     let server_copy = stored(3, DEVICE, "");
     let raw = [
         hex("0a0d 08cdfcffffffffffffff01 1200"),
@@ -88,13 +90,30 @@ fn a_version_conflict_is_our_own_edit_only_for_our_device_and_version() {
     let reply = decode_edit(&raw).unwrap();
     assert_eq!(reply.ret, EDIT_VERSION_CONFLICT);
     assert!(!reply.applied());
-    assert!(reply.is_own_edit(DEVICE, 3));
-    assert!(!reply.is_own_edit(DEVICE, 2));
-    assert!(!reply.is_own_edit("b3RoZXItZGV2aWNlLWlkLTE=", 3));
-    assert!(!reply.is_own_edit("", 3));
+    assert!(reply.is_own_edit(DEVICE, 3, BODY_ID, BODY_MD5));
+    assert!(!reply.is_own_edit(DEVICE, 2, BODY_ID, BODY_MD5));
+    assert!(!reply.is_own_edit("b3RoZXItZGV2aWNlLWlkLTE=", 3, BODY_ID, BODY_MD5));
+    assert!(!reply.is_own_edit("", 3, BODY_ID, BODY_MD5));
+    assert!(!reply.is_own_edit(DEVICE, 3, "11111111111111111111111111111111", BODY_MD5));
+    assert!(!reply.is_own_edit(DEVICE, 3, "", BODY_MD5));
+    assert!(!reply.is_own_edit(DEVICE, 3, BODY_ID, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    assert!(!reply.is_own_edit(DEVICE, 3, BODY_ID, ""));
+
+    // When `<fullmd5>` is absent from the server copy, matching the body
+    // data ID is enough.
+    let mut no_md5 = reply.clone();
+    no_md5.xml = server_copy.replace(&format!("<fullmd5>{BODY_MD5}</fullmd5>"), "");
+    assert!(no_md5.is_own_edit(DEVICE, 3, BODY_ID, BODY_MD5));
+    assert!(!no_md5.is_own_edit(DEVICE, 3, "11111111111111111111111111111111", BODY_MD5));
+
+    // A mismatched `<deviceid>` inside the XML is not our edit even if field 8 matches.
+    let mut other_xml_device = reply.clone();
+    other_xml_device.xml = stored(3, "b3RoZXItZGV2aWNlLWlkLTE=", "");
+    assert!(!other_xml_device.is_own_edit(DEVICE, 3, BODY_ID, BODY_MD5));
+
     let mut other = reply.clone();
     other.ret = -1;
-    assert!(!other.is_own_edit(DEVICE, 3));
+    assert!(!other.is_own_edit(DEVICE, 3, BODY_ID, BODY_MD5));
 }
 
 #[test]
@@ -120,18 +139,40 @@ fn a_stored_text_note_is_read_in_the_server_form() {
             note.own_username.as_str(),
             note.created_at,
             note.body_items,
+            note.body_data_id.as_str(),
+            note.body_full_md5.as_str(),
             note.text_items
         ),
-        (1, DEVICE, SOURCE, "wxid_self", 1_800_000_000, 1, 1)
+        (
+            1,
+            DEVICE,
+            SOURCE,
+            "wxid_self",
+            1_800_000_000,
+            1,
+            "0123456789abcdef0123456789abcdef",
+            "0661a2dbfc34f8e85366ed486fdc0f76",
+            1
+        )
     );
     assert!(note.tags.is_empty() && note.tag_ids.is_empty());
+
+    // A body-only note (no text item) is still plain text.
+    let body_only = stored(1, DEVICE, "").replace(
+        "<dataitem datatype=\"1\" dataid=\"fedcba9876543210fedcba9876543210\" htmlid=\"-1\">\
+         <datadesc>lab note line one\na &lt; b &amp; \"c\" 'd'\n</datadesc></dataitem>",
+        "",
+    );
+    let parsed = parse_favorite_note(&body_only).unwrap();
+    assert!(parsed.is_plain_text(), "{parsed:?}");
+    assert_eq!((parsed.body_items, parsed.text_items), (1, 0));
 }
 
 #[test]
 fn an_edit_keeps_the_source_and_gets_a_new_body_and_text_item() {
     let note = parse_favorite_note(&stored(1, "b3RoZXItZGV2aWNlLWlkLTE=", "")).unwrap();
     let text = "lab note line one\n\na < b & \"c\" 'd'\nedited line";
-    let mut item = note
+    let mut edit = note
         .edit(
             text,
             DEVICE,
@@ -140,13 +181,13 @@ fn an_edit_keeps_the_source_and_gets_a_new_body_and_text_item() {
         )
         .unwrap();
     let html = favorite_note_html(text);
-    item.body = Some(FavoriteCdnFile {
+    edit.item.body = Some(FavoriteCdnFile {
         url: "synthetic-new-file-id".into(),
         key: "ffeeddccbbaa99887766554433221100".into(),
         digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
     });
     assert_eq!(
-        item.xml().unwrap(),
+        edit.xml().unwrap(),
         format!(
             "<favitem type=\"18\"><ctrlflag>127</ctrlflag><version>2</version>\
              <deviceid>{DEVICE}</deviceid>\
@@ -178,13 +219,13 @@ fn a_tagged_note_keeps_its_tags() {
     assert!(note.is_plain_text());
     assert_eq!(note.tags, ["Work & home", "B"]);
     assert_eq!(note.tag_ids, [3, 7]);
-    let mut item = note.edit("x", DEVICE, "a", "b").unwrap();
-    item.body = Some(FavoriteCdnFile {
+    let mut edit = note.edit("x", DEVICE, "a", "b").unwrap();
+    edit.item.body = Some(FavoriteCdnFile {
         url: "u".into(),
         key: "k".into(),
         digest: favorite_note_body_digest(b"<p>x</p>").unwrap(),
     });
-    let xml = item.xml().unwrap();
+    let xml = edit.xml().unwrap();
     assert!(xml.contains("<version>5</version>"));
     assert!(xml.ends_with(
         "</datalist><taglist><tag>Work &amp; home</tag><tag>B</tag></taglist>\

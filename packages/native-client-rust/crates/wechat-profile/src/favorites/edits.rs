@@ -17,19 +17,24 @@ pub struct FavoriteEdited {
     pub update_seq: u32,
     /// The item's time as the server stored it, or 0 when the reply gave none.
     pub update_time: u32,
+    /// The edit version to store in `version`, which follows `<version>` for
+    /// a note. Must be non-zero.
+    pub version: u32,
 }
 
 /// Store an edit the server confirmed on every row of its server ID, in one
 /// transaction of `favorite.db`: the XML in `content`, the sequence and time,
-/// one more in `version` (the server's edit count, which every stored change
-/// raises by one), sync status 3 and upload status 2 with no error code. The
-/// source ID, names and tag links stay as they are, as an edit of a note's
-/// text leaves them.
+/// [`FavoriteEdited::version`] in `version`, sync status 3 and upload status
+/// 2 with no error code. The source ID, names and tag links stay as they are,
+/// as an edit of a note's text leaves them.
 ///
-/// A row whose sequence is already the edit's or later is left alone: the
-/// item details that a sync brought while the request was in flight already
-/// hold the server's copy, and storing the edit again would count it twice.
-/// Returns true when a row changed; refresh the search index for it with
+/// A row whose stored `version` is already higher than the edit's is never
+/// overwritten. When `update_seq` is 0, a row is updated only when its stored
+/// `version` is lower than the edit's; otherwise it is updated when its
+/// stored sequence is lower than `update_seq`, or equals `update_seq` while
+/// the row is still at sync status 2 (waiting for details after an item sync
+/// page). Replaying the same edit changes nothing. Returns true when a row
+/// changed; refresh the search index for it with
 /// [`super::apply_favorite_search_reindex`].
 pub fn apply_favorite_edited(
     location: &ProfileLocation,
@@ -37,7 +42,7 @@ pub fn apply_favorite_edited(
     edit: &FavoriteEdited,
     options: &WriteOptions,
 ) -> Result<bool> {
-    if edit.id == 0 || edit.xml.is_empty() {
+    if edit.id == 0 || edit.version == 0 || edit.xml.is_empty() {
         return Err(ProfileError::InvalidMetadata);
     }
     if edit.xml.len() > MAX_XML {
@@ -52,15 +57,23 @@ pub fn apply_favorite_edited(
             "UPDATE fav_db_item SET content=?2,\
              update_seq=CASE WHEN ?3=0 THEN update_seq ELSE ?3 END,\
              update_time=CASE WHEN ?4=0 THEN update_time ELSE ?4 END,\
-             version=COALESCE(version,0)+1,sync_status=?5,upload_status=?6,upload_error_code=0 \
-             WHERE local_id=?1 AND (?3=0 OR COALESCE(update_seq,0)<?3)",
+             version=?5,sync_status=?6,upload_status=?7,upload_error_code=0 \
+             WHERE local_id=?1 AND (\
+               (?3=0 AND COALESCE(version,0)<?5) OR \
+               (?3>0 AND COALESCE(version,0)<=?5 AND (\
+                 COALESCE(update_seq,0)<?3 OR \
+                 (COALESCE(update_seq,0)=?3 AND sync_status=?8)\
+               ))\
+             )",
             params![
                 local,
                 edit.xml,
                 i64::from(edit.update_seq),
                 i64::from(edit.update_time),
+                i64::from(edit.version),
                 FavoriteSyncStatus::Complete.stored(),
                 FavoriteUploadStatus::Uploaded.stored(),
+                FavoriteSyncStatus::NeedsUpdate.stored(),
             ],
         )?;
     }

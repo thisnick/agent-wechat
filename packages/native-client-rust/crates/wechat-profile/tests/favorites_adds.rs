@@ -446,6 +446,7 @@ fn a_confirmed_edit_replaces_the_content_once() {
         xml: edited.clone(),
         update_seq: 200_070,
         update_time: 1_800_000_009,
+        version: 2,
     };
     assert!(apply_favorite_edited(&location, &keys, &edit, &o).unwrap());
     assert_eq!(
@@ -460,8 +461,13 @@ fn a_confirmed_edit_replaces_the_content_once() {
     // counts nothing twice.
     assert!(!apply_favorite_edited(&location, &keys, &edit, &o).unwrap());
     assert_eq!(row(&db, local).2, 2);
-    // An edit of an item with no row, or with XML that does not parse,
+    // An edit with version 0, no row, or XML that does not parse fails or
     // changes nothing.
+    let zero_version = FavoriteEdited {
+        version: 0,
+        ..edit.clone()
+    };
+    assert!(apply_favorite_edited(&location, &keys, &zero_version, &o).is_err());
     let missing = FavoriteEdited {
         id: 9,
         ..edit.clone()
@@ -474,4 +480,118 @@ fn a_confirmed_edit_replaces_the_content_once() {
     };
     assert!(apply_favorite_edited(&location, &keys, &broken, &o).is_err());
     assert_eq!(row(&db, local).1, 200_070);
+}
+
+#[test]
+fn apply_favorite_edited_guards_zero_seq_replays_and_needs_update_rows() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    let added = FavoriteUploadResult::Added {
+        id: BIG_ID,
+        update_seq: 200_059,
+        version: 1,
+        update_time: 1_800_000_005,
+    };
+    apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap();
+    let db = raw(&location);
+    let content_of = |db: &Connection| -> String {
+        db.query_row("SELECT content FROM fav_db_item", [], |r| r.get(0))
+            .unwrap()
+    };
+
+    // With update_seq == 0: writes only when the stored version is lower than
+    // the edit's, and replaying it does not write or double-count.
+    let v2_xml = xml(SOURCE).replace("synthetic", "v2");
+    let v2_zero_seq = FavoriteEdited {
+        id: BIG_ID,
+        xml: v2_xml.clone(),
+        update_seq: 0,
+        update_time: 0,
+        version: 2,
+    };
+    assert!(apply_favorite_edited(&location, &keys, &v2_zero_seq, &o).unwrap());
+    assert_eq!(
+        row(&db, local),
+        (i64::from(BIG_ID as i32), 200_059, 2, 1_800_000_005, 3, 2, 0)
+    );
+    assert_eq!(content_of(&db), v2_xml);
+    // Replaying update_seq == 0 does nothing and keeps version at 2.
+    assert!(!apply_favorite_edited(&location, &keys, &v2_zero_seq, &o).unwrap());
+    assert_eq!(row(&db, local).2, 2);
+    // An older version with update_seq == 0 does not overwrite.
+    let v1_zero_seq = FavoriteEdited {
+        xml: xml(SOURCE).replace("synthetic", "v1"),
+        version: 1,
+        ..v2_zero_seq.clone()
+    };
+    assert!(!apply_favorite_edited(&location, &keys, &v1_zero_seq, &o).unwrap());
+    assert_eq!(content_of(&db), v2_xml);
+
+    // An item page moves update_seq to the edit's seq (200_070) and leaves
+    // the row NeedsUpdate (sync_status = 2) with stale content and version 2.
+    let page = FavoriteItemChange {
+        id: BIG_ID,
+        item_type: 1,
+        flag: 0,
+        update_time: 1_800_000_010,
+        update_seq: 200_070,
+    };
+    apply_favorite_item_page(&location, &keys, &[page], b"i1", &o).unwrap();
+    assert_eq!(row(&db, local).4, FavoriteSyncStatus::NeedsUpdate.stored());
+    assert_eq!(content_of(&db), v2_xml);
+
+    // The edit for that same seq writes its XML, sets version to 3 and moves
+    // sync_status to Complete; a replay does nothing.
+    let v3_xml = xml(SOURCE).replace("synthetic", "v3");
+    let v3 = FavoriteEdited {
+        id: BIG_ID,
+        xml: v3_xml.clone(),
+        update_seq: 200_070,
+        update_time: 1_800_000_010,
+        version: 3,
+    };
+    assert!(apply_favorite_edited(&location, &keys, &v3, &o).unwrap());
+    assert_eq!(
+        row(&db, local),
+        (i64::from(BIG_ID as i32), 200_070, 3, 1_800_000_010, 3, 2, 0)
+    );
+    assert_eq!(content_of(&db), v3_xml);
+    assert!(!apply_favorite_edited(&location, &keys, &v3, &o).unwrap());
+    assert_eq!(row(&db, local).2, 3);
+
+    // Never overwrite a row whose stored version is already higher, even if
+    // update_seq is higher or the row is NeedsUpdate.
+    let page2 = FavoriteItemChange {
+        id: BIG_ID,
+        item_type: 1,
+        flag: 0,
+        update_time: 1_800_000_015,
+        update_seq: 200_080,
+    };
+    apply_favorite_item_page(&location, &keys, &[page2], b"i2", &o).unwrap();
+    let stale_v2 = FavoriteEdited {
+        id: BIG_ID,
+        xml: xml(SOURCE).replace("synthetic", "stale"),
+        update_seq: 200_080,
+        update_time: 1_800_000_015,
+        version: 2,
+    };
+    assert!(!apply_favorite_edited(&location, &keys, &stale_v2, &o).unwrap());
+    assert_eq!(content_of(&db), v3_xml);
+    assert_eq!(row(&db, local).2, 3);
+    assert_eq!(row(&db, local).4, FavoriteSyncStatus::NeedsUpdate.stored());
+
+    // A row an item page moved to a strictly newer seq (200_080) with
+    // NeedsUpdate is not marked Complete by an earlier seq (200_075).
+    let earlier_seq = FavoriteEdited {
+        id: BIG_ID,
+        xml: xml(SOURCE).replace("synthetic", "v4-earlier"),
+        update_seq: 200_075,
+        update_time: 1_800_000_012,
+        version: 4,
+    };
+    assert!(!apply_favorite_edited(&location, &keys, &earlier_seq, &o).unwrap());
+    assert_eq!(content_of(&db), v3_xml);
+    assert_eq!(row(&db, local).4, FavoriteSyncStatus::NeedsUpdate.stored());
 }

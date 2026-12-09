@@ -57,11 +57,12 @@ pub enum FavoriteChangeOutcome {
     Unconfirmed,
 }
 
-/// The outcome of deleting a favorite, or renaming or deleting a tag.
+/// The outcome of editing a favorite note's text, deleting a favorite, or
+/// renaming or deleting a tag.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteChange {
-    /// Favorite or tag ID.
+    /// ID of the changed favorite, note or tag.
     pub id: u32,
     /// What happened.
     pub outcome: FavoriteChangeOutcome,
@@ -110,16 +111,6 @@ pub struct FavoriteTagsChange {
     /// Why the tags WeChat created could not be stored in the profile; null
     /// when they were. The next sync stores them.
     pub profile_error: Option<String>,
-}
-
-/// The outcome of changing a favorite: of its tags, or of a note's text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum FavoriteUpdate {
-    /// Tags were added or removed.
-    Tags(FavoriteTagsChange),
-    /// A note's text was replaced.
-    Note(FavoriteChange),
 }
 
 /// One resolved tag of a tag change.
@@ -356,7 +347,11 @@ impl Core {
 
     /// Read and store the tag stream from its cursor within a step, up to
     /// [`MAX_PAGES`] pages.
-    fn read_favorite_tag_stream(&self, account: &str, call: &mut FavoritesCall) -> Result<()> {
+    pub(super) fn read_favorite_tag_stream(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+    ) -> Result<()> {
         for _ in 0..MAX_PAGES {
             let (more, _) = self.read_favorite_page(
                 account,

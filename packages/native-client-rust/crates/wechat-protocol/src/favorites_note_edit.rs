@@ -14,9 +14,9 @@
 //! The server keeps a version per favorite: an edit whose `<version>` is not
 //! one more than the server's is refused with [`EDIT_VERSION_CONFLICT`], and
 //! the reply carries the server's copy and the device that saved it. When
-//! that copy is this edit (the same device and version, after a reply to the
-//! same edit was lost), the official client counts the edit as applied; see
-//! [`FavoriteEditReply::is_own_edit`].
+//! that copy is this edit (the same device, version and body file, after a
+//! reply to the same edit was lost), the official client counts the edit as
+//! applied; see [`FavoriteEditReply::is_own_edit`].
 use super::super::{bits32, MAX_ID, MAX_XML};
 use super::{FavoriteNoteItem, NOTE_BODY_HTML_ID};
 use crate::{protobuf as p, wire, AccountState};
@@ -71,14 +71,49 @@ impl FavoriteEditReply {
     }
 
     /// True when the server refused the edit with [`EDIT_VERSION_CONFLICT`]
-    /// but its copy is this edit: saved by `device_id` with `version`. The
-    /// official client counts such a reply as applied (an earlier attempt of
-    /// the same edit whose reply was lost).
-    pub fn is_own_edit(&self, device_id: &str, version: u32) -> bool {
+    /// but its copy is this edit: saved by `device_id` with `version`, the
+    /// body data item's `body_data_id`, and `body_full_md5` where `<fullmd5>`
+    /// is present on the server copy's body data item. The official client
+    /// counts such a reply as applied (an earlier attempt of the same edit
+    /// whose reply was lost).
+    pub fn is_own_edit(
+        &self,
+        device_id: &str,
+        version: u32,
+        body_data_id: &str,
+        body_full_md5: &str,
+    ) -> bool {
         self.ret == EDIT_VERSION_CONFLICT
             && !device_id.is_empty()
             && self.device_id == device_id
-            && parse_favorite_note(&self.xml).is_ok_and(|note| note.version == version)
+            && parse_favorite_note(&self.xml).is_ok_and(|note| {
+                note.matches_edit(device_id, version, body_data_id, body_full_md5)
+            })
+    }
+}
+
+/// An edited note of plain text ready to upload its body and send: the new
+/// note together with the tags carried over from the stored note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteNoteEdit {
+    /// The edited note: its source, device, incremented version, new text,
+    /// new data IDs and uploaded body file.
+    pub item: FavoriteNoteItem,
+    /// Names of the note's tags (`<taglist>`), carried over from the stored
+    /// note.
+    pub tags: Vec<String>,
+    /// IDs of the note's tags (`<tagidlist>`), carried over with
+    /// [`Self::tags`].
+    pub tag_ids: Vec<u32>,
+}
+
+impl FavoriteNoteEdit {
+    /// The `<favitem>` XML the official editor sends for an edit: the note's
+    /// elements followed by its tag lists when non-empty. There is no
+    /// `<title>` or `<desc>`, and none of the elements the server adds to its
+    /// copy.
+    pub fn xml(&self) -> Result<String> {
+        self.item.xml_with_tags(&self.tags, &self.tag_ids)
     }
 }
 
@@ -103,6 +138,12 @@ pub struct FavoriteStoredNote {
     pub created_at: u32,
     /// Body file data items (`datatype="8" htmlid="WeNoteHtmlFile"`).
     pub body_items: usize,
+    /// `dataid` of the body file data item when there is exactly one, or
+    /// empty.
+    pub body_data_id: String,
+    /// `<fullmd5>` of the body file data item when there is exactly one and
+    /// it carries one, or empty.
+    pub body_full_md5: String,
     /// Text data items (`datatype="1" htmlid="-1"`).
     pub text_items: usize,
     /// Every other data item: a picture, video, file or other attachment.
@@ -130,10 +171,31 @@ impl FavoriteStoredNote {
             && !self.own_username.is_empty()
     }
 
+    /// True when this stored note is the edit identified by `device_id`,
+    /// `version`, `body_data_id` and `body_full_md5`: saved by that device at
+    /// that version with one body data item having `body_data_id`, and
+    /// matching `body_full_md5` whenever `<fullmd5>` is present on that body
+    /// data item.
+    pub fn matches_edit(
+        &self,
+        device_id: &str,
+        version: u32,
+        body_data_id: &str,
+        body_full_md5: &str,
+    ) -> bool {
+        !device_id.is_empty()
+            && !body_data_id.is_empty()
+            && self.device_id == device_id
+            && self.version == version
+            && self.body_items == 1
+            && self.body_data_id == body_data_id
+            && (self.body_full_md5.is_empty() || self.body_full_md5 == body_full_md5)
+    }
+
     /// The edited note: this note's source and tags, `device_id` (from
     /// [`super::favorite_note_device_id`]), one more version, and the new
     /// text with the new data IDs of its body file and text data item (from
-    /// [`super::favorite_data_id`]). Its body file must be uploaded before
+    /// [`crate::favorites::favorite_data_id`]). Its body file must be uploaded before
     /// its XML can be built.
     pub fn edit(
         &self,
@@ -141,21 +203,23 @@ impl FavoriteStoredNote {
         device_id: &str,
         body_data_id: &str,
         text_data_id: &str,
-    ) -> Result<FavoriteNoteItem> {
+    ) -> Result<FavoriteNoteEdit> {
         ensure!(self.is_plain_text(), "Favorite note is not plain text");
-        Ok(FavoriteNoteItem {
-            text: text.to_owned(),
-            own_username: self.own_username.clone(),
-            device_id: device_id.to_owned(),
-            source_id: self.source_id.clone(),
-            created_at: self.created_at,
-            version: self
-                .version
-                .checked_add(1)
-                .context("Favorite note version overflows")?,
-            body_data_id: body_data_id.to_owned(),
-            body: None,
-            text_data_id: text_data_id.to_owned(),
+        Ok(FavoriteNoteEdit {
+            item: FavoriteNoteItem {
+                text: text.to_owned(),
+                own_username: self.own_username.clone(),
+                device_id: device_id.to_owned(),
+                source_id: self.source_id.clone(),
+                created_at: self.created_at,
+                version: self
+                    .version
+                    .checked_add(1)
+                    .context("Favorite note version overflows")?,
+                body_data_id: body_data_id.to_owned(),
+                body: None,
+                text_data_id: text_data_id.to_owned(),
+            },
             tags: self.tags.clone(),
             tag_ids: self.tag_ids.clone(),
         })
@@ -198,7 +262,7 @@ pub fn parse_favorite_note(xml: &str) -> Result<FavoriteStoredNote> {
             }
             "deviceid" => note.device_id = text(child)?,
             "source" => read_source(child, &mut note)?,
-            "datalist" => read_data_items(child, &mut note),
+            "datalist" => read_data_items(child, &mut note)?,
             "taglist" => {
                 for tag in child.children().filter(|node| node.has_tag_name("tag")) {
                     ensure!(
@@ -256,15 +320,49 @@ fn read_source(source: roxmltree::Node<'_, '_>, note: &mut FavoriteStoredNote) -
     Ok(())
 }
 
-fn read_data_items(list: roxmltree::Node<'_, '_>, note: &mut FavoriteStoredNote) {
+fn read_data_items(list: roxmltree::Node<'_, '_>, note: &mut FavoriteStoredNote) -> Result<()> {
     for item in list.children().filter(|node| node.is_element()) {
+        if !item.has_tag_name("dataitem") {
+            note.media_items += 1;
+            continue;
+        }
         let kind = (item.attribute("datatype"), item.attribute("htmlid"));
         match kind {
-            (Some(FILE_DATA_TYPE), Some(NOTE_BODY_HTML_ID)) => note.body_items += 1,
+            (Some(FILE_DATA_TYPE), Some(NOTE_BODY_HTML_ID)) => {
+                note.body_items += 1;
+                if note.body_items == 1 {
+                    note.body_data_id = item.attribute("dataid").unwrap_or_default().to_owned();
+                    ensure!(
+                        note.body_data_id.len() <= MAX_ID,
+                        "Favorite body data ID is too long"
+                    );
+                    let mut md5s = item
+                        .children()
+                        .filter(|child| child.is_element() && child.has_tag_name("fullmd5"));
+                    if let Some(md5) = md5s.next() {
+                        ensure!(
+                            md5s.next().is_none(),
+                            "Favorite body has multiple fullmd5 elements"
+                        );
+                        note.body_full_md5 = crate::xml_read::leaf(md5)
+                            .context("Favorite XML element has children")?
+                            .trim()
+                            .to_owned();
+                        ensure!(
+                            note.body_full_md5.len() <= MAX_ID,
+                            "Favorite body fullmd5 is too long"
+                        );
+                    }
+                } else {
+                    note.body_data_id.clear();
+                    note.body_full_md5.clear();
+                }
+            }
             (Some(TEXT_DATA_TYPE), Some(TEXT_HTML_ID)) => note.text_items += 1,
             _ => note.media_items += 1,
         }
     }
+    Ok(())
 }
 
 fn base(state: &AccountState) -> Result<Vec<u8>> {
