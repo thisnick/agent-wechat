@@ -309,18 +309,22 @@ pub async fn setting(
     }
     let op = r.request(method, &r.path(path)?, Some(body), None).await?;
     let id = op["id"].as_str().unwrap_or_default().to_owned();
-    // A WeCom chat's pin or mute is a contact change, so the thread routes
-    // answer it with a contact operation.
-    let thread = path.starts_with("threads/");
+    // Contact edits, and a WeCom chat's pin or mute on the thread routes,
+    // are contact operations.
+    let contact = path.starts_with("contacts/") || path.starts_with("contact-requests/");
+    let allowed = match (contact, path.starts_with("threads/")) {
+        (true, _) => &["contact_mutation"][..],
+        (false, true) => &["group_mutation", "contact_mutation"][..],
+        (false, false) => &["group_mutation"][..],
+    };
     let check = |op: &Value| {
-        let kind_ok =
-            op["kind"] == "group_mutation" || (thread && op["kind"] == "contact_mutation");
+        let kind_ok = allowed.iter().any(|kind| op["kind"] == *kind);
         if op["accountId"].as_str() != Some(r.account()?)
             || !kind_ok
             || op["id"] != id
             || id.is_empty()
         {
-            bail!("group operation identity unverified");
+            bail!("operation identity unverified");
         }
         Ok(())
     };
@@ -343,10 +347,7 @@ pub async fn mutation(
     if options.wait > 900 {
         bail!("wait must be at most 900 seconds");
     }
-    let kind = if path == "contact-requests"
-        || path.starts_with("contact-requests/")
-        || path.starts_with("contacts/")
-    {
+    let kind = if path.starts_with("contact-requests") {
         "contact_mutation"
     } else {
         "group_mutation"

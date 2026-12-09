@@ -332,6 +332,13 @@ impl Core {
                 target = Some(resolved.target);
                 rpc
             }
+            // Deleting history that is already gone changes nothing, so a
+            // repeated delete succeeds.
+            ContactMutation::DeleteRequest { id, .. }
+                if self.request_history_gone(account, id)? =>
+            {
+                None
+            }
             ContactMutation::AcceptRequest {
                 id,
                 expected_version,
@@ -390,38 +397,27 @@ impl Core {
                 }
             }
             ContactMutation::RemoveContact { username } if super::wecom::is_wecom(username) => {
-                Some(self.wecom_remove_rpc(account, username)?)
+                self.wecom_remove_rpc(account, username)?
             }
             ContactMutation::RemoveContact { username } => {
                 let contact = self.profile_reader_owned(account)?.contact(username)?;
                 ensure!(
                     !contact.is_group
                         && username != &state.own_username
-                        && !matches!(username.as_str(), "filehelper" | "weixin")
-                        && flag(&contact),
+                        && !matches!(username.as_str(), "filehelper" | "weixin"),
                     codes::ORDINARY_CONTACT_REQUIRED
                 );
-                Some(wechat_protocol::remove_contact_request(username)?)
+                // Someone already removed is left as they are, so a repeated
+                // removal succeeds without sending anything.
+                flag(&contact)
+                    .then(|| wechat_protocol::remove_contact_request(username))
+                    .transpose()?
             }
             ContactMutation::UpdatePrivacy {
                 username,
                 privacy,
                 expected_version,
-            } => {
-                let before =
-                    self.current_contact_privacy(account, username, Some(expected_version))?;
-                self.ensure_no_active_contact_privacy(account, username, None)?;
-                if before.privacy == *privacy {
-                    None
-                } else {
-                    Some(wechat_protocol::contact_privacy_request(
-                        state,
-                        username,
-                        &before.privacy,
-                        privacy,
-                    )?)
-                }
-            }
+            } => self.privacy_rpc(account, username, privacy, expected_version, state)?,
             ContactMutation::UpdateRemark {
                 username,
                 remark,
@@ -486,6 +482,46 @@ impl Core {
         } else {
             Some(wechat_protocol::contact_remark_request(record, desired)?)
         })
+    }
+    /// The relationship privacy request against the inspected version. A
+    /// change already in place sends nothing, even against an older version,
+    /// so a repeated change succeeds.
+    fn privacy_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        privacy: &ContactPrivacySettings,
+        expected_version: &str,
+        state: &AccountState,
+    ) -> Result<Option<ContactRpc>> {
+        let before = self.current_contact_privacy(account, username, None)?;
+        if before.privacy != *privacy {
+            ensure!(
+                before.version == expected_version,
+                codes::STALE_CONTACT_PRIVACY
+            );
+        }
+        self.ensure_no_active_contact_privacy(account, username, None)?;
+        if before.privacy == *privacy {
+            return Ok(None);
+        }
+        Ok(Some(wechat_protocol::contact_privacy_request(
+            state,
+            username,
+            &before.privacy,
+            privacy,
+        )?))
+    }
+    /// Whether a request's history is already gone from the profile.
+    fn request_history_gone(&self, account: &str, id: &str) -> Result<bool> {
+        match self
+            .profile_reader_owned(account)?
+            .contact_request(&request_username(id)?)
+        {
+            Ok(_) => Ok(false),
+            Err(wechat_profile::ProfileError::NotCached) => Ok(true),
+            Err(error) => Err(error.into()),
+        }
     }
     /// The account's saved login and connection must be current before a
     /// mutation is admitted; returns the authorization cipher and logout epoch.
@@ -619,13 +655,17 @@ impl Core {
             expected_version,
         } = &attempt.action
         {
-            let row = self
-                .profile_reader_owned(account)?
-                .contact_request(&request_username(id)?)?;
-            ensure!(
-                &row.version == expected_version,
-                codes::STALE_CONTACT_REQUEST
-            );
+            let gone = matches!(attempt.action, ContactMutation::DeleteRequest { .. })
+                && self.request_history_gone(account, id)?;
+            if !gone {
+                let row = self
+                    .profile_reader_owned(account)?
+                    .contact_request(&request_username(id)?)?;
+                ensure!(
+                    &row.version == expected_version,
+                    codes::STALE_CONTACT_REQUEST
+                );
+            }
         }
         if let ContactMutation::UpdatePrivacy {
             username,
@@ -638,12 +678,16 @@ impl Core {
             ..
         } = &attempt.action
         {
-            if super::wecom::is_wecom(username) {
-                self.current_wecom_contact(account, username, expected_version)?;
-            } else {
-                self.current_contact_privacy(account, username, Some(expected_version))?;
+            // Only a change that sends something is checked again: one that
+            // was already in place sends nothing.
+            if attempt.rpc.is_some() {
+                if super::wecom::is_wecom(username) {
+                    self.current_wecom_contact(account, username, expected_version)?;
+                } else {
+                    self.current_contact_privacy(account, username, Some(expected_version))?;
+                }
+                self.ensure_no_active_contact_privacy(account, username, Some(id))?;
             }
-            self.ensure_no_active_contact_privacy(account, username, Some(id))?;
         }
         self.check_label_mutation(account, &attempt.action)?;
         if matches!(

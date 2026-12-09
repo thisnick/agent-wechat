@@ -245,44 +245,42 @@ async fn contact_mutations_need_a_valid_idempotency_key_where_one_is_taken() {
                     )
                     .body(json!({"expectedVersion":"v"})),
                 ),
+            ]);
+        }
+        // Editing or removing a contact and deleting a request's history take
+        // no key: with or without one, even a malformed one, the request goes
+        // on to the account.
+        let (signed_out, change) = if account == "one" {
+            ((409, "auth_required"), (400, "no_contact_change"))
+        } else {
+            ((404, "account_not_found"), (400, "no_contact_change"))
+        };
+        for key in [None, Some("")] {
+            let with_key = |case: Case| match key {
+                Some(key) => case.key(key),
+                None => case,
+            };
+            cases.extend([
+                with_key(case(
+                    "DELETE",
+                    format!("{account}/contacts/peer"),
+                    signed_out,
+                )),
+                with_key(
+                    case("PATCH", format!("{account}/contacts/peer"), change)
+                        .body(json!({"expectedVersion":"v"})),
+                ),
                 with_key(
                     case(
                         "DELETE",
                         format!("{account}/contact-requests/{MISSING_REQUEST}"),
-                        expected,
+                        signed_out,
                     )
                     .body(json!({"expectedVersion":"v"})),
                 ),
             ]);
         }
-        // Editing or removing a contact takes an optional key: a bad one is
-        // still refused, and without one the request goes on to the account.
-        cases.extend([
-            case(
-                "DELETE",
-                format!("{account}/contacts/peer"),
-                (400, "invalid_idempotency_key"),
-            )
-            .key(""),
-            case(
-                "PATCH",
-                format!("{account}/contacts/peer"),
-                (400, "invalid_idempotency_key"),
-            )
-            .body(json!({"expectedVersion":"v"}))
-            .key(""),
-            case(
-                "PATCH",
-                format!("{account}/contacts/peer"),
-                (400, "no_contact_change"),
-            )
-            .body(json!({"expectedVersion":"v"})),
-        ]);
     }
-    cases.extend([
-        case("DELETE", "one/contacts/peer", (409, "auth_required")),
-        case("DELETE", "nobody/contacts/peer", (404, "account_not_found")),
-    ]);
     check(&app, cases).await;
 }
 

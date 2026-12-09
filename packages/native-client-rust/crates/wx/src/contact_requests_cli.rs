@@ -97,9 +97,8 @@ pub async fn requests(
             expected_version,
             options,
         } => {
-            client_actions::mutation(
+            client_actions::setting(
                 r,
-                config,
                 reqwest::Method::DELETE,
                 &format!("contact-requests/{}", encode(&id)),
                 json!({"expectedVersion":expected_version}),
@@ -203,45 +202,6 @@ fn checked_update_body(value: &Value) -> Result<Value> {
     }
     Ok(body)
 }
-async fn intent_lock(
-    config: &settings::File,
-    r: &Remote,
-    key: &str,
-) -> Result<(PathBuf, std::fs::File)> {
-    if key.is_empty() || key.len() > 200 || key.chars().any(char::is_control) {
-        bail!("invalid idempotency key");
-    }
-    let directory = config
-        .path
-        .parent()
-        .context("client config location missing")?
-        .join("receipts");
-    ensure_private_user_dir(&directory, "receipt directory")?;
-    use sha2::{Digest, Sha256};
-    let identity = format!(
-        "{:x}",
-        Sha256::digest(format!("{}\0{}\0{key}", r.base, r.account()?).as_bytes())
-    );
-    let path = directory.join(format!("contact-update-{identity}.json"));
-    let lock_path = directory.join(format!("contact-update-{identity}.lock"));
-    let guard = tokio::task::spawn_blocking(move || -> Result<std::fs::File> {
-        let file = wechat_platform::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&lock_path)?;
-        if !file.metadata()?.is_file() || !wechat_platform::private_path(&lock_path)? {
-            bail!("contact update lock must be a private regular file");
-        }
-        fs2::FileExt::lock_exclusive(&file)?;
-        Ok(file)
-    })
-    .await??;
-    Ok((path, guard))
-}
-
 /// The change `wx contacts set` asks for: privacy settings, the remark or labels.
 pub(crate) struct ContactChange {
     pub(crate) privacy: ContactPrivacyOptions,
@@ -292,53 +252,20 @@ fn resolved_body(caller_input: &Value, contact: &Value, version: &str) -> Result
     checked_update_body(&json!({"privacy":merged,"expectedVersion":version}))
 }
 
-/// Freeze a partial edit against one snapshot before submitting its keyed mutation.
+/// Resolve a partial edit against the contact's current version and submit
+/// it. It sets values, so after an uncertain result, run the command again.
 pub async fn set_contact(
     r: &Remote,
-    config: &settings::File,
     id: String,
     change: ContactChange,
-    mut options: MutationOptions,
+    options: SettingOptions,
 ) -> Result<Value> {
     if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
         bail!("invalid contact identity");
     }
     let caller_input = caller_change(change)?;
-    if options.wait > 900 {
-        bail!("wait must be at most 900 seconds");
-    }
-    let key = options
-        .idempotency_key
-        .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
-        .clone();
     let request_path = format!("contacts/{}", encode(&id));
-    let (path, _guard) = intent_lock(config, r, &key).await?;
-    let expected = json!({"schemaVersion":1,"kind":"contact_update_intent","endpoint":r.base.as_str(),"accountId":r.account()?,"idempotencyKey":key,"contactId":id,"requestPath":request_path,"callerInput":caller_input});
-    let mut intent = if path.exists() {
-        let existing: Value = serde_json::from_slice(&private_input(&path, 65536)?)?;
-        for field in [
-            "schemaVersion",
-            "kind",
-            "endpoint",
-            "accountId",
-            "idempotencyKey",
-            "contactId",
-            "requestPath",
-            "callerInput",
-        ] {
-            if existing[field] != expected[field] {
-                bail!("idempotency_conflict: contact update input changed");
-            }
-        }
-        existing
-    } else {
-        private_output(&path, &serde_json::to_vec(&expected)?)?;
-        expected
-    };
-    eprintln!("Contact update intent: {}", path.display());
-    let body = if let Some(body) = intent.get("resolvedBody") {
-        checked_update_body(body)?
-    } else {
+    let body = {
         let contact = r.get(&r.path(&request_path)?).await?;
         if contact["relation"] != "friend" {
             return Err(outcome::failure(
@@ -375,20 +302,9 @@ pub async fn set_contact(
             };
             return Err(outcome::failure(9, code, &message));
         };
-        let body = resolved_body(&caller_input, &contact, version)?;
-        intent["resolvedBody"] = body.clone();
-        client_actions::write_replace(&path, &intent)?;
-        body
+        resolved_body(&caller_input, &contact, version)?
     };
-    client_actions::mutation(
-        r,
-        config,
-        reqwest::Method::PATCH,
-        &request_path,
-        body,
-        options,
-    )
-    .await
+    client_actions::setting(r, reqwest::Method::PATCH, &request_path, body, options).await
 }
 
 #[cfg(test)]
@@ -502,7 +418,6 @@ mod tests {
         path: String,
         key: Option<String>,
         body: Option<Value>,
-        saved_intent: Option<Value>,
     }
     struct Mock {
         remote: Remote,
@@ -514,7 +429,7 @@ mod tests {
     fn operation() -> Value {
         json!({"id":"op-privacy","accountId":"test-account","kind":"contact_mutation","state":"running"})
     }
-    async fn mock_daemon(directory: PathBuf, drop_first: bool, stale: bool) -> Mock {
+    async fn mock_daemon(drop_first: bool, stale: bool) -> Mock {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (sender, captured) = mpsc::unbounded_channel();
@@ -572,35 +487,12 @@ mod tests {
                 };
                 let key = headers.get("idempotency-key").cloned();
                 let is_patch = method == "PATCH";
-                let saved_intent = if is_patch {
-                    std::fs::read_dir(directory.join("receipts"))
-                        .unwrap()
-                        .filter_map(|entry| {
-                            let path = entry.unwrap().path();
-                            if !path
-                                .file_name()
-                                .unwrap()
-                                .to_string_lossy()
-                                .starts_with("contact-update-")
-                                || path.extension().and_then(|value| value.to_str()) != Some("json")
-                            {
-                                return None;
-                            }
-                            let value: Value =
-                                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-                            (value["idempotencyKey"].as_str() == key.as_deref()).then_some(value)
-                        })
-                        .next()
-                } else {
-                    None
-                };
                 sender
                     .send(Captured {
                         method: method.clone(),
                         path: path.clone(),
                         key,
                         body,
-                        saved_intent,
                     })
                     .unwrap();
                 let (status, value) = if method == "GET" && path.contains("/contacts/") {
@@ -674,19 +566,17 @@ mod tests {
                     remark,
                     labels,
                 };
-                set_contact(remote, config, id, change, options).await
+                set_contact(remote, id, change, options).await
             }
             _ => panic!("privacy or request command required"),
         }
     }
-    fn edit_args() -> [&'static str; 8] {
+    fn edit_args() -> [&'static str; 6] {
         [
             "set",
             "peer value",
             "--chats-only",
             "true",
-            "--idempotency-key",
-            "edit-key",
             "--detach",
             "--json",
         ]
@@ -695,11 +585,11 @@ mod tests {
         json!({"privacy":{"chatsOnly":true,"hideMyPosts":true,"hideTheirPosts":false},"expectedVersion":"v1"})
     }
     #[tokio::test]
-    async fn set_merges_only_supplied_flags_and_persists_caller_and_resolved_body_before_patch() {
+    async fn set_merges_only_supplied_flags_and_sends_no_key() {
         let temp = tempfile::tempdir().unwrap();
         let config = config(temp.path());
-        let mut mock = mock_daemon(temp.path().into(), false, false).await;
-        let result = dispatch(&mock.remote, &config, &edit_args()).await.unwrap();
+        let mut mock = mock_daemon(false, false).await;
+        dispatch(&mock.remote, &config, &edit_args()).await.unwrap();
         let get = mock.captured.recv().await.unwrap();
         assert_eq!(get.method, "GET");
         assert_eq!(get.path, "/v1/accounts/test-account/contacts/peer%20value");
@@ -711,42 +601,64 @@ mod tests {
             patch.path,
             "/v1/accounts/test-account/contacts/peer%20value"
         );
-        assert_eq!(patch.key.as_deref(), Some("edit-key"));
+        assert!(patch.key.is_none());
         assert_eq!(patch.body, Some(expected_body()));
-        let intent = patch.saved_intent.unwrap();
-        assert_eq!(intent["callerInput"], json!({"chatsOnly":true}));
-        assert_eq!(intent["resolvedBody"], expected_body());
-        assert_eq!(intent["accountId"], "test-account");
-        assert_eq!(intent["endpoint"], mock.remote.base.as_str());
-        assert!(PathBuf::from(result["receiptPath"].as_str().unwrap()).is_file());
+        // No intent file: a setter needs nothing to recover a lost reply.
+        assert!(!temp.path().join("receipts").exists());
+        assert!(parse(&["set", "p", "--chats-only", "true", "--idempotency-key", "k"]).is_err());
         mock.server.abort();
     }
     #[tokio::test]
     async fn set_remark_sends_the_trimmed_remark_with_the_contact_version() {
         let temp = tempfile::tempdir().unwrap();
         let config = config(temp.path());
-        let mut mock = mock_daemon(temp.path().into(), false, false).await;
-        let args = [
-            "set",
-            "peer value",
-            "--remark",
-            "  Monster  ",
-            "--idempotency-key",
-            "remark-key",
-            "--detach",
-        ];
+        let mut mock = mock_daemon(false, false).await;
+        let args = ["set", "peer value", "--remark", "  Monster  ", "--detach"];
         dispatch(&mock.remote, &config, &args).await.unwrap();
         let get = mock.captured.recv().await.unwrap();
         assert_eq!(get.method, "GET");
         let patch = mock.captured.recv().await.unwrap();
         assert_eq!(patch.method, "PATCH");
-        assert_eq!(patch.key.as_deref(), Some("remark-key"));
+        assert!(patch.key.is_none());
         assert_eq!(
             patch.body,
             Some(json!({"remark":"Monster","expectedVersion":"v1"}))
         );
-        let intent = patch.saved_intent.unwrap();
-        assert_eq!(intent["callerInput"], json!({"remark":"Monster"}));
+        mock.server.abort();
+    }
+    #[tokio::test]
+    async fn request_delete_sends_its_version_and_no_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(temp.path());
+        let mut mock = mock_daemon(false, false).await;
+        let args = [
+            "requests",
+            "delete",
+            "request value",
+            "--expected-version",
+            "v1",
+            "--detach",
+        ];
+        dispatch(&mock.remote, &config, &args).await.unwrap();
+        let delete = mock.captured.recv().await.unwrap();
+        assert_eq!(delete.method, "DELETE");
+        assert_eq!(
+            delete.path,
+            "/v1/accounts/test-account/contact-requests/request%20value"
+        );
+        assert!(delete.key.is_none());
+        assert_eq!(delete.body, Some(json!({"expectedVersion":"v1"})));
+        assert!(parse(&[
+            "requests",
+            "delete",
+            "r",
+            "--expected-version",
+            "v",
+            "--idempotency-key",
+            "k"
+        ])
+        .is_err());
+        assert!(parse(&["remove", "p", "--idempotency-key", "k"]).is_err());
         mock.server.abort();
     }
     #[test]
@@ -765,74 +677,37 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn lost_response_replay_keeps_original_merge_and_version_and_conflicts_on_changed_input()
-    {
+    async fn a_lost_reply_is_not_retried_and_running_again_reads_the_contact_again() {
         let temp = tempfile::tempdir().unwrap();
         let config = config(temp.path());
-        let mut mock = mock_daemon(temp.path().into(), true, false).await;
+        let mut mock = mock_daemon(true, false).await;
         assert!(dispatch(&mock.remote, &config, &edit_args()).await.is_err());
         assert_eq!(mock.gets.load(Ordering::SeqCst), 1);
         assert_eq!(mock.patches.load(Ordering::SeqCst), 1);
-        let get = mock.captured.recv().await.unwrap();
-        assert_eq!(get.method, "GET");
+        mock.captured.recv().await.unwrap();
         let first = mock.captured.recv().await.unwrap();
         assert_eq!(first.body, Some(expected_body()));
-        assert_eq!(first.saved_intent.unwrap()["resolvedBody"], expected_body());
+        // Running it again merges into the contact's current settings and
+        // version; repeating a setter is harmless.
         dispatch(&mock.remote, &config, &edit_args()).await.unwrap();
-        let replay = mock.captured.recv().await.unwrap();
-        assert_eq!(replay.method, "PATCH");
-        assert_eq!(replay.body, first.body);
-        assert_eq!(replay.key, first.key);
-        assert_eq!(mock.gets.load(Ordering::SeqCst), 1);
-        assert_eq!(mock.patches.load(Ordering::SeqCst), 2);
-        dispatch(&mock.remote, &config, &edit_args()).await.unwrap();
-        let operation = mock.captured.recv().await.unwrap();
-        assert_eq!(operation.method, "GET");
+        let get = mock.captured.recv().await.unwrap();
+        assert_eq!(get.method, "GET");
+        let again = mock.captured.recv().await.unwrap();
         assert_eq!(
-            operation.path,
-            "/v1/accounts/test-account/account-operations/op-privacy"
+            again.body,
+            Some(
+                json!({"privacy":{"chatsOnly":true,"hideMyPosts":false,"hideTheirPosts":true},"expectedVersion":"v2"})
+            )
         );
-        let changed = [
-            "set",
-            "peer value",
-            "--chats-only",
-            "false",
-            "--idempotency-key",
-            "edit-key",
-            "--detach",
-        ];
-        assert!(dispatch(&mock.remote, &config, &changed)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("idempotency_conflict"));
-        let changed_presence = [
-            "set",
-            "peer value",
-            "--chats-only",
-            "true",
-            "--hide-my-posts",
-            "true",
-            "--idempotency-key",
-            "edit-key",
-            "--detach",
-        ];
-        assert!(dispatch(&mock.remote, &config, &changed_presence)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("idempotency_conflict"));
-        assert_eq!(mock.gets.load(Ordering::SeqCst), 1);
+        assert_eq!(mock.gets.load(Ordering::SeqCst), 2);
         assert_eq!(mock.patches.load(Ordering::SeqCst), 2);
-        assert!(mock.captured.try_recv().is_err());
         mock.server.abort();
     }
     #[tokio::test]
-    async fn stale_version_does_not_refresh_or_retry_and_generated_key_is_recorded_before_submission(
-    ) {
+    async fn a_stale_version_is_reported_and_not_retried() {
         let temp = tempfile::tempdir().unwrap();
         let config = config(temp.path());
-        let mut mock = mock_daemon(temp.path().into(), false, true).await;
+        let mut mock = mock_daemon(false, true).await;
         let args = [
             "set",
             "peer value",
@@ -845,28 +720,8 @@ mod tests {
         assert_eq!(mock.patches.load(Ordering::SeqCst), 1);
         mock.captured.recv().await.unwrap();
         let patch = mock.captured.recv().await.unwrap();
-        let intent = patch.saved_intent.unwrap();
-        assert!(!patch.key.as_ref().unwrap().is_empty());
-        assert_eq!(intent["idempotencyKey"].as_str(), patch.key.as_deref());
-        assert_eq!(intent["callerInput"], json!({"hideTheirPosts":true}));
-        assert_eq!(intent["resolvedBody"], patch.body.unwrap());
+        assert!(patch.key.is_none());
         assert!(mock.captured.try_recv().is_err());
-        mock.server.abort();
-    }
-    #[tokio::test]
-    async fn concurrent_same_key_uses_one_snapshot_and_one_submission() {
-        let temp = tempfile::tempdir().unwrap();
-        let config = config(temp.path());
-        let mock = mock_daemon(temp.path().into(), false, false).await;
-        let args = edit_args();
-        let (a, b) = tokio::join!(
-            dispatch(&mock.remote, &config, &args),
-            dispatch(&mock.remote, &config, &args)
-        );
-        assert!(a.is_ok());
-        assert!(b.is_ok());
-        assert_eq!(mock.gets.load(Ordering::SeqCst), 1);
-        assert_eq!(mock.patches.load(Ordering::SeqCst), 1);
         mock.server.abort();
     }
     #[tokio::test]
@@ -874,7 +729,7 @@ mod tests {
     ) {
         let temp = tempfile::tempdir().unwrap();
         let config = config(temp.path());
-        let mut mock = mock_daemon(temp.path().into(), false, false).await;
+        let mut mock = mock_daemon(false, false).await;
         for (action, prefix, path, body) in [
             (
                 "send",

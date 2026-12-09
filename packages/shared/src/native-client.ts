@@ -336,15 +336,16 @@ export class NativeWeChatClient extends NativeSocialMethods {
     path: string,
     method: string,
     input: unknown,
-    key: string,
+    key: string | null,
     action: string,
     signal?: AbortSignal,
   ): Promise<NativeOperation> {
-    if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw Error("A stable contact idempotency key is required");
+    // `null` for a change that sets a value, which takes no key.
+    if (key !== null && (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))) throw Error("A stable contact idempotency key is required");
     const op = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/${path}`, {
       method,
       body: input == null ? undefined : JSON.stringify(input),
-      headers: { "Idempotency-Key": key },
+      ...(key === null ? {} : { headers: { "Idempotency-Key": key } }),
       signal,
     });
     if (op.accountId !== accountId || op.kind !== "contact_mutation" || !op.id || (op.result as Record<string, unknown>)?.action !== action)
@@ -373,18 +374,18 @@ export class NativeWeChatClient extends NativeSocialMethods {
       signal,
     );
   }
-  /** Save privacy, the remark or the labels once against the inspected version; retain the original key after uncertainty. */
-  updateContact(accountId: string, username: string, input: NativeContactUpdate, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+  /** Save privacy, the remark or the labels against the inspected version. It sets values, so after an uncertain result, send it again. */
+  updateContact(accountId: string, username: string, input: NativeContactUpdate, signal?: AbortSignal): Promise<NativeOperation> {
     const action = input.labelIds !== undefined ? "set_labels" : input.remark !== undefined ? "update_remark" : "update_privacy";
-    return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, key, action, signal);
+    return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, null, action, signal);
   }
-  /** Delete this account's local request history; no server rejection or cancellation. */
-  deleteContactRequest(accountId: string, requestId: string, expectedVersion: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.contactMutation(accountId, `contact-requests/${id(requestId)}`, "DELETE", { expectedVersion }, key, "delete_request", signal);
+  /** Delete this account's local request history; no server rejection or cancellation. Repeating it is harmless. */
+  deleteContactRequest(accountId: string, requestId: string, expectedVersion: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.contactMutation(accountId, `contact-requests/${id(requestId)}`, "DELETE", { expectedVersion }, null, "delete_request", signal);
   }
-  /** Remove this account's contact relationship while preserving chat history. */
-  removeContact(accountId: string, username: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.contactMutation(accountId, `contacts/${id(username)}`, "DELETE", null, key, "remove_contact", signal);
+  /** Remove this account's contact relationship while preserving chat history. Repeating it is harmless. */
+  removeContact(accountId: string, username: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.contactMutation(accountId, `contacts/${id(username)}`, "DELETE", null, null, "remove_contact", signal);
   }
   /** Recover the original operation after losing its response; never resend with a new key. */
   contactMutationByKey(accountId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {

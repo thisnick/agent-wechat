@@ -94,8 +94,9 @@ const NEVER = new AbortController().signal;
  * their own, one change per request: privacy shortly after a change, the remark
  * once typing pauses or the field is left. Both saves share one mutation scope, so
  * they run one after another and each reads the contact's current version when it
- * starts. Receipts keep the idempotency key of every submission, so a lost response
- * is checked, never resent with a new key.
+ * starts. A remark or privacy change sets a value and takes no idempotency key: after
+ * a lost response the field offers to send the same change again, which succeeds
+ * without changing anything if the first one went through.
  */
 export function useContactEditor({
   connection,
@@ -340,7 +341,7 @@ export function useContactEditor({
     queryClient,
   );
 
-  // Check a submission whose outcome is unknown, or resend it with its original key.
+  // Follow a submission whose outcome is unknown, or send the same change again.
   async function recover(resend: boolean) {
     const change = uncertain;
     if (!change || checking) return;
@@ -352,8 +353,12 @@ export function useContactEditor({
       let operation: NativeOperation;
       if (resend) {
         operation = await submitEdit(change);
+      } else if (!change.operation) {
+        // A remark or privacy change takes no key, so there is nothing to look up: offer to send it again.
+        setRetryOriginal(true);
+        return;
       } else {
-        operation = change.operation ? await client.operation(account, change.operation.id) : await client.contactMutationByKey(account, change.key);
+        operation = await client.operation(account, change.operation.id);
         if (
           operation.accountId !== account ||
           operation.kind !== "contact_mutation" ||

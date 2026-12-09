@@ -85,12 +85,11 @@ async fn contacts(
                 remark,
                 labels,
             };
-            contact_requests_cli::set_contact(r, settings, id, change, options).await
+            contact_requests_cli::set_contact(r, id, change, options).await
         }
         ContactCommand::Remove { id, options } => {
-            client_actions::mutation(
+            client_actions::setting(
                 r,
-                settings,
                 Method::DELETE,
                 &format!("contacts/{}", encode(&id)),
                 json!({}),

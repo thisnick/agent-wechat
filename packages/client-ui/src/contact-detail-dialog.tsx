@@ -20,6 +20,7 @@ import { ComposerHelp } from "./composer-help.tsx";
 import {
   contactDetailActions,
   contactChangeActions,
+  keyedContactChange,
   contactSearchTransition,
   restoreContactChange,
   defaultContactPrivacy,
@@ -514,6 +515,11 @@ export function ContactDetailDialog({
     setRetryOriginal(false);
     try {
       const client = connection.session.client;
+      if (!receipt.operation && !keyedContactChange(receipt.action)) {
+        // Removing a contact or deleting history takes no key: offer to send it again.
+        setRetryOriginal(true);
+        return;
+      }
       const operation = receipt.operation ? await client.operation(account, receipt.operation.id) : await client.contactMutationByKey(account, receipt.key);
       if (
         operation.accountId !== account ||

@@ -440,14 +440,14 @@ enum ContactCommand {
         #[command(flatten)]
         labels: contact_labels_cli::ContactLabelOptions,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Remove this account's contact relationship while preserving chat history.
     Remove {
-        /// Exact existing ordinary contact ID.
+        /// Exact existing contact ID, ordinary or WeCom.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
 
     #[command(flatten)]
@@ -519,7 +519,7 @@ enum ContactRequestCommand {
         #[arg(long)]
         expected_version: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
 }
 

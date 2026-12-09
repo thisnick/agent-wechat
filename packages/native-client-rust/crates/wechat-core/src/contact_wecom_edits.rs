@@ -96,12 +96,29 @@ impl Core {
     }
 
     /// Remove a WeCom contact (type 4). Chat history stays, as for ordinary
-    /// contacts; the row goes when command 402 arrives.
-    pub(super) fn wecom_remove_rpc(&self, account: &str, username: &str) -> Result<ContactRpc> {
-        self.wecom_friend(account, username)?;
-        openim::oplog_request(&OpenImOplog::DelContact {
+    /// contacts; the row goes when command 402 arrives. Someone already
+    /// removed, or never saved, is left as they are: a repeated removal
+    /// succeeds without sending anything.
+    pub(super) fn wecom_remove_rpc(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<Option<ContactRpc>> {
+        let contact = match self.profile_reader_owned(account)?.contact(username) {
+            Ok(contact) => contact,
+            Err(wechat_profile::ProfileError::NotCached) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(
+            matches!(contact.local_type, Some(5 | 6)),
+            codes::CONTACT_NOT_FOUND
+        );
+        if contact.local_type != Some(5) || saved_flag(&contact)? & 1 == 0 {
+            return Ok(None);
+        }
+        Ok(Some(openim::oplog_request(&OpenImOplog::DelContact {
             username: username.to_owned(),
-        })
+        })?))
     }
 
     /// Set or clear a WeCom contact's remark (type 3) against the version

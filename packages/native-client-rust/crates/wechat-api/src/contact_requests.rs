@@ -108,15 +108,13 @@ async fn delete(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
     Json(input): Json<contracts::NativeContactRequestVersion>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
     let contacts = app.core.contact_account(&a);
     accepted(
         contacts
-            .delete_request(key, id, input.expected_version)
+            .delete_request(&attempt_key(), id, input.expected_version)
             .await?,
     )
 }
@@ -133,11 +131,9 @@ async fn update_contact(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
     Json(input): Json<contracts::NativeContactUpdate>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = optional_key(&headers)?;
     let update = wechat_core::ContactUpdate {
         privacy: input.privacy.map(privacy_settings),
         remark: input.remark,
@@ -147,7 +143,7 @@ async fn update_contact(
     accepted(
         app.core
             .contact_account(&a)
-            .update(&key, &id, update)
+            .update(&attempt_key(), &id, update)
             .await?,
     )
 }
@@ -155,21 +151,21 @@ async fn remove(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "admin")?;
-    let key = optional_key(&headers)?;
-    accepted(app.core.contact_account(&a).remove(&key, id).await?)
+    accepted(
+        app.core
+            .contact_account(&a)
+            .remove(&attempt_key(), id)
+            .await?,
+    )
 }
-/// Editing or removing a contact leaves the same state when repeated and
-/// shows nothing to anyone else, so the Idempotency-Key is optional: with
-/// one, a repeat returns the original operation; without one, each request
-/// is its own attempt.
-fn optional_key(headers: &HeaderMap) -> ApiResult<String> {
-    if headers.contains_key("idempotency-key") {
-        return Ok(idempotency_key(headers)?.to_owned());
-    }
-    Ok(format!("generated:{:032x}", rand::random::<u128>()))
+/// Editing or removing a contact, or deleting a request's local history,
+/// leaves the same state when repeated and shows nothing to anyone else, so
+/// these routes take no Idempotency-Key: each request is its own attempt and
+/// any key sent is ignored. The operation store still names each attempt.
+fn attempt_key() -> String {
+    format!("generated:{:032x}", rand::random::<u128>())
 }
 async fn by_key(
     State(app): State<App>,
@@ -240,8 +236,8 @@ mod tests {
                 json!({"privacy":{"chatsOnly":true,"hideMyPosts":false,"hideTheirPosts":false},"expectedVersion":"current"}),
             ),
         ] {
-            // Editing or removing a contact takes an optional key.
-            let key_required = path != "contacts/peer";
+            // Only sending and accepting a request take a key.
+            let key_required = method == "POST";
             for (bearer, key, status) in [
                 (&read, Some("key"), StatusCode::FORBIDDEN),
                 (&token.to_string(), None, StatusCode::BAD_REQUEST),

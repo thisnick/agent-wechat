@@ -11600,17 +11600,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -11648,7 +11637,7 @@
             ]
           }
         ],
-        "summary": "Delete local request history; does not reject or cancel on the server.",
+        "summary": "Delete local request history; does not reject or cancel on the server. Repeating it leaves the same state, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -11980,17 +11969,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -12018,7 +11996,7 @@
             ]
           }
         ],
-        "summary": "Remove this contact, ordinary or WeCom, keeping chat history. With an Idempotency-Key, a repeat returns the original operation.",
+        "summary": "Remove this contact, ordinary or WeCom, keeping chat history. Repeating it leaves the same state, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -12105,17 +12083,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -12153,7 +12120,7 @@
             ]
           }
         ],
-        "summary": "Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. With an Idempotency-Key, a repeat returns the original operation.",
+        "summary": "Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],

@@ -395,7 +395,7 @@ async fn a_refused_edit_fails_with_its_code() {
 }
 
 #[test]
-fn only_saved_wecom_contacts_are_edited_and_labels_are_refused() {
+fn only_saved_wecom_contacts_are_sent_a_removal_and_labels_are_refused() {
     let (_temp, core, server) = fixture(0);
     let labels = ContactMutation::SetLabels {
         username: ANN.into(),
@@ -403,12 +403,17 @@ fn only_saved_wecom_contacts_are_edited_and_labels_are_refused() {
         expected_version: version(&core),
     };
     assert!(codes::WECOM_LABELS_UNSUPPORTED.is_in(&refused(&core, labels)));
-    // Someone met in a group (local type 6) can't be removed.
+    // Someone met in a group (local type 6), or already removed, isn't a
+    // contact: removing them again succeeds without sending anything.
     save(&core, "met@openim", 6, 0);
-    let remove = ContactMutation::RemoveContact {
-        username: "met@openim".into(),
-    };
-    assert!(codes::CONTACT_NOT_FOUND.is_in(&refused(&core, remove)));
+    for username in ["met@openim", "gone@openim"] {
+        let remove = ContactMutation::RemoveContact {
+            username: username.into(),
+        };
+        let (op, _) = core.admit_contact("one", remove, username).unwrap();
+        let record = core.store.contact_mutation("one", &op.id).unwrap();
+        assert!(core.load_contact_attempt(&record).unwrap().0.rpc.is_none());
+    }
     let desk = ContactMutation::RemoveContact {
         username: "desk@kefu.openim".into(),
     };

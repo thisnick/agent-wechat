@@ -1317,3 +1317,77 @@ async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
         );
     }
 }
+
+// These changes take no idempotency key, so sending one again after it
+// worked must succeed without sending anything.
+#[test]
+fn a_privacy_change_already_in_place_succeeds_against_an_older_version() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    let desired = ContactPrivacySettings {
+        chats_only: true,
+        ..Default::default()
+    };
+    let action = update(&core, desired);
+    // The first request worked: the flags, and so the version, moved on.
+    set_fields(&core, "peer", &[("flag", "8388609")]);
+    let (op, _) = core.admit_contact("one", action, "privacy-repeat").unwrap();
+    let record = core.store.contact_mutation("one", &op.id).unwrap();
+    assert!(core.load_contact_attempt(&record).unwrap().0.rpc.is_none());
+    receive_and_finish(&core, &op);
+    let done = core.store.contact_mutation("one", &op.id).unwrap();
+    assert_eq!(done.operation.state, "succeeded");
+    assert_eq!(done.operation.result["changed"], false);
+    // A different change against the older version is still refused.
+    let other = update(&core, ContactPrivacySettings::default());
+    set_fields(&core, "peer", &[("flag", "257")]);
+    assert!(codes::STALE_CONTACT_PRIVACY.is_in(
+        &core
+            .admit_contact("one", other, "privacy-stale")
+            .unwrap_err()
+    ));
+}
+
+#[test]
+fn removing_someone_already_removed_succeeds_without_sending() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    set_fields(&core, "peer", &[("flag", "0")]);
+    let remove = ContactMutation::RemoveContact {
+        username: "peer".into(),
+    };
+    let (op, _) = core.admit_contact("one", remove, "remove-repeat").unwrap();
+    let record = core.store.contact_mutation("one", &op.id).unwrap();
+    assert!(core.load_contact_attempt(&record).unwrap().0.rpc.is_none());
+    receive_and_finish(&core, &op);
+    let done = core
+        .store
+        .contact_mutation("one", &op.id)
+        .unwrap()
+        .operation;
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["relationship"], "removed");
+    assert_eq!(done.result["profileProjection"], "complete");
+    assert_eq!(done.result["changed"], false);
+    // Groups and the account itself are still refused.
+    let own = ContactMutation::RemoveContact {
+        username: "filehelper".into(),
+    };
+    assert!(core.admit_contact("one", own, "remove-filehelper").is_err());
+}
+
+#[test]
+fn deleting_request_history_that_is_already_gone_succeeds() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    let delete = ContactMutation::DeleteRequest {
+        id: request_id("missing_peer"),
+        expected_version: "older".into(),
+    };
+    let (op, _) = core.admit_contact("one", delete, "delete-repeat").unwrap();
+    receive_and_finish(&core, &op);
+    let done = core
+        .store
+        .contact_mutation("one", &op.id)
+        .unwrap()
+        .operation;
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["requestId"], request_id("missing_peer"));
+}
