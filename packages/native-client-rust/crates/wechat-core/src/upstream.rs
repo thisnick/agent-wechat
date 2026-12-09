@@ -116,6 +116,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Ask WeChat to authorize a web address for the account (`geta8key` family). The
+    /// reply is credential material and stays inside the daemon.
+    fn resolve_web_a8key(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -155,12 +164,6 @@ pub trait Upstream: Send + Sync {
                 "account_runtime_required"
             }
         )
-    }
-    fn contact_patch(
-        &self,
-        record: &wechat_protocol::ContactRecord,
-    ) -> Result<wechat_profile::ContactProjection> {
-        native_contact_patch(record)
     }
     fn validate_state(&self, state: &AccountState) -> Result<()> {
         state.validate()
@@ -876,11 +879,4 @@ pub(crate) fn validate_profile_path(root: &Path, profile: &Path) -> Result<()> {
         codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES
     );
     Ok(())
-}
-
-/// Decode known contact fields without inventing local deletion state.
-pub fn native_contact_patch(
-    record: &wechat_protocol::ContactRecord,
-) -> Result<wechat_profile::ContactProjection> {
-    crate::runtime::metadata::contact_patch(record)
 }

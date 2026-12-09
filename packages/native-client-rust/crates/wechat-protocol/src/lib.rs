@@ -110,6 +110,7 @@ pub mod quote_send;
 pub mod read_control;
 pub mod silk;
 pub mod transport;
+pub mod webview_a8key;
 pub mod wire;
 pub(crate) mod xml;
 pub(crate) mod xml_read;

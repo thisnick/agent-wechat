@@ -657,4 +657,8 @@ impl AsyncAccountRequest {
             )
             .await
     }
+    scoped!(
+        /// Ask WeChat to authorize an http or https address for the signed-in account
+        /// (`geta8key` family).
+        resolve_web_a8key(request: &crate::webview_a8key::WebA8KeyRequest) -> crate::webview_a8key::WebA8KeyResponse);
 }

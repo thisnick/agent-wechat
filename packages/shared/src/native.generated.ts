@@ -2380,6 +2380,29 @@ id: string,
  * Name to show for the member.
  */
 displayName: string, };
+export type ContactRegion = {
+/**
+ * Country or region code, such as `US` or `CN`. Null when not set.
+ */
+country: string | null,
+/**
+ * Province or state, usually its English name, such as `California`. Null when not set.
+ */
+province: string | null,
+/**
+ * City, usually its English name. Null when not set.
+ */
+city: string | null, };
+export type ContactSourceKind = "qq_id" | "wechat_id_search" | "friend_verification" | "phone_contacts" | "group_chat" | "phone_number_search" | "contact_card" | "people_nearby" | "qr_code" | "facebook";
+export type ContactSource = {
+/**
+ * The source code WeChat sent.
+ */
+code: number,
+/**
+ * What the code means. Null for a code the official client shows no name for.
+ */
+kind: ContactSourceKind | null, };
 export type NativeContact = {
 /**
  * Contact ID. It is the same as `username`.
@@ -2406,8 +2429,9 @@ remark: string | null,
  */
 alias: string | null,
 /**
- * The contact's gender from their saved details. Null when nothing is saved or the value
- * is neither male nor female. Filled for WeCom (`@openim`) contacts.
+ * The contact's gender, as their profile shows it: from the saved profile details, or the
+ * saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the
+ * value is neither male nor female.
  */
 gender: ContactGender | null,
 /**
@@ -2429,8 +2453,9 @@ privacyVersion?: string,
  */
 privacyPending?: boolean,
 /**
- * True while the remark is being fetched from WeChat after it changed, from
- * this account or another device. Edits are still accepted meanwhile.
+ * True while the contact is being fetched from WeChat: after this account
+ * changed the remark, or after an update the daemon couldn't read. Edits are
+ * still accepted meanwhile.
  */
 remarkPending?: boolean,
 /**
@@ -2445,7 +2470,23 @@ privacyUnavailable?: string,
  * them. Empty when none are saved. A label not in the account's label list
  * (deleted, or not fetched yet) is left out, as the official client does.
  */
-labels: Array<NativeContactLabelRef>, };
+labels: Array<NativeContactLabelRef>,
+/**
+ * Where the contact says they are, as WeChat sent it. Null when not set.
+ */
+region: ContactRegion | null,
+/**
+ * The contact's "What's Up" text. Null when not set.
+ */
+signature: string | null,
+/**
+ * How the contact was added. Null when WeChat sent none.
+ */
+source: ContactSource | null,
+/**
+ * When the contact was added, in RFC 3339. Null when WeChat sent no time.
+ */
+addedAt: string | null, };
 export type NativeContactLabelRef = {
 /**
  * Label ID, as in `GET /contact-labels`.
@@ -4454,154 +4495,32 @@ next: string | null,
  * a limit on what the author shows; null otherwise.
  */
 notice: string | null, };
-export type MomentNotice = {
+export type MessageArticle = {
 /**
- * Notice ID: the row's own ID in the profile, written in decimal. It
- * stays the same for the notice's life and is never reused.
+ * The article's address as the message carries it.
  */
-id: string,
+url: string,
 /**
- * What happened.
+ * Article title. Empty when the page has none.
  */
-kind: MomentNoticeKind,
+title: string,
 /**
- * The post's ID, an unsigned 64-bit number written in decimal.
+ * Author named on the article. Omitted when the page names none.
  */
-momentId: string,
+author?: string,
 /**
- * Who did it.
+ * Name of the Official Account that published the article. Omitted when the page
+ * names none.
  */
-from: string,
+accountName?: string,
 /**
- * Their display name, when given.
+ * When the article was published, as an RFC 3339 time. Omitted when the page does
+ * not say.
  */
-fromName: string | null,
+publishedAt?: string,
 /**
- * Comment text; empty for a like.
+ * The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,
+ * code blocks, simple tables and images by address. Scripts, styles and embedded
+ * players are left out.
  */
-text: string,
-/**
- * The comment's ID, written in decimal, for a comment, reply or mention.
- */
-commentId: string | null,
-/**
- * The comment a reply answers; null for anything but a reply.
- */
-replyTo: MomentNoticeReplyTo | null,
-/**
- * When, in Unix seconds.
- */
-at: bigint,
-/**
- * Whether it is unread. Notices of a muted post arrive read.
- */
-unread: boolean,
-/**
- * Whether it concerns this account: a mention, a reply to one of its
- * comments, or one WeChat flags as concerning it.
- */
-relatedToMe: boolean, };
-export type MomentNoticeKind = "like" | "comment" | "reply" | "mention" | "other";
-export type MomentNoticeReplyTo = {
-/**
- * Its comment ID, written in decimal, or null when the notice does not
- * name it.
- */
-id: string | null,
-/**
- * Its author, or null when the notice does not name them.
- */
-user: string | null, };
-export type MomentNoticePage = {
-/**
- * Notices, newest first.
- */
-items: Array<MomentNotice>,
-/**
- * The `before` value for the next page, or null at the end.
- */
-next: string | null, };
-export type MomentCommentResult = {
-/**
- * The post's ID, written in decimal.
- */
-momentId: string,
-/**
- * The ID of the comment this one replies to, when it is a reply.
- */
-replyTo: string | null,
-/**
- * The new comment's ID, written in decimal, once WeChat accepted it and
- * its reply named it.
- */
-commentId: string | null,
-/**
- * The new comment as the profile stores it, only in the response to a
- * `POST .../comments` made after the comment succeeded (a repeat with
- * the same key). The operation read under `/account-operations` carries
- * only `commentId`; read the post with `GET .../moments/{id}` for the
- * comment itself.
- */
-comment: MomentComment | null,
-/**
- * Whether WeChat has the comment.
- */
-remoteOutcome: MomentCommentOutcome,
-/**
- * The error code when the comment failed or needs review.
- */
-code: string | null, };
-export type MomentCommentOutcome = "not_attempted" | "unknown" | "accepted" | "rejected";
-export type MomentNoticesQuery = {
-/**
- * Continue below this notice ID: the previous page's `next`.
- */
-before?: string,
-/**
- * Return at most this many notices, 1 to 100 (default 20).
- */
-limit?: number,
-/**
- * Only unread notices.
- */
-unread?: boolean, };
-export type MomentCommentBody = {
-/**
- * Comment text.
- */
-text: string,
-/**
- * Reply to this comment of the post, by the ID the post's comments give
- * it. Replying to the comment of someone who is not a friend is refused.
- */
-replyTo?: string, };
-export type MomentCommentOperation = {
-/**
- * Operation ID, to look the operation up under `/account-operations`.
- */
-id: string,
-/**
- * ID of the account the operation belongs to.
- */
-accountId: string,
-/**
- * Always `moment_comment`.
- */
-kind: string,
-/**
- * `queued`, `running`, `succeeded`, `failed`, `needs_review` (WeChat may
- * have the comment; it is never sent again) or `expired`.
- */
-state: string,
-/**
- * The comment's progress.
- */
-result: MomentCommentResult,
-/**
- * When the operation was created, as an RFC 3339 time.
- */
-createdAt: string,
-/**
- * When the operation last changed, as an RFC 3339 time.
- */
-updatedAt: string, };
+markdown: string, };

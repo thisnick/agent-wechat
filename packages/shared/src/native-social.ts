@@ -1,4 +1,5 @@
 import type {
+  MessageArticle,
   Moment,
   MomentCommentBody,
   MomentCommentOperation,
@@ -15,7 +16,10 @@ import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
 
-/** Contact labels (tags) and Moments. */
+/** How long an article read may take: up to four page loads, each authorized by WeChat first. */
+const ARTICLE_TIMEOUT_MS = 180_000;
+
+/** Contact labels (tags), Moments and Official Account articles. */
 export class NativeSocialMethods extends NativeImageMethods {
   /** List the account's contact labels as saved in the profile, without asking WeChat. */
   contactLabels(accountId: string, signal?: AbortSignal): Promise<NativeContactLabelList> {
@@ -102,6 +106,17 @@ export class NativeSocialMethods extends NativeImageMethods {
   /** Delete one of this account's comments on a post and return the post. Repeating it is safe. */
   deleteMomentComment(accountId: string, postId: string, commentId: string): Promise<Moment> {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments/${id(commentId)}`, { method: "DELETE" });
+  }
+  /**
+   * Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page
+   * with the account's web session and stores nothing. A message without an `mp.weixin.qq.com` link fails
+   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   */
+  async messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`;
+    const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
   }
 }
 

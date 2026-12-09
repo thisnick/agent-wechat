@@ -2,6 +2,7 @@
 mod account_lock;
 mod account_network;
 pub mod app_subtypes;
+mod article_markdown;
 mod async_bridge;
 mod business_contacts;
 pub mod call_types;
@@ -9,7 +10,9 @@ pub mod call_types;
 pub mod calls;
 mod catalog_search;
 mod contact_cards;
+mod contact_profile;
 pub use contact_cards::ContactCardSendRequest;
+pub use contact_profile::{ContactRegion, ContactSource, ContactSourceKind};
 mod contact_sort;
 pub mod downloads;
 pub use downloads::{

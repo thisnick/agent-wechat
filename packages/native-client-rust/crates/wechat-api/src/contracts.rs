@@ -2,8 +2,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+#[path = "contracts_contact.rs"]
+mod contact;
 #[path = "contracts_contact_labels.rs"]
 mod contact_labels;
+pub use contact::*;
 pub use contact_labels::*;
 #[path = "contracts_contact_requests.rs"]
 mod contact_requests;
@@ -295,62 +298,6 @@ pub struct NativeMediaAssets {
 pub struct NativeMediaBatch {
     /// One entry for each requested message.
     pub items: Vec<NativeMediaBatchItem>,
-}
-/// A contact saved in the account's profile.
-#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeContact {
-    /// Contact ID. It is the same as `username`.
-    pub id: String,
-    /// The contact's WeChat username.
-    pub username: String,
-    /// Name to show: the remark if set, else the nickname, else the username.
-    pub display_name: Option<String>,
-    /// The name the contact chose for themselves. Null when none is saved.
-    pub nickname: Option<String>,
-    /// Your private name for the contact. Null when none is saved.
-    pub remark: Option<String>,
-    /// The custom WeChat ID the contact chose, which they can change. Null when none is saved.
-    pub alias: Option<String>,
-    /// The contact's gender from their saved details. Null when nothing is saved or the value
-    /// is neither male nor female. Filled for WeCom (`@openim`) contacts.
-    pub gender: Option<wechat_core::ContactGender>,
-    /// Relationship evidence: `friend` when membership is established, `non_contact` when
-    /// known flags do not establish membership, or `unknown` when flags are unavailable.
-    pub relation: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub classification: Option<wechat_core::PeerClassification>,
-    /// Current relationship settings, when available for this friend.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub privacy: Option<NativeContactPrivacySettings>,
-    /// Version to send as `expectedVersion` when changing this contact's privacy
-    /// or remark. It changes when the privacy or the relationship changes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub privacy_version: Option<String>,
-    /// True while an accepted relationship edit is awaiting contact sync.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub privacy_pending: Option<bool>,
-    /// True while the remark is being fetched from WeChat after it changed, from
-    /// this account or another device. Edits are still accepted meanwhile.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remark_pending: Option<bool>,
-    /// Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:
-    /// `contact_privacy_unresolved` (refresh the contact),
-    /// `ordinary_contact_required` (not supported for this contact),
-    /// `profile_identity_unavailable` or `contact_flags_unresolved`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub privacy_unavailable: Option<String>,
-    /// The contact's labels (tags), in the order the contact's saved list names
-    /// them. Empty when none are saved. A label not in the account's label list
-    /// (deleted, or not fetched yet) is left out, as the official client does.
-    #[serde(default)]
-    pub labels: Vec<NativeContactLabelRef>,
 }
 /// A group chat saved in the account's profile.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -935,6 +882,9 @@ pub fn typescript() -> String {
         NativeThread::decl(),
         NativeThreadMessage::decl(),
         NativeThreadAvatarMember::decl(),
+        wechat_core::ContactRegion::decl(),
+        wechat_core::ContactSourceKind::decl(),
+        wechat_core::ContactSource::decl(),
         NativeContact::decl(),
         NativeContactLabelRef::decl(),
         NativeContactLabel::decl(),
@@ -1044,7 +994,8 @@ pub fn typescript() -> String {
     ];
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
     let moments = crate::moments::declarations();
-    for declaration in declarations.into_iter().chain(moments) {
+    let article = crate::article::declarations();
+    for declaration in declarations.into_iter().chain(moments).chain(article) {
         output.push_str("export ");
         output.push_str(&declaration);
         output.push('\n');

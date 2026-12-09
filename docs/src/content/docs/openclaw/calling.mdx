@@ -186,8 +186,9 @@ your agent:
 
 - **Hang up.** Anyone on the call can ask the speech model to hang up. It also hangs up
   once you have both said goodbye. It says goodbye first and hangs up when that finishes
-  playing. If someone speaks before the goodbye ends, it stays on the call. In a
-  conference it leaves, and the others stay on the call.
+  playing, or straight away if someone talks over the goodbye. Once it decides to hang
+  up, it doesn't change its mind. In a conference it leaves, and the others stay on the
+  call.
 - **Invite.** In a conference with [owner tools](#owner-tools-in-a-conference), it can ring
   group members listed in `outboundAllowTo` when someone asks. A read-only conference
   can't invite anyone.

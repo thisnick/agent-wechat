@@ -1,3 +1,6 @@
+#[path = "article.rs"]
+mod article;
+pub use article::MessageArticle;
 #[path = "contact_classification.rs"]
 mod contact_classification;
 #[path = "contact_privacy_state.rs"]
@@ -10,6 +13,10 @@ pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 mod checkpoint;
 #[path = "contact_labels.rs"]
 pub(crate) mod contact_labels;
+#[path = "contact_profile_backfill.rs"]
+mod contact_profile_backfill;
+#[path = "contact_record.rs"]
+mod contact_record;
 #[path = "contact_remarks.rs"]
 mod contact_remarks;
 #[path = "contact_sync.rs"]
@@ -183,6 +190,9 @@ pub struct CoreShared {
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
     /// Queued contact label list fetches, per account (`contact_labels.rs`).
     pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
+    /// Accounts whose one-time contact profile lookup may have work
+    /// (`contact_profile_backfill.rs`).
+    pub(crate) contact_profile_backfills: Mutex<std::collections::BTreeSet<String>>,
     pub(crate) startup_profiles_recovered: AtomicBool,
     pub(crate) media_storage_maintained: AtomicBool,
     pub(crate) gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -459,6 +469,7 @@ impl Core {
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
                 contact_label_refreshes: Mutex::new(BTreeMap::new()),
+                contact_profile_backfills: Mutex::new(std::collections::BTreeSet::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),
                 ownership_generation: uuid::Uuid::new_v4().to_string(),
@@ -2593,6 +2604,8 @@ impl Core {
                     )?;
                 }
                 core.refresh_contact_remarks(&owned, true, Some(&mut permit))?;
+                // A failed pass is retried on a later tick; it never stops this one.
+                let backfill_delay = core.backfill_contact_profiles(&owned).unwrap_or(None);
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
                 let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
@@ -2621,7 +2634,13 @@ impl Core {
                     }
                 }
                 let _ = core.settle_stale_streaming_voices(&owned, chrono::Utc::now().timestamp());
-                let retry_delay = core.next_incoming_group_retry_delay(&owned, 30)?;
+                let retry_delay = match (
+                    core.next_incoming_group_retry_delay(&owned, 30)?,
+                    backfill_delay,
+                ) {
+                    (Some(group), Some(backfill)) => Some(group.min(backfill)),
+                    (group, backfill) => group.or(backfill),
+                };
                 if core.push_connected(&owned) {
                     return Ok((true, retry_delay, None));
                 }

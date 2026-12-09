@@ -847,7 +847,7 @@ pub fn apply_contact_patch(
     drop(c);
     apply_contact_projection(location, keys, &input, options)
 }
-fn nullable_fields(
+pub(crate) fn nullable_fields(
     c: &Connection,
     database: &str,
     table: &str,

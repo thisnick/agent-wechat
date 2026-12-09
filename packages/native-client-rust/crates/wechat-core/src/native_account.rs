@@ -333,6 +333,9 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(group_mutation_raw(request: &wechat_protocol::GroupRpc) -> Vec<u8> => group_mutation_raw);
     forward!(group_detail_raw(room: &str) -> Vec<u8> => group_detail_raw);
     forward!(group_qr_code_raw(room: &str) -> Vec<u8> => group_qr_code_raw);
+    forward!(resolve_web_a8key(
+        request: &wechat_protocol::webview_a8key::WebA8KeyRequest
+    ) -> wechat_protocol::webview_a8key::WebA8KeyResponse => resolve_web_a8key);
     forward!(contact_rpc_raw(request: &wechat_protocol::ContactRpc) -> Vec<u8> => contact_rpc_raw);
     forward!(lookup_room_raw(room: &str, version: u32) -> Vec<u8> => lookup_room_raw);
     forward!(lookup_room_receipt(room: &str, version: u32) -> wechat_protocol::MetadataReply<wechat_protocol::RoomRoster> => lookup_room_receipt);

@@ -66,6 +66,13 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
+    (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
+    (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
+    (
+        codes::ARTICLE_UPSTREAM_REJECTED,
+        502,
+        "article_upstream_rejected",
+    ),
     (codes::AUTH_REQUIRED, 409, "auth_required"),
     (
         codes::AUTHORIZATION_GENERATION_CHANGED,
@@ -421,6 +428,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_CONTACT_INPUT, 400, "invalid_contact_input"),
     (codes::INVALID_CONTACT_OPERATION, 400, "invalid_request"),
+    (codes::INVALID_CONTACT_RECORD, 400, "invalid_request"),
     (
         codes::INVALID_CONTACT_REQUEST_ID,
         400,

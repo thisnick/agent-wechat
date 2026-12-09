@@ -18,6 +18,7 @@ mod cli_help;
 mod client_actions;
 mod media_cli;
 use media_cli::private_media_output;
+mod article_cli;
 mod completions;
 mod config;
 mod connection;
@@ -930,6 +931,11 @@ enum MessageCommand {
         thread_or_id: String,
         /// Message ID from wx messages list, checked to belong to the chat.
         id: Option<String>,
+    },
+    /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
+    Article {
+        /// Message ID from wx messages list (the id field).
+        id: String,
     },
     /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
