@@ -24,6 +24,8 @@ on:
       - '.github/workflows/prune-refs.yml'
       - '.github/workflows/ui-screenshots.yml'
       - '.github/workflows/visual-approval.yml'
+      - '.github/workflows/soak.yml'
+      - '.github/workflows/interfaces.yml'
       - '.github/actions/apt-install/**'
       # The helper tests cover several script folders, and the code-size job
       # measures every script.
@@ -69,6 +71,9 @@ jobs:
               - '.github/workflows/prune-refs.yml'
               - '.github/workflows/ui-screenshots.yml'
               - '.github/workflows/visual-approval.yml'
+              - '.github/workflows/soak.yml'
+              - '.github/workflows/interfaces.yml'
+              - '.github/workflows/rust-crates.yml'
             release:
               - 'scripts/release/crates*'
               - 'scripts/release/sync-version*'
