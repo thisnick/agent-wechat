@@ -1,7 +1,8 @@
 //! WeCom contact sync through the daemon: CGI 810 in the message journal,
 //! the CGI 15031 stream and its `sync_12` publication, command handling, and
-//! queued lookups. Reply bytes follow the shapes in the protocol crate's
-//! tests (hand-written there from the Linux static report); values are made up.
+//! queued lookups; also the contact drain's (CGI 8674) request scenes. Reply
+//! bytes follow the shapes in the protocol crate's tests (hand-written there
+//! from the Linux static report); values are made up.
 use super::*;
 use std::collections::VecDeque;
 use std::sync::Mutex as StdMutex;
@@ -455,4 +456,87 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
         .unwrap();
     core.publish_openim_checkpoint("one", &fence).unwrap();
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b7");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_contact_drain_echoes_the_notify_sequence_and_sends_0_at_login() {
+    // ReliableSyncResponse pages, hand-written: {1: ok, 2: flag, 3: sync_11}.
+    let page = |flag: u64, value: u64| {
+        let cursor = p::bytes(
+            1,
+            &p::message(&[p::uint(1, 11), p::uint(2, value)]).unwrap(),
+        );
+        p::message(&[ok(), p::uint(2, flag), p::bytes(3, &cursor)]).unwrap()
+    };
+    let upstream = WeCom::answer(vec![
+        (8674, page(1, 1)),
+        (8674, page(0, 2)),
+        (8674, page(0, 3)),
+    ]);
+    let (_dir, _store, core, fence) = fixture(upstream.clone());
+    set_sync_key(&core, &key(&[(1, 5)]));
+    core.drain_contact_sync("one", &fence, ContactSyncScene::Notified, 0x4000004)
+        .await
+        .unwrap();
+    core.drain_contact_sync("one", &fence, ContactSyncScene::Login, 0)
+        .await
+        .unwrap();
+    let sent = upstream.sent.lock().unwrap().clone();
+    let request = |body: &[u8]| {
+        let fields = p::decode(body).unwrap();
+        (
+            p::scalar(&fields, 2).unwrap(),
+            p::scalar(&fields, 3).unwrap(),
+        )
+    };
+    // A notice's sequence on scene 3, kept on the scene 4 page; 0 at login.
+    let scenes: Vec<_> = sent.iter().map(|(_, body)| request(body)).collect();
+    assert_eq!(scenes, [(3, 0x4000004), (4, 0x4000004), (7, 0)]);
+}
+
+/// A push connection the contact drain never uses.
+struct UnusedPush;
+impl crate::upstream::PushConnection for UnusedPush {
+    fn sync(
+        &mut self,
+        _: &mut AccountState,
+        _: &[u8],
+        _: u32,
+    ) -> Result<wechat_protocol::wire::SyncBatch> {
+        anyhow::bail!("unexpected sync")
+    }
+    fn heartbeat(
+        &mut self,
+        _: &mut AccountState,
+        _: &[u8],
+    ) -> Result<wechat_protocol::wire::Heartbeat> {
+        anyhow::bail!("unexpected heartbeat")
+    }
+    fn poll(
+        &mut self,
+        _: std::time::Duration,
+    ) -> Result<Option<wechat_protocol::push::Notification>> {
+        anyhow::bail!("unexpected poll")
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_on() {
+    // A rejected 8674 reply, {1: {1: 1}}.
+    let rejected = p::bytes(1, &p::uint(1, 1));
+    let upstream = WeCom::answer(vec![(8674, rejected)]);
+    let (_dir, store, core, fence) = fixture(upstream);
+    set_sync_key(&core, &key(&[(1, 5)]));
+    let notice = wechat_protocol::push::Notification {
+        command: 356,
+        selector: 0,
+    };
+    assert!(notice.is_contact_notice());
+    core.on_push_notice("one", Box::new(UnusedPush), &fence, notice)
+        .await
+        .unwrap();
+    let failed = store.events("one", 0, 200).unwrap();
+    assert!(failed
+        .iter()
+        .any(|e| e.kind == "contacts.sync" && e.data["state"] == "failed"));
 }

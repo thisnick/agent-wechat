@@ -243,6 +243,7 @@ pub(crate) fn validate_contact_rpc(request: &ContactRpc) -> Result<()> {
         667 => "addopenimcontact",
         806 => "openimoplog",
         810 => "openimsync",
+        8674 => "contactsync",
         853 => "verifyopenimcontact",
         15031 => "openimcontactsync",
         _ => bail!("invalid_contact_rpc"),
