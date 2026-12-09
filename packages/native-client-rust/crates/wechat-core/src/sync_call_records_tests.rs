@@ -17,7 +17,7 @@ fn bubble(room_type: u32, red_dot: u32, text: &str, timestamp_ms: u64) -> String
 }
 
 // A type-50 AddMsg with a Status, MsgSource and MsgSeq the saved row must not
-// take, and field 15 when given.
+// take, and field 15 when given. A server ID of 0 leaves field 12 out.
 fn call_command(
     from: &str,
     to: &str,
@@ -37,9 +37,11 @@ fn call_command(
         p::bytes(8, &p::buffer(b"")),
         p::uint(9, time.into()),
         p::bytes(10, b"<msgsource><tmp_node/></msgsource>"),
-        p::uint(12, sid),
         p::uint(13, 9),
     ];
+    if sid != 0 {
+        fields.push(p::uint(12, sid));
+    }
     if let Some(value) = f15 {
         fields.push(p::uint(15, value));
     }
@@ -346,6 +348,37 @@ fn ringing_invitations_and_group_records_are_skipped() {
     assert!(call_rows(&core, "peer").is_empty());
     assert!(call_rows(&core, room).is_empty());
     assert!(events(&store, "message.committed").is_empty());
+}
+
+#[test]
+fn a_record_without_a_server_id_never_holds_the_batch() {
+    let (_temporary, store, core) = fixture();
+    // A bubble without field 12 is skipped as handled, as before.
+    core.apply_sync_command(
+        "one",
+        &call_command("peer", OWN, &bubble(1, 1, "Not answered", 0), 0, 500, None),
+        "no-sid",
+        "live",
+    )
+    .unwrap();
+    assert!(store.runtime("one", "no-sid").unwrap().is_some());
+    assert!(store
+        .runtime("one", "skipped-control:no-sid")
+        .unwrap()
+        .is_some());
+    assert!(call_rows(&core, "peer").is_empty());
+    // An expired legacy invitation never uses it: it is saved under its room.
+    let invite =
+        "<voipinvitemsg><roomid>55667788</roomid><invitetype>1</invitetype></voipinvitemsg>";
+    core.apply_sync_command(
+        "one",
+        &call_command("peer", OWN, invite, 0, 1_000, None),
+        "legacy-no-sid",
+        "live",
+    )
+    .unwrap();
+    let [row] = call_rows(&core, "peer").try_into().unwrap();
+    assert_eq!(row.server_message_id.as_deref(), Some("55667788"));
 }
 
 #[test]

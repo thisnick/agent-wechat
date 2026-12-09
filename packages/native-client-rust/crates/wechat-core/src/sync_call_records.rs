@@ -39,10 +39,6 @@ impl Core {
         if is_group_chat_id(&message.peer) {
             return Err(message_blocker(message).into());
         }
-        let sid = message
-            .server_message_id
-            .as_deref()
-            .context(codes::MISSING_MESSAGE_SERVER_IDENTITY)?;
         let now = chrono::Utc::now().timestamp();
         let parsed = std::str::from_utf8(&message.content)
             .ok()
@@ -53,6 +49,11 @@ impl Core {
                 if !bubble.names_call() {
                     return self.call_record_not_saved(step, NotSaved::CallRecordWithoutCall);
                 }
+                // A bubble is saved under its server ID; one without it is
+                // skipped as handled, as every call record was before.
+                let Some(sid) = message.server_message_id.as_deref() else {
+                    return Err(message_blocker(message).into());
+                };
                 CallRow {
                     server_id: sid.to_owned(),
                     created_at: bubble.created_at().unwrap_or(now),
