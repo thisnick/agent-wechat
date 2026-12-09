@@ -189,6 +189,26 @@ impl Store {
         })
     }
 
+    /// The comment IDs that comment jobs on post `moment_id`, other than
+    /// `except`, recorded.
+    pub fn recorded_moment_comment_ids(
+        &self,
+        account: &str,
+        moment_id: &str,
+        except: &str,
+    ) -> Result<Vec<String>> {
+        self.control(account, |db| {
+            let mut query = db.prepare(
+                "SELECT json_extract(o.result_json,'$.commentId') FROM moment_comments c \
+                 JOIN operations o ON o.id=c.operation_id WHERE o.id!=?2 \
+                 AND json_extract(o.result_json,'$.momentId')=?1 \
+                 AND json_extract(o.result_json,'$.commentId') IS NOT NULL",
+            )?;
+            let rows = query.query_map(params![moment_id, except], |r| r.get::<_, String>(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// Persist a new queued Moments comment with its key, request hash, client
     /// ID and sealed request, or return the comment already stored under the
     /// key (`false`). The same key with another request hash is

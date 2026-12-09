@@ -26,7 +26,8 @@ use std::sync::Arc;
 use wechat_error::{codes, ErrorCode};
 use wechat_profile::SqlValue;
 use wechat_protocol::moments::{
-    comment_client_id, CommentKind, CommentRequest, ReplyTarget, SnsObject, MAX_COMMENT_BYTES,
+    comment_client_id, CommentKind, CommentRequest, ReplyTarget, SnsCommentInfo, SnsObject,
+    MAX_COMMENT_BYTES,
 };
 use wechat_store::{MomentCommentPhase, Operation, MOMENT_COMMENT_KIND};
 
@@ -81,14 +82,17 @@ impl CommentPlan {
     }
 
     /// The new comment's API ID in the post WeChat returned: this account's
-    /// newest comment with this text that the post did not hold before.
-    fn new_comment(&self, object: &SnsObject) -> Option<String> {
-        object
+    /// comment with this text and reply target that the post did not hold
+    /// when the job was admitted and that no other comment job on the post
+    /// recorded (`taken`). `None` when no comment fits, or more than one: a
+    /// wrong ID would let a later deletion remove another comment.
+    fn new_comment(&self, object: &SnsObject, taken: &[String]) -> Option<String> {
+        let mut fits = object
             .comments
             .iter()
             .filter(|c| c.username == self.own && c.content == self.text)
             .filter(|c| !self.known.contains(&(c.comment_id, c.comment_id2)))
-            .max_by_key(|c| (c.create_time, c.comment_id2, c.comment_id))
+            .filter(|c| self.answers_the_same(c))
             .map(|c| {
                 if c.comment_id2 != 0 {
                     c.comment_id2.to_string()
@@ -96,6 +100,21 @@ impl CommentPlan {
                     c.comment_id.to_string()
                 }
             })
+            .filter(|id| !taken.contains(id));
+        let first = fits.next()?;
+        fits.next().is_none().then_some(first)
+    }
+
+    /// Whether a comment answers the comment this one answers, or none when
+    /// this one is not a reply.
+    fn answers_the_same(&self, comment: &SnsCommentInfo) -> bool {
+        match &self.reply {
+            None => comment.reply_comment_id == 0 && comment.reply_comment_id2 == 0,
+            Some(r) => {
+                (r.comment_id2 != 0 && comment.reply_comment_id2 == r.comment_id2)
+                    || (r.comment_id != 0 && comment.reply_comment_id == r.comment_id)
+            }
+        }
     }
 }
 
@@ -412,6 +431,17 @@ impl Core {
         Ok(())
     }
 
+    /// The comment IDs other comment jobs on the plan's post recorded.
+    fn recorded_comment_ids(
+        &self,
+        account: &str,
+        id: &str,
+        plan: &CommentPlan,
+    ) -> Result<Vec<String>> {
+        self.store
+            .recorded_moment_comment_ids(account, &plan.id.to_string(), id)
+    }
+
     /// After WeChat accepted a comment whose reply held no post that could be
     /// read, read the post again with the single-post request, store it and
     /// take the new comment's ID from it: this account's newest comment with
@@ -435,7 +465,8 @@ impl Core {
             let Some(object) = object else {
                 return Ok(());
             };
-            let comment = plan.new_comment(&object);
+            let taken = self.recorded_comment_ids(account, id, plan)?;
+            let comment = plan.new_comment(&object, &taken);
             self.store_reaction_post(account, plan.id, Some(object))
                 .await?;
             if comment.is_some() {
@@ -471,7 +502,12 @@ impl Core {
         )?)?;
         match reply {
             Ok(object) => {
-                let comment = object.as_ref().and_then(|o| plan.new_comment(o));
+                // WeChat accepted it: a failed lookup leaves the ID unset
+                // rather than the outcome unknown.
+                let comment = match self.recorded_comment_ids(account, id, &plan) {
+                    Ok(taken) => object.as_ref().and_then(|o| plan.new_comment(o, &taken)),
+                    Err(_) => None,
+                };
                 set(&mut op, |r| {
                     r.remote_outcome = MomentCommentOutcome::Accepted;
                     r.comment_id = comment;
@@ -512,5 +548,71 @@ impl Core {
                 Err(error)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(reply: Option<i32>) -> CommentPlan {
+        CommentPlan {
+            id: 1,
+            author: "wxid_author".into(),
+            own: "wxid_self".into(),
+            own_nickname: "Self".into(),
+            text: "hello".into(),
+            create_time: 1,
+            client_id: "sns_comment:1_1_0".into(),
+            reply: reply.map(|comment_id| PlanReply {
+                comment_id,
+                comment_id2: 0,
+                username: "wxid_friend".into(),
+                nickname: String::new(),
+                kind: 2,
+                source: 0,
+                create_time: 1,
+            }),
+            known: vec![(41, 0)],
+        }
+    }
+
+    fn comment(id: i32, reply: i32) -> SnsCommentInfo {
+        SnsCommentInfo {
+            username: "wxid_self".into(),
+            content: "hello".into(),
+            comment_id: id,
+            reply_comment_id: reply,
+            ..Default::default()
+        }
+    }
+
+    fn post(comments: Vec<SnsCommentInfo>) -> SnsObject {
+        SnsObject {
+            id: 1,
+            comments,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_new_comment_is_the_only_one_that_fits() {
+        let plain = plan(None);
+        // Comment 41 was there before and 42 is another job's.
+        let taken = vec!["42".to_owned()];
+        let object = post(vec![comment(41, 0), comment(42, 0), comment(43, 0)]);
+        assert_eq!(plain.new_comment(&object, &taken).as_deref(), Some("43"));
+        // Two comments with the same text that fit: neither is taken.
+        let two = post(vec![comment(43, 0), comment(44, 0)]);
+        assert_eq!(plain.new_comment(&two, &[]), None);
+        // The reply target must match: a reply for a plain comment, and the
+        // other way round, does not fit.
+        let mixed = post(vec![comment(44, 9), comment(45, 0)]);
+        assert_eq!(plain.new_comment(&mixed, &[]).as_deref(), Some("45"));
+        assert_eq!(
+            plan(Some(9)).new_comment(&mixed, &[]).as_deref(),
+            Some("44")
+        );
+        assert_eq!(plan(Some(8)).new_comment(&mixed, &[]), None);
     }
 }
