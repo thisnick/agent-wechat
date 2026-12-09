@@ -76,9 +76,7 @@ impl Core {
     }
 
     /// Clear freshness once the record's row is written: its flag, or the
-    /// saved one its field controls keep, is then canonical. A contact lookup
-    /// that gave up settles its queuing receipt here too, leaving the saved
-    /// flag canonical.
+    /// saved one its field controls keep, is then canonical.
     pub(super) fn settle_contact_privacy_projection(
         &self,
         account: &str,
@@ -94,13 +92,7 @@ impl Core {
         {
             return Ok(());
         }
-        let current = match self.profile_reader_owned(account)?.contact(username) {
-            Ok(current) => current,
-            // No saved row (a lookup gave up on a contact the profile never
-            // had): there is no flag to make canonical.
-            Err(wechat_profile::ProfileError::NotCached) => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
+        let current = self.profile_reader_owned(account)?.contact(username)?;
         let Some(SqlValue::Integer(flag)) = current.raw_fields.get("flag") else {
             return Ok(());
         };
@@ -109,5 +101,30 @@ impl Core {
             .clear_runtime(account, &key("unresolved", username))?;
         self.settle_contact_relationship(account, username, flag & 1 != 0, receipt)?;
         self.settle_partial_contact_privacy(account, username)
+    }
+
+    /// Clear the unresolved mark `receipt` left when no record will settle
+    /// it: a contact lookup that gave up after WeChat answered leaves the
+    /// saved flag canonical. Only the mark is cleared; pending friend and
+    /// privacy operations stay pending until a readable record arrives.
+    /// Returns whether a mark was cleared.
+    pub(super) fn release_contact_privacy(
+        &self,
+        account: &str,
+        username: &str,
+        receipt: &str,
+    ) -> Result<bool> {
+        let unresolved = key("unresolved", username);
+        if self
+            .store
+            .runtime(account, &key("revision", username))?
+            .as_deref()
+            != Some(receipt.as_bytes())
+            || self.store.runtime(account, &unresolved)?.is_none()
+        {
+            return Ok(false);
+        }
+        self.store.clear_runtime(account, &unresolved)?;
+        Ok(true)
     }
 }

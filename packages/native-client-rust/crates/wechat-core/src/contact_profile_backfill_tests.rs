@@ -15,13 +15,15 @@ fn record(username: &str) -> Vec<u8> {
 
 /// Answers contact lookups with each requested friend's record and keeps
 /// the requests. It fails them all while `fail` is set, fails any request
-/// naming `broken`, and answers `unsettled` with result code 5 and no record.
+/// naming `broken`, answers `unsettled` with result code 5 and no record,
+/// and gives `unreadable` a record whose field controls can't be read.
 #[derive(Default)]
 struct Lookups {
     requests: Mutex<Vec<Vec<String>>>,
     fail: bool,
     broken: Option<&'static str>,
     unsettled: Option<&'static str>,
+    unreadable: Option<&'static str>,
 }
 impl crate::upstream::Upstream for Lookups {
     fn kind(&self) -> crate::upstream::UpstreamKind {
@@ -40,7 +42,14 @@ impl crate::upstream::Upstream for Lookups {
             p::bytes(1, &p::int32(1, 0)),
             p::uint(2, answered.len() as u64),
         ];
-        fields.extend(answered.iter().map(|id| p::bytes(3, &record(id))));
+        fields.extend(answered.iter().map(|id| {
+            if Some(id.as_str()) == self.unreadable {
+                // Field 89 whose list count is text.
+                p::bytes(3, &[record(id), p::bytes(89, &p::bytes(1, b"x"))].concat())
+            } else {
+                p::bytes(3, &record(id))
+            }
+        }));
         fields.extend(ids.iter().map(|id| {
             p::uint(
                 4,
@@ -190,4 +199,23 @@ fn lookups_that_never_reach_wechat_count_against_no_friend() {
     assert_eq!(job.pending.len(), 2);
     assert!(job.failures.is_empty());
     assert_eq!(job.retries, 1);
+}
+
+#[test]
+fn a_friend_whose_record_cant_be_read_stays_pending() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let lookups = Arc::new(Lookups {
+        unreadable: Some("peer"),
+        ..Default::default()
+    });
+    use_upstream(&mut core, lookups.clone());
+    core.queue_contact_profile_backfill("one").unwrap();
+    assert!(core.backfill_contact_profiles("one").unwrap().is_some());
+    assert!(rebuilt(&core, "other"));
+    assert!(!rebuilt(&core, "peer"));
+    // Nothing was saved for it, so it is asked again later.
+    let job = saved_job(&core);
+    assert_eq!(job.pending, ["peer"]);
+    assert_eq!(job.failures.get("peer"), Some(&1));
+    assert_eq!(job.last_error.as_deref(), Some("unsettled:1"));
 }

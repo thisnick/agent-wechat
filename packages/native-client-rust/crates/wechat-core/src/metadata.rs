@@ -270,17 +270,19 @@ impl Core {
     }
     /// Every record replaces the flag column, which holds the pin bit, or
     /// keeps the saved one: either way the saved row is current once written.
+    /// Returns whether the mark was cleared.
     pub(super) fn settle_contact_pinning(
         &self,
         account: &str,
         username: &str,
         receipt: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let key = format!("contact-pinning-unresolved:{username}");
-        if self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
-            self.store.clear_runtime(account, &key)?;
+        if self.store.runtime(account, &key)?.as_deref() != Some(receipt.as_bytes()) {
+            return Ok(false);
         }
-        Ok(())
+        self.store.clear_runtime(account, &key)?;
+        Ok(true)
     }
     /// This is an unresolved-work marker, never a second stored preference.
     /// Receipt phases keep an old retained update from invalidating a newer read.
@@ -306,18 +308,20 @@ impl Core {
         self.store.put_runtime(account, &phase, b"1")?;
         Ok(())
     }
+    /// Returns whether the mark was cleared.
     pub(super) fn settle_contact_notifications(
         &self,
         account: &str,
         username: &str,
         receipt: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let key = format!("contact-notifications-unresolved:{username}");
         // Do not clear uncertainty introduced by a later contact receipt.
-        if self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
-            self.store.clear_runtime(account, &key)?;
+        if self.store.runtime(account, &key)?.as_deref() != Some(receipt.as_bytes()) {
+            return Ok(false);
         }
-        Ok(())
+        self.store.clear_runtime(account, &key)?;
+        Ok(true)
     }
     pub(crate) fn start_metadata(
         self: &Arc<Self>,

@@ -9,9 +9,11 @@
 //!
 //! A reply whose record for the contact can't be read either (malformed field
 //! controls) doesn't settle it: the lookup is retried like a failed one. When
-//! the lookups give up, the pin, mute and privacy state that the queuing update
-//! marked uncertain is settled, so the profile's saved values stand, as when
-//! the official client can't parse a record. Marks a later receipt set stay.
+//! the lookups give up after WeChat answered at least once, the pin, mute and
+//! privacy marks left by the receipts that queued the lookup are released, so
+//! the profile's saved values stand, as when the official client can't parse a
+//! record. Marks a later receipt set stay, and so do pending friend and privacy
+//! operations. When every attempt failed to reach WeChat, the marks stay too.
 use super::*;
 
 /// Retry delays grow from 30 seconds to an hour; a refresh is dropped after this
@@ -20,6 +22,8 @@ const MAX_ATTEMPTS: u8 = 8;
 /// Lookups sent per pass, so a backlog acknowledged at once (for example
 /// after a startup replay) is spread over several ticks.
 const LOOKUPS_PER_PASS: usize = 10;
+/// Earlier queuing receipts a re-queued lookup keeps.
+const MAX_EARLIER: usize = 16;
 
 /// Why a lookup didn't settle its contact, as the `contacts.lookup` event
 /// reports it.
@@ -40,10 +44,18 @@ enum LookupFailure {
 struct RemarkRefresh {
     contact: String,
     source: String,
+    /// Receipts that queued this lookup before `source` replaced them, oldest
+    /// first. Their marks wait for this lookup too.
+    #[serde(default)]
+    earlier: Vec<String>,
     epoch: Option<Vec<u8>>,
     attempts: u8,
     #[serde(default)]
     not_before: i64,
+    /// Whether WeChat answered an attempt, with a record that couldn't be
+    /// read or no answer for the contact, rather than every attempt failing.
+    #[serde(default)]
+    answered: bool,
 }
 
 fn key(contact: &str) -> String {
@@ -55,7 +67,8 @@ fn key(contact: &str) -> String {
 
 impl Core {
     /// Queue (or re-queue) an exact lookup for a contact whose remark changed.
-    /// Repeated changes to one contact share a single queued lookup.
+    /// Repeated changes to one contact share a single queued lookup, which
+    /// keeps the receipts that queued it under the same session.
     pub(super) fn queue_remark_refresh(
         &self,
         account: &str,
@@ -63,12 +76,28 @@ impl Core {
         source: &str,
     ) -> Result<()> {
         let key = key(contact);
+        let epoch = self.store.runtime(account, "logout-epoch")?;
+        let replaced = self
+            .queued_remark_refresh(account, &key)?
+            .filter(|job| job.epoch == epoch);
+        let (mut earlier, answered) = match replaced {
+            Some(mut job) => {
+                job.earlier.push(job.source);
+                (job.earlier, job.answered)
+            }
+            None => (Vec::new(), false),
+        };
+        let mut seen = std::collections::HashSet::from([source.to_owned()]);
+        earlier.retain(|receipt| seen.insert(receipt.clone()));
+        earlier.drain(..earlier.len().saturating_sub(MAX_EARLIER));
         let job = RemarkRefresh {
             contact: contact.to_owned(),
             source: source.to_owned(),
-            epoch: self.store.runtime(account, "logout-epoch")?,
+            earlier,
+            epoch,
             attempts: 0,
             not_before: 0,
+            answered,
         };
         self.store.put_runtime(
             account,
@@ -79,6 +108,15 @@ impl Core {
         // next scheduled one, which can be 30 seconds away.
         self.wake_account(account);
         Ok(())
+    }
+
+    /// The lookup queued under `key`. One this build can't open counts as
+    /// none: the caller replaces it.
+    fn queued_remark_refresh(&self, account: &str, key: &str) -> Result<Option<RemarkRefresh>> {
+        Ok(self.store.runtime(account, key)?.and_then(|sealed| {
+            let plain = self.vault.open_record(account, key, &sealed).ok()?;
+            serde_json::from_slice(&plain).ok()
+        }))
     }
 
     /// Run due remark lookups. Local repair passes `allow_fetch = false` and does
@@ -133,7 +171,7 @@ impl Core {
                     Ok(_) => (LookupFailure::Unanswered, None),
                     Err(error) => (
                         LookupFailure::Failed,
-                        wechat_error::ErrorCode::of(&error).map(|code| code.to_string()),
+                        Some(format!("{error:#}").chars().take(500).collect()),
                     ),
                 };
             self.retry_remark_refresh(account, &key, job, now, (failure, error))?;
@@ -145,10 +183,10 @@ impl Core {
     }
 
     /// Count a lookup that didn't settle its contact and schedule the next one.
-    /// After [`MAX_ATTEMPTS`] the lookup is dropped and the profile's saved
-    /// values stand: the pin, mute and privacy marks its queuing update (the
-    /// job's `source`) set are settled. Each settle helper clears a mark only
-    /// while it still names that receipt, so a later receipt's marks stay.
+    /// After [`MAX_ATTEMPTS`] the lookup is dropped. If WeChat answered any
+    /// attempt, the marks its queuing receipts left are released first; if
+    /// releasing fails, the lookup stays queued and the next tick drops it
+    /// again. A drop is always reported, and so is each unreadable reply.
     fn retry_remark_refresh(
         &self,
         account: &str,
@@ -158,35 +196,22 @@ impl Core {
         (failure, error): (LookupFailure, Option<String>),
     ) -> Result<()> {
         job.attempts = job.attempts.saturating_add(1);
+        job.answered |= failure != LookupFailure::Failed;
         let dropped = job.attempts >= MAX_ATTEMPTS;
-        if dropped {
-            let marks = self
-                .settle_contact_notifications(account, &job.contact, &job.source)
-                .and_then(|()| self.settle_contact_pinning(account, &job.contact, &job.source))
-                .and_then(|()| {
-                    self.settle_contact_privacy_projection(account, &job.contact, &job.source)
-                });
-            // Drop the lookup even if settling failed, so it isn't sent again
-            // on every tick.
-            self.clear_remark_refresh(account, key, &job.source)?;
-            marks?;
-            // Clients refetch the contact, whose mute and privacy now read
-            // the saved values.
-            self.store.append_event(
-                account,
-                "contacts.updated",
-                &json!({"contactId":job.contact,"origin":"lookup"}),
-            )?;
-        } else {
+        let released = if !dropped {
             job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
             self.store.put_runtime(
                 account,
                 key,
                 &self.vault.seal(account, key, &serde_json::to_vec(&job)?)?,
             )?;
-        }
-        // Network retries stay quiet as before; an unreadable reply, and any
-        // drop, is reported so the uncertain state isn't silent.
+            false
+        } else {
+            let released = job.answered && self.release_lookup_marks(account, &job)?;
+            self.clear_remark_refresh(account, key, &job.source)?;
+            released
+        };
+        // Network retries stay quiet as before.
         if dropped || failure == LookupFailure::RecordUnreadable {
             self.store.append_event(
                 account,
@@ -194,7 +219,30 @@ impl Core {
                 &json!({"contactId":job.contact,"state":if dropped {"dropped"} else {"retrying"},"reason":failure,"attempts":job.attempts,"error":error}),
             )?;
         }
+        if released {
+            // Clients refetch the contact, whose mute, pin and privacy now
+            // read the saved values.
+            self.store.append_event(
+                account,
+                "contacts.updated",
+                &json!({"contactId":job.contact,"origin":"lookup"}),
+            )?;
+        }
         Ok(())
+    }
+
+    /// Release the pin, mute and privacy marks the receipts that queued this
+    /// lookup left, so the profile's saved values stand. Each mark is cleared
+    /// only while it still names one of those receipts. Returns whether any
+    /// mark was cleared.
+    fn release_lookup_marks(&self, account: &str, job: &RemarkRefresh) -> Result<bool> {
+        let mut released = false;
+        for receipt in job.earlier.iter().chain([&job.source]) {
+            released |= self.settle_contact_notifications(account, &job.contact, receipt)?;
+            released |= self.settle_contact_pinning(account, &job.contact, receipt)?;
+            released |= self.release_contact_privacy(account, &job.contact, receipt)?;
+        }
+        Ok(released)
     }
 
     /// Whether a remark change for this contact is waiting for its lookup.
@@ -242,294 +290,5 @@ pub(super) fn remark_lookups(store: &Store) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use wechat_protocol::{protobuf as p, wire::SyncCommand};
-
-    /// A pushed or looked-up `ModContact` for "peer" carrying only names, with
-    /// field 89 controlling the remark fields (scope 1, the given version).
-    fn record(remark: &str, version: u64, controls: &[u64]) -> Vec<u8> {
-        let mut fields = vec![
-            p::bytes(1, &p::bytes(1, b"peer")),
-            p::bytes(2, &p::bytes(1, b"Peer nickname")),
-        ];
-        for n in [10, 11, 12] {
-            fields.push(p::bytes(n, &p::bytes(1, remark.as_bytes())));
-        }
-        let mut control = vec![
-            p::uint(1, 1),
-            p::uint(2, version),
-            p::uint(3, controls.len() as u64),
-        ];
-        for id in controls {
-            control.push(p::bytes(4, &p::uint(1, *id)));
-        }
-        let control = p::message(&control).unwrap();
-        fields.push(p::bytes(
-            89,
-            &p::message(&[p::uint(1, 1), p::bytes(2, &control)]).unwrap(),
-        ));
-        p::message(&fields).unwrap()
-    }
-    /// Answers every lookup of "peer" with `record` (CGI 182, result 0) and
-    /// counts the lookups.
-    struct Answer {
-        record: Vec<u8>,
-        lookups: Arc<std::sync::atomic::AtomicUsize>,
-    }
-    impl crate::upstream::Upstream for Answer {
-        fn kind(&self) -> crate::upstream::UpstreamKind {
-            crate::upstream::UpstreamKind::Native
-        }
-        fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
-            assert_eq!(ids, ["peer"]);
-            self.lookups.fetch_add(1, Ordering::SeqCst);
-            p::message(&[
-                p::bytes(1, &p::int32(1, 0)),
-                p::uint(2, 1),
-                p::bytes(3, &self.record),
-                p::uint(4, 0),
-            ])
-        }
-    }
-    /// Answer lookups with `record` from now on. Returns the lookup count.
-    fn answer(core: &mut Arc<Core>, record: Vec<u8>) -> Arc<std::sync::atomic::AtomicUsize> {
-        let lookups = Arc::default();
-        Arc::get_mut(&mut Arc::get_mut(core).unwrap().shared)
-            .unwrap()
-            .upstream = Arc::new(Answer {
-            record,
-            lookups: Arc::clone(&lookups),
-        });
-        lookups
-    }
-    fn lookups(count: &std::sync::atomic::AtomicUsize) -> usize {
-        count.load(Ordering::SeqCst)
-    }
-    fn saved_remark(core: &Core) -> Option<String> {
-        core.profile_reader_owned("one")
-            .unwrap()
-            .contact("peer")
-            .unwrap()
-            .remark
-    }
-    fn queued(core: &Core) -> usize {
-        remark_lookups(&core.store)
-    }
-    /// Make the queued lookup of "peer" due now, as if its retry delay had
-    /// passed. Returns its failed attempts so far.
-    fn make_due(core: &Core) -> u8 {
-        let key = key("peer");
-        let sealed = core.store.runtime("one", &key).unwrap().unwrap();
-        let mut job: RemarkRefresh =
-            serde_json::from_slice(&core.vault.open_record("one", &key, &sealed).unwrap()).unwrap();
-        assert!(job.not_before > chrono::Utc::now().timestamp());
-        job.not_before = 0;
-        let sealed = core
-            .vault
-            .seal("one", &key, &serde_json::to_vec(&job).unwrap())
-            .unwrap();
-        core.store.put_runtime("one", &key, &sealed).unwrap();
-        job.attempts
-    }
-    /// The receipts that left the notifications, pin and privacy of "peer"
-    /// uncertain, `None` where settled.
-    fn marks(core: &Core) -> Vec<Option<String>> {
-        ["notifications", "pinning", "privacy"]
-            .map(|kind| {
-                core.store
-                    .runtime("one", &format!("contact-{kind}-unresolved:peer"))
-                    .unwrap()
-                    .map(|receipt| String::from_utf8(receipt).unwrap())
-            })
-            .to_vec()
-    }
-    /// The mute state a thread listing shows for "peer", `null` while unknown.
-    fn muted(core: &Core) -> Value {
-        let mut rows = [json!({"id":"peer"})];
-        let reader = core.profile_reader("one").unwrap();
-        core.thread_summaries("one", &mut rows, &reader, Some("synthetic_self"))
-            .unwrap();
-        rows[0]["muted"].clone()
-    }
-    /// Check that `receipt` left "peer" uncertain: mute reads as unknown and
-    /// privacy reads fail.
-    fn assert_uncertain(core: &Core, receipt: &str) {
-        assert_eq!(marks(core), vec![Some(receipt.to_owned()); 3]);
-        assert!(muted(core).is_null());
-        let error = core.contact_privacy("one", "peer").unwrap_err();
-        assert!(wechat_error::codes::CONTACT_PRIVACY_UNRESOLVED.is(&error));
-    }
-    /// The `contacts.lookup` events so far.
-    fn lookup_events(core: &Core) -> Vec<Value> {
-        core.store
-            .events("one", 0, 200)
-            .unwrap()
-            .into_iter()
-            .filter(|event| event.kind == "contacts.lookup")
-            .map(|event| event.data)
-            .collect()
-    }
-
-    /// A pushed record whose field controls this build can't read (the list
-    /// count is text), so it is acknowledged and looked up instead.
-    fn unreadable(remark: &str) -> SyncCommand {
-        SyncCommand {
-            id: 2,
-            payload: p::message(&[
-                p::bytes(1, &p::bytes(1, b"peer")),
-                p::bytes(10, &p::bytes(1, remark.as_bytes())),
-                p::bytes(89, &p::bytes(1, b"x")),
-            ])
-            .unwrap(),
-        }
-    }
-
-    #[test]
-    fn unreadable_controls_queue_one_lookup_that_saves_the_current_record() {
-        let (_temp, mut core) = super::super::groups::tests::fixture();
-        let waker = core.account_waker("one");
-        for receipt in ["edit-1", "edit-2"] {
-            core.apply_sync_command("one", &unreadable("Name B"), receipt, "live")
-                .unwrap();
-            assert!(core.store.runtime("one", receipt).unwrap().is_some());
-        }
-        assert_eq!(saved_remark(&core), None);
-        assert_eq!(queued(&core), 1);
-        // Queueing woke the account loop, so the lookup doesn't wait for the next tick.
-        let woken = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap()
-            .block_on(async {
-                tokio::time::timeout(std::time::Duration::from_millis(100), waker.notified()).await
-            });
-        assert!(woken.is_ok());
-
-        assert_uncertain(&core, "edit-2");
-        answer(&mut core, record("Name A", 13, &[10, 11, 12]));
-        assert_eq!(core.refresh_contact_remarks("one", false, None).unwrap(), 0);
-        assert_eq!(queued(&core), 1);
-        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 1);
-        assert_eq!(saved_remark(&core).as_deref(), Some("Name A"));
-        assert_eq!(queued(&core), 0);
-        // The readable reply settles what the update left uncertain.
-        assert_eq!(marks(&core), vec![None::<String>; 3]);
-        assert!(lookup_events(&core).is_empty());
-    }
-
-    #[test]
-    fn an_unreadable_lookup_reply_is_retried_then_the_queuing_updates_marks_clear() {
-        let (_temp, mut core) = super::super::groups::tests::fixture();
-        core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
-            .unwrap();
-        assert_uncertain(&core, "edit");
-        // WeChat's reply carries the same record, which can't be read either.
-        let count = answer(&mut core, unreadable("Name B").payload);
-        for attempt in 1..MAX_ATTEMPTS {
-            assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
-            assert_eq!(lookups(&count), usize::from(attempt));
-            assert_eq!(queued(&core), 1);
-            assert_uncertain(&core, "edit");
-            // It waits for its retry delay.
-            assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
-            assert_eq!(lookups(&count), usize::from(attempt));
-            assert_eq!(make_due(&core), attempt);
-        }
-        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
-        assert_eq!(lookups(&count), usize::from(MAX_ATTEMPTS));
-        assert_eq!(queued(&core), 0);
-        // The saved values stand: mute reads again and privacy reads work.
-        assert_eq!(marks(&core), vec![None::<String>; 3]);
-        assert_eq!(muted(&core), false);
-        assert!(core.contact_privacy("one", "peer").is_ok());
-        assert_eq!(saved_remark(&core), None);
-        let events = lookup_events(&core);
-        assert_eq!(events.len(), usize::from(MAX_ATTEMPTS));
-        for (index, event) in events.iter().enumerate() {
-            let state = if index + 1 < events.len() {
-                "retrying"
-            } else {
-                "dropped"
-            };
-            assert_eq!(
-                event,
-                &json!({"contactId":"peer","state":state,"reason":"contact_record_unreadable","attempts":index+1,"error":null})
-            );
-        }
-        // Clients are told to refetch the contact once its marks clear.
-        assert!(core.store.events("one", 0, 200).unwrap().iter().any(|event| {
-            event.kind == "contacts.updated" && event.data == json!({"contactId":"peer","origin":"lookup"})
-        }));
-    }
-
-    #[test]
-    fn a_lookup_that_gives_up_keeps_the_marks_a_newer_receipt_set() {
-        let (_temp, mut core) = super::super::groups::tests::fixture();
-        core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
-            .unwrap();
-        // A newer receipt marks the contact uncertain without queuing a
-        // lookup of its own, as a lookup reply does until it is saved.
-        let newer =
-            wechat_protocol::wire::decode_contact_record(&unreadable("Name C").payload).unwrap();
-        core.invalidate_contact_pinning("one", &newer, "newer")
-            .unwrap();
-        core.invalidate_contact_privacy("one", &newer, "newer")
-            .unwrap();
-        core.invalidate_contact_notifications("one", &newer, "newer")
-            .unwrap();
-        assert_uncertain(&core, "newer");
-        let count = answer(&mut core, unreadable("Name B").payload);
-        for attempt in 1..MAX_ATTEMPTS {
-            core.refresh_contact_remarks("one", true, None).unwrap();
-            assert_eq!(make_due(&core), attempt);
-        }
-        core.refresh_contact_remarks("one", true, None).unwrap();
-        assert_eq!(lookups(&count), usize::from(MAX_ATTEMPTS));
-        assert_eq!(queued(&core), 0);
-        assert_eq!(lookup_events(&core).last().unwrap()["state"], "dropped");
-        assert_uncertain(&core, "newer");
-    }
-
-    #[test]
-    fn a_readable_reply_after_an_unreadable_one_settles_the_contact() {
-        let (_temp, mut core) = super::super::groups::tests::fixture();
-        core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
-            .unwrap();
-        answer(&mut core, unreadable("Name B").payload);
-        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
-        assert_eq!(make_due(&core), 1);
-        assert_uncertain(&core, "edit");
-        answer(&mut core, record("Name A", 13, &[10, 11, 12]));
-        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 1);
-        assert_eq!(saved_remark(&core).as_deref(), Some("Name A"));
-        assert_eq!(queued(&core), 0);
-        assert_eq!(marks(&core), vec![None::<String>; 3]);
-        let events = lookup_events(&core);
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0]["state"], "retrying");
-    }
-
-    #[test]
-    fn a_lookup_queued_before_logout_is_dropped_without_fetching() {
-        let (_temp, mut core) = super::super::groups::tests::fixture();
-        core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
-            .unwrap();
-        assert_eq!(queued(&core), 1);
-        core.store
-            .put_runtime("one", "logout-epoch", b"later-generation")
-            .unwrap();
-        struct NoLookup;
-        impl crate::upstream::Upstream for NoLookup {
-            fn kind(&self) -> crate::upstream::UpstreamKind {
-                crate::upstream::UpstreamKind::Native
-            }
-        }
-        Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
-            .unwrap()
-            .upstream = Arc::new(NoLookup);
-        assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
-        assert_eq!(queued(&core), 0);
-        assert_eq!(saved_remark(&core), None);
-    }
-}
+#[path = "contact_remarks_tests.rs"]
+pub(super) mod tests;

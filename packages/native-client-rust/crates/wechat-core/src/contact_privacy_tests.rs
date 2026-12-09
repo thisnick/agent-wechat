@@ -587,9 +587,9 @@ fn contact_privacy_unknown_outcome_holds_other_keys_without_hiding_canonical_rea
     );
 }
 
-#[test]
-fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_desired() {
-    let (_temp, core) = super::super::groups::tests::fixture();
+/// A privacy change for "peer" that WeChat applied in part, so it waits for
+/// contact sync. Returns its operation and the change.
+fn partial_privacy_change(core: &Core) -> (Operation, ContactMutation) {
     let before = privacy_record(u32::MAX, 1, false);
     core.invalidate_contact_privacy("one", &before, "before-partial")
         .unwrap();
@@ -600,7 +600,7 @@ fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_des
         hide_my_posts: true,
         ..Default::default()
     };
-    let action = update(&core, desired);
+    let action = update(core, desired);
     let (op, _) = core
         .admit_contact("one", action.clone(), "privacy-partial")
         .unwrap();
@@ -621,7 +621,41 @@ fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_des
             &p::message(&[p::uint(1, code as i64 as u64), p::bytes(2, raw)]).unwrap(),
         ));
     }
-    receive_reply_and_finish(&core, &op, Some(p::message(&response).unwrap()));
+    receive_reply_and_finish(core, &op, Some(p::message(&response).unwrap()));
+    (op, action)
+}
+
+#[test]
+fn a_contact_lookup_that_gives_up_leaves_a_partial_privacy_change_pending() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let (op, _) = partial_privacy_change(&core);
+    let projection = |core: &Core| {
+        core.store
+            .contact_mutation("one", &op.id)
+            .unwrap()
+            .operation
+            .result["profileProjection"]
+            .clone()
+    };
+    assert_eq!(projection(&core), "awaiting_contact_sync");
+    // An update this build can't read marks privacy again, and every lookup
+    // reply for it is unreadable too.
+    let remarks = super::super::contact_remarks::tests::unreadable;
+    core.apply_sync_command("one", &remarks("Name B"), "edit", "live")
+        .unwrap();
+    super::super::contact_remarks::tests::answer(&mut core, remarks("Name B").payload);
+    super::super::contact_remarks::tests::give_up(&core);
+    // The update's mark is released, but no record showed the change's
+    // outcome, so it still waits for contact sync.
+    assert!(core.contact_privacy_resolved("one", "peer").unwrap());
+    assert_eq!(projection(&core), "awaiting_contact_sync");
+}
+
+#[test]
+fn partial_privacy_reply_reconciles_actual_snapshot_without_retry_or_forcing_desired() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    let (op, action) = partial_privacy_change(&core);
+    let before = privacy_record(u32::MAX, 1, false);
     let failed = core.store.contact_mutation("one", &op.id).unwrap();
     assert_eq!(failed.operation.state, "failed");
     assert_eq!(failed.operation.result["remoteOutcome"], "partial");
