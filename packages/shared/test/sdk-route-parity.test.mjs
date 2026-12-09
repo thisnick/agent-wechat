@@ -104,6 +104,7 @@ const CALLS = {
   syncGroups: (c) => c.syncGroups(A),
   messages: (c) => c.messages(A, "t"),
   message: (c) => c.message(A, "m"),
+  messageArticle: (c) => c.messageArticle(A, "m"),
   searchMessages: (c) => c.searchMessages(A, { query: "q" }),
   sendText: (c) => c.sendText(A, "t", "hi", KEY),
   send: (c) => c.send(A, "s"),

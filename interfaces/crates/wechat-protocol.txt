@@ -102,6 +102,10 @@ const wechat_protocol::silk::MAX_STREAM_BYTES | usize | Largest encoded stream b
 const wechat_protocol::silk::SAMPLE_RATE | u32 | MISSING DOC
 const wechat_protocol::sticker_send::STICKER_SEND_CHUNK | usize | Maximum native byte continuation; the initial probe has a present empty buffer.
 const wechat_protocol::sticker_upload::STICKER_UPLOAD_CHUNK_BYTES | usize | Maximum plaintext bytes carried by one direct sticker upload request.
+const wechat_protocol::webview_a8key::REASON_MINOR | u32 | Reason that selects the minor-mode CGI.
+const wechat_protocol::webview_a8key::REASON_OPEN | u32 | Reason for a first load of a page.
+const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened from a chat message.
+const wechat_protocol::webview_a8key::SCENE_FAVORITES | u32 | Scene of a link opened from Favorites.
 enum wechat_protocol::AccountInterrupted | #[non_exhaustive] enum | Why the account owner ended a request or a notification wait. This says nothing about whether bytes were sent; check [`NativeRequestNotSubmitted`](crate::NativeRequestNotSubmitted) for that.
 enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
 enum wechat_protocol::GroupMutation | enum | MISSING DOC
@@ -158,6 +162,7 @@ enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Wh
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
 enum wechat_protocol::transport::TransportError | #[non_exhaustive] enum | Typed transport failure categories shared across native and custom transports for retryable login-poll, call-RPC, CDN failover, and media receive-budget classification.
+enum wechat_protocol::webview_a8key::A8KeyRoute | enum | Which authorization CGI serves an address.
 field wechat_protocol::AcceptContactRequest::privacy | core::option::Option<wechat_protocol::client::contact_privacy::ContactPrivacySettings> | Optional privacy selections applied while accepting this request.
 field wechat_protocol::AcceptContactRequest::target | wechat_protocol::client::contact_requests::ContactRequestTarget | Exact resolved verification target and private ticket.
 field wechat_protocol::AccountIdentity::own_username | alloc::string::String | MISSING DOC
@@ -1466,6 +1471,17 @@ field wechat_protocol::transport::ProtocolTransport::clock | alloc::sync::Arc<dy
 field wechat_protocol::transport::ProtocolTransport::http | alloc::sync::Arc<dyn wechat_protocol::transport::HttpTransport> | HTTP transport for MMTLS short-link exchanges.
 field wechat_protocol::transport::ProtocolTransport::streams | alloc::sync::Arc<dyn wechat_protocol::transport::StreamTransport> | Raw byte-stream transport for MMTLS long-link handshakes and persistent push connections.
 field wechat_protocol::transport::ReadOutcome::Bytes::0 | usize | -
+field wechat_protocol::webview_a8key::WebA8KeyRequest::language | alloc::string::String | Client language tag, such as `zh_CN`.
+field wechat_protocol::webview_a8key::WebA8KeyRequest::reason | u32 | Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for minor mode.
+field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`] or [`SCENE_FAVORITES`].
+field wechat_protocol::webview_a8key::WebA8KeyRequest::url | alloc::string::String | The http or https address to authorize.
+field wechat_protocol::webview_a8key::WebA8KeyResponse::action_code | u32 | The server's action code. An authorized article load reports `7`.
+field wechat_protocol::webview_a8key::WebA8KeyResponse::full_url | core::option::Option<alloc::string::String> | The address to load in place of the requested one. `None` when the reply names none.
+field wechat_protocol::webview_a8key::WebA8KeyResponse::http_headers | alloc::vec::Vec<wechat_protocol::webview_a8key::WebHttpHeader> | Headers to send, unchanged, with the request for the page.
+field wechat_protocol::webview_a8key::WebA8KeyResponse::route | wechat_protocol::webview_a8key::A8KeyRoute | The CGI that answered.
+field wechat_protocol::webview_a8key::WebA8KeyResponse::share_url | core::option::Option<alloc::string::String> | The address to share in place of the loaded one, when the reply names one.
+field wechat_protocol::webview_a8key::WebHttpHeader::name | alloc::string::String | Header name.
+field wechat_protocol::webview_a8key::WebHttpHeader::value | alloc::string::String | Header value.
 field wechat_protocol::wire::AddMessage::content | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::wire::AddMessage::content_text | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::wire::AddMessage::created_at | u32 | MISSING DOC
@@ -1611,6 +1627,7 @@ fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, tr
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
 fn wechat_protocol::AsyncAccountRequest::remove_contact | async fn(&mut self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's contact relationship once.
 fn wechat_protocol::AsyncAccountRequest::reserve_file_upload | async fn(&mut self, destination: &str, client_id: &str, name: &str, length: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Reserve a file upload before sending a large file.
+fn wechat_protocol::AsyncAccountRequest::resolve_web_a8key | async fn(&mut self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account (`geta8key` family).
 fn wechat_protocol::AsyncAccountRequest::search_contact | async fn(&mut self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact by WeChat ID; does not establish friendship.
 fn wechat_protocol::AsyncAccountRequest::send_app_msg_guarded | async fn<F>(&mut self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one type-`49` application message over CGI `222` with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_app_msg_with_source | async fn(&mut self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Send one app message with AppMsg field 12 (msgsource), as a Group Note is sent, and read the server create time from the reply.
@@ -1725,6 +1742,7 @@ fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &st
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
 fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) -> anyhow::Result<T> where F: core::ops::async_function::AsyncFnOnce(&mut wechat_protocol::client::account::scoped::AsyncAccountRequest) -> anyhow::Result<T> | Execute one scoped account operation on this client's [`crate::transport::ProtocolTransport`], with the same admission, credential-generation, storage and handoff barriers as the ordinary account operations.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
+fn wechat_protocol::NativeClient::resolve_web_a8key | async fn(&self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account. The reply is credential material for the account's web session.
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
@@ -2348,6 +2366,14 @@ fn wechat_protocol::transport::TaskSpawner::spawn | required fn(&self, task: wec
 fn wechat_protocol::transport::TokioSpawner::current | fn() -> anyhow::Result<Self> | Spawn onto the Tokio runtime the caller is running in. Fails outside a runtime.
 fn wechat_protocol::transport::TokioSpawner::new | fn(handle: tokio::runtime::handle::Handle) -> Self | Spawn onto the runtime that `handle` refers to.
 fn wechat_protocol::transport::TokioStreamTransport::new | fn() -> Self | Construct a TCP stream transport.
+fn wechat_protocol::webview_a8key::A8KeyRoute::cgi_id | fn(self) -> u16 | Numeric CGI ID of this route.
+fn wechat_protocol::webview_a8key::A8KeyRoute::path | fn(self) -> &'static str | CGI path of this route.
+fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_chat | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from a chat message.
+fn wechat_protocol::webview_a8key::decode_get_a8key_response | fn(input: &[u8], route: wechat_protocol::webview_a8key::A8KeyRoute) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Decode a reply from the CGI `route`. A rejection is a [`ServiceRejected`] for [`Service::WebView`]; any other failure is a [`WebReplyInvalid`].
+fn wechat_protocol::webview_a8key::encode_fields | fn(base_request: &[u8], request: &wechat_protocol::webview_a8key::WebA8KeyRequest, request_id: u32) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body around an already built base request. `request_id` is the account's numeric ID.
+fn wechat_protocol::webview_a8key::encode_get_a8key_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body for an account.
+fn wechat_protocol::webview_a8key::select_route | fn(raw_url: &str, reason: u32) -> anyhow::Result<wechat_protocol::webview_a8key::A8KeyRoute> | Pick the CGI for an http or https address, in the Linux client's order: the minor reason first, then the three Official Account hosts by exact name, then a `wechat_pay` fragment, then the WeChat-owned domains and their subdomains.
+fn wechat_protocol::webview_a8key::webview_user_agent | fn(client_version: u32) -> alloc::string::String | The browser identification string the Linux client's web view sends, for an account's protocol client version.
 fn wechat_protocol::wire::app_attach_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a `DownloadAppAttachRequest` protobuf for CGI `221`.
 fn wechat_protocol::wire::apply_cursor | fn(prior: &[u8], incoming: &[u8], code: i32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::wire::auto_auth | fn(state: &wechat_protocol::client::AccountState, point: &[u8], computer_name: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2635,6 +2661,11 @@ impl core::clone::Clone for wechat_protocol::transport::SystemClock | impl | -
 impl core::clone::Clone for wechat_protocol::transport::TokioSpawner | impl | -
 impl core::clone::Clone for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::clone::Clone for wechat_protocol::transport::TransportError | impl | -
+impl core::clone::Clone for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
+impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
+impl core::clone::Clone for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
+impl core::clone::Clone for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
+impl core::clone::Clone for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::clone::Clone for wechat_protocol::wire::AddMessage | impl | -
 impl core::clone::Clone for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::clone::Clone for wechat_protocol::wire::AppAttachRequest | impl | -
@@ -2804,6 +2835,11 @@ impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::TransportError | impl | -
+impl core::cmp::Eq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
+impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
+impl core::cmp::Eq for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
+impl core::cmp::Eq for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::cmp::Eq for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::cmp::Eq for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::cmp::Ord for wechat_protocol::StickerId | impl | -
@@ -2968,6 +3004,11 @@ impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | im
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::TransportError | impl | -
+impl core::cmp::PartialEq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
+impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
+impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
+impl core::cmp::PartialEq for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::cmp::PartialEq for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::cmp::PartialEq for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::cmp::PartialOrd for wechat_protocol::StickerId | impl | -
@@ -3032,6 +3073,7 @@ impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | imp
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
+impl core::error::Error for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountIdentity | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountInterrupted | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountLifecycle | impl | -
@@ -3221,6 +3263,10 @@ impl core::fmt::Debug for wechat_protocol::transport::SystemClock | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::TokioSpawner | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::TransportError | impl | -
+impl core::fmt::Debug for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
+impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
+impl core::fmt::Debug for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::wire::Heartbeat | impl | -
@@ -3241,6 +3287,7 @@ impl core::fmt::Display for wechat_protocol::media::LargeFileUploadFailure | imp
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
+impl core::fmt::Display for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::hash::Hash for wechat_protocol::AccountInterrupted | impl | -
 impl core::hash::Hash for wechat_protocol::Service | impl | -
 impl core::hash::Hash for wechat_protocol::StickerId | impl | -
@@ -3317,6 +3364,8 @@ impl core::marker::Copy for wechat_protocol::transport::DestinationPolicy | impl
 impl core::marker::Copy for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::Copy for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::marker::Copy for wechat_protocol::transport::TransportError | impl | -
+impl core::marker::Copy for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
+impl core::marker::Copy for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountIdentity | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::AccountLifecycle | impl | -
@@ -3477,6 +3526,11 @@ impl core::marker::StructuralPartialEq for wechat_protocol::transport::Destinati
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::ReadOutcome | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::TransportError | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::A8KeyRoute | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebA8KeyResponse | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebHttpHeader | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::webview_a8key::WebReplyInvalid | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::wire::AppAttachChunk | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::wire::AppAttachRequest | impl | -
 impl core::ops::deref::Deref for wechat_protocol::StickerId | impl | -
@@ -3839,6 +3893,7 @@ mod wechat_protocol::sticker_packs | - | Official pack metadata reads and member
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
 mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. This operation does not send a chat message.
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
+mod wechat_protocol::webview_a8key | - | Web page authorization (`geta8key` family).
 mod wechat_protocol::wire | - | Typed numbered business messages for the supported native profile.
 struct wechat_protocol::AcceptContactRequest | struct { public fields } | Acceptance input, bound to the latest received request.
 struct wechat_protocol::AccountIdentity | struct { public fields } | MISSING DOC
@@ -4099,6 +4154,10 @@ struct wechat_protocol::transport::ProtocolTransport | struct { private fields }
 struct wechat_protocol::transport::SystemClock | #[cfg(not(target_arch = \"wasm32\"))] struct { private fields } | System-backed [`Clock`] using `std::time::Instant` and `std::time::SystemTime`.
 struct wechat_protocol::transport::TokioSpawner | struct { private fields } | [`TaskSpawner`] that runs detached account exchanges on a Tokio runtime.
 struct wechat_protocol::transport::TokioStreamTransport | struct { private fields } | [`StreamTransport`] that opens Tokio TCP connections.
+struct wechat_protocol::webview_a8key::WebA8KeyRequest | struct { public fields } | One authorization request for a web address.
+struct wechat_protocol::webview_a8key::WebA8KeyResponse | struct { public fields } | The authorization reply.
+struct wechat_protocol::webview_a8key::WebHttpHeader | struct { public fields } | One request header the reply asks the page load to carry.
+struct wechat_protocol::webview_a8key::WebReplyInvalid | struct unit | A `geta8key` reply this client could not read: not the expected message, or an address or header it will not use.
 struct wechat_protocol::wire::AddMessage | struct { public fields } | MISSING DOC
 struct wechat_protocol::wire::AppAttachChunk | struct { public fields } | One verified chunk returned by `/cgi-bin/micromsg-bin/downloadappattach`.
 struct wechat_protocol::wire::AppAttachRequest | struct { public fields } | Parameters for one `/cgi-bin/micromsg-bin/downloadappattach` chunk request.
@@ -4183,6 +4242,7 @@ variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
 variant wechat_protocol::Service::Voice | - | Voice chunk download.
+variant wechat_protocol::Service::WebView | - | Web page authorization (`geta8key` family).
 variant wechat_protocol::calls::audio_packet::LiveMediaError::AuthenticationFailed | - | The packet's authentication tag did not verify with this channel's key.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::CrossDirectionNonceReuse | - | A nonce was used by both directions, received after this channel sealed with it or sealed after the peer used it, and the transmit scope does not allow that overlap for the packet kind. The channel is now closed.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::GenerationClosed | - | The channel was already closed, or the caller's `MediaEpoch` differs from the one the channel was created with. The channel is now closed.
@@ -4379,3 +4439,8 @@ variant wechat_protocol::transport::TransportError::Disconnected | - | Connectio
 variant wechat_protocol::transport::TransportError::Interrupted | - | The connection was established but failed or closed before the response completed. CDN transfers retry the same address once for this, as for a dropped keep-alive connection, rather than failing over.
 variant wechat_protocol::transport::TransportError::ResponseTooLarge | - | The HTTP response body exceeded `HttpRequest::max_response_bytes`.
 variant wechat_protocol::transport::TransportError::Timeout | - | Connection, read, or write deadline elapsed.
+variant wechat_protocol::webview_a8key::A8KeyRoute::Minor | - | Minor-mode pages (`minor-geta8key`, CGI 812).
+variant wechat_protocol::webview_a8key::A8KeyRoute::Mp | - | Official Account and Open Platform pages (`mp-geta8key`, CGI 238).
+variant wechat_protocol::webview_a8key::A8KeyRoute::Pay | - | WeChat Pay pages (`pay-geta8key`, CGI 835).
+variant wechat_protocol::webview_a8key::A8KeyRoute::ThirdParty | - | Every other address (`3rd-geta8key`, CGI 226).
+variant wechat_protocol::webview_a8key::A8KeyRoute::WeChat | - | Other WeChat, QQ and Tenpay domains (`geta8key`, CGI 233).
