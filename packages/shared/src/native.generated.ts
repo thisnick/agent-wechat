@@ -4495,6 +4495,157 @@ next: string | null,
  * a limit on what the author shows; null otherwise.
  */
 notice: string | null, };
+export type MomentNotice = {
+/**
+ * Notice ID: the row's own ID in the profile, written in decimal. It
+ * stays the same for the notice's life and is never reused.
+ */
+id: string,
+/**
+ * What happened.
+ */
+kind: MomentNoticeKind,
+/**
+ * The post's ID, an unsigned 64-bit number written in decimal.
+ */
+momentId: string,
+/**
+ * Who did it.
+ */
+from: string,
+/**
+ * Their display name, when given.
+ */
+fromName: string | null,
+/**
+ * Comment text; empty for a like.
+ */
+text: string,
+/**
+ * The comment's ID, written in decimal, for a comment, reply or mention.
+ */
+commentId: string | null,
+/**
+ * The comment a reply answers; null for anything but a reply.
+ */
+replyTo: MomentNoticeReplyTo | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint,
+/**
+ * Whether it is unread. Notices of a muted post arrive read.
+ */
+unread: boolean,
+/**
+ * Whether it concerns this account: a mention, a reply to one of its
+ * comments, or one WeChat flags as concerning it.
+ */
+relatedToMe: boolean, };
+export type MomentNoticeKind = "like" | "comment" | "reply" | "mention" | "other";
+export type MomentNoticeReplyTo = {
+/**
+ * Its comment ID, written in decimal, or null when the notice does not
+ * name it.
+ */
+id: string | null,
+/**
+ * Its author, or null when the notice does not name them.
+ */
+user: string | null, };
+export type MomentNoticePage = {
+/**
+ * Notices, newest first.
+ */
+items: Array<MomentNotice>,
+/**
+ * The `before` value for the next page, or null at the end.
+ */
+next: string | null, };
+export type MomentCommentResult = {
+/**
+ * The post's ID, written in decimal.
+ */
+momentId: string,
+/**
+ * The ID of the comment this one replies to, when it is a reply.
+ */
+replyTo: string | null,
+/**
+ * The new comment's ID, written in decimal, once WeChat accepted it and
+ * its reply named it.
+ */
+commentId: string | null,
+/**
+ * The new comment as the profile stores it, only in the response to a
+ * `POST .../comments` made after the comment succeeded (a repeat with
+ * the same key). The operation read under `/account-operations` carries
+ * only `commentId`; read the post with `GET .../moments/{id}` for the
+ * comment itself.
+ */
+comment: MomentComment | null,
+/**
+ * Whether WeChat has the comment.
+ */
+remoteOutcome: MomentCommentOutcome,
+/**
+ * The error code when the comment failed or needs review.
+ */
+code: string | null, };
+export type MomentCommentOutcome = "not_attempted" | "unknown" | "accepted" | "rejected";
+export type MomentNoticesQuery = {
+/**
+ * Continue below this notice ID: the previous page's `next`.
+ */
+before?: string,
+/**
+ * Return at most this many notices, 1 to 100 (default 20).
+ */
+limit?: number,
+/**
+ * Only unread notices.
+ */
+unread?: boolean, };
+export type MomentCommentBody = {
+/**
+ * Comment text.
+ */
+text: string,
+/**
+ * Reply to this comment of the post, by the ID the post's comments give
+ * it. Replying to the comment of someone who is not a friend is refused.
+ */
+replyTo?: string, };
+export type MomentCommentOperation = {
+/**
+ * Operation ID, to look the operation up under `/account-operations`.
+ */
+id: string,
+/**
+ * ID of the account the operation belongs to.
+ */
+accountId: string,
+/**
+ * Always `moment_comment`.
+ */
+kind: string,
+/**
+ * `queued`, `running`, `succeeded`, `failed`, `needs_review` (WeChat may
+ * have the comment; it is never sent again) or `expired`.
+ */
+state: string,
+/**
+ * The comment's progress.
+ */
+result: MomentCommentResult,
+/**
+ * When the operation was created, as an RFC 3339 time.
+ */
+createdAt: string,
+/**
+ * When the operation last changed, as an RFC 3339 time.
+ */
+updatedAt: string, };
 export type MessageArticle = {
 /**
  * The article's address as the message carries it.
