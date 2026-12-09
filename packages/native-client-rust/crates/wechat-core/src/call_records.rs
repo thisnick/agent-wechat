@@ -93,7 +93,10 @@ const MAX_SEEN_CALLS: usize = 4096;
 /// The calls this daemon saved a server bubble for since it started, by
 /// account and invite ID or room ID. The official client keeps the same in
 /// memory and saves no second bubble for a call it already has one for; like
-/// it, this is forgotten on restart.
+/// it, this is forgotten on restart. Its two maps are keyed by the invite ID
+/// alone and by the room ID alone, across all chats, and a bubble is dropped
+/// when either ID is already there; the peer is deliberately not part of the
+/// key.
 #[derive(Default)]
 pub(crate) struct SeenCallBubbles {
     keys: std::collections::BTreeSet<(String, bool, u64)>,
