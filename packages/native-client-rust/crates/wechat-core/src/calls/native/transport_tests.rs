@@ -1272,8 +1272,6 @@ fn stage(core: &Arc<Core>, cancel: bool) {
             }],
             continuation: false,
         },
-        "synthetic",
-        "synthetic",
     )
     .unwrap();
 }

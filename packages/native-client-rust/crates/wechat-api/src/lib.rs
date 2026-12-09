@@ -2673,7 +2673,7 @@ mod tests {
     async fn event_ack_does_not_read_messages_or_change_read_generation() {
         let (_t, core, app) = setup();
         core.store
-            .append_event("one", "sync.received", &json!({"projection":"pending"}))
+            .append_event("one", "metadata.changed", &json!({"synthetic":true}))
             .unwrap();
         let (_, page) = call(
             app.clone(),

@@ -2,7 +2,8 @@
 //! passes each kind of loop began, how many are under way and how many loops
 //! are running. The soak test compares the store work done while idle with
 //! these counts, so its budget follows the work the hub did rather than how
-//! long it waited. Nothing is written to disk.
+//! long it waited. Beside them, [`SyncWork`] counts the sync work that the
+//! account event log no longer records (#1139). Nothing is written to disk.
 use crate::Core;
 use std::{
     collections::BTreeMap,
@@ -46,10 +47,40 @@ impl fmt::Display for LoopKind {
     }
 }
 
+/// Sync work counted in memory rather than appended to the account event
+/// log, where one entry per item crowded out the events consumers replay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SyncWork {
+    /// A push notice acted on.
+    PushNotice,
+    /// A sync batch received and staged.
+    SyncBatch,
+    /// A sync position published to the official profile.
+    ProfileCheckpoint,
+}
+
+impl SyncWork {
+    /// The name the counts report uses.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PushNotice => "pushNotice",
+            Self::SyncBatch => "syncBatch",
+            Self::ProfileCheckpoint => "profileCheckpoint",
+        }
+    }
+}
+
+impl fmt::Display for SyncWork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// The live counts, shared by the core and every guard it hands out.
 #[derive(Default)]
 pub(crate) struct LoopCounts {
     started: EventCounts<LoopKind>,
+    sync: EventCounts<SyncWork>,
     /// Passes under way and loops running, by kind.
     gauges: Mutex<BTreeMap<(Gauge, LoopKind), u64>>,
 }
@@ -116,6 +147,16 @@ impl Core {
         }
     }
 
+    /// The sync work counted so far, by kind.
+    pub fn sync_counts(&self) -> BTreeMap<SyncWork, u64> {
+        self.loop_counts.sync.snapshot()
+    }
+
+    /// Count one item of sync work.
+    pub(crate) fn count_sync(&self, work: SyncWork) {
+        self.loop_counts.sync.record(work);
+    }
+
     /// Count a loop of `kind` as running until the guard is dropped.
     pub fn loop_running(&self, kind: LoopKind) -> LoopGuard {
         self.loop_guard(Gauge::Running, kind)
@@ -168,5 +209,13 @@ mod tests {
         assert!(counts.busy.is_empty() && counts.running.is_empty());
         assert_eq!(counts.started.values().sum::<u64>(), 3);
         assert_eq!(LoopKind::ReceivedMedia.to_string(), "receivedMedia");
+        assert!(core.sync_counts().is_empty());
+        core.count_sync(SyncWork::SyncBatch);
+        core.count_sync(SyncWork::SyncBatch);
+        assert_eq!(
+            core.sync_counts(),
+            BTreeMap::from([(SyncWork::SyncBatch, 2)])
+        );
+        assert_eq!(SyncWork::ProfileCheckpoint.to_string(), "profileCheckpoint");
     }
 }

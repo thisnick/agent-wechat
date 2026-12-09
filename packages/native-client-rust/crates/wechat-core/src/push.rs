@@ -147,9 +147,7 @@ impl Core {
         .await?;
         // Catch-up uses the same durable staging/projection path as manual sync.
         // Only a fully drained baseline makes later commits live inbound events.
-        connection = self
-            .drain_push_sync(account, connection, &fence, 6, "catchup")
-            .await?;
+        connection = self.drain_push_sync(account, connection, &fence, 6).await?;
         // Linux's post-login order: NewSync, then WeCom 810, the contact
         // drain, then WeCom 15031 (scene 7).
         let login = self
@@ -255,9 +253,7 @@ impl Core {
             self.request_moments_sync(account, true);
         }
         if beat.requests_message_sync() {
-            connection = self
-                .drain_push_sync(account, connection, fence, 7, "heartbeat")
-                .await?;
+            connection = self.drain_push_sync(account, connection, fence, 7).await?;
         }
         if beat.selector & OPENIM_SELECTOR != 0 {
             let run = self
@@ -280,7 +276,8 @@ impl Core {
         // Recheck after waiting; an old socket cannot act after logout,
         // disconnect or replacement of its authenticated key generation.
         self.push_state(account, fence)?;
-        self.store.append_event(account,"account.push",&json!({"state":"notified","command":notification.command,"selector":notification.selector}))?;
+        // Counted, not logged: one event per notice crowded the event log.
+        self.count_sync(crate::SyncWork::PushNotice);
         if notification.is_contact_notice() {
             let notify = u64::from(notification.selector);
             let run = self
@@ -320,9 +317,7 @@ impl Core {
                 self.request_moments_sync(account, true);
             }
             if notification.requests_message_sync() {
-                connection = self
-                    .drain_push_sync(account, connection, fence, 1, "native_push")
-                    .await?;
+                connection = self.drain_push_sync(account, connection, fence, 1).await?;
             }
         }
         Ok(connection)
@@ -333,7 +328,6 @@ impl Core {
         mut connection: Box<dyn crate::upstream::PushConnection>,
         fence: &SessionFence,
         scene: u32,
-        trigger: &str,
     ) -> Result<Box<dyn crate::upstream::PushConnection>> {
         let mut openim_wanted = false;
         for _ in 0..8 {
@@ -342,7 +336,6 @@ impl Core {
             let core = self.clone();
             let owned = account.to_owned();
             let active = fence.clone();
-            let trigger = trigger.to_owned();
             let (next, continuation, openim) = blocking(move || {
                 let _replay = replay;
                 let mut permit = crate::account_network::AccountNetworkPermit {
@@ -367,8 +360,6 @@ impl Core {
                 core.commit_sync_batch_with_yield(
                     &owned,
                     batch,
-                    "longlink",
-                    &trigger,
                     Some(&mut || {
                         permit.transfer(&core, &owned, || Ok(()))?;
                         // A long link also needs validation by the current daemon
@@ -400,10 +391,8 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         batch: SyncBatch,
-        transport: &str,
-        trigger: &str,
     ) -> Result<Value> {
-        self.commit_sync_batch_with_yield(account, batch, transport, trigger, None)
+        self.commit_sync_batch_with_yield(account, batch, None)
     }
 
     /// Journal the whole response and received cursor before applying it in chunks.
@@ -411,8 +400,6 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         batch: SyncBatch,
-        transport: &str,
-        trigger: &str,
         yield_writer: Option<&mut dyn FnMut() -> Result<()>>,
     ) -> Result<Value> {
         let caught_up = self.store.runtime(account, "history-caught-up")?.is_some();
@@ -447,7 +434,7 @@ impl Core {
             self.store.put_runtime(account, "history-caught-up", b"1")?;
             self.queue_contact_profile_backfill(account)?;
         }
-        self.store.append_event(account,"sync.received",&json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger}))?;
+        self.count_sync(crate::SyncWork::SyncBatch);
         let pending = self.store.pending_sync_count(account)?;
         self.after_newsync_page(account, continuation, moments, pending)?;
         Ok(

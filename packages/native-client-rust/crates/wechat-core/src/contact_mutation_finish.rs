@@ -2,6 +2,10 @@
 //! result, and settling operations that wait for contact sync.
 use super::*;
 
+/// The `profileProjection` (and `relationship`) an operation reports while it
+/// waits for a contact record to show its outcome.
+pub(in crate::runtime) const AWAITING_CONTACT_SYNC: &str = "awaiting_contact_sync";
+
 impl Core {
     pub(super) fn finish_contact(
         &self,
@@ -44,7 +48,7 @@ impl Core {
         // A label edit's projection is already set from what it changed.
         if !super::label_edits::label_edit(&attempt.action) {
             op.result["profileProjection"] = json!(if awaits_contact_sync {
-                "awaiting_contact_sync"
+                AWAITING_CONTACT_SYNC
             } else if awaits_remark_refresh {
                 "awaiting_contact_refresh"
             } else {
@@ -123,7 +127,7 @@ impl Core {
             if !accepted {
                 op.state = "failed".into();
                 op.result["profileProjection"] = json!(if partial {
-                    "awaiting_contact_sync"
+                    AWAITING_CONTACT_SYNC
                 } else {
                     "not_applicable"
                 });
@@ -229,13 +233,13 @@ impl Core {
             }
             ContactMutation::AcceptRequest { id: request, .. } => {
                 op.result["requestId"] = json!(request);
-                op.result["relationship"] = json!("awaiting_contact_sync");
+                op.result["relationship"] = json!(AWAITING_CONTACT_SYNC);
             }
             ContactMutation::RemoveContact { username } => {
                 op.result["peerId"] = json!(username);
                 op.result["changed"] = json!(attempt.rpc.is_some());
                 op.result["relationship"] = json!(if attempt.rpc.is_some() {
-                    "awaiting_contact_sync"
+                    AWAITING_CONTACT_SYNC
                 } else {
                     "removed"
                 });
@@ -313,7 +317,7 @@ impl Core {
                 attempt.target.as_ref().map(|t| t.username.as_str())
             }
             ContactMutation::SendRequest { .. }
-                if op.result["profileProjection"] == "awaiting_contact_sync" =>
+                if op.result["profileProjection"] == AWAITING_CONTACT_SYNC =>
             {
                 attempt.target.as_ref().map(|t| t.username.as_str())
             }
@@ -497,6 +501,37 @@ impl Core {
         account: &str,
         username: &str,
     ) -> Result<()> {
+        for record in self.partial_contact_privacy(account, username)? {
+            let mut op = record.operation;
+            op.result["profileProjection"] = json!("complete");
+            op.updated_at = now();
+            self.store
+                .advance_contact_mutation(&op, "failed", record.step)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a privacy change for `username` that WeChat applied in part
+    /// still waits for a contact record to show its outcome.
+    pub(in crate::runtime) fn partial_contact_privacy_waiting(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .partial_contact_privacy(account, username)?
+            .iter()
+            .any(|record| record.operation.result["profileProjection"] == AWAITING_CONTACT_SYNC))
+    }
+
+    /// Privacy changes for `username` that WeChat applied in part: failed
+    /// operations whose outcome a later contact record shows.
+    fn partial_contact_privacy(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<Vec<wechat_store::StoredContactMutation>> {
+        let mut out = Vec::new();
         for record in self.store.pending_contact_relationships(account)? {
             if record.operation.state != "failed" || record.operation.result["partial"] != true {
                 continue;
@@ -504,14 +539,10 @@ impl Core {
             let (attempt, _) = self.load_contact_attempt(&record)?;
             if matches!(&attempt.action, ContactMutation::UpdatePrivacy { username: peer, .. } if peer == username)
             {
-                let mut op = record.operation;
-                op.result["profileProjection"] = json!("complete");
-                op.updated_at = now();
-                self.store
-                    .advance_contact_mutation(&op, "failed", record.step)?;
+                out.push(record);
             }
         }
-        Ok(())
+        Ok(out)
     }
 
     pub(in crate::runtime) fn repair_contact_mutations(&self, account: &str) -> Result<()> {

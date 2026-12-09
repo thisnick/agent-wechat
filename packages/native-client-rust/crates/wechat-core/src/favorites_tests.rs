@@ -259,7 +259,10 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
             .len(),
         1
     );
-    let list = core.favorites("one", &FavoriteFilter::default()).unwrap();
+    let list = core
+        .favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
     let shown: Vec<_> = list
         .items
         .iter()
@@ -279,7 +282,7 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
             total_bytes: 4096
         })
     );
-    let one = core.favorite("one", 1).unwrap();
+    let one = core.favorite("one", 1).await.unwrap();
     assert_eq!(
         one.summary.tags,
         [FavoriteTagRef {
@@ -289,9 +292,9 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
     );
     assert_eq!(one.summary.source.from.as_deref(), Some("wxid_synthetic"));
     assert_eq!(one.summary.created_at, Some(1_700_000_000));
-    assert!(codes::FAVORITE_NOT_FOUND.is(&core.favorite("one", 2).unwrap_err()));
+    assert!(codes::FAVORITE_NOT_FOUND.is(&core.favorite("one", 2).await.unwrap_err()));
     assert_eq!(
-        core.favorite_tags("one").unwrap().tags,
+        core.favorite_tags("one").await.unwrap().tags,
         [FavoriteTag {
             id: 7,
             name: "work".into(),
@@ -306,6 +309,7 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
                 ..Default::default()
             }
         )
+        .await
         .unwrap_err()));
     // A notice runs the tag stream and then the item stream. A changed item
     // is read again and replaces its details; this managed profile has no
@@ -472,6 +476,7 @@ async fn a_profile_without_favorites_gets_the_database_and_its_key() {
     assert_ne!(keys.databases[wechat_profile::FAVORITE_DATABASE].salt, old);
     assert!(core
         .favorites("one", &FavoriteFilter::default())
+        .await
         .unwrap()
         .items
         .is_empty());
@@ -507,7 +512,7 @@ async fn an_item_naming_an_unknown_tag_is_read_again_after_the_tags() {
     assert_eq!(*server.batches.lock().unwrap(), [vec![1, 3], vec![1]]);
     assert_eq!((report.tags_saved, report.details_applied), (2, 1));
     assert_eq!(report.details_pending, 1);
-    let one = core.favorite("one", 1).unwrap();
+    let one = core.favorite("one", 1).await.unwrap();
     assert_eq!(
         one.summary
             .tags
@@ -548,6 +553,33 @@ async fn every_pending_item_gets_one_read_per_run() {
     let asked: BTreeSet<u32> = batches.iter().flatten().copied().collect();
     assert_eq!((asked.len(), asked.last()), (1_100, Some(&1_100)));
     assert_eq!(report.details_applied, 100);
+}
+
+/// #1137: a Favorites read copied the whole profile without the account lock,
+/// so a write by the daemon during the copy failed it with
+/// `profile_unavailable`. Reads now go through a read view, which reads a
+/// pinned snapshot of a profile this daemon owns: no copy at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reads_of_an_owned_profile_copy_nothing() {
+    let server = Server::default();
+    script(&server);
+    let (_temporary, _store, core, _server) = fixture(server);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, LOGIN).await.unwrap();
+    assert!(core.owns_profile("one").unwrap());
+    let copies = || {
+        core.profile_snapshot_opens
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let before = copies();
+    let list = core
+        .favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
+    assert!(!list.items.is_empty());
+    core.favorite("one", 1).await.unwrap();
+    core.favorite_tags("one").await.unwrap();
+    assert_eq!(copies(), before);
 }
 
 #[test]
@@ -624,7 +656,10 @@ async fn a_failed_usage_read_is_reported_and_the_run_goes_on() {
     let report = core.sync_favorites("one", fence, LOGIN).await.unwrap();
     assert_eq!(report.usage_error, Some("favorites_usage_failed"));
     assert_eq!((report.items_added, report.details_applied), (3, 1));
-    let list = core.favorites("one", &FavoriteFilter::default()).unwrap();
+    let list = core
+        .favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
     assert_eq!((list.items.len(), list.usage), (2, None));
 }
 
@@ -761,16 +796,18 @@ async fn only_a_valid_first_page_read_starts_a_run() {
         favorite_type: Some(FavoriteType::Other),
         ..FavoriteFilter::default()
     };
-    assert!(core.favorites("one", &refused).is_err());
+    assert!(core.favorites("one", &refused).await.is_err());
     assert!(!started());
     let later = FavoriteFilter {
         limit: Some(1),
         cursor: first.next_cursor,
         ..FavoriteFilter::default()
     };
-    assert_eq!(core.favorites("one", &later).unwrap().items.len(), 1);
+    assert_eq!(core.favorites("one", &later).await.unwrap().items.len(), 1);
     assert!(!started());
-    core.favorites("one", &FavoriteFilter::default()).unwrap();
+    core.favorites("one", &FavoriteFilter::default())
+        .await
+        .unwrap();
     assert!(started());
 }
 

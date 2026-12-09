@@ -490,7 +490,7 @@ impl Core {
                 op.result["remoteOutcome"] = json!("accepted");
                 op.result["wecomOutcome"] = json!(outcome);
                 op.result["profileProjection"] = json!(if outcome == WecomOutcome::Added {
-                    "awaiting_contact_sync"
+                    super::finish::AWAITING_CONTACT_SYNC
                 } else {
                     "complete"
                 });
