@@ -603,8 +603,10 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("control-skipped:{receipt}"),
-            "account.control_observed",
-            &serde_json::json!({"control":label,"origin":"moments_sync","projection":"skipped"}),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::AccountControlObserved,
+                serde_json::json!({"control":label,"origin":"moments_sync","projection":"skipped"}),
+            ),
         )?;
         self.store.put_runtime(
             account,

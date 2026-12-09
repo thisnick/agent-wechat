@@ -65,15 +65,15 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             # Main and scheduled runs populate the Rust cache that pull requests read.
-            listings="cli storage websocket http crates"
+            listings="cli storage websocket http events crates"
           else
             listings=$(node scripts/interfaces/index.mjs --affected | xargs)
           fi
           echo "Listings to check: ${listings:-none}"
           {
             echo "listings=$listings"
-            # cli, storage, websocket and http are cargo tests; crates reads rustdoc JSON.
-            echo "rust=$(grep -qwE 'cli|storage|websocket|http|crates' <<<"$listings" && echo true || echo false)"
+            # cli, storage, websocket, http and events are cargo tests; crates reads rustdoc JSON.
+            echo "rust=$(grep -qwE 'cli|storage|websocket|http|events|crates' <<<"$listings" && echo true || echo false)"
             echo "openclaw=$(grep -qw openclaw <<<"$listings" && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
       # Required checks must always report, so a PR that affects no listing passes here.

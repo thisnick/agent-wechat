@@ -231,8 +231,22 @@ impl Core {
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(reader.generation(), thread, &next))?)
         );
-        self.store.finish_read_projection(account, thread, &next, &durable,
-            &json!({"threadId":thread,"version":version,"readScope":"thread","throughTime":through_time}))?;
+        self.store.finish_read_projection(
+            account,
+            thread,
+            &next,
+            &durable,
+            &wechat_store::ThreadReadStateEvent {
+                complete_control: None,
+                message_ids: None,
+                origin: None,
+                projection: None,
+                read_scope: Some("thread".into()),
+                through_time: Some(through_time),
+                thread_id: thread.to_owned(),
+                version: Some(version.clone()),
+            },
+        )?;
         Ok(
             json!({"threadId":thread,"version":version,"projection":projection,"readScope":"thread","phoneReceiptSent":false}),
         )

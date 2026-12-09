@@ -94,8 +94,10 @@ impl Core {
                     self.store.append_event_once(
                         &account.id,
                         "profile-recovery-pending",
-                        "profile.recovery-pending",
-                        &json!({"reason":"profile_recovery_requires_attention"}),
+                        &wechat_store::Diagnostic::new(
+                            wechat_store::EventKind::ProfileRecoveryPending,
+                            json!({"reason":"profile_recovery_requires_attention"}),
+                        ),
                     )?;
                 }
             }
@@ -133,8 +135,10 @@ impl Core {
                     let _ = self.store.append_event_once(
                         account,
                         &format!("profile-wal-conversion:{digest}"),
-                        "profile.wal-conversion",
-                        &report,
+                        &wechat_store::Diagnostic::new(
+                            wechat_store::EventKind::ProfileWalConversion,
+                            report.clone(),
+                        ),
                     );
                 }
             }
@@ -146,8 +150,10 @@ impl Core {
                 let _ = self.store.append_event_once(
                     account,
                     &format!("profile-wal-conversion-skipped:{digest}"),
-                    "profile.wal-conversion-skipped",
-                    &json!({"reason":reason}),
+                    &wechat_store::Diagnostic::new(
+                        wechat_store::EventKind::ProfileWalConversionSkipped,
+                        json!({"reason":reason}),
+                    ),
                 );
             }
         }

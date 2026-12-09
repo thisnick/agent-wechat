@@ -517,3 +517,26 @@ test("wechat-hub ships with the native release, the published crates with the cr
   assert.deepEqual(surface("interfaces/crates/wechat-hub.txt").packages, ["@agent-wechat/cli"]);
   assert.deepEqual(surface("interfaces/crates/wechat-protocol.txt").packages, ["@agent-wechat/rust-crates"]);
 });
+
+test("event log fields break like server message fields, and diagnostic kinds may go", () => {
+  const base = listing([
+    "event account.push | diagnostic, data untyped | The persistent connection changed.",
+    "event message.committed | consumer, data MessageCommittedEvent | A message was saved.",
+    "event message.committed.messageId | string, required | ID of the saved message.",
+    "event message.committed.origin | string, required | How it arrived.",
+  ]);
+  const head = listing([
+    "event message.committed | consumer, data MessageCommittedEvent | A message was saved.",
+    "event message.committed.messageId | string | ID of the saved message.",
+  ]);
+  const result = compareListing("events", base, head);
+  assert.equal(surface("interfaces/http/events.txt").kind, "events");
+  assert.deepEqual(
+    result.breaking.map(({ item, reason }) => `${item}: ${reason}`),
+    [
+      "event message.committed.messageId: may now be absent",
+      "event message.committed.origin: removed from the event log: consumers that read it break",
+    ],
+  );
+  assert.deepEqual(result.notes, [{ item: "event account.push", reason: "diagnostic event kind removed" }]);
+});

@@ -72,10 +72,14 @@ impl Store {
         account: &str,
         id: &str,
         cursor: Option<(&str, &[u8])>,
-        summary: &serde_json::Value,
+        summary: &MetadataChangedEvent,
     ) -> Result<()> {
         self.control(account,|db|{let tx=db.transaction()?;let pending=format!("metadata-pending:{id}");let n=tx.execute("DELETE FROM runtime WHERE key=?1",[&pending])?;if n==0{return Ok(())};tx.execute("DELETE FROM runtime WHERE key=?1",[format!("metadata-hydrated:{id}")])?;if let Some((key,sealed))=cursor{if !matches!(key,"metadata-contacts-cursor"|"metadata-groups-cursor"){bail!("invalid metadata cursor key")};tx.execute("INSERT INTO runtime VALUES(?1,?2)ON CONFLICT(key)DO UPDATE SET value=excluded.value",params![key,sealed])?;}
-   let seq:i64=tx.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events",[],|r|r.get(0))?;tx.execute("INSERT INTO events VALUES(?1,'metadata.changed',?2,?3)",params![seq,serde_json::to_string(summary)?,chrono::Utc::now().to_rfc3339()])?;crate::trim_events(&tx)?;tx.commit()?;Ok(())})
+        crate::insert_event_now(&tx, summary)?;
+        crate::trim_events(&tx)?;
+        tx.commit()?;
+        Ok(())
+        })
     }
     /// Retire a pending metadata receipt that can never apply (for example,
     /// because a newer revision superseded it) without advancing any cursor or
@@ -130,7 +134,11 @@ impl Store {
             let tx = db.transaction()?;
             let changed = tx.execute("UPDATE apply_intents SET state='projected' WHERE id=?1 AND stream='stickers' AND state!='projected'", [id])?;
             if changed != 0 {
-                tx.execute("INSERT INTO events(kind,data_json,created_at) VALUES('sticker-collections.changed',?1,?2)", params![serde_json::json!({"collectionId":"saved","revision":revision}).to_string(),chrono::Utc::now().to_rfc3339()])?;
+                let event = StickerCollectionsChangedEvent {
+                    collection_id: StickerCollection::Saved,
+                    revision: revision.to_owned(),
+                };
+                crate::insert_event_now(&tx, &event)?;
                 crate::trim_events(&tx)?;
             }
             tx.commit()?;
@@ -177,7 +185,11 @@ impl Store {
         self.control(account,|db| {
             let tx=db.transaction()?;
             if tx.execute("UPDATE apply_intents SET state='projected' WHERE id=?1 AND stream='sticker_packs' AND state!='projected'",[id])? != 0 {
-                tx.execute("INSERT INTO events(kind,data_json,created_at) VALUES('sticker-collections.changed',?1,?2)",params![serde_json::json!({"collectionId":"packs","revision":revision}).to_string(),chrono::Utc::now().to_rfc3339()])?;
+                let event = StickerCollectionsChangedEvent {
+                    collection_id: StickerCollection::Packs,
+                    revision: revision.to_owned(),
+                };
+                crate::insert_event_now(&tx, &event)?;
                 crate::trim_events(&tx)?;
             }tx.commit()?;Ok(())
         })
@@ -187,6 +199,15 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn empty_summary() -> MetadataChangedEvent {
+        MetadataChangedEvent {
+            failed_items: 0,
+            kind: MetadataKind::Contacts,
+            profile_projection: ProfileProjection::Complete,
+            receipt_id: "receipt-test".into(),
+            record_count: 0,
+        }
+    }
     #[test]
     fn staged_metadata_and_applied_cursor_are_separate_atomic_and_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -206,7 +227,7 @@ mod tests {
                 "one",
                 "receipt-test",
                 Some(("metadata-groups-cursor", b"sealed-cursor")),
-                &serde_json::json!({"recordCount":0})
+                &empty_summary()
             )
             .is_err());
         assert_eq!(store.pending_metadata("one").unwrap().len(), 1);
@@ -226,7 +247,7 @@ mod tests {
                     "one",
                     "receipt-test",
                     Some(("metadata-groups-cursor", b"sealed-cursor")),
-                    &serde_json::json!({"recordCount":0}),
+                    &empty_summary(),
                 )
                 .unwrap();
         }
@@ -255,7 +276,7 @@ mod tests {
             .put_runtime("one", "metadata-hydrated:finished-id", b"progress")
             .unwrap();
         store
-            .finish_metadata("one", "finished-id", None, &serde_json::json!({}))
+            .finish_metadata("one", "finished-id", None, &empty_summary())
             .unwrap();
         assert!(store
             .runtime("one", "metadata-hydrated:finished-id")

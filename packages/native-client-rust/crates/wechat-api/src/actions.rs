@@ -96,11 +96,11 @@ async fn update_settings(
     c.require(Some(&a), "media")?;
     let _guard = app.core.lock_account(&a).await?;
     app.core.store.set_account_settings(&a, &input)?;
-    app.core.store.append_event(
-        &a,
-        "account.settings_updated",
-        &json!({"accountId":a,"settings":input}),
-    )?;
+    let event = wechat_store::AccountSettingsUpdatedEvent {
+        account_id: a.clone(),
+        settings: input,
+    };
+    app.core.store.append_event(&a, &event)?;
     Ok(Json(app.core.store.account_settings(&a)?))
 }
 pub(super) async fn update_account(

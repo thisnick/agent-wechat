@@ -326,15 +326,8 @@ fn write(
         "UPDATE operations SET state=?2,result_json=?3,updated_at=?4 WHERE id=?1 AND kind='moment_post'",
         params![id, state, serde_json::to_string(result)?, stamp],
     )?;
-    tx.execute(
-        "INSERT INTO events(kind,data_json,created_at)VALUES('operation.updated',?1,?2)",
-        params![
-            serde_json::to_string(
-                &serde_json::json!({"id":id,"kind":MOMENT_POST_KIND,"state":state})
-            )?,
-            stamp
-        ],
-    )?;
+    let event = OperationUpdatedEvent::new(id, MOMENT_POST_KIND, state);
+    crate::insert_event(tx, &event, &stamp)?;
     crate::trim_events(tx)?;
     Ok(())
 }
@@ -510,15 +503,7 @@ impl Store {
                  VALUES(?1,?2,?3,'pending',0,?4,?5,?6)",
                 params![op.id, key, hash, client_id, serde_json::to_string(sources)?, request],
             )?;
-            tx.execute(
-                "INSERT INTO events(kind,data_json,created_at)VALUES('operation.updated',?1,?2)",
-                params![
-                    serde_json::to_string(
-                        &serde_json::json!({"id":op.id,"kind":op.kind,"state":op.state})
-                    )?,
-                    op.updated_at
-                ],
-            )?;
+            crate::insert_event(&tx, &OperationUpdatedEvent::of(op), &op.updated_at)?;
             crate::trim_events(&tx)?;
             let stored = read(&tx, &op.account_id, &op.id)?;
             tx.commit()?;

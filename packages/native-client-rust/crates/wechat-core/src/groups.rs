@@ -841,9 +841,13 @@ impl Core {
         {
             let setting = action_name(&attempt.action);
             let key = format!("thread-{setting}:{}:{receipt_count}", op.id);
-            let event = json!({"operationId":op.id,"threadId":thread_id,"origin":"native_mutation","refetchRequired":true});
-            self.store
-                .append_event_once(&op.account_id, &key, "thread.updated", &event)?;
+            let event = crate::ThreadUpdatedEvent {
+                operation_id: Some(op.id.clone()),
+                origin: Some("native_mutation".into()),
+                refetch_required: Some(true),
+                ..crate::ThreadUpdatedEvent::of(thread_id)
+            };
+            self.store.append_event_once(&op.account_id, &key, &event)?;
             return Ok(());
         }
         if let GroupMutation::Mute { thread_id, .. } = &attempt.action {
@@ -851,18 +855,30 @@ impl Core {
                 self.store.append_event_once(
                     &op.account_id,
                     &format!("contact-mutation:{}:{receipt_count}", op.id),
-                    "contacts.updated",
-                    &json!({"operationId":op.id,"contactId":thread_id,"origin":"native_mutation"}),
+                    &crate::ContactsUpdatedEvent {
+                        contact_id: thread_id.clone(),
+                        operation_id: Some(op.id.clone()),
+                        origin: "native_mutation".into(),
+                    },
                 )?;
                 return Ok(());
             }
         }
         let projection = if snapshots::projects_completely(&attempt.action) {
-            "complete"
+            wechat_store::ProfileProjection::Complete
         } else {
-            "partial"
+            wechat_store::ProfileProjection::Partial
         };
-        self.store.append_event_once(&op.account_id, &format!("group-mutation:{}:{receipt_count}", op.id), "group.updated", &json!({"operationId":op.id,"action":action_name(&attempt.action),"groupId":op.result["groupId"],"source":"native_mutation","remoteOutcome":"accepted_steps","receiptCount":receipt_count,"profileProjection":projection}))?;
+        let event = crate::GroupUpdatedEvent {
+            action: Some(action_name(&attempt.action).to_owned()),
+            group_id: op.result["groupId"].as_str().map(str::to_owned),
+            operation_id: Some(op.id.clone()),
+            receipt_count: Some(receipt_count),
+            remote_outcome: Some("accepted_steps".into()),
+            ..crate::GroupUpdatedEvent::of("", "native_mutation", projection)
+        };
+        let key = format!("group-mutation:{}:{receipt_count}", op.id);
+        self.store.append_event_once(&op.account_id, &key, &event)?;
         Ok(())
     }
     pub(crate) fn repair_group_mutations(&self, account: &str) -> Result<usize> {

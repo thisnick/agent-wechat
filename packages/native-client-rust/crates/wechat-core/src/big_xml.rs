@@ -325,13 +325,12 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("message:{}", job.message_id),
-            "message.committed",
-            &json!({
-                "messageId": job.message_id,
-                "threadId": job.peer,
-                "origin": job.origin,
-                "direction": job.direction,
-            }),
+            &crate::MessageCommittedEvent {
+                direction: crate::MessageDirection::of(job.outgoing),
+                message_id: job.message_id.clone(),
+                origin: job.origin.clone(),
+                thread_id: job.peer.clone(),
+            },
         )?;
         Ok(())
     }
@@ -340,13 +339,13 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("message-expanded:{}", job.message_id),
-            "message.updated",
-            &json!({
-                "messageId": job.message_id,
-                "threadId": job.peer,
-                "origin": job.origin,
-                "direction": job.direction,
-            }),
+            &crate::MessageUpdatedEvent {
+                change: None,
+                direction: crate::MessageDirection::of(job.outgoing),
+                message_id: job.message_id.clone(),
+                origin: job.origin.clone(),
+                thread_id: job.peer.clone(),
+            },
         )?;
         Ok(())
     }

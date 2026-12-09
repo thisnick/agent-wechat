@@ -462,7 +462,7 @@ impl Core {
             codes::UNKNOWN_SYNC_CONTROL_CANNOT_BE_IGNORED
         );
         self.retain_control_raw(account, command, receipt)?;
-        self.store.append_event_once(account, &format!("control-observed:{receipt}"), "account.control_observed", &json!({"commandId":23,"classification":"native_dispatcher_ignored","projection":"not_applicable_current_build","policy":"linux_4_1_13_26","origin":origin}))?;
+        self.store.append_event_once(account, &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":23,"classification":"native_dispatcher_ignored","projection":"not_applicable_current_build","policy":"linux_4_1_13_26","origin":origin})))?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }
@@ -526,8 +526,10 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("control-skipped:{receipt}"),
-            "account.control_observed",
-            &json!({"control":label,"origin":origin,"projection":"skipped"}),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::AccountControlObserved,
+                json!({"control":label,"origin":origin,"projection":"skipped"}),
+            ),
         )?;
         self.store.put_runtime(
             account,
@@ -669,13 +671,12 @@ impl Core {
                 self.store.append_event_once(
                     account,
                     &format!("message:{}", pending.message_id),
-                    "message.committed",
-                    &json!({
-                        "messageId": pending.message_id,
-                        "threadId": pending.thread_id,
-                        "origin": pending.origin,
-                        "direction": pending.direction,
-                    }),
+                    &crate::MessageCommittedEvent {
+                        direction: pending.direction,
+                        message_id: pending.message_id.clone(),
+                        origin: pending.origin.clone(),
+                        thread_id: pending.thread_id.clone(),
+                    },
                 )?;
                 settled += 1;
             }
@@ -695,7 +696,7 @@ struct PendingStreamingVoice {
     message_id: String,
     thread_id: String,
     origin: String,
-    direction: String,
+    direction: crate::MessageDirection,
     settle_after: i64,
     #[serde(default)]
     settled: bool,
@@ -1092,7 +1093,14 @@ impl Core {
             },
         )?;
         let id = crate::message_id(&source)?;
-        self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":destination,"origin":"local_send","direction":"outgoing"}))?;
+        let event = crate::MessageCommittedEvent {
+            direction: crate::MessageDirection::Outgoing,
+            message_id: id.clone(),
+            origin: "local_send".into(),
+            thread_id: destination.to_owned(),
+        };
+        self.store
+            .append_event_once(account, &format!("message:{id}"), &event)?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(source)
     }
@@ -1398,7 +1406,7 @@ pub(crate) mod encrypted_roundtrip {
         // An upgrade must be able to finish an original batch that the older
         // implementation retained, without deleting or replacing its bytes.
         store.block_sync("one", "empty-handoff").unwrap();
-        store.append_event_once("one", &format!("control-observed:{receipt}"), "account.control_observed", &json!({"control":{"commandId":5,"messageType":51,"operationIds":[11]},"projection":"blocked"})).unwrap();
+        store.append_event_once("one", &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"control":{"commandId":5,"messageType":51,"operationIds":[11]},"projection":"blocked"}))).unwrap();
         assert!(store.pending_cursor_projection("one").unwrap());
         let result = core.recover_projection("one").unwrap();
         assert_eq!(result["projectedCommands"], 11);
@@ -3199,7 +3207,14 @@ impl Core {
             },
         )?;
         let id = crate::message_id(&source)?;
-        self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":destination,"origin":"local_send","direction":"outgoing"}))?;
+        let event = crate::MessageCommittedEvent {
+            direction: crate::MessageDirection::Outgoing,
+            message_id: id.clone(),
+            origin: "local_send".into(),
+            thread_id: destination.to_owned(),
+        };
+        self.store
+            .append_event_once(account, &format!("message:{id}"), &event)?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(source)
     }

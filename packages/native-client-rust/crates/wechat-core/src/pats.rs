@@ -585,16 +585,16 @@ impl Core {
             return Ok(());
         };
         let id = message_id(&source)?;
-        let direction = if message.outgoing {
-            "outgoing"
-        } else {
-            "incoming"
-        };
+        let direction = crate::MessageDirection::of(message.outgoing);
         self.store.append_event_once_and_put(
             account,
             &format!("message:{id}"),
-            "message.committed",
-            &json!({"messageId":id,"threadId":pat.thread,"origin":origin,"direction":direction}),
+            &crate::MessageCommittedEvent {
+                direction,
+                message_id: id.to_owned(),
+                origin: origin.to_owned(),
+                thread_id: pat.thread.clone(),
+            },
             receipt,
             b"1",
         )?;
@@ -764,8 +764,10 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("pat-recall:{receipt}"),
-            "thread.updated",
-            &json!({"threadId":thread,"source":"pat_recall"}),
+            &crate::ThreadUpdatedEvent {
+                source: Some("pat_recall".into()),
+                ..crate::ThreadUpdatedEvent::of(thread)
+            },
         )?;
         Ok(deleting)
     }

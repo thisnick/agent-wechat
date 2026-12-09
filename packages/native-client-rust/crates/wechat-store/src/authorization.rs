@@ -63,15 +63,7 @@ impl Store {
                     op.updated_at
                 ],
             )?;
-            tx.execute(
-                "INSERT INTO events(kind,data_json,created_at)VALUES('operation.updated',?1,?2)",
-                params![
-                    serde_json::to_string(
-                        &serde_json::json!({"id":op.id,"state":op.state,"kind":op.kind})
-                    )?,
-                    op.updated_at
-                ],
-            )?;
+            crate::insert_event(&tx, &OperationUpdatedEvent::of(op), &op.updated_at)?;
             tx.commit()?;
             Ok(())
         })
@@ -198,7 +190,8 @@ impl Store {
             }
             tx.execute("DELETE FROM runtime WHERE key IN ('saved-login-publication','saved-login-projection-needed')",[])?;
             if prior.as_deref()!=Some(credential_generation.as_bytes()) {
-                tx.execute("INSERT INTO events(kind,data_json,created_at)VALUES('credentials.projected',?1,?2)",params![serde_json::to_string(&serde_json::json!({"officialSavedLogin":"complete"}))?,chrono::Utc::now().to_rfc3339()])?;
+                let data = serde_json::json!({"officialSavedLogin":"complete"});
+                crate::insert_event_now(&tx, &Diagnostic::new(EventKind::CredentialsProjected, data))?;
                 crate::trim_events(&tx)?;
             }
             tx.commit()?;Ok(())

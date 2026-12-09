@@ -96,8 +96,16 @@ impl Core {
             self.store.append_event_once(
                 account,
                 &partial,
-                "thread.read-state",
-                &json!({"threadId":read.thread,"readScope":"thread","origin":kind.origin(),"throughTime":read.through_time,"projection":result.projection,"completeControl":false}),
+                &wechat_store::ThreadReadStateEvent {
+                    complete_control: Some(false),
+                    message_ids: None,
+                    origin: Some(kind.origin().to_owned()),
+                    projection: Some(result.projection.as_ref().map(crate::read_effect)),
+                    read_scope: Some("thread".into()),
+                    through_time: Some(read.through_time),
+                    thread_id: read.thread.clone(),
+                    version: None,
+                },
             )?;
         }
         self.store

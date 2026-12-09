@@ -239,8 +239,12 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("message:{message}"),
-            "message.committed",
-            &json!({"messageId":message,"threadId":pat.chat,"origin":"local_send","direction":"outgoing"}),
+            &crate::MessageCommittedEvent {
+                direction: crate::MessageDirection::Outgoing,
+                message_id: message.clone(),
+                origin: "local_send".into(),
+                thread_id: pat.chat.clone(),
+            },
         )?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(source)

@@ -724,8 +724,13 @@ impl Core {
                     self.store.append_event_once(
                         account,
                         &format!("payment-updated:{receipt}:{id}"),
-                        "message.updated",
-                        &json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":if message.outgoing{"outgoing"}else{"incoming"}}),
+                        &crate::MessageUpdatedEvent {
+                            change: None,
+                            direction: crate::MessageDirection::of(message.outgoing),
+                            message_id: id.clone(),
+                            origin: origin.to_owned(),
+                            thread_id: message.peer.clone(),
+                        },
                     )?;
                 }
                 Ok(PaymentOutcome::Done)
@@ -857,8 +862,13 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("payment-updated:{receipt}:{id}"),
-            "message.updated",
-            &json!({"messageId":id,"threadId":session,"origin":origin,"direction":if outgoing{"outgoing"}else{"incoming"}}),
+            &crate::MessageUpdatedEvent {
+                change: None,
+                direction: crate::MessageDirection::of(outgoing),
+                message_id: id.clone(),
+                origin: origin.to_owned(),
+                thread_id: session.to_owned(),
+            },
         )?;
         Ok(())
     }

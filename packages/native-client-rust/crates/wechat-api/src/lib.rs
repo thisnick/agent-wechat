@@ -10,6 +10,9 @@ mod contacts;
 pub mod contracts;
 mod downloads;
 mod error_map;
+mod event_catalogue;
+#[cfg(test)]
+mod events_interface_tests;
 mod favorites;
 mod forwards;
 mod groups;
@@ -1167,7 +1170,13 @@ mod tests {
         assert_eq!(empty.1, json!({"items":[],"nextCursor":"0"}));
         for n in 1..=3 {
             core.store
-                .append_event("one", "account.push", &json!({"n":n}))
+                .append_event(
+                    "one",
+                    &wechat_store::Diagnostic::new(
+                        wechat_store::EventKind::AccountPush,
+                        json!({"n":n}),
+                    ),
+                )
                 .unwrap();
         }
         let (status, page) = get("/v1/accounts/one/events?newest=true&limit=2").await;
@@ -1200,7 +1209,13 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         core.store
-            .append_event("one", "account.push", &json!({"n":4}))
+            .append_event(
+                "one",
+                &wechat_store::Diagnostic::new(
+                    wechat_store::EventKind::AccountPush,
+                    json!({"n":4}),
+                ),
+            )
             .unwrap();
         let mut body = response.into_body();
         let mut text = String::new();
@@ -2673,7 +2688,13 @@ mod tests {
     async fn event_ack_does_not_read_messages_or_change_read_generation() {
         let (_t, core, app) = setup();
         core.store
-            .append_event("one", "sync.received", &json!({"projection":"pending"}))
+            .append_event(
+                "one",
+                &wechat_store::Diagnostic::new(
+                    wechat_store::EventKind::SyncReceived,
+                    json!({"projection":"pending"}),
+                ),
+            )
             .unwrap();
         let (_, page) = call(
             app.clone(),

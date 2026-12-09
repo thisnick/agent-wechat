@@ -65,8 +65,10 @@ impl Core {
                     self.store.append_event_once(
                         account,
                         &format!("auto-media-unavailable:{message}"),
-                        "media.auto-download",
-                        &json!({"messageId":message,"state":"unavailable"}),
+                        &wechat_store::Diagnostic::new(
+                            wechat_store::EventKind::MediaAutoDownload,
+                            json!({"messageId":message,"state":"unavailable"}),
+                        ),
                     )?;
                 }
                 return Ok(());
@@ -147,7 +149,7 @@ impl Core {
             })();
             match outcome {
                 Ok(Some((job, kind))) => {
-                    self.store.append_event_once(account, &format!("auto-media-job:{}", job.id), "media.auto-download", &json!({"messageId":message_id,"kind":kind,"quality":pending.request.quality,"jobId":job.id,"state":job.state}))?;
+                    self.store.append_event_once(account, &format!("auto-media-job:{}", job.id), &wechat_store::Diagnostic::new(wechat_store::EventKind::MediaAutoDownload, json!({"messageId":message_id,"kind":kind,"quality":pending.request.quality,"jobId":job.id,"state":job.state})))?;
                     self.store.clear_runtime(account, &key)?;
                     admitted += 1;
                 }
@@ -165,8 +167,7 @@ impl Core {
                         self.store.append_event_once(
                             account,
                             &format!("auto-media-unavailable:{key}"),
-                            "media.auto-download",
-                            &json!({"messageId":message_id,"quality":pending.request.quality,"state":"unavailable"}),
+                            &wechat_store::Diagnostic::new(wechat_store::EventKind::MediaAutoDownload, json!({"messageId":message_id,"quality":pending.request.quality,"state":"unavailable"})),
                         )?;
                         self.store.clear_runtime(account, &key)?;
                     } else {

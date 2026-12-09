@@ -91,7 +91,7 @@ impl Core {
             return Err(blocked.into());
         }
         self.retain_control_raw(account, command, receipt)?;
-        self.store.append_event_once(account, &format!("control-observed:{receipt}"), "account.control_observed", &json!({"commandId":4,"classification":"delete_contact_absent","projection":"no_change","policy":"linux_4_1_13_26","origin":origin}))?;
+        self.store.append_event_once(account, &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":4,"classification":"delete_contact_absent","projection":"no_change","policy":"linux_4_1_13_26","origin":origin})))?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }
@@ -156,8 +156,7 @@ impl Core {
             self.store.append_event_once(
                 account,
                 &format!("control-no-local-effect:{receipt}"),
-                "account.control_observed",
-                &json!({"commandId":5,"messageType":51,"operationIds":control.operation_ids(),"classification":control.classification(),"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin}),
+                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":5,"messageType":51,"operationIds":control.operation_ids(),"classification":control.classification(),"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin})),
             )?;
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(None);
@@ -170,8 +169,7 @@ impl Core {
             self.store.append_event_once(
                 account,
                 &format!("control-no-local-effect:{receipt}"),
-                "account.control_observed",
-                &json!({"commandId":5,"messageType":10002,"classification":control.classification(),"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin}),
+                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":5,"messageType":10002,"classification":control.classification(),"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin})),
             )?;
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(None);
@@ -236,8 +234,16 @@ impl Core {
             self.store.append_event_once(
                 account,
                 &format!("remote-thread-read:{receipt}"),
-                "thread.read-state",
-                &json!({"threadId":read.thread,"readScope":"thread","origin":"remote_read","throughTime":read.through_time,"projection":projection}),
+                &wechat_store::ThreadReadStateEvent {
+                    complete_control: None,
+                    message_ids: None,
+                    origin: Some("remote_read".into()),
+                    projection: Some(Some(crate::read_effect(&projection))),
+                    read_scope: Some("thread".into()),
+                    through_time: Some(read.through_time),
+                    thread_id: read.thread.clone(),
+                    version: None,
+                },
             )?;
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(true);
@@ -264,8 +270,7 @@ impl Core {
                 self.store.append_event_once(
                     account,
                     &format!("control-no-local-effect:{receipt}"),
-                    "account.control_observed",
-                    &json!({"commandId":5,"messageType":51,"operationIds":[2],"classification":classification,"projection":"no_further_effect","policy":"linux_4_1_13_26","origin":origin}),
+                    &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":5,"messageType":51,"operationIds":[2],"classification":classification,"projection":"no_further_effect","policy":"linux_4_1_13_26","origin":origin})),
                 )?;
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(true);
@@ -464,8 +469,12 @@ impl Core {
             self.store.append_event_once(
                 account,
                 &format!("contact-pin-event:{receipt}"),
-                "thread.updated",
-                &json!({"threadId":contact.username,"pinned":pin,"source":"remote_sync","origin":origin}),
+                &crate::ThreadUpdatedEvent {
+                    origin: Some(origin.to_owned()),
+                    pinned: pin,
+                    source: Some("remote_sync".into()),
+                    ..crate::ThreadUpdatedEvent::of(&contact.username)
+                },
             )?;
         }
         if contact.username.ends_with("@chatroom") {
@@ -488,12 +497,26 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("contact:{receipt}"),
-            "contacts.updated",
-            &json!({"contactId":contact.username,"origin":origin}),
+            &crate::ContactsUpdatedEvent {
+                contact_id: contact.username.clone(),
+                operation_id: None,
+                origin: origin.to_owned(),
+            },
         )?;
         if contact.username.ends_with("@chatroom") {
             self.mark_group_revision(account, &contact.username, receipt)?;
-            self.store.append_event_once(account,&format!("group-fields:{receipt}"),"group.updated",&json!({"groupId":contact.username,"origin":origin,"source":"remote_sync","profileProjection":"partial"}))?;
+            self.store.append_event_once(
+                account,
+                &format!("group-fields:{receipt}"),
+                &crate::GroupUpdatedEvent {
+                    origin: Some(origin.to_owned()),
+                    ..crate::GroupUpdatedEvent::of(
+                        &contact.username,
+                        "remote_sync",
+                        wechat_store::ProfileProjection::Partial,
+                    )
+                },
+            )?;
         }
         self.store.put_runtime(account, fields_applied, b"1")?;
         Ok(())
@@ -1085,11 +1108,7 @@ impl Core {
                     message_id: id.to_owned(),
                     thread_id: message.peer.clone(),
                     origin: origin.to_string(),
-                    direction: if message.outgoing {
-                        "outgoing".into()
-                    } else {
-                        "incoming".into()
-                    },
+                    direction: crate::MessageDirection::of(message.outgoing),
                     settle_after: now.saturating_add(STREAMING_VOICE_SETTLE_SECS),
                     settled: false,
                 };

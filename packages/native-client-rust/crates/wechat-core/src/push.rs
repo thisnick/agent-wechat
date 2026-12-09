@@ -92,7 +92,7 @@ impl Core {
                         if core.push_allowed(&account).unwrap_or(false) {
                             let _ = core.store.append_event_once(&account,
                                 &format!("push:reconnecting:{}", wechat_store::unix_seconds() / 60),
-                                "account.push", &json!({"state":"reconnecting","fallback":"heartbeat_polling","reason":if authentication_required(&error){"auth_required"}else{"connection_unavailable"}}));
+                                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"reconnecting","fallback":"heartbeat_polling","reason":if authentication_required(&error){"auth_required"}else{"connection_unavailable"}})));
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(backoff)).await;
@@ -186,8 +186,7 @@ impl Core {
         self.sticker_reconnected(account)?;
         self.store.append_event(
             account,
-            "account.push",
-            &json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}}),
+            &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}})),
         )?;
         let mut next_heartbeat = Instant::now() + heartbeat_interval(&heartbeat);
         let _running = self.loop_running(crate::LoopKind::Push);
@@ -279,7 +278,7 @@ impl Core {
         // Recheck after waiting; an old socket cannot act after logout,
         // disconnect or replacement of its authenticated key generation.
         self.push_state(account, fence)?;
-        self.store.append_event(account,"account.push",&json!({"state":"notified","command":notification.command,"selector":notification.selector}))?;
+        self.store.append_event(account,&wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"notified","command":notification.command,"selector":notification.selector})))?;
         if notification.command == 356 {
             self.drain_contact_sync(account, fence).await?;
         } else if notification.is_openim_contact_notice() {
@@ -442,7 +441,7 @@ impl Core {
             self.store.put_runtime(account, "history-caught-up", b"1")?;
             self.queue_contact_profile_backfill(account)?;
         }
-        self.store.append_event(account,"sync.received",&json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger}))?;
+        self.store.append_event(account,&wechat_store::Diagnostic::new(wechat_store::EventKind::SyncReceived, json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger})))?;
         let pending = self.store.pending_sync_count(account)?;
         self.after_newsync_page(account, continuation, moments, pending)?;
         Ok(

@@ -92,7 +92,7 @@ impl Core {
                 if stalled { bail!(codes::CONTACT_SYNC_CURSOR_DID_NOT_PROGRESS); }
                 if !more {
                     core.store.put_runtime(&owned, "contact-sync-ready", core.ownership_generation.as_bytes())?;
-                    core.store.append_event(&owned, "contacts.sync", &json!({"state":"caught_up","pendingProjectionBatches":core.store.pending_contact_sync_count(&owned)?}))?;
+                    core.store.append_event(&owned, &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsSync, json!({"state":"caught_up","pendingProjectionBatches":core.store.pending_contact_sync_count(&owned)?})))?;
                 }
                 Ok(more)
             }).await?;
@@ -117,8 +117,10 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("received:{id}"),
-            "contacts.sync",
-            &json!({"batchId":id,"commandCount":batch.commands.len(),"state":"received"}),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::ContactsSync,
+                json!({"batchId":id,"commandCount":batch.commands.len(),"state":"received"}),
+            ),
         )?;
         Ok(())
     }
@@ -167,8 +169,10 @@ impl Core {
                 self.store.append_event_once(
                     account,
                     &format!("blocked:{id}"),
-                    "projection.blocked",
-                    &json!({"batchId":id,"stream":"contact","commands":blockers}),
+                    &wechat_store::Diagnostic::new(
+                        wechat_store::EventKind::ProjectionBlocked,
+                        json!({"batchId":id,"stream":"contact","commands":blockers}),
+                    ),
                 )?;
                 if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
                     held.push(json!({"batchId":id,"stream":"contact","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
