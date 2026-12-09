@@ -7,11 +7,6 @@ use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// The field-3 value [`request`] always sends: the notify sequence of a live
-/// phone mute toggle. Linux sends the notice's own sequence instead; see
-/// [`sync_request`].
-pub const CONTACT_SELECTOR: u64 = 0x20004;
-
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ContactSyncBatch {
     pub cursor: Vec<u8>,
@@ -41,22 +36,6 @@ pub fn validate_cursor(input: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The request body earlier builds sent for every page: scene 3, or 4 when
-/// `continuation`, with field 3 = [`CONTACT_SELECTOR`]. Linux sends the
-/// login scene and the notice's own sequence; see [`sync_request`].
-pub fn request(
-    state: &AccountState,
-    cursor: &[u8],
-    message_cursor: &[u8],
-    continuation: bool,
-) -> Result<Vec<u8>> {
-    let scene = match continuation {
-        true => ContactSyncScene::Continuation,
-        false => ContactSyncScene::Notified,
-    };
-    body(state, scene, CONTACT_SELECTOR, cursor, message_cursor)
-}
-
 /// The CGI 8674 request as Linux 4.1.13.26 builds it (`ReliableSync::CoDoSync`):
 /// `scene`'s number, field 3 = `[notify]`, the `sync_11` cursor and the
 /// message SyncKey. `notify` is the push's notify sequence for
@@ -70,20 +49,6 @@ pub fn sync_request(
     cursor: &[u8],
     message_cursor: &[u8],
 ) -> Result<ContactRpc> {
-    Ok(ContactRpc {
-        cgi: 8674,
-        path: "/cgi-bin/micromsg-bin/contactsync".into(),
-        body: body(state, scene, notify, cursor, message_cursor)?,
-    })
-}
-
-fn body(
-    state: &AccountState,
-    scene: ContactSyncScene,
-    notify: u64,
-    cursor: &[u8],
-    message_cursor: &[u8],
-) -> Result<Vec<u8>> {
     validate_cursor(cursor)?;
     ensure!(
         message_cursor.len() <= 65536,
@@ -94,13 +59,18 @@ fn body(
         "Contact sync has no cursor context"
     );
     // Field 3 is a repeated uint64, sent unpacked with one element.
-    p::message(&[
+    let body = p::message(&[
         p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
         p::uint(2, scene.wire()),
         p::uint(3, notify),
         p::bytes(4, cursor),
         p::bytes(5, message_cursor),
-    ])
+    ])?;
+    Ok(ContactRpc {
+        cgi: 8674,
+        path: "/cgi-bin/micromsg-bin/contactsync".into(),
+        body,
+    })
 }
 
 pub fn decode(input: &[u8]) -> Result<ContactSyncBatch> {
@@ -212,7 +182,7 @@ mod tests {
     }
     #[test]
     fn final_and_continuing_pages_retain_unknown_commands_and_raw_bytes() {
-        for flags in [vec![0], vec![0, CONTACT_SELECTOR]] {
+        for flags in [vec![0], vec![0, 0x20004]] {
             let mut fields = vec![
                 p::bytes(1, &p::message(&[p::int32(1, 0)]).unwrap()),
                 p::bytes(3, &pair(11, 7)),

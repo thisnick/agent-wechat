@@ -641,11 +641,7 @@ mod tests {
                 p::uint(2, 11),
                 p::bytes(
                     3,
-                    &p::message(&[
-                        p::uint(1, 2048),
-                        p::bytes(2, &p::uint(1, crate::contact_sync::CONTACT_SELECTOR)),
-                    ])
-                    .unwrap(),
+                    &p::message(&[p::uint(1, 2048), p::bytes(2, &p::uint(1, 0x20004))]).unwrap(),
                 ),
             ])
             .unwrap(),
