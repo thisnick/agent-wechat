@@ -137,13 +137,13 @@ enum wechat_protocol::media::LargeFileDownloadError | enum | Strict rejection de
 enum wechat_protocol::media::LargeFileUploadCause | enum | Why a large-file CDN upload stopped.
 enum wechat_protocol::media::MediaQuality | enum | MISSING DOC
 enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
-enum wechat_protocol::moments::ObjectOp | enum | One post operation the official client sends with CGI 218.
+enum wechat_protocol::moments::ObjectOp | #[non_exhaustive] enum | One post operation the official client sends with CGI 218.
 enum wechat_protocol::moments::PostContent | #[non_exhaustive] enum | What a post holds, and its photos or video as uploaded.
 enum wechat_protocol::moments::PostVisibility | enum | Who may see a post: the official composer's four choices.
 enum wechat_protocol::moments::SnsCarrierUnsupported | #[non_exhaustive] enum | Why a Moments upload can't be sent the way the official client sends it. Nothing was sent.
 enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are encrypted, from its headers.
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
-enum wechat_protocol::moments::SnsUploadKind | enum | Whether an upload is a photo or a video.
+enum wechat_protocol::moments::SnsUploadKind | #[non_exhaustive] enum | Whether an upload is a photo or a video.
 enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
 enum wechat_protocol::payments::TransferAction | enum | What to do with a received transfer.
 enum wechat_protocol::payments::TransferState | enum | A transfer's status in a query reply's `trans_status`.

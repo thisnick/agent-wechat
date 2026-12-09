@@ -152,9 +152,14 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
         let ports = group_ports(&p::decode(p::data(&response, number)?)?)?;
         Ok(Some(SnsCdnRoute::group(config, ports, source)))
     };
-    let fallback = match group(4)? {
-        Some(app) => Some(app),
-        None => group(3)?,
+    // Read only when no rule matches. AppDnsInfo sorts first; one that
+    // can't be used (empty or incomplete) is passed over for SnsDnsInfo, as
+    // the official client passes over a rule whose entry it can't use.
+    let fallback = || -> Result<SnsCdnRoute> {
+        if let Ok(Some(app)) = group(4) {
+            return Ok(app);
+        }
+        group(3)?.context("No Moments CDN route")
     };
     let identity = (normal.version, u32::try_from(normal.uin)?);
     let route = |app: u32, file_type: u32| -> Result<SnsCdnRoute> {
@@ -181,7 +186,7 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
                 });
             }
         }
-        fallback.clone().context("No Moments CDN route")
+        fallback()
     };
     Ok(SnsCdnRoutes {
         photo: route(SNS_PHOTO_APP_TYPE, SNS_PHOTO_FILE_TYPE)?,

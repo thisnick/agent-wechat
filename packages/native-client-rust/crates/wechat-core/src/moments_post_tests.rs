@@ -954,6 +954,23 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
         assert!(codes::MOMENTS_REJECTED.is(&error), "{error:#}");
     }
     assert_eq!(details(&server), 9);
+    // Deleting the post WeChat reports deleted sends no deletion but records
+    // it, as an accepted deletion would.
+    let deletions = || {
+        server
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(r, MomentsRequest::ObjectOp(..)))
+            .count()
+    };
+    let before = deletions();
+    core.delete_moment("one", &id).await.unwrap();
+    assert_eq!(deletions(), before);
+    let key = format!("moment-deleted:{}", BIG + 1);
+    assert!(core.store.runtime("one", &key).unwrap().is_some());
+    assert!(read(false).await.unwrap().deleted);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -226,19 +226,24 @@ fn dechunk(mut rest: &[u8]) -> Result<Option<Vec<u8>>> {
         let size_text = std::str::from_utf8(&rest[..line])?;
         let size_text = size_text.split(';').next().unwrap_or_default().trim();
         let size = usize::from_str_radix(size_text, 16).context("Invalid chunk size")?;
+        // A size near the integer limit is refused, never added up.
         ensure!(
-            body.len() + size <= MAX_REPLY_BYTES,
+            body.len()
+                .checked_add(size)
+                .is_some_and(|total| total <= MAX_REPLY_BYTES),
             "Moments upload reply too large"
         );
         rest = &rest[line + 2..];
         if size == 0 {
             return Ok(Some(body));
         }
-        if rest.len() < size + 2 {
+        // The size is at most the reply limit here, so this cannot overflow.
+        let end = size + 2;
+        if rest.len() < end {
             return Ok(None);
         }
-        ensure!(&rest[size..size + 2] == b"\r\n", "Invalid chunk end");
+        ensure!(&rest[size..end] == b"\r\n", "Invalid chunk end");
         body.extend(&rest[..size]);
-        rest = &rest[size + 2..];
+        rest = &rest[end..];
     }
 }

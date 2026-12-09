@@ -45,6 +45,8 @@ pub(super) fn request(
             let _: serde_json::Value = upstream.rpc(&call(MomentsRpc::Delete { id: *id }))?;
             MomentsReply::ObjectOpDone
         }
+        // Other post operations are not answered here.
+        MomentsRequest::ObjectOp(..) => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
         MomentsRequest::Timeline(read) => {
             let page: Vec<SimMoment> = upstream.rpc(&call(MomentsRpc::Feed {
                 max_id: read.max_id,

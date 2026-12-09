@@ -13,6 +13,7 @@ pub const OBJECT_OP_PATH: &str = "/cgi-bin/micromsg-bin/mmsnsobjectop";
 const REPLY_INVALID: &str = "moments_reply_invalid";
 
 /// One post operation the official client sends with CGI 218.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectOp {
     /// Delete this account's own post (`OpType` 1, no `Ext`). The official

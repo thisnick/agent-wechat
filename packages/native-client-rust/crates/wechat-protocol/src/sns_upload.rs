@@ -108,6 +108,7 @@ impl std::fmt::Display for SnsCarrierUnsupported {
 impl std::error::Error for SnsCarrierUnsupported {}
 
 /// Whether an upload is a photo or a video.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnsUploadKind {
     /// A photo: one stream request.

@@ -65,11 +65,10 @@ impl NativeClient {
         let request = request.clone();
         self.account_single_rpc(
             move |state| {
-                Ok((
-                    moments::POST_CGI,
-                    Cow::Borrowed(moments::POST_PATH),
-                    moments::post_request(state, &request)?,
-                ))
+                // A request that can't be built was never sent.
+                let body = moments::post_request(state, &request)
+                    .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
+                Ok((moments::POST_CGI, Cow::Borrowed(moments::POST_PATH), body))
             },
             |_, raw| moments::decode_post(&raw),
         )
@@ -100,10 +99,12 @@ impl NativeClient {
     pub async fn moments_object_op(&self, id: u64, op: moments::ObjectOp) -> Result<()> {
         self.account_single_rpc(
             move |state| {
+                let body = moments::object_op_request(state, id, op)
+                    .map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
                 Ok((
                     moments::OBJECT_OP_CGI,
                     Cow::Borrowed(moments::OBJECT_OP_PATH),
-                    moments::object_op_request(state, id, op)?,
+                    body,
                 ))
             },
             |_, raw| moments::decode_object_op(&raw),

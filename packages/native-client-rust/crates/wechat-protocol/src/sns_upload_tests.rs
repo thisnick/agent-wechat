@@ -290,6 +290,15 @@ fn replies_are_read_from_frames_and_http_bodies() {
             .is_none()
     );
     assert!(wire::http_response(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nab", true).is_err());
+    // A chunk size at the integer limit is refused, not added up.
+    let huge =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\nffffffffffffffff\r\n";
+    let error = wire::http_response(huge, false).unwrap_err();
+    assert_eq!(error.to_string(), "Moments upload reply too large");
+    // A reply for another request is a mismatch, even when it refuses.
+    let other = kv(&[("ver", b"1"), ("seq", b"6"), ("retcode", b"-1")]);
+    let error = link::check_reply(&wire::reply_fields(&other).unwrap(), 5).unwrap_err();
+    assert!(ServiceRejected::find(&error).is_none());
 }
 
 #[test]
@@ -352,6 +361,29 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     let foreign = table(99, &rule_list, &entries);
     let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&foreign))]);
     assert!(decode_sns_cdn_routes(&input, &account).is_err());
+}
+
+#[test]
+fn an_unusable_app_group_neither_blocks_a_rule_nor_the_moments_group() {
+    let account = state();
+    // AppDnsInfo without an address can't be used.
+    let empty_app = [
+        p::uint(1, 1),
+        p::uint(2, u64::from(UIN)),
+        p::bytes(8, &p::buffer(b"app")),
+    ]
+    .concat();
+    let rules = table(
+        UIN,
+        &[rule([5, 3, 0, 0, 1, 2])],
+        &[entry(2, [5, 5, 5, 5], 443, b"rule")],
+    );
+    let with_rule = bootstrap(&[(4, empty_app.clone()), (5, p::buffer(&rules))]);
+    let routed = decode_sns_cdn_routes(&with_rule, &account).unwrap();
+    assert_eq!(routed.photo.config.auth_key, b"rule");
+    let without_rule = bootstrap(&[(3, group("9.9.9.9", b"sns")), (4, empty_app)]);
+    let routed = decode_sns_cdn_routes(&without_rule, &account).unwrap();
+    assert_eq!(routed.video.config.auth_key, b"sns");
 }
 
 #[test]

@@ -82,7 +82,7 @@ const LONG_PHOTO_SEARCH: Search = Search {
 const COVER_SEARCH: Search = Search {
     start: 70,
     small: 200 * KIB,
-    limit: 10 * MIB,
+    limit: wechat_protocol::moments::MAX_SNS_COVER_BYTES,
 };
 
 fn unsupported() -> anyhow::Error {
@@ -198,6 +198,27 @@ pub(crate) fn prepare_photo(source: &[u8]) -> Result<PreparedPhoto> {
         width: size.0,
         height: size.1,
     })
+}
+
+/// Whether FFmpeg here has the `libx265` encoder a Moments video needs (the
+/// official client sends HEVC). A found encoder is remembered; a missing one
+/// is asked again next time, in case FFmpeg was replaced.
+pub(super) fn hevc_encoder_available() -> bool {
+    static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if FOUND.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let found = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .is_ok_and(|out| {
+            out.status.success()
+                && String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(1) == Some("libx265"))
+        });
+    FOUND.store(found, std::sync::atomic::Ordering::Relaxed);
+    found
 }
 
 /// FFmpeg's input options in the media module's hardened form.

@@ -271,7 +271,8 @@ async fn read_more(
 }
 
 /// A reply the official client accepts: `ver`, `seq` and `retcode` present,
-/// `seq` that of the request and `retcode` 0. Any other code is a refusal.
+/// `seq` that of the request and `retcode` 0. Any other code is a refusal of
+/// this request; a reply for another request is no answer to it.
 pub(super) fn check_reply(reply: &CdnFields, sequence: u32) -> Result<()> {
     ensure!(
         ["ver", "seq", "retcode"]
@@ -279,10 +280,10 @@ pub(super) fn check_reply(reply: &CdnFields, sequence: u32) -> Result<()> {
             .all(|key| reply.contains_key(*key)),
         "Moments upload reply incomplete"
     );
-    ServiceRejected::check_wide(Service::CdnUpload, integer(reply, "retcode")?)?;
     ensure!(
         u64::try_from(integer(reply, "seq")?)? == u64::from(sequence),
         "Moments upload correlation mismatch"
     );
+    ServiceRejected::check_wide(Service::CdnUpload, integer(reply, "retcode")?)?;
     Ok(())
 }

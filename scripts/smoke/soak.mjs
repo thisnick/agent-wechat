@@ -290,9 +290,10 @@ async function racedGroupChange(index) {
   totals.races += 1;
   return last;
 }
-// Posts a text Moment only this account sees, then deletes it: two
-// operations. The post runs as a job; a deleted post then reads back marked
-// deleted, without asking the simulator.
+// Posts a text Moment only this account sees, then deletes it. The post runs
+// as a job; a deleted post then reads back marked deleted, without asking the
+// simulator. That is two operations: the round counts this step as one, and
+// the deletion is added here. `totals.moments` counts post-and-delete pairs.
 async function postAndDeleteMoment(index) {
   const content = { kind: "text", text: `Soak moment ${seed}.${index}` };
   const job = await a.postMoment(account, { content, visibility: { kind: "only_me" } }, `soak-moment-${seed}-${index}`);

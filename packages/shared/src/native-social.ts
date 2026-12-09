@@ -72,8 +72,8 @@ export class NativeSocialMethods extends NativeImageMethods {
    * `needs_review`.
    */
   postMoment(accountId: string, request: MomentPostRequest, idempotencyKey: string): Promise<MomentPostJob> {
-    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
-      throw new Error("An idempotency key is required");
+    // As the daemon checks it: 1 to 200 printable ASCII characters or spaces.
+    if (typeof idempotencyKey !== "string" || !/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("An idempotency key is required");
     return this.request(`v1/accounts/${id(accountId)}/moments`, {
       method: "POST",
       headers: { "Idempotency-Key": idempotencyKey },

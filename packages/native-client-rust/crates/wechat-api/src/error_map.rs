@@ -86,8 +86,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("moment_post_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     ("moment_post_media_unsupported", StatusCode::BAD_REQUEST),
     ("moment_post_video_duration", StatusCode::BAD_REQUEST),
-    // This host can't open the connection a Moments upload needs; nothing
-    // was sent.
+    // This host can't prepare or send a Moments upload (no TLS, no HEVC
+    // encoder); nothing was sent.
     ("moment_upload_unsupported", StatusCode::NOT_IMPLEMENTED),
     ("moments_media_download_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_integrity_failed", StatusCode::BAD_GATEWAY),

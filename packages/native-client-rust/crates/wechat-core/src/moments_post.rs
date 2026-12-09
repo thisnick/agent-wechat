@@ -245,6 +245,11 @@ fn not_sent(error: &anyhow::Error) -> bool {
         || codes::ACCOUNT_RUNTIME_REQUIRED.is(error)
 }
 
+/// A local failure before a request was handed over.
+fn not_submitted(error: anyhow::Error) -> anyhow::Error {
+    error.context(wechat_protocol::NativeRequestNotSubmitted)
+}
+
 /// The session refused the request before WeChat acted on it.
 fn session_refused(error: &anyhow::Error) -> bool {
     authentication_required(error) || codes::SESSION_SUPERSEDED.is_in(error)
@@ -444,7 +449,10 @@ impl Core {
                 id,
                 MomentPostPhase::Posting,
                 move |core, account, state| {
-                    core.moments_read(account, state, MomentsRequest::Post(Box::new(request)))
+                    // No account to send with: nothing was sent.
+                    let upstream = core.account_upstream(account).map_err(not_submitted)?;
+                    upstream
+                        .moments(state, &MomentsRequest::Post(Box::new(request)))
                         .and_then(MomentsReply::posted)
                 },
             )
@@ -658,11 +666,15 @@ impl Core {
         let (core, owned) = (self.clone(), account.to_owned());
         let own = work(move || Ok(core.account_state(&owned)?.own_username.clone())).await?;
         ensure!(read.post.username == own, codes::MOMENT_NOT_OWN);
-        // WeChat says it is already deleted; deleting it again changes nothing.
+        // WeChat already reports it deleted: nothing is sent, and it is
+        // recorded as an accepted deletion would be, so lists drop it.
         if read.deleted {
+            let (core, owned) = (self.clone(), account.to_owned());
+            let fence = work(move || core.session_fence(&owned)).await?;
+            let profile_error = self.record_moment_deletion(account, &fence, tid, own).await;
             return Ok(MomentDeletion {
                 id: tid.to_string(),
-                profile_error: None,
+                profile_error,
             });
         }
         let sent = Arc::new(AtomicBool::new(false));
@@ -729,8 +741,25 @@ impl Core {
                 return Err(error.context(codes::MOMENT_DELETE_UNCERTAIN));
             }
         };
+        let profile_error = self.record_moment_deletion(account, &fence, tid, own).await;
+        Ok(MomentDeletion {
+            id: tid.to_string(),
+            profile_error,
+        })
+    }
+
+    /// Record that WeChat no longer has this account's post: the receipt,
+    /// the feed row removed as the official client removes it, then the own
+    /// album's first page read again. Returns the code of a failed write.
+    async fn record_moment_deletion(
+        self: &Arc<Self>,
+        account: &str,
+        fence: &SessionFence,
+        tid: u64,
+        own: String,
+    ) -> Option<String> {
         let profile_error = self
-            .moment_fenced_write(account, &fence, move |core, account| {
+            .moment_fenced_write(account, fence, move |core, account| {
                 // The receipt first: the profile write below may fail.
                 let stamp = chrono::Utc::now().timestamp().to_string();
                 let kept = core.store.put_runtime(
@@ -756,10 +785,7 @@ impl Core {
         {
             eprintln!("[wechat-moments] album not read after a deletion: {error:#}");
         }
-        Ok(MomentDeletion {
-            id: tid.to_string(),
-            profile_error,
-        })
+        profile_error
     }
 }
 

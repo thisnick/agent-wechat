@@ -132,6 +132,20 @@ impl MomentPostState {
             Self::Expired => "expired",
         }
     }
+
+    /// The state with this stored name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            Self::Queued,
+            Self::Running,
+            Self::Succeeded,
+            Self::Failed,
+            Self::NeedsReview,
+            Self::Expired,
+        ]
+        .into_iter()
+        .find(|state| state.name() == name)
+    }
 }
 
 /// Whether WeChat may have the post.
@@ -229,8 +243,9 @@ pub struct StoredMomentPost {
 impl StoredMomentPost {
     /// The job as the API returns it.
     pub fn job(&self) -> Result<MomentPostJob> {
-        let state = match self.operation.state.as_str() {
-            "expired" => MomentPostState::Expired,
+        // Retention marks an expired review on the operation only.
+        let state = match MomentPostState::from_name(&self.operation.state) {
+            Some(MomentPostState::Expired) => MomentPostState::Expired,
             _ => self.phase.state(),
         };
         Ok(MomentPostJob {

@@ -68,6 +68,13 @@ impl Core {
             MomentContent::Video { .. } => wechat_media::MAX_VIDEO_SOURCE_BYTES as u64,
             _ => MAX_PHOTO_SOURCE_BYTES,
         };
+        // Refused before the job starts: the video can't be encoded here.
+        if matches!(request.content, MomentContent::Video { .. })
+            && !super::media::hevc_encoder_available()
+        {
+            let missing = anyhow::anyhow!("FFmpeg here has no libx265 (HEVC) encoder");
+            return Err(missing.context(codes::MOMENT_UPLOAD_UNSUPPORTED));
+        }
         for source in request.content.sources() {
             let meta = self.store.media_source_metadata(account, source)?;
             ensure!(
@@ -127,7 +134,8 @@ impl Core {
                     id,
                     MomentPostPhase::Uploading,
                     move |core, account, _| {
-                        core.account_upstream(account)?
+                        core.account_upstream(account)
+                            .map_err(super::not_submitted)?
                             .moments_upload(&routes, &upload)
                             .map_err(unsupported_carrier)
                     },
