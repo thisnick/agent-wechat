@@ -116,9 +116,7 @@ fn fixture(upstream: Arc<WeCom>) -> (tempfile::TempDir, Arc<Store>, Arc<Core>, S
     state.auto_auth_key =
         p::message(&[p::bytes(1, &p::buffer(b"a")), p::bytes(2, &p::buffer(b"b"))]).unwrap();
     state.key_info = vec![4; 180];
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.install_login_state("one", &state, None).unwrap();
-    core.ensure_managed_profile("one", &state).unwrap();
+    core.test_managed_profile("one", &state).unwrap();
     store.put_runtime("one", "desired", b"connected").unwrap();
     store
         .mark_validated_if_active("one", &core.ownership_generation)

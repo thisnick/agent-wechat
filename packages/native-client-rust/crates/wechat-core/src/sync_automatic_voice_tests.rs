@@ -5,9 +5,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>) {
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.install_login_state("one", &state(), None).unwrap();
-    core.ensure_managed_profile("one", &state()).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
     (temporary, store, core)
 }
 fn voice(server: u64) -> SyncCommand {
