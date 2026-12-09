@@ -47,6 +47,33 @@ pub(crate) fn open_write(
     keys: &KeyFile,
     allow_plaintext: bool,
 ) -> Result<Connection> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE;
+    let c = open_keyed(location, rel, keys, allow_plaintext, flags)?;
+    c.execute_batch(
+        "PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
+    )?;
+    Ok(c)
+}
+/// Open one profile database read-only, as [`open_write`] checks it, for a
+/// lookup that writes nothing.
+pub(crate) fn open_read(
+    location: &ProfileLocation,
+    rel: &str,
+    keys: &KeyFile,
+    allow_plaintext: bool,
+) -> Result<Connection> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let c = open_keyed(location, rel, keys, allow_plaintext, flags)?;
+    c.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
+    Ok(c)
+}
+fn open_keyed(
+    location: &ProfileLocation,
+    rel: &str,
+    keys: &KeyFile,
+    allow_plaintext: bool,
+    flags: rusqlite::OpenFlags,
+) -> Result<Connection> {
     if !crate::keys::valid_relative_path(rel) {
         return Err(ProfileError::InvalidQuery);
     }
@@ -61,10 +88,7 @@ pub(crate) fn open_write(
     }
     let mut page = [0u8; 4096];
     fs::File::open(&path)?.read_exact(&mut page)?;
-    let c = Connection::open_with_flags(
-        &path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let c = Connection::open_with_flags(&path, flags | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     c.busy_timeout(Duration::from_secs(2))?;
     if &page[..16] == b"SQLite format 3\0" {
         if !allow_plaintext {
@@ -84,9 +108,6 @@ pub(crate) fn open_write(
         r.get::<_, i64>(0)
     })
     .map_err(|_| ProfileError::KeyMismatch(rel.into()))?;
-    c.execute_batch(
-        "PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
-    )?;
     Ok(c)
 }
 pub(crate) const MESSAGE_COLUMNS: &[&str] = &[

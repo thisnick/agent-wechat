@@ -127,20 +127,7 @@ impl ProfileReader {
         for row in rows {
             let fields = row?;
             let name = text(&fields, "username").ok_or(ProfileError::InvalidMetadata)?;
-            let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
-            let value = if !contact_not_deleted(&fields) {
-                None
-            } else if name.ends_with("@chatroom") {
-                joined_group(&fields, flag)
-                    .then(|| flag.map(|flag| flag & GROUP_FOLDED != 0))
-                    .flatten()
-            } else if openim_chat(&name, &fields) {
-                ext_varint(&fields, OPENIM_EXT_FLAG_FIELD, false).map(|ext| ext & 0x80 != 0)
-            } else if ordinary_direct_chat(&name, &fields, flag) {
-                ext_varint(&fields, DIRECT_EXT_FLAG_FIELD, true).map(|ext| ext & 0x80 != 0)
-            } else {
-                None
-            };
+            let value = row_folded(&name, &fields);
             folded.insert(name, value);
         }
         Ok(folded)
@@ -283,6 +270,26 @@ const OPENIM_EXT_FLAG_FIELD: u64 = 7;
 /// `ContactExtData` field Linux writes for every record it rebuilds a row
 /// from (the raw flag mask).
 const REBUILT_FIELD: u64 = 10;
+
+/// The fold setting of one `contact` row selected with `username`, `flag`,
+/// `local_type`, `delete_flag`, `is_in_chat_room` and `extra_buffer`, as
+/// [`ProfileReader::thread_folded`] reads it. `None` when unknown.
+pub(crate) fn row_folded(name: &str, fields: &RawFields) -> Option<bool> {
+    let flag = num(fields, "flag").and_then(|flag| u32::try_from(flag).ok());
+    if !contact_not_deleted(fields) {
+        None
+    } else if name.ends_with("@chatroom") {
+        joined_group(fields, flag)
+            .then(|| flag.map(|flag| flag & GROUP_FOLDED != 0))
+            .flatten()
+    } else if openim_chat(name, fields) {
+        ext_varint(fields, OPENIM_EXT_FLAG_FIELD, false).map(|ext| ext & 0x80 != 0)
+    } else if ordinary_direct_chat(name, fields, flag) {
+        ext_varint(fields, DIRECT_EXT_FLAG_FIELD, true).map(|ext| ext & 0x80 != 0)
+    } else {
+        None
+    }
+}
 
 /// An ordinary direct chat: a saved contact (`local_type` 1, flag bit 0x1)
 /// that is not a built-in peer, an Official Account or a WeCom person.

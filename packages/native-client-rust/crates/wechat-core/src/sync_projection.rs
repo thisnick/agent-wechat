@@ -1073,9 +1073,9 @@ impl Core {
         } else {
             None
         };
-        wechat_profile::apply_message_session_projection(
-            &location,
-            &keys,
+        crate::message_sessions::project_message_session(
+            (&location, &keys, &options),
+            recalled.is_some(),
             &MessageSessionProjection {
                 source: source.clone(),
                 peer: destination.into(),
@@ -1090,7 +1090,6 @@ impl Core {
                 sender_display: None,
                 created_by_this_intent: true,
             },
-            &options,
         )?;
         let id = crate::message_id(&source)?;
         self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":destination,"origin":"local_send","direction":"outgoing"}))?;
@@ -3181,9 +3180,9 @@ impl Core {
         } else {
             None
         };
-        wechat_profile::apply_message_session_projection(
-            &location,
-            &keys,
+        crate::message_sessions::project_message_session(
+            (&location, &keys, &options),
+            recalled.is_some(),
             &MessageSessionProjection {
                 source: source.clone(),
                 peer: destination.into(),
@@ -3198,7 +3197,6 @@ impl Core {
                 sender_display: None,
                 created_by_this_intent: true,
             },
-            &options,
         )?;
         let id = crate::message_id(&source)?;
         self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":destination,"origin":"local_send","direction":"outgoing"}))?;

@@ -104,6 +104,7 @@ mod sticker_types;
 mod stickers;
 pub use quote_send::QuoteSendReference;
 pub use sticker_types::*;
+mod message_sessions;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;
