@@ -302,7 +302,7 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     // The logged form names each route's source and addresses, no credentials.
     assert_eq!(
         format!("{sns:?}"),
-        "photo: SnsDnsInfo 9.9.9.9 ports 443,80; video: SnsDnsInfo 9.9.9.9 ports 443,80"
+        "photo: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0; video: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0"
     );
     assert_eq!(
         sns.photo.config.server_ips,
@@ -346,12 +346,48 @@ fn routes_take_a_matching_rule_then_app_dns_then_sns_dns_never_the_chat_group() 
     assert_eq!(routed.video.config.auth_key, b"sns");
     assert_eq!(
         format!("{routed:?}"),
-        "photo: rule 5 5.5.5.5 ports 8080; video: SnsDnsInfo 9.9.9.9 ports 443,80"
+        "photo: rule 5 5.5.5.5 ports 8080 tls 0 quic 0; video: SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0"
     );
     // A table naming another UIN is refused.
     let foreign = table(99, &rule_list, &entries);
     let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&foreign))]);
     assert!(decode_sns_cdn_routes(&input, &account).is_err());
+}
+
+#[test]
+fn routes_carry_the_entry_flags_and_the_group_ports() {
+    let account = state();
+    // A rule entry offering TLS (field 21) and QUIC (field 13, packed), with
+    // packed TCP ports.
+    let flagged = [
+        p::uint(1, 2),
+        p::uint(2, 502),
+        p::int32(3, u32::from_le_bytes([5, 5, 5, 5]) as i32),
+        p::bytes(7, &[p::varint(443), p::varint(80)].concat()),
+        p::bytes(8, b"rule"),
+        p::bytes(13, &p::varint(1)),
+        p::uint(21, 1),
+    ]
+    .concat();
+    let rules = table(UIN, &[rule([5, 3, 0, 0, 1, 2])], &[flagged]);
+    let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&rules))]);
+    let routed = decode_sns_cdn_routes(&input, &account).unwrap();
+    assert_eq!(
+        routed.video.to_string(),
+        "rule 5 5.5.5.5 ports 443,80 tls 1 quic 1"
+    );
+    // An older group's first FrontIPPortList entry gives its ports
+    // (CDNDnsPortInfo field 2, packed); a second entry is not read.
+    let ports = |list: &[u64]| {
+        let packed: Vec<u8> = list.iter().flat_map(|v| p::varint(*v)).collect();
+        p::bytes(
+            12,
+            &[p::uint(1, list.len() as u64), p::bytes(2, &packed)].concat(),
+        )
+    };
+    let with_ports = [group("9.9.9.9", b"sns"), ports(&[80, 8080]), ports(&[9999])].concat();
+    let routes = decode_sns_cdn_routes(&bootstrap(&[(3, with_ports)]), &account).unwrap();
+    assert_eq!(routes.photo.ports, [80, 8080]);
 }
 
 #[test]
@@ -681,9 +717,9 @@ fn a_refused_photo_is_a_service_refusal_and_no_connection_sends_nothing() {
     assert!(!error.is::<crate::NativeRequestNotSubmitted>());
     let message = format!("{error:#}");
     assert!(
-        message
-            .starts_with("Moments photo upload to 9.9.9.9:443 (SnsDnsInfo 9.9.9.9 ports 443,80)")
-            && message.contains("closed before its reply, after sending, 7 reply bytes received")
+        message.starts_with(
+            "Moments photo upload to 9.9.9.9:443 (SnsDnsInfo 9.9.9.9 ports 443,80 tls 1 quic 0)"
+        ) && message.contains("closed before its reply, after sending, 7 reply bytes received")
             && message.contains("(first 7: 485454502f312e)"),
         "{message}"
     );

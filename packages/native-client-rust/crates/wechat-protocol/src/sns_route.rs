@@ -9,10 +9,13 @@
 //! 3. otherwise `SnsDnsInfo` (field 3). There is no fallback to the chat group
 //!    (field 2, `DnsInfo`).
 //!
-//! The rule table's entries carry their ports and location. The older groups
-//! (fields 3 and 4) carry neither here: their ports are the official
-//! defaults, 443 then 80, and their location and front ID read as 0.
-use super::super::cdn_rules::{route_table, RouteQuery, MAX_BOOTSTRAP_BYTES};
+//! The rule table's entries carry their TCP ports, location, front ID and
+//! whether they offer TLS or QUIC. The older groups (fields 3 and 4) carry
+//! their TCP ports (the first `FrontIPPortList` entry, field 12) and nothing
+//! else the official client reads: their location and front ID are 0, and the
+//! official client treats them as offering TLS. A route without ports uses
+//! the official defaults, 443 then 80.
+use super::super::cdn_rules::{ints, route_table, RouteQuery, MAX_BOOTSTRAP_BYTES};
 use super::*;
 
 /// Ports an older CDN group is reached on: the official defaults.
@@ -30,6 +33,10 @@ pub(super) struct SnsCdnRoute {
     pub(super) ports: Vec<u16>,
     pub(super) rule: RouteQuery,
     pub(super) source: RouteSource,
+    /// The entry offers TLS, which the official client then uses on 443.
+    pub(super) tls: bool,
+    /// The entry offers QUIC, which the official client tries first.
+    pub(super) quic: bool,
 }
 
 /// Which part of the `getcdndns` reply a route came from.
@@ -58,17 +65,24 @@ impl std::fmt::Display for SnsCdnRoute {
             .map(ToString::to_string)
             .collect();
         let ports: Vec<String> = self.ports.iter().map(ToString::to_string).collect();
-        write!(f, " {} ports {}", ips.join(","), ports.join(","))
+        write!(
+            f,
+            " {} ports {} tls {} quic {}",
+            ips.join(","),
+            ports.join(","),
+            u8::from(self.tls),
+            u8::from(self.quic)
+        )
     }
 }
 
 impl SnsCdnRoute {
     /// An older group, matched by its built-in rule (business type 3, every
     /// app type, file type and operation).
-    fn group(config: CdnConfig, source: RouteSource) -> Self {
+    fn group(config: CdnConfig, ports: Vec<u16>, source: RouteSource) -> Self {
         Self {
             config,
-            ports: DEFAULT_PORTS.to_vec(),
+            ports,
             rule: RouteQuery {
                 biz: SNS_BIZ,
                 app: 0,
@@ -76,6 +90,10 @@ impl SnsCdnRoute {
                 op: 0,
             },
             source,
+            // The official client's conversion of an older group sets both
+            // TLS flags.
+            tls: true,
+            quic: false,
         }
     }
 
@@ -131,7 +149,8 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
             RouteSource::SnsDnsInfo
         };
         let config = decode_cdn_group(input, account, number)?;
-        Ok(Some(SnsCdnRoute::group(config, source)))
+        let ports = group_ports(&p::decode(p::data(&response, number)?)?)?;
+        Ok(Some(SnsCdnRoute::group(config, ports, source)))
     };
     let fallback = match group(4)? {
         Some(app) => Some(app),
@@ -157,6 +176,8 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
                     ports,
                     rule: entry.rule,
                     source: RouteSource::Rule(entry.sequence),
+                    tls: entry.tls,
+                    quic: entry.quic,
                 });
             }
         }
@@ -165,5 +186,29 @@ pub fn decode_sns_cdn_routes(input: &[u8], account: &AccountState) -> Result<Sns
     Ok(SnsCdnRoutes {
         photo: route(SNS_PHOTO_APP_TYPE, SNS_PHOTO_FILE_TYPE)?,
         video: route(SNS_VIDEO_APP_TYPE, SNS_VIDEO_FILE_TYPE)?,
+    })
+}
+
+/// An older group's TCP ports: the ports of its first `FrontIPPortList`
+/// entry (field 12, `CDNDnsPortInfo` field 2), up to five nonzero ones, or the
+/// official defaults when it lists none.
+fn group_ports(group: &[p::Field]) -> Result<Vec<u16>> {
+    let Some(first) = group.iter().find(|f| f.number == 12) else {
+        return Ok(DEFAULT_PORTS.to_vec());
+    };
+    let p::Value::Bytes(raw) = &first.value else {
+        bail!("Invalid CDN port list");
+    };
+    let mut ports = Vec::new();
+    for value in ints(&p::decode(raw)?, 2)? {
+        ensure!(value <= 65535, "Invalid CDN port");
+        if value != 0 && ports.len() < 5 {
+            ports.push(value as u16);
+        }
+    }
+    Ok(if ports.is_empty() {
+        DEFAULT_PORTS.to_vec()
+    } else {
+        ports
     })
 }

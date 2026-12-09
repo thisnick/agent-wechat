@@ -30,6 +30,12 @@ pub(super) struct RoutedEntry {
     pub(super) rule: RouteQuery,
     /// The rule's sequence.
     pub(super) sequence: i32,
+    /// The entry offers TLS (`front_tls_flag`, field 21, or `zone_tls_flag`,
+    /// field 22, nonzero); the official client then uses TLS on port 443.
+    pub(super) tls: bool,
+    /// The entry offers QUIC (a front or zone QUIC version, fields 13 and 14
+    /// or the single fields 10 and 11).
+    pub(super) quic: bool,
 }
 
 /// Read the routing table in field `field` of a decoded `getcdndns` reply and
@@ -121,13 +127,15 @@ pub(super) fn route_table(
             server_ips.push(ip);
         }
         let mut ports = Vec::new();
-        for (index, port) in config.iter().filter(|f| f.number == 7).enumerate() {
-            ensure!(index < 16, "Too many CDN ports");
-            let p::Value::Varint(value) = port.value else {
-                bail!("Invalid CDN port")
-            };
+        for value in ints(&config, 7)? {
+            ensure!(ports.len() < 16, "Too many CDN ports");
             ensure!((1..=65535).contains(&value), "Invalid CDN port");
             ports.push(value as u16);
+        }
+        let tls = optional_number(&config, 21)? != 0 || optional_number(&config, 22)? != 0;
+        let mut quic = false;
+        for field in [10, 11, 13, 14] {
+            quic |= ints(&config, field)?.iter().any(|v| *v != 0);
         }
         let config = CdnConfig {
             version,
@@ -145,12 +153,33 @@ pub(super) fn route_table(
             ports,
             rule,
             sequence,
+            tls,
+            quic,
         });
     }
     match routed {
         Some(entry) => Ok(Some(entry)),
         None => bail!("CDN routing target is missing"),
     }
+}
+
+/// The values of a repeated integer field, sent unpacked or packed.
+pub(super) fn ints(fields: &[p::Field], number: u32) -> Result<Vec<u64>> {
+    let mut values = Vec::new();
+    for field in fields.iter().filter(|f| f.number == number) {
+        match &field.value {
+            p::Value::Varint(value) => values.push(*value),
+            p::Value::Bytes(packed) => {
+                let mut offset = 0;
+                while offset < packed.len() {
+                    values.push(p::read_varint(packed, &mut offset)?);
+                }
+            }
+            _ => bail!("Invalid repeated CDN number"),
+        }
+        ensure!(values.len() <= 64, "Too many repeated CDN numbers");
+    }
+    Ok(values)
 }
 
 pub(super) fn number(fields: &[p::Field], field: u32) -> Result<u32> {
