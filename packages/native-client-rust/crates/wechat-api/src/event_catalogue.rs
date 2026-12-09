@@ -12,6 +12,9 @@ pub(crate) struct Payload {
     pub(crate) kind: EventKind,
     /// The type's TypeScript name.
     pub(crate) type_name: String,
+    /// The type's TypeScript declaration, or `None` when the routes that
+    /// return it already declare it.
+    decl: Option<fn() -> String>,
     /// The type's JSON schema as the daemon sends it, with its definitions.
     #[cfg(test)]
     pub(crate) schema: fn() -> serde_json::Value,
@@ -19,8 +22,17 @@ pub(crate) struct Payload {
 
 fn payload<T: EventPayload + TS + JsonSchema>() -> Payload {
     Payload {
+        decl: Some(T::decl),
+        ..declared_elsewhere::<T>()
+    }
+}
+
+/// A payload type the routes' declarations already include.
+fn declared_elsewhere<T: EventPayload + TS + JsonSchema>() -> Payload {
+    Payload {
         kind: T::KIND,
         type_name: T::name(),
+        decl: None,
         #[cfg(test)]
         schema: schema::<T>,
     }
@@ -58,8 +70,8 @@ pub(crate) fn payloads() -> Vec<Payload> {
         payload::<wechat_core::FavoritesSyncEvent>(),
         payload::<wechat_store::StickerCollectionsChangedEvent>(),
         payload::<wechat_store::MetadataChangedEvent>(),
-        payload::<wechat_core::MomentNotice>(),
-        payload::<wechat_core::MomentNoticeRemoved>(),
+        declared_elsewhere::<wechat_core::MomentNotice>(),
+        declared_elsewhere::<wechat_core::MomentNoticeRemoved>(),
     ]
 }
 
@@ -86,15 +98,7 @@ pub(crate) fn declarations() -> Vec<String> {
         wechat_store::StickerCollectionId::decl(),
         wechat_store::MetadataKind::decl(),
     ];
-    let payloads = payloads();
-    for payload in &payloads {
-        if !matches!(
-            payload.type_name.as_str(),
-            "MomentNotice" | "MomentNoticeRemoved"
-        ) {
-            declarations.push(payload_decl(&payload.type_name));
-        }
-    }
+    declarations.extend(payloads().iter().filter_map(|payload| payload.decl).map(|decl| decl()));
     declarations
 }
 
@@ -134,33 +138,6 @@ pub(crate) fn typed_events() -> String {
     ]
     .join("\n")
         + "\n"
-}
-
-/// The declaration of the payload type named `name`.
-fn payload_decl(name: &str) -> String {
-    match name {
-        "MessageCommittedEvent" => wechat_core::MessageCommittedEvent::decl(),
-        "MessageUpdatedEvent" => wechat_core::MessageUpdatedEvent::decl(),
-        "MessageRecalledEvent" => wechat_store::MessageRecalledEvent::decl(),
-        "ThreadUpdatedEvent" => wechat_core::ThreadUpdatedEvent::decl(),
-        "ThreadReadStateEvent" => wechat_store::ThreadReadStateEvent::decl(),
-        "GroupUpdatedEvent" => wechat_core::GroupUpdatedEvent::decl(),
-        "ContactUpdatedEvent" => wechat_core::ContactUpdatedEvent::decl(),
-        "ContactsUpdatedEvent" => wechat_core::ContactsUpdatedEvent::decl(),
-        "FriendRequestUpdatedEvent" => wechat_core::FriendRequestUpdatedEvent::decl(),
-        "ContactLabelsUpdatedEvent" => wechat_core::ContactLabelsUpdatedEvent::decl(),
-        "AccountUpdatedEvent" => wechat_store::AccountUpdatedEvent::decl(),
-        "AccountConnectionEvent" => wechat_core::AccountConnectionEvent::decl(),
-        "AccountSettingsUpdatedEvent" => wechat_store::AccountSettingsUpdatedEvent::decl(),
-        "OperationUpdatedEvent" => wechat_store::OperationUpdatedEvent::decl(),
-        "SendUpdatedEvent" => wechat_store::SendUpdatedEvent::decl(),
-        "JobUpdatedEvent" => wechat_store::JobUpdatedEvent::decl(),
-        "MediaReadyEvent" => wechat_store::MediaReadyEvent::decl(),
-        "FavoritesSyncEvent" => wechat_core::FavoritesSyncEvent::decl(),
-        "StickerCollectionsChangedEvent" => wechat_store::StickerCollectionsChangedEvent::decl(),
-        "MetadataChangedEvent" => wechat_store::MetadataChangedEvent::decl(),
-        other => panic!("declare the payload type {other} in payload_decl"),
-    }
 }
 
 #[cfg(test)]

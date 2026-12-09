@@ -172,6 +172,20 @@ export function wsChanges(item, before, after) {
   return { reasons, notes };
 }
 
+/** Event log rows: a kind's audience and payload type, then its data fields, which clients read like server messages. */
+export function eventChanges(item, before, after) {
+  const old = tokens(before);
+  const now = tokens(after);
+  const audience = (list) => ["consumer", "diagnostic"].find((name) => list.includes(name));
+  if (!audience(old) && !audience(now)) return wsChanges(`server ${item}`, before, after);
+  const reasons = [];
+  const notes = [];
+  if (audience(old) === "consumer" && audience(now) === "diagnostic") reasons.push("no longer a consumer kind: its data is now untyped and may change");
+  else if (audience(old) === "diagnostic" && audience(now) === "consumer") notes.push("now a documented consumer kind");
+  else if (value(old, "data") !== value(now, "data")) reasons.push(`data type changed from ${value(old, "data")} to ${value(now, "data")}`);
+  return { reasons, notes };
+}
+
 /** HTTP route rows: scope and payload types are part of the contract; `untyped` payloads become typed over time. */
 export function httpRouteChanges(before, after) {
   const old = tokens(before);
@@ -267,8 +281,7 @@ export function compareListing(kind, base, head) {
       if (kind === "crate") reasons.push("signature changed");
       else if (kind === "sql") reasons.push(...sqlBreaks(item, old.attributes, row.attributes));
       else if (kind === "events") {
-        // Event data is read by clients, like the messages the server sends.
-        const change = wsChanges(`server ${item}`, old.attributes, row.attributes);
+        const change = eventChanges(item, old.attributes, row.attributes);
         reasons.push(...change.reasons);
         result.notes.push(...change.notes.map((reason) => ({ item, reason })));
       } else if (kind === "ws" || kind === "http") {

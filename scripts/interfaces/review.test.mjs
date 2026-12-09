@@ -536,4 +536,11 @@ test("event log fields break like server message fields, and diagnostic kinds ma
     ["event message.committed.messageId: may now be absent", "event message.committed.origin: removed from the event log: consumers that read it break"],
   );
   assert.deepEqual(result.notes, [{ item: "event account.push", reason: "diagnostic event kind removed" }]);
+  const promoted = compareListing(
+    "events",
+    listing(["event account.push | diagnostic, data untyped | Connected.", "event job.updated | consumer, data JobUpdatedEvent | A job changed."]),
+    listing(["event account.push | consumer, data AccountPushEvent | Connected.", "event job.updated | consumer, data MediaJobEvent | A job changed."]),
+  );
+  assert.deepEqual(promoted.notes, [{ item: "event account.push", reason: "now a documented consumer kind" }]);
+  assert.deepEqual(reasons(promoted), ["event job.updated: data type changed from JobUpdatedEvent to MediaJobEvent"]);
 });
