@@ -367,6 +367,9 @@ struct SendOptions {
     group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
     pat: Option<crate::pats::ResolvedPatSend>,
 }
+#[cfg(test)]
+#[path = "call_record_tests.rs"]
+mod call_record_tests;
 #[path = "group_note_intent.rs"]
 mod group_note_intent;
 #[path = "pat_send.rs"]

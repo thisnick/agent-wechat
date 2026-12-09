@@ -506,7 +506,7 @@ pub(crate) fn render_for_read(
 }
 
 /// The chat-list summary our writer stores for a saved message, as for an
-/// incoming one: its text, notice, card label or app title.
+/// incoming one: its text, notice, card label, app title or call kind.
 fn stored_session_summary(msg: &wechat_profile::Message, own: Option<&str>) -> String {
     let content = msg.content.text.as_deref().unwrap_or_default();
     match msg.message_type {
@@ -533,6 +533,9 @@ fn stored_session_summary(msg: &wechat_profile::Message, own: Option<&str>) -> S
         APP_TYPE => crate::quotes::message_app_for(msg, own)
             .and_then(|app| app.title)
             .unwrap_or_default(),
+        kind if kind == i64::from(crate::call_records::CALL_RECORD_TYPE) => {
+            crate::call_records::stored_session_summary(content)
+        }
         _ => String::new(),
     }
 }

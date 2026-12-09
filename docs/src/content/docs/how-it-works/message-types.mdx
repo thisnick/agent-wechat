@@ -45,6 +45,10 @@ The daemon never marks a payment expired from the clock. It asks WeChat for a tr
 
 Accepting or sending back a transfer moves real money. The daemon does what the official app does: it asks WeChat whether the transfer is still pending, sends the action once if it is, then asks again and saves the status in the profile. The action is never repeated automatically, and nothing about it is kept outside the profile. WeChat settles a transfer only once, so a second request can't move money twice. If the reply to the action is lost and the transfer still shows as pending, the result is `unknown`: only WeChat knows whether the money moved. Trying again is safe, because the first check sees an earlier action that took effect. See [Accept or send back a transfer](/use/send/#accept-or-send-back-a-transfer). Opening red packets isn't supported.
 
+## Call records
+
+A one-to-one voice or video call that was missed, declined or ended arrives as a message in the chat, as in the official app, with a `message.committed` event. The chat list shows "Voice Call" or "Video Call", and only a missed call counts as unread. For a call this daemon places or answers itself, the chat gets a record only when WeChat sends one; the daemon doesn't build its own yet. Group calls leave no call record.
+
 ## Text and emoji
 
 The apps show recognized WeChat face names, such as `[Lol]`, as emoji. Sending, copying, search and the API keep the original text.
