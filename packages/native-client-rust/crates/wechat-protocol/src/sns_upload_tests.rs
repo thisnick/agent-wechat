@@ -839,7 +839,7 @@ fn the_default_transport_opens_no_tls() {
 }
 
 #[test]
-fn a_photo_needing_tls_or_plain_tcp_the_host_lacks_fails_before_sending() {
+fn a_photo_without_tls_on_the_host_or_the_route_fails_before_sending() {
     // The host opens no TLS: nothing is sent, and the upload says why.
     let streams = Streams::without_tls(|_| vec![]);
     let error = block_on(upload_sns(
@@ -853,8 +853,8 @@ fn a_photo_needing_tls_or_plain_tcp_the_host_lacks_fails_before_sending() {
     let reason = error.downcast_ref::<SnsCarrierUnsupported>();
     assert_eq!(reason, Some(&SnsCarrierUnsupported::Tls));
     assert!(streams.requests().is_empty() && streams.attempts().is_empty());
-    // A route offering neither TLS nor QUIC needs plain TCP with a check this
-    // crate doesn't send: nothing is tried.
+    // A route offering no TLS: uploads are never sent unencrypted, so
+    // nothing is tried, neither plain nor TLS.
     let plain = table(
         UIN,
         &[rule([5, 3, 0, 0, 1, 2])],
@@ -872,7 +872,7 @@ fn a_photo_needing_tls_or_plain_tcp_the_host_lacks_fails_before_sending() {
     .unwrap_err();
     assert!(error.is::<crate::NativeRequestNotSubmitted>());
     let reason = error.downcast_ref::<SnsCarrierUnsupported>();
-    assert_eq!(reason, Some(&SnsCarrierUnsupported::PlainTcp));
+    assert_eq!(reason, Some(&SnsCarrierUnsupported::RouteWithoutTls));
     assert!(streams.attempts().is_empty() && streams.tls_attempts().is_empty());
 }
 
@@ -967,6 +967,11 @@ fn a_video_takes_apply_blocks_and_fin_over_http() {
             "/sns/fin"
         ]
     );
+    // The route offers TLS: each step on its own TLS connection to 443 with
+    // the official SNI, none in plain TCP.
+    let tls = ("9.9.9.9".to_owned(), 443, "sni.wxapp.tc.qq.com".to_owned());
+    assert_eq!(streams.tls_attempts(), vec![tls; 4]);
+    assert!(streams.attempts().is_empty());
     let apply = &requests[0].2;
     assert_eq!(field(apply, "thumbdata"), upload.cover.as_deref().unwrap());
     assert_eq!(apply.iter().filter(|(k, _)| k == "filekey").count(), 2);
@@ -995,6 +1000,86 @@ fn a_video_takes_apply_blocks_and_fin_over_http() {
             "http://snsvideo.example.qq.com/102/20250/cover"
         )
     );
+}
+
+#[test]
+fn a_video_without_tls_on_the_route_or_the_host_fails_before_sending() {
+    // A route offering no TLS: never sent in the clear, nothing is tried.
+    let plain = table(
+        UIN,
+        &[rule([5, 3, 0, 0, 1, 2])],
+        &[entry(2, [5, 5, 5, 5], 443, b"rule")],
+    );
+    let input = bootstrap(&[(3, group("9.9.9.9", b"sns")), (5, p::buffer(&plain))]);
+    let routes = decode_sns_cdn_routes(&input, &state()).unwrap();
+    let streams = Streams::new(0, |_| vec![]);
+    let error = block_on(upload_sns(
+        &routes,
+        &video(10),
+        &streams,
+        Duration::from_secs(5),
+    ))
+    .unwrap_err();
+    assert!(error.is::<crate::NativeRequestNotSubmitted>());
+    let reason = error.downcast_ref::<SnsCarrierUnsupported>();
+    assert_eq!(reason, Some(&SnsCarrierUnsupported::RouteWithoutTls));
+    assert!(streams.attempts().is_empty() && streams.tls_attempts().is_empty());
+    // A TLS route on a host without TLS: nothing is sent.
+    let streams = Streams::without_tls(|_| vec![]);
+    let error = block_on(upload_sns(
+        &self::routes(),
+        &video(10),
+        &streams,
+        Duration::from_secs(5),
+    ))
+    .unwrap_err();
+    assert!(error.is::<crate::NativeRequestNotSubmitted>());
+    assert_eq!(
+        error.downcast_ref::<SnsCarrierUnsupported>(),
+        Some(&SnsCarrierUnsupported::Tls)
+    );
+    assert!(streams.requests().is_empty() && streams.attempts().is_empty());
+}
+
+#[test]
+fn a_failed_tls_connection_moves_to_the_next_address_over_tls_only() {
+    // A Moments group with two addresses; the first refuses the connection.
+    let two = [
+        p::uint(1, 1),
+        p::uint(2, u64::from(UIN)),
+        p::bytes(6, &p::bytes(1, b"9.9.9.9")),
+        p::bytes(6, &p::bytes(1, b"8.8.4.4")),
+        p::bytes(8, &p::buffer(b"sns")),
+    ]
+    .concat();
+    let routes = decode_sns_cdn_routes(&bootstrap(&[(3, two)]), &state()).unwrap();
+    let streams = Streams::new(1, |request| {
+        let (fields, _) = frame_request(request);
+        let seq = field(&fields, "seq").to_vec();
+        reply_frame(&[
+            ("ver", b"1"),
+            ("seq", &seq),
+            ("retcode", b"0"),
+            ("fileurl", b"http://mmsns.example.qpic.cn/mmsns/sample/0"),
+            ("thumburl", b"http://mmsns.example.qpic.cn/mmsns/sample/150"),
+        ])
+    });
+    block_on(upload_sns(
+        &routes,
+        &photo(),
+        &streams,
+        Duration::from_secs(5),
+    ))
+    .unwrap();
+    let sni = "sni.wxapp.tc.qq.com".to_owned();
+    assert_eq!(
+        streams.tls_attempts(),
+        [
+            ("9.9.9.9".to_owned(), 443, sni.clone()),
+            ("8.8.4.4".to_owned(), 443, sni)
+        ]
+    );
+    assert!(streams.attempts().is_empty());
 }
 
 #[test]

@@ -140,7 +140,7 @@ enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::ObjectOp | #[non_exhaustive] enum | One post operation the official client sends with CGI 218.
 enum wechat_protocol::moments::PostContent | #[non_exhaustive] enum | What a post holds, and its photos or video as uploaded.
 enum wechat_protocol::moments::PostVisibility | enum | Who may see a post: the official composer's four choices.
-enum wechat_protocol::moments::SnsCarrierUnsupported | #[non_exhaustive] enum | Why a Moments upload can't be sent the way the official client sends it. Nothing was sent.
+enum wechat_protocol::moments::SnsCarrierUnsupported | #[non_exhaustive] enum | Why a Moments upload was refused before anything was sent. Uploads go only over TLS, deliberately unlike the official client, which keeps plain TCP as a last resort.
 enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are encrypted, from its headers.
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
 enum wechat_protocol::moments::SnsUploadKind | #[non_exhaustive] enum | Whether an upload is a photo or a video.
@@ -3967,8 +3967,8 @@ variant wechat_protocol::moments::PostVisibility::Everyone | - | Everyone who ma
 variant wechat_protocol::moments::PostVisibility::HiddenFrom | { public fields } | Everyone but these users and the contacts with these tags (mode 4).
 variant wechat_protocol::moments::PostVisibility::OnlyMe | - | Only this account (mode 2): `<private>1</private>` and `Privacy` 1. The official composer allows no mentions with it.
 variant wechat_protocol::moments::PostVisibility::VisibleTo | { public fields } | Only these users and the contacts with these tags (mode 3).
-variant wechat_protocol::moments::SnsCarrierUnsupported::PlainTcp | - | The route offers no TLS: the official client would use plain TCP with a connect-time check, or QUIC, neither of which this crate sends.
-variant wechat_protocol::moments::SnsCarrierUnsupported::Tls | - | The route offers TLS, but the stream transport opens no TLS connections ([`crate::transport::StreamTransport::connect_tls`]).
+variant wechat_protocol::moments::SnsCarrierUnsupported::RouteWithoutTls | - | The route offers no TLS, and an upload is never sent in the clear.
+variant wechat_protocol::moments::SnsCarrierUnsupported::Tls | - | The stream transport opens no TLS connections ([`crate::transport::StreamTransport::connect_tls`]).
 variant wechat_protocol::moments::SnsEncryption::None | - | The reply is the plain file.
 variant wechat_protocol::moments::SnsEncryption::Prefix | (usize) | Only the first bytes are (`X-encflag` nonzero and `X-enclen`); videos only.
 variant wechat_protocol::moments::SnsEncryption::Whole | - | Every byte is encrypted (`x-Enc` nonzero).

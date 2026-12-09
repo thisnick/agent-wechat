@@ -5,13 +5,17 @@
 //! 20202 for a video. The route is chosen as the official client chooses it,
 //! see [`decode_sns_cdn_routes`].
 //!
-//! - A photo is one request in a binary stream frame (command 10002) on a
-//!   TCP connection to the route, with its fields in the official packers'
-//!   order and the file's bytes last; see `sns_wire.rs`. The client does not
-//!   use HTTP for it.
+//! - A photo is one request in a binary stream frame (command 10002), with
+//!   its fields in the official packers' order and the file's bytes last; see
+//!   `sns_wire.rs`. The client does not use HTTP for it.
 //! - A video always takes the three-step multiphase upload over HTTP/1.1:
 //!   `POST /sns/apply` with its cover inline, one `POST /sns/uploadblock` per
 //!   1 MiB block and `POST /sns/fin` with the blocks' etags.
+//!
+//! Both go only over TLS, as the official client sends them when the route
+//! offers it; unlike that client, nothing falls back to plain TCP. See
+//! `sns_link.rs`. The file's bytes carry no AES layer of WeChat's own: the
+//! official client leaves business type 3 out of it.
 //!
 //! Every request is sent once, as the official client sends it once at this
 //! level: a connection that fails before any byte is written moves on to the
@@ -80,26 +84,25 @@ fn next_sequence() -> u32 {
     }
 }
 
-/// Why a Moments upload can't be sent the way the official client sends it.
-/// Nothing was sent.
+/// Why a Moments upload was refused before anything was sent. Uploads go
+/// only over TLS, deliberately unlike the official client, which keeps plain
+/// TCP as a last resort.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnsCarrierUnsupported {
-    /// The route offers TLS, but the stream transport opens no TLS
-    /// connections ([`crate::transport::StreamTransport::connect_tls`]).
+    /// The stream transport opens no TLS connections
+    /// ([`crate::transport::StreamTransport::connect_tls`]).
     Tls,
-    /// The route offers no TLS: the official client would use plain TCP
-    /// with a connect-time check, or QUIC, neither of which this crate sends.
-    PlainTcp,
+    /// The route offers no TLS, and an upload is never sent in the clear.
+    RouteWithoutTls,
 }
 
 impl std::fmt::Display for SnsCarrierUnsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Tls => "Moments photo upload needs TLS, which this transport doesn't open",
-            Self::PlainTcp => {
-                "Moments photo upload on this route needs plain TCP with a connect-time check \
-                 or QUIC, which this crate doesn't send"
+            Self::Tls => "Moments upload needs TLS, which this transport doesn't open",
+            Self::RouteWithoutTls => {
+                "Moments upload route offers no TLS, and uploads are never sent unencrypted"
             }
         })
     }

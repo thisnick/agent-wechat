@@ -1,23 +1,26 @@
-//! Sending a Moments upload's requests over the account's stream transport.
-//! Each request goes on a new connection to the route's first address that
-//! accepts one. A failed connection sends nothing, so the next address is
-//! tried; once any byte of a request was written, the request is never sent
-//! again, and a failure leaves its outcome unknown.
+//! Sending a Moments upload's requests over the account's stream transport,
+//! only ever over TLS: a photo's frame and each of a video's HTTP steps go on
+//! a new TLS connection to port 443 of the route's first IP that accepts one,
+//! with the official SNI, as the official client sends both upload tasks. The
+//! bytes inside are what the official client sends (a step's `Host` is still
+//! the CDN address).
 //!
-//! - A photo goes over TLS to port 443 of each IP in order, with the official
-//!   SNI, when the route offers TLS, as the official client sends it. A route
-//!   without TLS would take plain TCP with a connect-time check (command
-//!   10004) this crate doesn't send, or QUIC, which it doesn't speak: such a
-//!   photo fails before anything is sent ([`SnsCarrierUnsupported`]).
-//! - A video's steps go over plain TCP to each IP's ports in order (443 then
-//!   80 by default).
+//! A failed connection or handshake sends nothing, so the next IP is tried,
+//! again over TLS; once any byte of a request was written, the request is
+//! never sent again, and a failure leaves its outcome unknown.
+//!
+//! Deliberately unlike the official client, nothing is ever sent in the
+//! clear. That client tries QUIC, then TLS, and keeps plain TCP as a last
+//! resort ("deprecated proto"); here a route that offers no TLS, or a host
+//! whose transport opens no TLS, refuses the upload before anything is sent
+//! ([`SnsCarrierUnsupported`]).
 use super::route::SnsCdnRoute;
 use super::wire::{http_request, http_response, reply_fields, reply_frame, MAX_REPLY_BYTES};
 use super::*;
 use crate::transport::{AsyncByteStream, ReadOutcome, StreamTransport, TransportError};
 
-/// The name the official client presents (SNI) when it uploads a Moments
-/// photo over TLS.
+/// The name the official client presents (SNI) when it uploads Moments media
+/// over TLS.
 const TLS_SERVER_NAME: &str = "sni.wxapp.tc.qq.com";
 /// TLS goes to port 443, whatever TCP ports the route lists.
 const TLS_PORT: u16 = 443;
@@ -54,37 +57,19 @@ impl<'a> Link<'a> {
         }
     }
 
-    /// A connection to the route's first address that accepts one, the
-    /// index of its IP in the route and its port.
-    async fn connect(&self) -> Result<(Box<dyn AsyncByteStream>, usize, u16)> {
-        let mut last = None;
-        let timeout = CONNECT_TIMEOUT.min(self.timeout);
-        for (index, ip) in self.route.config.server_ips.iter().enumerate() {
-            for port in &self.route.ports {
-                match self.streams.connect(&ip.to_string(), *port, timeout).await {
-                    Ok(stream) => return Ok((stream, index, *port)),
-                    Err(error) => last = Some(error),
-                }
-            }
-        }
-        let error = last
-            .unwrap_or_else(|| anyhow::anyhow!("Moments CDN route has no address"))
-            .context(format!(
-                "No Moments CDN address accepted a connection ({})",
-                self.route
-            ));
-        // Nothing of this upload reached WeChat.
-        Err(if self.sent {
-            error
-        } else {
-            error.context(crate::NativeRequestNotSubmitted)
-        })
-    }
-
     /// A TLS connection to port 443 of the route's first IP that accepts
-    /// one, and the index of its IP. A transport that opens no TLS stops at
-    /// once: no other address would differ.
+    /// one, and the index of its IP: the only connection an upload uses. A
+    /// route without TLS, or a transport that opens no TLS, refuses the
+    /// upload at once, before anything is sent.
     async fn connect_tls(&self) -> Result<(Box<dyn AsyncByteStream>, usize, u16)> {
+        if !self.route.tls {
+            return Err(anyhow::Error::new(SnsCarrierUnsupported::RouteWithoutTls)
+                .context(format!(
+                    "Moments upload route offers no TLS ({})",
+                    self.route
+                ))
+                .context(crate::NativeRequestNotSubmitted));
+        }
         let mut last = None;
         let timeout = CONNECT_TIMEOUT.min(self.timeout);
         for (index, ip) in self.route.config.server_ips.iter().enumerate() {
@@ -123,14 +108,6 @@ impl<'a> Link<'a> {
         data: &[u8],
         sequence: u32,
     ) -> Result<CdnFields> {
-        if !self.route.tls {
-            return Err(anyhow::Error::new(SnsCarrierUnsupported::PlainTcp)
-                .context(format!(
-                    "Moments photo route offers no TLS ({})",
-                    self.route
-                ))
-                .context(crate::NativeRequestNotSubmitted));
-        }
         let (mut stream, index, port) = self.connect_tls().await?;
         self.sent = true;
         let result = photo_on(&mut *stream, head, data, sequence, self.timeout).await;
@@ -147,7 +124,7 @@ impl<'a> Link<'a> {
         sequence: u32,
         body: impl FnOnce(usize) -> Vec<u8>,
     ) -> Result<CdnFields> {
-        let (mut stream, index, port) = self.connect().await?;
+        let (mut stream, index, port) = self.connect_tls().await?;
         let ip = self.route.config.server_ips[index];
         let request = http_request(path, ip, sequence, &body(index));
         self.sent = true;
