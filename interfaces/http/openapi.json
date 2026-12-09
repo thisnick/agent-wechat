@@ -6032,7 +6032,7 @@
           },
           "url": {
             "default": null,
-            "description": "An `https://` image address (JPEG, PNG or BMP) on a public host, of at\nmost 20 MiB. An `http://` address is fetched as `https://`.",
+            "description": "An `https://` image address (JPEG, PNG or BMP) on a public host, of at\nmost 8 MiB. An `http://` address is fetched as `https://`.",
             "type": [
               "string",
               "null"

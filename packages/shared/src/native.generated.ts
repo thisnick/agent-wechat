@@ -4589,7 +4589,7 @@ export type MomentCover = {
 source?: string,
 /**
  * An `https://` image address (JPEG, PNG or BMP) on a public host, of at
- * most 20 MiB. An `http://` address is fetched as `https://`.
+ * most 8 MiB. An `http://` address is fetched as `https://`.
  */
 url?: string, };
 export type MomentPhotoSet = {

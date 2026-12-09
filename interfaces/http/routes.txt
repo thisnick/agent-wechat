@@ -153,14 +153,14 @@ request MomentPostRequest.content.photoSet | object, nullable, default null, rej
 request MomentPostRequest.content.photoSet.count | integer, required, min 0, format uint32 | How many photos the article has; at least 1.
 request MomentPostRequest.content.photoSet.cover | object, required, rejects unknown fields | The photo set's cover.
 request MomentPostRequest.content.photoSet.cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
-request MomentPostRequest.content.photoSet.cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 20 MiB. An `http://` address is fetched as `https://`.
+request MomentPostRequest.content.photoSet.cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
 request MomentPostRequest.content.query | string, nullable, default null, when kind lite_app | The page's query string.
 request MomentPostRequest.content.sources | array of string, required, when kind images | IDs of the photos uploaded with `POST /uploads`, in post order.
 request MomentPostRequest.content.width | integer, nullable, format int32, default null, when kind channels_live | The cover's width in pixels.
 request MomentPostRequest.content[article].appId | string, nullable, default null, when kind article | The WeChat app ID of the app sharing the article; usually absent.
 request MomentPostRequest.content[article].cover | object, nullable, default null, rejects unknown fields, when kind article | The article's cover.
 request MomentPostRequest.content[article].cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
-request MomentPostRequest.content[article].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 20 MiB. An `http://` address is fetched as `https://`.
+request MomentPostRequest.content[article].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
 request MomentPostRequest.content[article].text | string, default , when kind article | The post text; may be empty.
 request MomentPostRequest.content[article].title | string, required, when kind article | The article's title; not empty.
 request MomentPostRequest.content[article].url | string, required, when kind article | The article's `https://` or `http://` address.
@@ -182,21 +182,21 @@ request MomentPostRequest.content[images].text | string, default , when kind ima
 request MomentPostRequest.content[link].appId | string, nullable, default null, when kind link | The WeChat app ID of the app sharing the page, shown as the card's source; usually absent.
 request MomentPostRequest.content[link].cover | object, nullable, default null, rejects unknown fields, when kind link | The card's cover; none shows the card without an image.
 request MomentPostRequest.content[link].cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
-request MomentPostRequest.content[link].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 20 MiB. An `http://` address is fetched as `https://`.
+request MomentPostRequest.content[link].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
 request MomentPostRequest.content[link].text | string, default , when kind link | The post text; may be empty.
 request MomentPostRequest.content[link].title | string, required, when kind link | The card's title; not empty.
 request MomentPostRequest.content[link].url | string, required, when kind link | The page's `https://` or `http://` address.
 request MomentPostRequest.content[lite_app].appId | string, nullable, default null, when kind lite_app | The WeChat app ID shown as the card's source.
 request MomentPostRequest.content[lite_app].cover | object, nullable, default null, rejects unknown fields, when kind lite_app | The card's cover.
 request MomentPostRequest.content[lite_app].cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
-request MomentPostRequest.content[lite_app].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 20 MiB. An `http://` address is fetched as `https://`.
+request MomentPostRequest.content[lite_app].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
 request MomentPostRequest.content[lite_app].source | string, nullable, default null, when kind lite_app | The LiteApp source value.
 request MomentPostRequest.content[lite_app].text | string, default , when kind lite_app | The post text; may be empty.
 request MomentPostRequest.content[lite_app].title | string, required, when kind lite_app | The card's title; not empty.
 request MomentPostRequest.content[lite_app].url | string, nullable, default null, when kind lite_app | The page's `https://` or `http://` web address.
 request MomentPostRequest.content[note].cover | object, nullable, default null, rejects unknown fields, when kind note | The card's cover.
 request MomentPostRequest.content[note].cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.
-request MomentPostRequest.content[note].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 20 MiB. An `http://` address is fetched as `https://`.
+request MomentPostRequest.content[note].cover.url | string, nullable, default null | An `https://` image address (JPEG, PNG or BMP) on a public host, of at most 8 MiB. An `http://` address is fetched as `https://`.
 request MomentPostRequest.content[note].text | string, default , when kind note | The post text; may be empty.
 request MomentPostRequest.content[note].title | string, required, when kind note | The note's title; not empty.
 request MomentPostRequest.content[text].text | string, required, when kind text | The post text; not empty.
