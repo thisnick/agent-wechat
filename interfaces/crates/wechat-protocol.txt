@@ -1307,6 +1307,8 @@ field wechat_protocol::sticker_send::StickerSendChunk::source | &'a [u8] | Compl
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::next_offset | u32 | First byte not yet acknowledged by the service.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::raw | alloc::vec::Vec<u8> | Original response, including unassigned optional fields. Protect at rest.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::total_bytes | u32 | Source size echoed by the service.
+field wechat_protocol::transport::CertificateNameMismatch::host | alloc::string::String | The host name or address requested.
+field wechat_protocol::transport::CertificateNameMismatch::presented | alloc::vec::Vec<alloc::string::String> | The DNS names and IP addresses the certificate is valid for, as it lists them, wildcards included.
 field wechat_protocol::transport::HttpRequest::body | alloc::vec::Vec<u8> | Request body bytes (empty for `GET`).
 field wechat_protocol::transport::HttpRequest::headers | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Additional request headers `(name, value)`.
 field wechat_protocol::transport::HttpRequest::max_response_bytes | usize | Maximum response body bytes permitted before failing closed.
@@ -2073,7 +2075,7 @@ fn wechat_protocol::moments::decode_sns_cdn_routes | fn(input: &[u8], account: &
 fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`TimelinePage::skipped`]).
 fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`UserPage::skipped`]). Pinned posts are not read.
 fn wechat_protocol::moments::download_sns_media_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<wechat_protocol::moments::media::SnsMediaReply> | Download one photo, thumbnail or video, as the server sent it.
-fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. Photo addresses are upgraded to HTTPS, as the official client does by default.
+fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. The address returned always uses HTTPS: photo addresses are upgraded as the official client does by default, and video addresses too, so `kind` no longer changes the result.
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
 fn wechat_protocol::moments::object_op_request | fn(state: &wechat_protocol::client::AccountState, id: u64, op: wechat_protocol::moments::actions::ObjectOp) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a post operation request (`SnsObjectOpRequest`): `OpCount` 1 and one `SnsObjectOp` with the post's ID and the operation type. `ExtSpamInfo` is not set.
 fn wechat_protocol::moments::post_client_id | fn(time: u32, content: &wechat_protocol::moments::post::PostContent) -> alloc::string::String | A post's client ID: the lowercase hex MD5 of `publish_<time>_<ui type>`, where the official client takes the time (in Unix seconds) when its composer opens and the type from [`PostContent::ui_type`].
@@ -2422,6 +2424,7 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackItem | im
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::clone::Clone for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::clone::Clone for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpMethod | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpRequest | impl | -
@@ -2581,6 +2584,7 @@ impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2724,6 +2728,7 @@ impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2790,6 +2795,7 @@ impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | imp
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::error::Error for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountIdentity | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountInterrupted | impl | -
@@ -2949,6 +2955,7 @@ impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::fmt::Debug for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpMethod | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpRequest | impl | -
@@ -2981,6 +2988,7 @@ impl core::fmt::Display for wechat_protocol::media::LargeFileUploadFailure | imp
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::fmt::Display for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
 impl core::hash::Hash for wechat_protocol::AccountInterrupted | impl | -
 impl core::hash::Hash for wechat_protocol::Service | impl | -
@@ -3191,6 +3199,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | im
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -3727,6 +3736,7 @@ struct wechat_protocol::sticker_packs::StickerPackSummary | struct { public fiel
 struct wechat_protocol::sticker_send::StickerSendAcknowledgement | struct { public fields } | Validated progress. A server ID alone does not establish final acceptance.
 struct wechat_protocol::sticker_send::StickerSendChunk | struct<'a> { public fields } | Journaled request identity and bytes, shared by the probe and all continuations.
 struct wechat_protocol::sticker_upload::StickerUploadAcknowledgement | struct { public fields } | A validated acknowledgement for one direct upload chunk.
+struct wechat_protocol::transport::CertificateNameMismatch | #[non_exhaustive] struct { public fields } | The server's certificate chain is trusted, but the certificate is not valid for the host requested, so the connection closed before anything was sent.
 struct wechat_protocol::transport::HttpOverStream | struct<S> { private fields } | Strict plaintext HTTP/1.1 client layered on top of a [`StreamTransport`].
 struct wechat_protocol::transport::HttpRequest | struct { public fields } | Bounded HTTP request prepared by `wechat-protocol` after host, route, and payload validation.
 struct wechat_protocol::transport::HttpResponse | struct { public fields } | Bounded HTTP response returned by an [`HttpTransport`].

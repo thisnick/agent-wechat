@@ -80,6 +80,34 @@ impl fmt::Display for TransportError {
 
 impl std::error::Error for TransportError {}
 
+/// The server's certificate chain is trusted, but the certificate is not valid
+/// for the host requested, so the connection closed before anything was sent.
+///
+/// The native HTTP transport attaches it to the request's error, beside the
+/// [`TransportError`] category; find it with `anyhow::Error::downcast_ref`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CertificateNameMismatch {
+    /// The host name or address requested.
+    pub host: String,
+    /// The DNS names and IP addresses the certificate is valid for, as it
+    /// lists them, wildcards included.
+    pub presented: Vec<String>,
+}
+
+impl fmt::Display for CertificateNameMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the certificate {} presented ", self.host)?;
+        if self.presented.is_empty() {
+            f.write_str("names no host")
+        } else {
+            write!(f, "is valid only for {}", self.presented.join(", "))
+        }
+    }
+}
+
+impl std::error::Error for CertificateNameMismatch {}
+
 pub(crate) fn find_transport_error(error: &anyhow::Error) -> Option<TransportError> {
     error
         .chain()

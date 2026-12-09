@@ -89,6 +89,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // This host can't prepare or send a Moments upload (no TLS, no HEVC
     // encoder); nothing was sent.
     ("moment_upload_unsupported", StatusCode::NOT_IMPLEMENTED),
+    (
+        "moments_media_certificate_mismatch",
+        StatusCode::BAD_GATEWAY,
+    ),
     ("moments_media_download_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_integrity_failed", StatusCode::BAD_GATEWAY),
     ("moments_media_key_missing", StatusCode::BAD_GATEWAY),

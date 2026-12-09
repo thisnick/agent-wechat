@@ -711,6 +711,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "moment_upload_unsupported",
     ),
     (
+        codes::MOMENTS_MEDIA_CERTIFICATE_MISMATCH,
+        502,
+        "moments_media_certificate_mismatch",
+    ),
+    (
         codes::MOMENTS_MEDIA_DOWNLOAD_FAILED,
         502,
         "moments_media_download_failed",

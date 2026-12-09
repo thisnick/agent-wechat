@@ -291,6 +291,7 @@ codes! {
     MOMENT_UPLOAD_REJECTED = "moment_upload_rejected",
     MOMENT_UPLOAD_UNCERTAIN = "moment_upload_uncertain",
     MOMENT_UPLOAD_UNSUPPORTED = "moment_upload_unsupported",
+    MOMENTS_MEDIA_CERTIFICATE_MISMATCH = "moments_media_certificate_mismatch",
     MOMENTS_MEDIA_DOWNLOAD_FAILED = "moments_media_download_failed",
     MOMENTS_MEDIA_INTEGRITY_FAILED = "moments_media_integrity_failed",
     MOMENTS_MEDIA_KEY_MISSING = "moments_media_key_missing",

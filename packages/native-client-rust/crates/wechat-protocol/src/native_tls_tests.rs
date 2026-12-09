@@ -55,3 +55,50 @@ fn a_refused_chain_is_described_with_fingerprints_and_pem() {
     );
     assert!(described.ends_with("-----END CERTIFICATE-----\n"));
 }
+
+/// An error whose `source` is the error it wraps, as HTTP client layers are.
+#[derive(Debug)]
+struct Layer(Box<dyn std::error::Error + Send + Sync>);
+
+impl fmt::Display for Layer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("client error")
+    }
+}
+
+impl std::error::Error for Layer {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.0)
+    }
+}
+
+#[test]
+fn a_name_mismatch_is_found_through_wrapping_io_errors() {
+    let refused = || {
+        rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidForNameContext {
+            expected: ServerName::try_from("video.example.com").unwrap(),
+            presented: vec![r#"DnsName("*.example.net")"#.into(), "example.net".into()],
+        })
+    };
+    let expected = CertificateNameMismatch {
+        host: "video.example.com".into(),
+        presented: vec!["*.example.net".into(), "example.net".into()],
+    };
+    // tokio-rustls wraps the rustls error in an io::Error, an HTTPS connector
+    // wraps that in another, and the client's own errors sit on top.
+    let handshake = std::io::Error::new(std::io::ErrorKind::InvalidData, refused());
+    assert_eq!(name_mismatch(&handshake), Some(expected.clone()));
+    let connector = std::io::Error::other(handshake);
+    let client = Layer(Box::new(Layer(Box::new(connector))));
+    assert_eq!(name_mismatch(&client), Some(expected.clone()));
+    assert_eq!(
+        expected.to_string(),
+        "the certificate video.example.com presented is valid only for *.example.net, example.net"
+    );
+    // Any other certificate failure is not a name mismatch.
+    let untrusted = std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+    );
+    assert_eq!(name_mismatch(&Layer(Box::new(untrusted))), None);
+}

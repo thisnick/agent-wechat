@@ -118,9 +118,58 @@ pub(super) async fn handshake(
                     describe_chain(&refused)
                 )
             };
-            Err(anyhow::Error::new(TransportError::Disconnected).context(message))
+            let error = match name_mismatch(&error) {
+                Some(mismatch) => {
+                    anyhow::Error::new(TransportError::Disconnected).context(mismatch)
+                }
+                None => anyhow::Error::new(TransportError::Disconnected),
+            };
+            Err(error.context(message))
         }
     }
+}
+
+/// The name mismatch a failed TLS handshake reports anywhere in `error`'s
+/// causes: a certificate whose chain is trusted but which is not valid for the
+/// requested name. TLS errors arrive wrapped in `io::Error`s, whose `source`
+/// skips the error they wrap, so each one is opened here.
+pub(super) fn name_mismatch(
+    error: &(dyn std::error::Error + 'static),
+) -> Option<CertificateNameMismatch> {
+    let mut next = Some(error);
+    while let Some(cause) = next {
+        if let Some(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::NotValidForNameContext {
+                expected,
+                presented,
+            },
+        )) = cause.downcast_ref::<rustls::Error>()
+        {
+            return Some(CertificateNameMismatch {
+                host: expected.to_str().into_owned(),
+                // rustls writes each name as `DnsName("…")`; keep the name.
+                presented: presented
+                    .iter()
+                    .map(|name| {
+                        name.strip_prefix("DnsName(\"")
+                            .and_then(|n| n.strip_suffix("\")"))
+                            .unwrap_or(name)
+                            .to_owned()
+                    })
+                    .collect(),
+            });
+        }
+        if let Some(wrapped) = cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+        {
+            if let Some(found) = name_mismatch(wrapped) {
+                return Some(found);
+            }
+        }
+        next = cause.source();
+    }
+    None
 }
 
 struct TokioTlsStream {

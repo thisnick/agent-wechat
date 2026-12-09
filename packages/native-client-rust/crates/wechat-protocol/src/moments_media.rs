@@ -1,12 +1,23 @@
 //! Downloading a post's photos, thumbnails and videos from the Moments CDN.
 //!
 //! The address, key and decryption follow the official Linux 4.1.13.26
-//! client's plain-HTTP path: `idx` and `token` are added to the address only
+//! client's HTTP path: `idx` and `token` are added to the address only
 //! when the media has both an encryption index and a key, the key is the
 //! post's `<enc key>` when `<enc>` is 1 and the address's own key otherwise,
 //! and the reply's `x-Enc` (whole file) or `X-encflag` with `X-enclen`
 //! (a prefix, videos only) headers say which bytes are ISAAC64-encrypted.
-use crate::transport::{HttpMethod, HttpRequest, HttpTransport};
+//!
+//! Every download is requested over HTTPS, with the server's certificate
+//! verified by the caller's transport, so nothing is fetched in the clear.
+//! For photos this is the official client's own fallback, which rewrites
+//! `http://` to `https://` by default. The official client fetches a video on
+//! one of its approved video hosts through the Moments CDN instead (a Mars
+//! stream request over TLS), which this crate does not implement yet; it
+//! requests the video's address over HTTPS. A host whose certificate is not
+//! valid for its name fails with `moments_media_certificate_mismatch`.
+use crate::transport::{
+    CertificateNameMismatch, HttpMethod, HttpRequest, HttpTransport, TransportError,
+};
 use anyhow::{bail, ensure, Result};
 use std::time::Duration;
 use wechat_media::isaac64::Isaac64Keystream;
@@ -85,8 +96,11 @@ fn set_query(url: &mut url::Url, name: &str, value: &str) {
 
 /// Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host
 /// (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment.
-/// Photo addresses are upgraded to HTTPS, as the official client does by default.
+/// The address returned always uses HTTPS: photo addresses are upgraded as the
+/// official client does by default, and video addresses too, so `kind` no
+/// longer changes the result.
 pub fn media_url(value: &str, kind: SnsMediaKind) -> Result<url::Url> {
+    let _ = kind;
     ensure!(
         !value.is_empty()
             && value.len() <= 16 * 1024
@@ -108,10 +122,8 @@ pub fn media_url(value: &str, kind: SnsMediaKind) -> Result<url::Url> {
             && allowed,
         "moments_media_source_not_allowed"
     );
-    if kind == SnsMediaKind::Image {
-        url.set_scheme("https")
-            .map_err(|_| anyhow::anyhow!("moments_media_source_invalid"))?;
-    }
+    url.set_scheme("https")
+        .map_err(|_| anyhow::anyhow!("moments_media_source_invalid"))?;
     Ok(url)
 }
 
@@ -187,10 +199,13 @@ impl SnsMediaReply {
 
 /// Download one photo, thumbnail or video, as the server sent it.
 ///
-/// Sends one plain-HTTP `GET` with the headers the official client's HTTP
-/// path always sends (`User-Agent: MicroMessenger Client`) and checks the
-/// reply's status, encoding and size. The caller's [`HttpTransport`] must not
-/// follow redirects and is responsible for network boundaries.
+/// Sends one HTTPS `GET` with the headers the official client's HTTP path
+/// always sends (`User-Agent: MicroMessenger Client`) and checks the reply's
+/// status, encoding and size. The caller's [`HttpTransport`] must verify the
+/// server's certificate, must not follow redirects and is responsible for
+/// network boundaries. A certificate that is not valid for the host fails
+/// with `moments_media_certificate_mismatch`, which wraps the
+/// [`CertificateNameMismatch`] naming the host and the certificate's names.
 pub async fn download_sns_media_async(
     source: &SnsMediaSource,
     http: &dyn HttpTransport,
@@ -218,30 +233,42 @@ pub async fn download_sns_media_async(
         })
         .await
         .map_err(|error| {
-            crate::media::download_failure(
-                &error,
-                "moments_media_too_large",
-                "moments_media_source_not_allowed",
-                "moments_media_download_failed",
-            )
+            if let Some(mismatch) = error.downcast_ref::<CertificateNameMismatch>() {
+                return anyhow::Error::new(mismatch.clone())
+                    .context("moments_media_certificate_mismatch");
+            }
+            // The code on top; the transport's reason, which never holds the
+            // address, below it for logs.
+            let code = match crate::transport::find_transport_error(&error) {
+                Some(TransportError::ResponseTooLarge) => "moments_media_too_large",
+                Some(TransportError::DestinationNotAllowed) => "moments_media_source_not_allowed",
+                _ => "moments_media_download_failed",
+            };
+            error.context(code)
         })?;
-    ensure!(response.status == 200, "moments_media_download_failed");
+    let failed = |reason: String| anyhow::anyhow!(reason).context("moments_media_download_failed");
+    if response.status != 200 {
+        return Err(failed(format!("HTTP status {}", response.status)));
+    }
     let length = response
         .content_length()
-        .map_err(|_| anyhow::anyhow!("moments_media_download_failed"))?;
-    ensure!(
-        response
-            .header_values("content-encoding")
-            .into_iter()
-            .all(|v| v.trim().eq_ignore_ascii_case("identity")),
-        "moments_media_download_failed"
-    );
-    ensure!(
-        !response.body.is_empty()
-            && response.body.len() <= max
-            && length.is_none_or(|n| n == response.body.len() as u64),
-        "moments_media_download_failed"
-    );
+        .map_err(|_| failed("invalid Content-Length".into()))?;
+    if !response
+        .header_values("content-encoding")
+        .into_iter()
+        .all(|v| v.trim().eq_ignore_ascii_case("identity"))
+    {
+        return Err(failed("Content-Encoding is not identity".into()));
+    }
+    if response.body.is_empty()
+        || response.body.len() > max
+        || length.is_some_and(|n| n != response.body.len() as u64)
+    {
+        return Err(failed(format!(
+            "{} body bytes, Content-Length {length:?}",
+            response.body.len()
+        )));
+    }
     let encryption =
         SnsEncryption::from_headers(source.kind, |name| response.header(name).map(str::to_owned));
     Ok(SnsMediaReply {

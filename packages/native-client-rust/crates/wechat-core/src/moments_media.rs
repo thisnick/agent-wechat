@@ -126,24 +126,9 @@ impl Core {
     ) -> Result<wechat_profile::CachedBytes> {
         let _permit = self.download_permit(account).await?;
         let http = crate::upstream::public_media_http(&*self.upstream)?;
-        let reply = wechat_protocol::moments::download_sns_media_async(source, &*http).await?;
-        // Decrypting and checking up to 512 MiB is CPU work: off the async
-        // workers, and without the account lock.
-        let (bytes, media_type, sha256) = tokio::task::spawn_blocking(move || -> Result<_> {
-            use sha2::Digest;
-            let bytes = reply.into_plain()?;
-            let media_type = if variant == MomentMediaVariant::Video {
-                "video/mp4".to_owned()
-            } else {
-                wechat_media::inspect_image(&bytes)
-                    .map(|i| i.content_type)
-                    .unwrap_or_else(|_| "application/octet-stream".into())
-            };
-            let sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
-            Ok((bytes, media_type, sha256))
-        })
-        .await
-        .context("media worker stopped")??;
+        let fetched = fetch_moment_media(source, variant, &*http).await;
+        trace_download(source, variant, &fetched);
+        let (bytes, media_type, sha256) = fetched?;
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let a = account.to_owned();
@@ -173,4 +158,76 @@ impl Core {
             source_table: "moments".into(),
         })
     }
+}
+
+/// Download one media file and turn it into the plain file, its media type
+/// and its SHA-256.
+async fn fetch_moment_media(
+    source: &SnsMediaSource,
+    variant: MomentMediaVariant,
+    http: &dyn wechat_protocol::transport::HttpTransport,
+) -> Result<(Vec<u8>, String, String)> {
+    let reply = wechat_protocol::moments::download_sns_media_async(source, http).await?;
+    // Decrypting and checking up to 512 MiB is CPU work: off the async
+    // workers, and without the account lock.
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        use sha2::Digest;
+        let bytes = reply.into_plain()?;
+        let media_type = if variant == MomentMediaVariant::Video {
+            "video/mp4".to_owned()
+        } else {
+            wechat_media::inspect_image(&bytes)
+                .map(|i| i.content_type)
+                .unwrap_or_else(|_| "application/octet-stream".into())
+        };
+        let sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
+        Ok((bytes, media_type, sha256))
+    })
+    .await
+    .context("media worker stopped")?
+}
+
+/// Whether every Moments CDN download is logged (`WX_MOMENTS_MEDIA_TRACE=1`),
+/// read once.
+static TRACE: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("WX_MOMENTS_MEDIA_TRACE").as_deref() == Ok("1"));
+
+/// Log one download's host, kind and result: always for a certificate that
+/// isn't valid for its host, and for every download with
+/// `WX_MOMENTS_MEDIA_TRACE=1`. The address's path and query, which carry the
+/// media's keys, are never logged; reasons come from the transport, which
+/// leaves the address out.
+fn trace_download(
+    source: &SnsMediaSource,
+    variant: MomentMediaVariant,
+    fetched: &Result<(Vec<u8>, String, String)>,
+) {
+    let mismatch = fetched
+        .as_ref()
+        .is_err_and(|error| codes::MOMENTS_MEDIA_CERTIFICATE_MISMATCH.is(error));
+    if !mismatch && !*TRACE {
+        return;
+    }
+    let host = url::Url::parse(&source.url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let kind = match variant {
+        MomentMediaVariant::Video => "video",
+        MomentMediaVariant::Thumb => "thumb",
+        MomentMediaVariant::Full => "photo",
+    };
+    let from_http = source.url.starts_with("http://");
+    let result = match fetched {
+        Ok((bytes, _, _)) => format!("result=ok bytes={}", bytes.len()),
+        Err(error) => {
+            let code = wechat_error::ErrorCode::of(error)
+                .map_or_else(|| "error".to_owned(), |code| code.to_string());
+            let reason: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+            format!("result={code} reason=\"{}\"", reason.join(": "))
+        }
+    };
+    eprintln!(
+        "[wechat-moments] media-download host={host} kind={kind} from_http={from_http} {result}"
+    );
 }

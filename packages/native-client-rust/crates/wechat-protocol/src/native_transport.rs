@@ -5,9 +5,9 @@
 //! Media URLs taken from messages need [`NativeHttpTransport`] built with
 //! [`DestinationPolicy::PublicOnly`].
 use super::{
-    AsyncByteStream, HttpBodySink, HttpMethod, HttpRequest, HttpResponse, HttpResponseHead,
-    HttpTransport, ProtocolTransport, ReadOutcome, StreamTransport, SystemClock, TaskSpawner,
-    TransportError, TransportFuture,
+    AsyncByteStream, CertificateNameMismatch, HttpBodySink, HttpMethod, HttpRequest, HttpResponse,
+    HttpResponseHead, HttpTransport, ProtocolTransport, ReadOutcome, StreamTransport, SystemClock,
+    TaskSpawner, TransportError, TransportFuture,
 };
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -492,7 +492,11 @@ fn classify(error: reqwest::Error) -> anyhow::Error {
         // reading the response.
         TransportError::Interrupted
     };
-    anyhow::Error::new(category).context(message)
+    let error = match tls::name_mismatch(&error) {
+        Some(mismatch) => anyhow::Error::new(category).context(mismatch),
+        None => anyhow::Error::new(category),
+    };
+    error.context(message)
 }
 
 /// A host resolved to an address the transport's policy refuses.
