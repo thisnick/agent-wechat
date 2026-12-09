@@ -494,6 +494,32 @@ async fn the_contact_drain_echoes_the_notify_sequence_and_sends_0_at_login() {
     assert_eq!(scenes, [(3, 0x4000004), (4, 0x4000004), (7, 0)]);
 }
 
+/// A push connection the contact drain never uses.
+struct UnusedPush;
+impl crate::upstream::PushConnection for UnusedPush {
+    fn sync(
+        &mut self,
+        _: &mut AccountState,
+        _: &[u8],
+        _: u32,
+    ) -> Result<wechat_protocol::wire::SyncBatch> {
+        anyhow::bail!("unexpected sync")
+    }
+    fn heartbeat(
+        &mut self,
+        _: &mut AccountState,
+        _: &[u8],
+    ) -> Result<wechat_protocol::wire::Heartbeat> {
+        anyhow::bail!("unexpected heartbeat")
+    }
+    fn poll(
+        &mut self,
+        _: std::time::Duration,
+    ) -> Result<Option<wechat_protocol::push::Notification>> {
+        anyhow::bail!("unexpected poll")
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_on() {
     // A rejected 8674 reply, {1: {1: 1}}.
@@ -501,11 +527,14 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
     let upstream = WeCom::answer(vec![(8674, rejected)]);
     let (_dir, store, core, fence) = fixture(upstream);
     set_sync_key(&core, &key(&[(1, 5)]));
-    let run = core
-        .drain_contact_sync("one", &fence, ContactSyncScene::Notified, 0)
-        .await;
-    assert!(run.is_err());
-    core.sync_outcome("one", "contacts.sync", run).unwrap();
+    let notice = wechat_protocol::push::Notification {
+        command: 356,
+        selector: 0,
+    };
+    assert!(notice.is_contact_notice());
+    core.on_push_notice("one", Box::new(UnusedPush), &fence, notice)
+        .await
+        .unwrap();
     let failed = store.events("one", 0, 200).unwrap();
     assert!(failed
         .iter()
