@@ -1,28 +1,20 @@
 name: Translations
 
-# When English text changes, Claude (Haiku) translates the new and changed UI
-# strings and docs pages into every language, and the result is opened as a pull
-# request for review:
+# When English text reaches main, Claude (Haiku) translates the new and changed
+# UI strings and docs pages into every language and opens or updates `i18n/sync`,
+# a pull request against main for review.
 #
-# - For a pull request that changes English, the translations go to `i18n/pr-<n>`,
-#   a pull request stacked on that branch. Merge it into the branch first.
-# - For English that reaches main another way (a fork's pull request, a direct
-#   push, or a stacked pull request that was not merged), they go to `i18n/sync`.
+# Feature pull requests are checked with `pnpm i18n check` and do not run this
+# workflow on every push; translating once on main avoids triggering extra full
+# CI runs and merge conflicts on stacked branches.
 #
 # Claude may only edit translation files; scripts/i18n/publish.mjs discards
 # anything else and drops translations that fail `pnpm i18n check`, so English
-# shows instead. Fork pull requests are skipped (no secrets), as are drafts, bot
-# pull requests and the translation branches themselves.
+# shows instead.
 #
 # claude-code-action does not accept push events, so a push to main only starts
 # a workflow_dispatch run of this workflow on main, which does the translating.
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
-    paths:
-      - 'packages/client-ui/locales/en.json'
-      - 'docs/src/content/docs/**'
-      - 'docs/locales.mjs'
   push:
     branches: [main]
     paths:
@@ -48,18 +40,12 @@ jobs:
         run: gh workflow run i18n-translate.yml --repo "${{ github.repository }}" --ref main
 
   translate:
-    if: >-
-      github.event_name == 'workflow_dispatch' || (
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        !github.event.pull_request.draft &&
-        github.event.pull_request.user.type != 'Bot' &&
-        !startsWith(github.event.pull_request.head.ref, 'i18n/'))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # A newer push supersedes a run still in progress.
+    # A newer run on main supersedes one still in progress.
     concurrency:
-      group: i18n-translate-${{ github.event.pull_request.number || github.ref }}
+      group: i18n-translate
       cancel-in-progress: true
     permissions:
       contents: write
@@ -68,8 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Translate on top of the branch itself, not the merge preview.
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          ref: main
 
       - uses: actions/setup-node@v7
         with:
@@ -85,7 +70,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The run for main is started by the dispatch job, so its actor is the
-          # github-actions bot. Bot pull requests never reach this job (see its if:).
+          # github-actions bot.
           allowed_bots: github-actions
           prompt: |
             Translate English text for agent-wechat. ${{ runner.temp }}/work.json lists the work per
@@ -125,8 +110,6 @@ jobs:
       - name: Open or update the translations pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_PR: ${{ github.event.pull_request.number }}
-          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           # With nothing to translate, publish closes a translations pull request that is no longer needed.
           if [ "${{ steps.plan.outputs.count }}" = "0" ]; then echo '{"restored":[],"dropped":[]}' > "$RUNNER_TEMP/work.report.json"; fi

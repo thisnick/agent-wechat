@@ -2,10 +2,12 @@
 """Protect cache reuse across releases and invalidation for dependency changes."""
 import json
 from pathlib import Path
+import re
 import runpy
 import tempfile
 import unittest
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 cache_digest = runpy.run_path(str(Path(__file__).with_name("cache-key.py")))["cache_digest"]
 
 
@@ -110,6 +112,88 @@ wechat-platform = { path = "../wechat-platform", version = "=1.0.0-beta.8" }
         self.assertNotEqual(before, changed)
         self.write(".npmrc", "ignore-scripts=true\n")
         self.assertNotEqual(changed, cache_digest(self.root, "pnpm"))
+
+
+class WorkflowCacheSharingTest(unittest.TestCase):
+    SHARED_PREFIX = (
+        "native-ubuntu-24.04-test-${{ steps.rust.outputs.cachekey }}"
+        "-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}"
+        "-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-simtrue"
+    )
+    PRODUCER_PREFIX = (
+        "native-${{ matrix.runner }}-test-${{ steps.rust.outputs.cachekey }}"
+        "-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}"
+        "-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}"
+        "-sim${{ env.SIMULATOR_CHECKS }}"
+    )
+
+    def read_workflow(self, name):
+        return (REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+
+    def rust_cache_blocks(self, text):
+        return re.findall(
+            r"uses:\s*\./\.github/actions/rust-cache\n"
+            r"(?:\s+(?!with:)(?!-\s)\S[^\n]*\n)*"
+            r"\s+with:\n((?:(?:\s+#[^\n]*|\s+(?!-\s)\S[^\n]*)\n)+)",
+            text,
+        )
+
+    def test_linux_x64_rust_consumers_share_native_test_cache(self):
+        native = self.read_workflow("native-client.yml")
+        for setting in (
+            "CARGO_PROFILE_DEV_OPT_LEVEL: 1",
+            "CARGO_PROFILE_DEV_DEBUG: 0",
+            "CARGO_PROFILE_DEV_LTO: 'off'",
+            "CARGO_PROFILE_TEST_DEBUG: 0",
+        ):
+            self.assertIn(setting, native)
+        blocks = self.rust_cache_blocks(native)
+        self.assertEqual(len(blocks), 1)
+        self.assertIn(f"key-prefix: {self.PRODUCER_PREFIX}", blocks[0])
+        self.assertIn("shared-key: true", blocks[0])
+        self.assertIn(
+            "save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test' }}",
+            blocks[0],
+        )
+
+        for name, expected_uses in [
+            ("soak.yml", 1),
+            ("interfaces.yml", 1),
+            ("ui-screenshots.yml", 1),
+            ("rust-crates.yml", 2),
+        ]:
+            text = self.read_workflow(name)
+            for setting in (
+                "CARGO_PROFILE_DEV_OPT_LEVEL: 1",
+                "CARGO_PROFILE_DEV_DEBUG: 0",
+                "CARGO_PROFILE_DEV_LTO: 'off'",
+                "CARGO_PROFILE_TEST_DEBUG: 0",
+            ):
+                self.assertIn(setting, text, f"{name} missing {setting}")
+            consumer_blocks = self.rust_cache_blocks(text)
+            self.assertEqual(len(consumer_blocks), expected_uses, name)
+            for block in consumer_blocks:
+                self.assertIn(f"key-prefix: {self.SHARED_PREFIX}", block, name)
+                self.assertIn("shared-key: true", block, name)
+                self.assertIn("save-if: false", block, name)
+
+    def test_pr_runs_do_not_save_per_pr_executable_caches(self):
+        portable = self.read_workflow("native-portable.yml")
+        self.assertRegex(
+            portable,
+            r"id:\s*native-executable\n\s+uses:\s*actions/cache/restore@v6",
+        )
+        self.assertRegex(
+            portable,
+            r"if:\s*runner\.os == 'Windows' && github\.event_name != 'pull_request'"
+            r" && steps\.native-executable\.outputs\.cache-hit != 'true'\n"
+            r"\s+uses:\s*actions/cache/save@v6",
+        )
+
+        ui = self.read_workflow("ui-screenshots.yml")
+        saves = re.findall(r"if:\s*([^\n]+)\n\s+uses:\s*actions/cache/save@v6", ui)
+        self.assertEqual(len(saves), 1)
+        self.assertIn("github.event_name != 'pull_request'", saves[0])
 
 
 if __name__ == "__main__":
