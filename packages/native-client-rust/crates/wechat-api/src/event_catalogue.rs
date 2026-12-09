@@ -98,7 +98,12 @@ pub(crate) fn declarations() -> Vec<String> {
         wechat_store::StickerCollectionId::decl(),
         wechat_store::MetadataKind::decl(),
     ];
-    declarations.extend(payloads().iter().filter_map(|payload| payload.decl).map(|decl| decl()));
+    declarations.extend(
+        payloads()
+            .iter()
+            .filter_map(|payload| payload.decl)
+            .map(|decl| decl()),
+    );
     declarations
 }
 
