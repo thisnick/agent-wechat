@@ -520,10 +520,13 @@ shows before it opens (`warmAvatars`, `warmPhotos`, `autoDownloaded`) instead of
 the hub to it.
 
 Animated GIFs show their first frame. A GIF that loads after the page settled would
-show whichever frame was playing, so the scene fails instead, naming the image. A scene
-that ends mid-drag moves the pointer in whole pixels (`glide` in `sticker-scenes.mjs`):
-the drag preview follows the pointer on its own compositor layer, and after fractional
-positions its edges came out slightly different from run to run.
+show whichever frame was playing, so the scene fails instead, naming the image.
+
+Chromium redraws whole raster tiles (`--disable-partial-raster` in
+`scenes/playwright.config.mjs`). When it redrew only the changed rectangle, rounded
+corners and circles crossing that rectangle's edge were anti-aliased slightly
+differently depending on which changes shared a redraw: the screenshot helper swapping
+each GIF for its first frame, or a drag preview passing fractional pointer positions.
 
 A scene that checks behavior (a retry, a sync, a second way to open the same card) and
 ends on a screen another scene already captures takes no screenshot: give it

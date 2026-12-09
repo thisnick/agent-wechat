@@ -210,8 +210,13 @@ async fn a_page_that_is_not_an_article_is_unavailable() {
         // The article host could not be reached.
         (Vec::new(), 1),
     ];
+    // One account for every case. The stand-in leaves the account state as it
+    // was, so each case only needs empty page, authorization and fetch logs.
+    let (_temporary, core, web, id) = fixture(49, &link_message(LINK), Web::default());
     for (pages, fetches) in cases {
-        let (_temporary, core, web, id) = fixture(49, &link_message(LINK), Web::default());
+        web.pages.lock().unwrap().clear();
+        web.authorized.lock().unwrap().clear();
+        web.fetched.lock().unwrap().clear();
         queue(&web, pages);
         let error = core.message_article("one", &id).await.unwrap_err();
         assert!(codes::ARTICLE_UNAVAILABLE.is(&error), "{error:#}");

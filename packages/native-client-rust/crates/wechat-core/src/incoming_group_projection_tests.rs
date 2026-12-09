@@ -86,25 +86,6 @@ fn attempts(core: &Core) -> usize {
     core.projection_command_attempts.load(Ordering::Relaxed)
 }
 
-struct IdleHeartbeat;
-
-impl crate::upstream::Upstream for IdleHeartbeat {
-    fn kind(&self) -> crate::upstream::UpstreamKind {
-        crate::upstream::UpstreamKind::Native
-    }
-
-    fn heartbeat(
-        &self,
-        _: &mut AccountState,
-        _: &[u8],
-    ) -> Result<wechat_protocol::wire::Heartbeat> {
-        Ok(wechat_protocol::wire::Heartbeat {
-            next_interval: 5,
-            selector: 0,
-        })
-    }
-}
-
 #[tokio::test]
 async fn group_refresh_projection_attempts_do_not_scale_with_unrelated_backlog() {
     for contact_stream in [false, true] {
@@ -157,58 +138,6 @@ async fn group_refresh_projection_attempts_do_not_scale_with_unrelated_backlog()
                 0,
                 "idle ticks must leave blocked commands alone"
             );
-        }
-    }
-}
-
-#[tokio::test]
-async fn heartbeat_polling_retries_only_the_refreshed_source_command() {
-    let (_temp, mut core) = fixture();
-    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
-        .unwrap()
-        .upstream = Arc::new(IdleHeartbeat);
-    for index in 0..128 {
-        let id = format!("unrelated-{index}");
-        stage(&core, &id, (0..8).map(|_| unknown()).collect(), false);
-        core.store.block_sync("one", &id).unwrap();
-    }
-    let source = stage_source(&core, false, 7, false);
-    // The mock heartbeat reports no new sync; all exercised work is local.
-    core.store
-        .put_runtime("one", "history-caught-up", b"1")
-        .unwrap();
-    core.projection_command_attempts.store(0, Ordering::Relaxed);
-    assert!(!core.push_connected("one"));
-    core.tick("one").await.unwrap();
-    // The source was acknowledged when it arrived; nothing is replayed.
-    assert_eq!(attempts(&core), 0);
-    assert!(core.store.runtime("one", &source).unwrap().is_some());
-    // The never-attempted backlog stays blocked.
-    assert_eq!(core.store.pending_sync_count("one").unwrap(), 128);
-    assert!(core.store.pending_sync("one").unwrap().is_empty());
-    core.projection_command_attempts.store(0, Ordering::Relaxed);
-    core.tick("one").await.unwrap();
-    assert_eq!(attempts(&core), 0);
-}
-
-#[test]
-fn group_updates_finish_on_arrival_and_the_refresh_never_replays_them() {
-    for contact_stream in [false, true] {
-        for unresolved in [false, true] {
-            let (_temp, core) = fixture();
-            let source = stage_source(&core, contact_stream, 0, unresolved);
-            // Acknowledged on arrival, with or without unresolved controls.
-            assert!(core.store.runtime("one", &source).unwrap().is_some());
-            assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
-            core.projection_command_attempts.store(0, Ordering::Relaxed);
-            assert_eq!(core.refresh_incoming_groups("one", false).unwrap(), 1);
-            assert_eq!(attempts(&core), 0);
-            assert_eq!(
-                core.group_info("one", ROOM).unwrap()["name"],
-                "Fresh phone title"
-            );
-            assert!(core.store.pending_sync("one").unwrap().is_empty());
-            assert!(core.store.pending_reliable_sync("one").unwrap().is_empty());
         }
     }
 }

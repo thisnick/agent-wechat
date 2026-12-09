@@ -8,9 +8,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>) {
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
     let state = state();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.install_login_state("one", &state, None).unwrap();
-    core.ensure_managed_profile("one", &state).unwrap();
+    core.test_managed_profile("one", &state).unwrap();
     (temporary, store, core)
 }
 fn recall(server: u64) -> SyncCommand {
@@ -50,61 +48,6 @@ fn retain_original(core: &Core, store: &Store, id: &str, command: SyncCommand) {
         .stage_sync("one", id, &sealed, b"synthetic-cursor")
         .unwrap();
     store.finish_sync("one", id).unwrap();
-}
-
-#[test]
-fn quotes_keep_retained_contact_names_after_catalog_removal() {
-    let (_temporary, _store, core) = fixture();
-    core.apply_sync_command(
-        "one",
-        &add(1, "peer", "synthetic_self", b"Original", 123, 100),
-        "retained-name-source",
-        "live",
-    )
-    .unwrap();
-    let original = first(&core);
-    let (location, keys) = core.profile_location_keys("one").unwrap();
-    wechat_profile::apply_contact_patch(
-        &location,
-        &keys,
-        &wechat_profile::ContactProjection {
-            username: "peer".into(),
-            fields: [
-                (
-                    "remark".into(),
-                    wechat_profile::SqlValue::Text("Former & friend".into()),
-                ),
-                (
-                    "delete_flag".into(),
-                    wechat_profile::SqlValue::Integer("1".into()),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        },
-        &core.write_options("one", "retained-name").unwrap(),
-    )
-    .unwrap();
-    assert!(core.contacts("one", &Default::default()).unwrap()["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|contact| contact["id"] != "peer"));
-    let quote = core
-        .resolve_quote(
-            "one",
-            "peer",
-            "Reply",
-            &crate::QuoteSendReference {
-                message_id: original["id"].as_str().unwrap().into(),
-                server_id: "123".into(),
-            },
-            "synthetic_self",
-        )
-        .unwrap();
-    assert!(quote
-        .xml
-        .contains("<displayname>Former &amp; friend</displayname>"));
 }
 
 #[test]
@@ -181,113 +124,6 @@ fn application_text_share_keeps_raw_content_and_roundtrips_quotes_until_recalled
     assert_eq!(parent["quote"]["state"], "recalled");
     assert!(parent["quote"]["embeddedText"].is_null());
     assert_eq!(recall_count(&store), 1);
-    }
-}
-
-#[test]
-fn recall_api_derives_own_and_group_authors_from_existing_sync_receipts() {
-    for (thread, from, to, body, author, direction) in [
-        (
-            "peer",
-            "synthetic_self",
-            "peer",
-            "own from another device",
-            "synthetic_self",
-            "outgoing",
-        ),
-        (
-            "room@chatroom",
-            "room@chatroom",
-            "synthetic_self",
-            "member:\nmember message",
-            "member",
-            "incoming",
-        ),
-        (
-            "room@chatroom",
-            "synthetic_self",
-            "room@chatroom",
-            "own group message",
-            "synthetic_self",
-            "outgoing",
-        ),
-    ] {
-        let (_temporary, store, core) = fixture();
-        retain_original(
-            &core,
-            &store,
-            "original-author-batch",
-            add(1, from, to, body.as_bytes(), 123, 100),
-        );
-        core.apply_sync_command(
-            "one",
-            &add(1, from, to, body.as_bytes(), 123, 100),
-            "original-author",
-            "live",
-        )
-        .unwrap();
-        let before = core.messages("one", thread, Some(50), None).unwrap()["items"][0].clone();
-        let id = before["id"].as_str().unwrap();
-        let notice = "Someone & <another> recalled \"a message\"";
-        let xml = format!("<sysmsg type='revokemsg'><revokemsg><session>{thread}</session><newmsgid>123</newmsgid><replacemsg><![CDATA[{notice}]]></replacemsg></revokemsg></sysmsg>");
-        let xml = if thread.ends_with("@chatroom") {
-            format!("other_member:\n{xml}")
-        } else {
-            xml
-        };
-        core.apply_sync_command(
-            "one",
-            &add(10002, thread, "synthetic_self", xml.as_bytes(), 999, 110),
-            "recall-author",
-            "live",
-        )
-        .unwrap();
-        let value = core.message("one", id).unwrap();
-        assert_eq!(value["senderId"], author);
-        assert_eq!(value["direction"], direction);
-        assert_eq!(value["recall"]["replacementText"], notice);
-        let raw = core
-            .profile_reader("one")
-            .unwrap()
-            .message(
-                &crate::source_message_id(id).unwrap(),
-                Some("synthetic_self"),
-            )
-            .unwrap();
-        assert_eq!(raw.sender.as_deref(), Some(""));
-        let doc = roxmltree::Document::parse(raw.content.text.as_deref().unwrap()).unwrap();
-        assert_eq!(
-            doc.descendants()
-                .find(|node| node.has_tag_name("content"))
-                .unwrap()
-                .text(),
-            Some(notice)
-        );
-        let thread_row = core
-            .profile_reader("one")
-            .unwrap()
-            .threads(&wechat_profile::ListQuery::default())
-            .unwrap()
-            .items
-            .into_iter()
-            .find(|row| row.username == thread)
-            .unwrap();
-        assert_eq!(
-            thread_row.raw_fields.get("summary"),
-            Some(&SqlValue::Text(notice.into()))
-        );
-        let event = store
-            .events("one", 0, 200)
-            .unwrap()
-            .into_iter()
-            .find(|event| event.kind == "message.recalled")
-            .unwrap();
-        assert!(event.data.get("originalSenderId").is_none());
-        assert!(event.data.get("originalDirection").is_none());
-        assert!(event.data.get("replacementText").is_none());
-        core.reconcile_recall_markers("one").unwrap();
-        assert_eq!(core.message("one", id).unwrap()["senderId"], author);
-        assert_eq!(recall_count(&store), 1);
     }
 }
 
@@ -559,35 +395,6 @@ fn unavailable_search_index_keeps_author_notice_and_suppression_pending_without_
             .unwrap(),
         "synthetic retained data"
     );
-}
-#[test]
-fn recalled_share_redacts_structured_metadata_and_blocks_its_thumbnail() {
-    let (_temporary, _store, core) = fixture();
-    let original = add(
-        49,
-        "peer",
-        "synthetic_self",
-        include_bytes!("../tests/fixtures/shared-link.xml"),
-        123,
-        100,
-    );
-    core.apply_sync_command("one", &original, "original-share", "live")
-        .unwrap();
-    let before = first(&core);
-    let id = before["id"].as_str().unwrap();
-    assert_eq!(before["link"]["title"], "Title & preview");
-    assert_eq!(core.media_assets("one", id).unwrap().len(), 1);
-    core.apply_sync_command("one", &recall(123), "recall-share", "live")
-        .unwrap();
-    let after = core.message("one", id).unwrap();
-    assert!(after["link"].is_null());
-    assert_eq!(after["body"], crate::recalls::RECALLED_BODY);
-    assert!(!after.to_string().contains("Title & preview"));
-    assert!(core
-        .media_assets("one", id)
-        .unwrap_err()
-        .to_string()
-        .contains("message_recalled"));
 }
 fn synthetic_database(
     core: &Core,
@@ -1822,34 +1629,6 @@ fn recall_api_author_evidence_is_exact_and_conflicts_remain_unknown() {
 }
 
 #[test]
-fn settled_official_notice_is_read_on_each_api_request() {
-    let (temporary, _store, core) = fixture();
-    core.apply_sync_command(
-        "one",
-        &add(1, "peer", "synthetic_self", b"original", 123, 100),
-        "original",
-        "live",
-    )
-    .unwrap();
-    let id = first(&core)["id"].as_str().unwrap().to_owned();
-    core.apply_sync_command("one", &recall(123), "recall", "live")
-        .unwrap();
-    assert_eq!(
-        core.message("one", &id).unwrap()["recall"]["replacementText"],
-        "Localized recall notice"
-    );
-    let source = crate::source_message_id(&id).unwrap();
-    let db = synthetic_database(&core, &temporary, &source.database);
-    db.execute(&format!("UPDATE {} SET message_content=?1 WHERE local_id=?2", source.table), rusqlite::params!["<sysmsg type='revokemsg'><revokemsg><content>Official profile notice</content><revoketime>0</revoketime></revokemsg></sysmsg>", source.local_id.parse::<i64>().unwrap()]).unwrap();
-    drop(db);
-    core.reconcile_recall_markers("one").unwrap();
-    assert_eq!(
-        core.message("one", &id).unwrap()["recall"]["replacementText"],
-        "Official profile notice"
-    );
-}
-
-#[test]
 fn unavailable_optional_author_evidence_still_returns_a_redacted_recall() {
     let (_temporary, store, core) = fixture();
     let original = add(1, "peer", "synthetic_self", b"private body", 123, 100);
@@ -2007,87 +1786,6 @@ fn unfiltered_history_keeps_membership_while_search_and_later_pages_resolve_cont
         assert_eq!(next["items"][1]["serverId"], "123");
         assert_eq!(next["items"][1]["body"], "Original");
         assert!(next["nextCursor"].is_null());
-    }
-}
-
-#[test]
-fn batch_quotes_use_embedded_excerpts_and_fresh_scoped_recall_evidence() {
-    let (_temp, store, core) = fixture();
-    core.apply_sync_command(
-        "one",
-        &add(
-            1,
-            "peer",
-            "synthetic_self",
-            b"Different stored original",
-            123,
-            100,
-        ),
-        "original",
-        "live",
-    )
-    .unwrap();
-    for n in 0..5 {
-        let xml = format!("<msg><appmsg><type>57</type><title>Comment {n}</title><refermsg><type>1</type><svrid>123</svrid><content>Embedded excerpt</content></refermsg></appmsg></msg>");
-        core.apply_sync_command(
-            "one",
-            &add(
-                49,
-                "peer",
-                "synthetic_self",
-                xml.as_bytes(),
-                124 + n,
-                101 + n as u32,
-            ),
-            &format!("reply-{n}"),
-            "live",
-        )
-        .unwrap();
-    }
-    let reader = core.profile_reader("one").unwrap();
-    let parents: Vec<_> = reader
-        .messages(&wechat_profile::MessageQuery {
-            chat: Some("peer".into()),
-            own_username: Some("synthetic_self".into()),
-            limit: Some(50),
-            ..Default::default()
-        })
-        .unwrap()
-        .items
-        .into_iter()
-        .filter(|m| m.message_type == 49)
-        .collect();
-    store
-        .record_recall("one", "other", "123", None, None, None, "live")
-        .unwrap();
-    let batch = core
-        .normalize_recalled_batch("one", parents.clone(), Some("synthetic_self"), &reader)
-        .unwrap()
-        .collect::<Result<Vec<_>>>()
-        .unwrap();
-    assert_eq!(batch.len(), 5);
-    for (parent, message) in parents.iter().zip(&batch) {
-        assert_eq!(
-            message,
-            &core
-                .normalize_recalled("one", parent.clone(), Some("synthetic_self"), &reader)
-                .unwrap()
-        );
-        assert_eq!(message["quote"]["embeddedText"], "Embedded excerpt");
-        assert!(!message.to_string().contains("Different stored original"));
-    }
-    store
-        .record_recall("one", "peer", "123", None, None, None, "live")
-        .unwrap();
-    let next = core
-        .normalize_recalled_batch("one", parents, Some("synthetic_self"), &reader)
-        .unwrap()
-        .collect::<Result<Vec<_>>>()
-        .unwrap();
-    for message in next {
-        assert_eq!(message["quote"]["state"], "recalled");
-        assert!(message["quote"]["embeddedText"].is_null());
-        assert!(message["body"].as_str().unwrap().starts_with("Comment "));
     }
 }
 

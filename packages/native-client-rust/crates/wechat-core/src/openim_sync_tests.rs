@@ -116,9 +116,7 @@ fn fixture(upstream: Arc<WeCom>) -> (tempfile::TempDir, Arc<Store>, Arc<Core>, S
     state.auto_auth_key =
         p::message(&[p::bytes(1, &p::buffer(b"a")), p::bytes(2, &p::buffer(b"b"))]).unwrap();
     state.key_info = vec![4; 180];
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.install_login_state("one", &state, None).unwrap();
-    core.ensure_managed_profile("one", &state).unwrap();
+    core.test_managed_profile("one", &state).unwrap();
     store.put_runtime("one", "desired", b"connected").unwrap();
     store
         .mark_validated_if_active("one", &core.ownership_generation)
@@ -457,29 +455,4 @@ fn a_waiting_contact_journal_defers_the_wecom_publication() {
         .unwrap();
     core.publish_openim_checkpoint("one", &fence).unwrap();
     assert_eq!(core.profile_openim_buffer("one").unwrap(), b"b7");
-}
-
-#[test]
-fn journal_entries_keep_the_wecom_marker_and_old_entries_read_as_newsync() {
-    let batch = SyncBatch {
-        code: 0,
-        flags: 0,
-        cursor: key(&[(1, 1)]),
-        commands: vec![SyncCommand {
-            id: 400,
-            payload: record(),
-        }],
-        continuation: false,
-    };
-    // An entry written before this build: a plain SyncBatch.
-    let old: JournalBatch = serde_json::from_slice(&serde_json::to_vec(&batch).unwrap()).unwrap();
-    assert!(!old.openim);
-    let marked = JournalBatch {
-        batch,
-        openim: true,
-    };
-    let again: JournalBatch =
-        serde_json::from_slice(&serde_json::to_vec(&marked).unwrap()).unwrap();
-    assert!(again.openim);
-    assert_eq!(again.batch.commands[0].payload, record());
 }

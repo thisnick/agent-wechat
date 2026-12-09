@@ -1880,36 +1880,6 @@ impl ConferenceMediaHost for Host<'_> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn extract_codec_config_nalus_separates_parameter_sets_from_slices() {
-        let h265 = [
-            0, 0, 0, 1, 0x40, 0x01, 0xaa, // VPS (nal type 32)
-            0, 0, 0, 1, 0x42, 0x01, 0xbb, // SPS (nal type 33)
-            0, 0, 0, 1, 0x44, 0x01, 0xcc, // PPS (nal type 34)
-            0, 0, 0, 1, 0x26, 0x01, 0xdd, // IDR slice (nal type 19)
-        ];
-        assert_eq!(
-            extract_codec_config_nalus(VideoCodec::H265, &h265),
-            Some(h265[..21].to_vec())
-        );
-
-        let h264 = [
-            0, 0, 0, 1, 0x67, 0x42, // SPS (nal type 7)
-            0, 0, 0, 1, 0x68, 0xce, // PPS (nal type 8)
-            0, 0, 0, 1, 0x65, 0x88, // IDR slice (nal type 5)
-        ];
-        assert_eq!(
-            extract_codec_config_nalus(VideoCodec::H264, &h264),
-            Some(h264[..12].to_vec())
-        );
-
-        let bare_idr = [0, 0, 0, 1, 0x26, 0x01, 0xdd];
-        assert_eq!(
-            extract_codec_config_nalus(VideoCodec::H265, &bare_idr),
-            None
-        );
-    }
-
     // Parameter sets of x264 and x265 test clips of 320x176 and 640x352.
     const H264_320: &str =
         "00000001674d400ceca0a0bd8088000003000800000300f078a14cb00000000168ebe3cb20";

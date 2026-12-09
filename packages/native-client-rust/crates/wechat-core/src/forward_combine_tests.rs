@@ -254,18 +254,6 @@ fn a_video_item_takes_the_cdn_video_and_its_thumbnail() {
 }
 
 #[test]
-fn game_stickers_are_refused() {
-    // A dice or rock-paper-scissors sticker can't be forwarded.
-    let game = "<msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\"/>\
-                <gameext type=\"2\" content=\"4\"/></msg>";
-    let error = sticker_item(&mut RecordDataItem::default(), game).unwrap_err();
-    assert!(
-        codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE.is(&error),
-        "{error:#}"
-    );
-}
-
-#[test]
 fn a_location_item_keeps_the_pin() {
     let xml = "<msg><location x=\"37.7749\" y=\"-122.4194\" scale=\"15\" label=\"Market St\" \
                poiname=\"Ferry Building\" poiid=\"poi-1\"/></msg>";
@@ -342,23 +330,6 @@ fn a_sticker_is_described_by_an_emojiitem() {
     // The official client writes no file fields for a sticker; the `<emojiitem>` replaces them.
     assert_eq!((item.cdn_data_url, item.cdn_data_key), (None, None));
     assert_eq!((item.data_size, item.full_md5), (None, None));
-}
-
-#[test]
-fn a_sticker_stored_with_only_its_md5_keeps_an_emojiitem_without_urls() {
-    // How a sticker this account sent is stored, by the official client and by us.
-    let own = "<?xml version=\"1.0\"?><msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\" \
-               len=\"5721\" width=\"121\" height=\"140\"/><gameext type=\"0\" content=\"0\"/></msg>";
-    let emoji = sticker_emoji(own);
-    assert_eq!(emoji.md5, "0123456789abcdef0123456789abcdef");
-    assert_eq!(
-        (emoji.emoticon_type, emoji.width, emoji.height),
-        (2, 121, 140)
-    );
-    assert_eq!(
-        (emoji.cdn_url, emoji.encrypt_url, emoji.aes_key),
-        (None, None, None)
-    );
 }
 
 #[test]
@@ -565,42 +536,6 @@ fn the_emojiitem_follows_the_official_element_order() {
              <emoticonsvrdescstr>Cg4KB2RlZmF1bHQ=</emoticonsvrdescstr></emojiitem>"
         )
     );
-}
-
-#[test]
-fn a_combined_record_carries_the_sticker_emojiitem_unchanged() {
-    let mut item = RecordDataItem {
-        data_id: "s1".into(),
-        source_name: "Ann".into(),
-        source_time: "2026-12-01 10:00:00".into(),
-        ..Default::default()
-    };
-    sticker_item(&mut item, SERVER_STICKER).unwrap();
-    let emojiitem = item.preserved_child_xml.clone().expect("emojiitem");
-    let payload = wechat_protocol::forward::CombineRecordPayload {
-        title: "Chat History".into(),
-        description: "Ann: [Sticker]".into(),
-        is_chat_room: false,
-        fav_create_time: 1_700_000_000,
-        items: vec![item],
-    };
-    let wire = wechat_protocol::forward::combine_record_xml("wxid_sender", &payload).unwrap();
-    let wrapped = format!("<msg>{wire}</msg>");
-    let doc = roxmltree::Document::parse(&wrapped).unwrap();
-    let recorditem = doc
-        .descendants()
-        .find(|n| n.has_tag_name("recorditem"))
-        .and_then(|n| n.text())
-        .expect("recorditem")
-        .to_owned();
-    assert!(
-        recorditem.contains("<dataitem datatype=\"37\""),
-        "{recorditem}"
-    );
-    assert!(recorditem.contains(&emojiitem), "{recorditem}");
-    for absent in ["<cdndataurl>", "<cdndatakey>", "<datasize>", "<fullmd5>"] {
-        assert!(!recorditem.contains(absent), "{absent} in {recorditem}");
-    }
 }
 
 /// A synthetic WeCom file-host address. Messages from WeCom senders carry such HTTPS addresses

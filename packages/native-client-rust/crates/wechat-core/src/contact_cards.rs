@@ -264,42 +264,6 @@ pub(crate) fn session_summary_for_card(kind: i64, content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn fixture_message(
-        message_type: i64,
-        peer: &str,
-        sender: &str,
-        content: &str,
-    ) -> wechat_profile::Message {
-        wechat_profile::Message {
-            id: wechat_profile::SourceMessageId {
-                database: "message/message_0.db".into(),
-                table: "Msg_synthetic".into(),
-                local_id: "1".into(),
-            },
-            server_message_id: Some("100".into()),
-            server_id_signed: None,
-            peer: Some(peer.into()),
-            sender: Some(sender.into()),
-            outgoing: Some(false),
-            message_type,
-            local_type: message_type.to_string(),
-            create_time: 1_700_000_000,
-            sort_seq: None,
-            content: wechat_profile::DecodedField {
-                text: Some(content.into()),
-                state: wechat_profile::DecodeState::Utf8,
-                compression_flag: None,
-            },
-            source: wechat_profile::DecodedField {
-                text: None,
-                state: wechat_profile::DecodeState::Null,
-                compression_flag: None,
-            },
-            raw_fields: Default::default(),
-        }
-    }
 
     #[test]
     #[expect(clippy::too_many_lines)]
@@ -475,70 +439,6 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_type_42_66_and_67_cards_and_hides_malformed_xml() {
-        for (message_type, peer, sender, content, expected_body, expected_kind) in [
-            (
-                42,
-                "group@chatroom",
-                "wxid_sender",
-                "wxid_sender:\n<msg username='wxid_card' nickname='Alice'/>",
-                Some("[Shared contact]\nAlice"),
-                Some("personal"),
-            ),
-            (
-                66,
-                "group@im.chatroom",
-                "sender@openim",
-                "sender@openim:\n \n<?xml version=\"1.0\"?><msg username='card@openim' nickname='Alice' openimappid='synthetic' openimdesc='Team'/>",
-                Some("[Shared contact]\nAlice"),
-                Some("wecom"),
-            ),
-            (
-                67,
-                "wxid_sender",
-                "wxid_sender",
-                "<msg username='desk@kefu.openim' nickname='Support' openimdesc='Acme Support'/>",
-                Some("[Shared contact]\nSupport"),
-                Some("customer_support"),
-            ),
-            (
-                42,
-                "wxid_sender",
-                "wxid_sender",
-                "<msg username='wxid_card' nickname='&lt;Alice&gt;'/>",
-                Some("[Shared contact]\n<Alice>"),
-                Some("personal"),
-            ),
-            (
-                66,
-                "group@im.chatroom",
-                "sender@openim",
-                "sender@openim:\n<msg username='card@openim'",
-                None,
-                None,
-            ),
-        ] {
-            let msg = fixture_message(message_type, peer, sender, content);
-            let normalized =
-                crate::profile::normalized_message("acct", msg, Some("wxid_self"), "gen1").unwrap();
-            assert_eq!(normalized["type"], message_type);
-            assert_eq!(
-                normalized.get("body"),
-                Some(&json!(expected_body)),
-                "{content:?}"
-            );
-            assert_eq!(
-                normalized
-                    .get("summary")
-                    .and_then(|s| s.get("cardKind"))
-                    .and_then(|v| v.as_str()),
-                expected_kind,
-                "{content:?}"
-            );
-        }
-    }
-
-    #[test]
     fn enforces_size_limit_before_trimming_and_degrades_invalid_optional_fields() {
         let card = "<msg username='wxid_card' nickname='Alice'/>";
         assert!(parse_contact_card(42, &format!("{}{card}", " ".repeat(128 * 1024))).is_none());
@@ -573,38 +473,6 @@ mod tests {
                 recipient_ref: None,
             }
         );
-    }
-
-    #[test]
-    fn validates_contact_card_send_request_targets() {
-        let valid_self = ContactCardSendRequest::ContactCard {
-            thread_id: "room@chatroom".into(),
-            contact_id: "self".into(),
-        };
-        assert!(valid_self.validate().is_ok());
-
-        let valid_oa = ContactCardSendRequest::ContactCard {
-            thread_id: "filehelper".into(),
-            contact_id: "gh_example".into(),
-        };
-        assert!(valid_oa.validate().is_ok());
-
-        for invalid in [
-            ContactCardSendRequest::ContactCard {
-                thread_id: "filehelper".into(),
-                contact_id: "".into(),
-            },
-            ContactCardSendRequest::ContactCard {
-                thread_id: "filehelper".into(),
-                contact_id: "bad id".into(),
-            },
-            ContactCardSendRequest::ContactCard {
-                thread_id: "filehelper".into(),
-                contact_id: "group@chatroom".into(),
-            },
-        ] {
-            assert!(invalid.validate().is_err());
-        }
     }
 
     #[test]

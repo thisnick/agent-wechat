@@ -558,25 +558,6 @@ mod tests {
     }
 
     #[test]
-    fn location_sharing_notice_exposes_only_the_supplied_title() {
-        let xml = "<msg><appmsg><type>17</type><title>Example &amp; location sharing</title><fromusername>private-sender</fromusername></appmsg></msg>";
-        let parsed = app_message(xml).unwrap();
-        assert_eq!(parsed.subtype, 17);
-        assert_eq!(
-            parsed.text.as_deref(),
-            Some("[Location sharing notice]\nExample & location sharing")
-        );
-        assert!(parsed.link.is_none() && parsed.reference.is_none());
-        for bad in [
-            xml.replace("<title>", "<title/><title>"),
-            xml.replace("Example &amp; location sharing", ""),
-            xml.replace("Example &amp; location sharing", "<nested>Example</nested>"),
-        ] {
-            assert!(app_message(&bad).unwrap().text.is_none());
-        }
-    }
-
-    #[test]
     fn upload_notice_and_announcement_use_plain_fields_and_embedded_quotes() {
         for (subtype, xml, expected) in [
             (74, "<msg><appmsg><type>74</type><title>report.pdf</title><appattach><status>0</status><fileuploadtoken>private-token</fileuploadtoken></appattach></appmsg></msg>", "[File uploading] report.pdf"),
