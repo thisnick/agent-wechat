@@ -320,6 +320,26 @@ async fn a_later_edit_of_the_same_setting_supersedes_one_still_waiting() {
     assert_eq!(reload(&core, &b).result["profileProjection"], "complete");
 }
 
+#[test]
+fn a_restart_after_the_contact_write_still_moves_the_pinned_chat() {
+    let (_temp, core, _server) = fixture(0);
+    open_chat(&core, ANN);
+    // Command 400 staged its pin change (at time 500) and wrote the row,
+    // then the daemon stopped before the chat-list write.
+    let staged = serde_json::to_vec(&(0x800_u32, 500_u32)).unwrap();
+    core.store
+        .put_runtime("one", "openim-flag-change:openim-restart:0", &staged)
+        .unwrap();
+    save(&core, ANN, 5, 0x801);
+    // The command is applied again on restart.
+    sync(&core, 0x801, "Old", "openim-restart:0");
+    assert_eq!(sort_time(&core, ANN), 500);
+    let events = core.store.events("one", 0, 100).unwrap();
+    assert!(events.iter().any(|event| event.kind == "thread.updated"));
+    let key = "openim-flag-change:openim-restart:0";
+    assert!(core.store.runtime("one", key).unwrap().is_none());
+}
+
 #[tokio::test]
 async fn removal_sends_806_and_finishes_when_command_402_deletes_the_row() {
     let (_temp, core, server) = fixture(0);
@@ -339,6 +359,20 @@ async fn removal_sends_806_and_finishes_when_command_402_deletes_the_row() {
     };
     core.apply_openim_command("one", &command, "openim-remove:0", "live")
         .unwrap();
+    let op = reload(&core, &op);
+    assert_eq!(op.result["profileProjection"], "complete");
+    assert_eq!(op.result["relationship"], "removed");
+}
+
+#[tokio::test]
+async fn a_synced_record_without_the_friend_bit_also_finishes_a_removal() {
+    let (_temp, core, _server) = fixture(0);
+    let remove = ContactMutation::RemoveContact {
+        username: ANN.into(),
+    };
+    let op = run(&core, remove, "remove-400").await;
+    assert_eq!(op.result["profileProjection"], "awaiting_contact_sync");
+    sync(&core, 0, "", "openim-remove-400:0");
     let op = reload(&core, &op);
     assert_eq!(op.result["profileProjection"], "complete");
     assert_eq!(op.result["relationship"], "removed");

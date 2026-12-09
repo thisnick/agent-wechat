@@ -30,6 +30,8 @@ const LOOKUP_PREFIX: &str = "openim-refresh:";
 const PIN_FLAG: u32 = 0x800;
 /// `contact.flag` bit of a muted chat.
 const MUTE_FLAG: u32 = 0x200;
+/// Runtime key prefix of a synced record's staged pin and mute change.
+const FLAG_CHANGE_PREFIX: &str = "openim-flag-change:";
 const LABEL_PREFIX: &str = "openim-labels:";
 const LABEL_FETCHED_PREFIX: &str = "openim-labels-fetched:";
 const LOOKUP_RECEIPT: &str = "openim-lookup-receipt";
@@ -185,28 +187,19 @@ impl Core {
     ) -> Result<()> {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, intent)?;
-        let before = self
-            .profile_reader_owned(account)?
-            .contact(&record.username)
-            .ok()
-            .and_then(|contact| match contact.raw_fields.get("flag") {
-                Some(wechat_profile::SqlValue::Integer(value)) => value.parse::<u32>().ok(),
-                _ => None,
-            });
+        let (changed, time) = self.openim_flag_change(account, record, receipt)?;
         let row = openim_contacts::contact_row(record);
         wechat_profile::apply_openim_contact(&location, &keys, &row, &options)?;
-        let changed = before.map_or(0, |flag| flag ^ record.flag);
         if changed & PIN_FLAG != 0 {
-            let now = u32::try_from(chrono::Utc::now().timestamp()).unwrap_or(u32::MAX);
             wechat_profile::apply_openim_pin_transition(
                 &location,
                 &keys,
                 &record.username,
-                now,
+                time,
                 &options,
             )?;
         }
-        if changed & (PIN_FLAG | MUTE_FLAG) != 0 {
+        if changed != 0 {
             // The chat's pinned or muted state changed, from this account or
             // another device.
             let key = match receipt {
@@ -219,14 +212,57 @@ impl Core {
                 "thread.updated",
                 &json!({"threadId":record.username,"origin":"contact_sync","refetchRequired":true}),
             )?;
+            if let Some(receipt) = receipt {
+                self.store
+                    .clear_runtime(account, &format!("{FLAG_CHANGE_PREFIX}{receipt}"))?;
+            }
         }
         self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)?;
-        if let Some(receipt) = receipt.filter(|_| record.is_friend()) {
-            // Settles a pending add or accept and clears the request's
-            // attention, as an ordinary contact's membership does.
-            self.settle_contact_relationship(account, &record.username, true, receipt)?;
+        if let Some(receipt) = receipt {
+            // A friend settles a pending add or accept and clears the
+            // request's attention; a record without the friend bit settles a
+            // pending removal, as an ordinary contact's membership does.
+            self.settle_contact_relationship(
+                account,
+                &record.username,
+                record.is_friend(),
+                receipt,
+            )?;
         }
         self.settle_wecom_contact_edits(account, record)
+    }
+
+    /// The pin and mute bits `record` changes, and the time a pin change
+    /// moves the chat to. For a synced command both are staged under its
+    /// receipt before the row is written, so a restart between the contact
+    /// and chat-list writes replays them instead of finding no change.
+    fn openim_flag_change(
+        &self,
+        account: &str,
+        record: &OpenImContactRecord,
+        receipt: Option<&str>,
+    ) -> Result<(u32, u32)> {
+        let key = receipt.map(|receipt| format!("{FLAG_CHANGE_PREFIX}{receipt}"));
+        if let Some(key) = &key {
+            if let Some(raw) = self.store.runtime(account, key)? {
+                return Ok(serde_json::from_slice(&raw)?);
+            }
+        }
+        let before = self
+            .profile_reader_owned(account)?
+            .contact(&record.username)
+            .ok()
+            .and_then(|contact| match contact.raw_fields.get("flag") {
+                Some(wechat_profile::SqlValue::Integer(value)) => value.parse::<u32>().ok(),
+                _ => None,
+            });
+        let changed = before.map_or(0, |flag| flag ^ record.flag) & (PIN_FLAG | MUTE_FLAG);
+        let time = u32::try_from(chrono::Utc::now().timestamp()).unwrap_or(u32::MAX);
+        if let (Some(key), true) = (&key, changed != 0) {
+            self.store
+                .put_runtime(account, key, &serde_json::to_vec(&(changed, time))?)?;
+        }
+        Ok((changed, time))
     }
 
     fn skip_openim_command(
