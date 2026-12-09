@@ -367,9 +367,6 @@ struct SendOptions {
     group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
     pat: Option<crate::pats::ResolvedPatSend>,
 }
-#[cfg(test)]
-#[path = "sync_call_records_tests.rs"]
-mod sync_call_records_tests;
 #[path = "group_note_intent.rs"]
 mod group_note_intent;
 #[path = "pat_send.rs"]
@@ -381,6 +378,9 @@ mod pat_tests;
 mod recall_send_author;
 #[path = "send_submit.rs"]
 mod send_submit;
+#[cfg(test)]
+#[path = "sync_call_records_tests.rs"]
+mod sync_call_records_tests;
 struct SendReceipt {
     accepted: bool,
     correlated: bool,
