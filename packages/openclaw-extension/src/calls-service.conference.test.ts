@@ -496,11 +496,6 @@ test("an owner conference's voice model can invite allowlisted members through t
     /revocation/,
   );
   assert.equal(client.invited.length, 1, "destination allowlists and the caller's authority are checked before each invitation");
-  const cancel = new AbortController();
-  const cancelled = control.hangup("conversation_finished", cancel.signal);
-  cancel.abort();
-  await cancelled;
-  assert.equal(client.ends, 0, "speech over the goodbye cancels the hang-up");
   // One second of goodbye at 16 kHz.
   voice.state.callbacks?.audio(Buffer.alloc(32000), { itemId: "goodbye" });
   const started = now;
@@ -516,6 +511,22 @@ test("an owner conference's voice model can invite allowlisted members through t
   assert.ok(now - started >= 1700, "it waits for the whole goodbye, then the quiet period, before hanging up");
   await assert.rejects(control.hangup("other", new AbortController().signal), /No owned call/);
   assert.equal(client.ends, 1);
+});
+
+test("speech over the goodbye leaves the conference at once instead of waiting for the goodbye", { timeout: 10000 }, async (t) => {
+  // The clock is held, so the queued goodbye never finishes playing on its own.
+  t.mock.method(performance, "now", () => 100);
+  const { client, voice } = await ownerConference(t);
+  const control = voice.state.callbacks?.control;
+  assert.ok(control);
+  voice.state.callbacks?.audio(Buffer.alloc(32000), { itemId: "goodbye" });
+  const cutShort = new AbortController();
+  const hangup = control.hangup("conversation_finished", cutShort.signal);
+  await delay(100);
+  assert.equal(client.ends, 0, "the goodbye is still queued");
+  cutShort.abort();
+  await hangup;
+  assert.equal(client.ends, 1, "a hang-up is final: the speech ends the wait, not the hang-up");
 });
 
 test("an owner conference looks up no invitees for a voice model without call-control tools", async (t) => {

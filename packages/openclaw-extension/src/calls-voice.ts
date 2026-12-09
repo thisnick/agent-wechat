@@ -677,7 +677,7 @@ export async function prepareOpenClawCallVoice(
               ? callbacks.audio
               : (audio: Buffer, metadata?: { itemId?: string }) => callbacks.audio(audio, { itemId: metadata?.itemId || `reply-${unlabeledReply}` }),
             clearAudio: (reason?: string) => {
-              // Speech over the goodbye keeps the call going; an output-budget cut does not.
+              // Speech over the goodbye ends the hang-up's wait for it; an output-budget cut does not.
               if (reason === "barge-in" && !budgetInterruption) control.interrupted();
               clearOutput(budgetInterruption ? "output-budget" : reason);
             },

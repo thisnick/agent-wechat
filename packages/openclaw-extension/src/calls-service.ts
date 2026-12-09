@@ -704,12 +704,13 @@ export class NativeCallService {
           },
           control: {
             // The goodbye plays out before the hang-up, as when the owner asks the agent to hang up.
-            hangup: async (reason, cancel) => {
+            hangup: async (reason, cutShort) => {
               if (!this.current(active) || !active.claimed || active.endStarted) throw Error("No owned call can be ended");
               this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=voice-requested reason=${reason}`);
-              await waitForSpeechPlayed(() => active.output?.playbackState() ?? [], AbortSignal.any([active.abort.signal, cancel]));
-              if (cancel.aborted) this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=voice-cancelled`);
-              else if (this.current(active) && !active.endStarted) await this.end();
+              await waitForSpeechPlayed(() => active.output?.playbackState() ?? [], AbortSignal.any([active.abort.signal, cutShort]));
+              if (!this.current(active) || active.endStarted) return;
+              if (cutShort.aborted) this.info(`control trace=${active.key.slice(0, 8)} action=hangup stage=goodbye-cut-short`);
+              await this.end();
             },
             invite: async (contactIds, assertCurrent) => {
               await this.invite(contactIds, {
