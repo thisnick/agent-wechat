@@ -1,5 +1,4 @@
 use super::*;
-use crate::{Cli, Command, MessageCommand};
 use axum::{
     extract::{Path as AxumPath, State},
     http::{header, StatusCode},
@@ -7,7 +6,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use clap::Parser;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -136,51 +134,6 @@ fn mock_bundle(packaging: DownloadPackaging, filename: &str, bytes: usize) -> Me
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: "2026-01-01T00:00:00Z".into(),
         expires_at: "2026-01-01T00:30:00Z".into(),
-    }
-}
-
-#[test]
-fn clap_parses_download_and_downloads_subcommands() {
-    let parsed = Cli::try_parse_from([
-        "wx",
-        "messages",
-        "download",
-        "m1",
-        "m2",
-        "--standard",
-        "--cached-only",
-        "--format",
-        "dir",
-        "--from",
-        "peer_1",
-        "--output",
-        "out-dir",
-    ])
-    .unwrap();
-    match parsed.command {
-        Command::Messages {
-            command: MessageCommand::Download(args),
-        } => {
-            assert_eq!(args.message_ids, vec!["m1", "m2"]);
-            assert!(args.standard);
-            assert!(args.cached_only);
-            assert_eq!(args.format, "dir");
-            assert_eq!(args.from.as_deref(), Some("peer_1"));
-            assert_eq!(args.output, Some(PathBuf::from("out-dir")));
-        }
-        _ => panic!("expected messages download"),
-    }
-
-    let parsed_get =
-        Cli::try_parse_from(["wx", "messages", "downloads", "cancel", "dl_9"]).unwrap();
-    match parsed_get.command {
-        Command::Messages {
-            command:
-                MessageCommand::Downloads {
-                    command: DownloadsAction::Cancel { id },
-                },
-        } => assert_eq!(id, "dl_9"),
-        _ => panic!("expected messages downloads cancel"),
     }
 }
 

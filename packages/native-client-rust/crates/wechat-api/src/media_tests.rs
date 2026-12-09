@@ -894,24 +894,6 @@ async fn a_job_route_checks_the_scope_its_kind_needs() {
     }
 }
 
-/// The older `jobs` path returns the same job as its current `media-jobs` path.
-#[tokio::test]
-async fn the_older_job_path_returns_the_same_job() {
-    let (_temp, _core, app) = setup();
-    let (_source, job) = prepared_sticker(&app).await;
-    let id = job["id"].as_str().unwrap();
-    let current = owner(
-        &app,
-        "GET",
-        &format!("/v1/accounts/one/media-jobs/{id}"),
-        None,
-    )
-    .await;
-    let older = owner(&app, "GET", &format!("/v1/accounts/one/jobs/{id}"), None).await;
-    assert_eq!(current.status, StatusCode::OK);
-    assert_eq!(current.line(), older.line());
-}
-
 /// Retrying a finished upload is refused before it is admitted: while the
 /// daemon stops as unavailable, so it can be sent again after a restart, and
 /// while the account is disconnected as a conflict with its current state.

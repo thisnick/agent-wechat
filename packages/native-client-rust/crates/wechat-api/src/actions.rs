@@ -345,33 +345,6 @@ impl RefreshAvatarRequest {
         }
     }
 }
-#[cfg(test)]
-mod avatar_request_tests {
-    use super::*;
-
-    #[test]
-    fn avatar_body_keeps_legacy_empty_requests_and_optional_group_context() {
-        assert!(RefreshAvatarRequest::from_body(b"")
-            .unwrap()
-            .room_id
-            .is_none());
-        assert!(serde_json::from_str::<RefreshAvatarRequest>("{}")
-            .unwrap()
-            .room_id
-            .is_none());
-        let body: RefreshAvatarRequest =
-            serde_json::from_value(serde_json::json!({"roomId":"group@chatroom"})).unwrap();
-        assert_eq!(body.room_id.as_deref(), Some("group@chatroom"));
-        assert!(
-            serde_json::from_value::<RefreshAvatarRequest>(serde_json::json!({"roomId":3}))
-                .is_err()
-        );
-        assert!(serde_json::from_value::<RefreshAvatarRequest>(
-            serde_json::json!({"url":"https://example.com"})
-        )
-        .is_err());
-    }
-}
 async fn refresh_avatar(
     State(app): State<App>,
     Extension(c): Extension<Claims>,

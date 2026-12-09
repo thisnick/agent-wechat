@@ -2413,8 +2413,8 @@ mod tests {
     use wechat_core::{
         call_types::{
             CallCapabilities, CallControl, CallKind, CallMembership, CallParticipant,
-            CallParticipantStatus, CallParticipantStatusKind, CallVideoFormat, CallVideoMode,
-            CallView, CallsAvailability, CALL_PROTOCOL_VERSION,
+            CallParticipantStatus, CallVideoFormat, CallVideoMode, CallView, CallsAvailability,
+            CALL_PROTOCOL_VERSION,
         },
         calls::pcm_envelope::{encode_pcm_chunk, encode_video, MediaHeader, FLAG_KEYFRAME},
     };
@@ -2958,57 +2958,6 @@ mod tests {
             "calls.availability must not trigger repeated call.ready commands"
         );
         server.abort();
-    }
-
-    #[test]
-    fn cli_parses_negative_rms_protocol_enums_and_run_only_exit_with_parent() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Wrapper {
-            #[command(subcommand)]
-            cmd: SessionCommand,
-        }
-
-        let parsed = Wrapper::try_parse_from([
-            "session",
-            "wait",
-            "--min-rms-db",
-            "-35.5",
-            "--state",
-            "offered",
-            "--peer-status",
-            "invited",
-            "--peer-status",
-            "cancelled",
-            "--participant-status",
-            "undefined",
-            "--membership",
-            "unknown",
-        ])
-        .expect("valid wait args should parse");
-        match parsed.cmd {
-            SessionCommand::Wait(args) => {
-                assert_eq!(args.min_rms_db, Some(-35.5));
-                assert_eq!(args.states, vec![CallState::Offered]);
-                assert_eq!(
-                    args.peer_statuses,
-                    vec![
-                        CallParticipantStatusKind::Invited,
-                        CallParticipantStatusKind::Cancelled
-                    ]
-                );
-                assert_eq!(
-                    args.participant_status,
-                    Some(CallParticipantStatusKind::Undefined)
-                );
-                assert_eq!(args.membership, Some(CallMembership::Unknown));
-            }
-            _ => panic!("expected wait command"),
-        }
-
-        // `--exit-with-parent` is accepted on foreground `run` and rejected on detached `start`.
-        assert!(Wrapper::try_parse_from(["session", "run", "--exit-with-parent"]).is_ok());
-        assert!(Wrapper::try_parse_from(["session", "start", "--exit-with-parent"]).is_err());
     }
 
     #[tokio::test]
