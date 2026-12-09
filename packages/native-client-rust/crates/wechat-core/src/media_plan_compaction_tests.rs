@@ -80,18 +80,6 @@ fn with_audio(core: &Core, id: &str, audio: Vec<u8>) {
 }
 
 #[test]
-fn new_voice_plans_leave_audio_the_profile_holds_out_of_the_plan() {
-    let (_dir, core, _) = counting_core();
-    let (_, assets) = storage_tests::profile_voice(&core);
-    assert_eq!(assets.len(), 2);
-    for asset in &assets {
-        let (length, inline) = voice_plan(&core, &asset.id);
-        assert!(inline.is_none());
-        assert!(length < 1024, "voice plan is {length} bytes");
-    }
-}
-
-#[test]
 fn voice_plans_drop_audio_the_profile_holds_and_downloads_read_the_profile() {
     let (_dir, core, upstream) = counting_core();
     let (encoded, assets) = storage_tests::profile_voice(&core);

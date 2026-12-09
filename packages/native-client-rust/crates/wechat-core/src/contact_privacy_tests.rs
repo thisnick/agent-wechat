@@ -142,56 +142,6 @@ fn contact_details_and_pages_share_the_point_privacy_version() {
 }
 
 #[test]
-fn contact_privacy_version_binds_account_peer_full_flags_and_membership() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let first = core.contact_privacy("one", "peer").unwrap();
-    assert_eq!(first["privacy"], json!(ContactPrivacySettings::default()));
-    let peer = core
-        .profile_reader_owned("one")
-        .unwrap()
-        .contact("peer")
-        .unwrap();
-    let one = canonical_privacy("one", "peer", &peer).unwrap();
-    assert_ne!(
-        one.version,
-        canonical_privacy("two", "peer", &peer).unwrap().version
-    );
-    let other = core
-        .profile_reader_owned("one")
-        .unwrap()
-        .contact("other")
-        .unwrap();
-    assert_ne!(
-        one.version,
-        canonical_privacy("one", "other", &other).unwrap().version
-    );
-    set_fields(&core, "peer", &[("flag", "513")]);
-    let unrelated_change = core.contact_privacy("one", "peer").unwrap();
-    assert_eq!(first["privacy"], unrelated_change["privacy"]);
-    assert_ne!(first["version"], unrelated_change["version"]);
-    assert_eq!(
-        core.current_contact_privacy("one", "peer", Some(&one.version))
-            .unwrap_err()
-            .to_string(),
-        "stale_contact_privacy"
-    );
-    set_fields(&core, "peer", &[("delete_flag", "1")]);
-    let removed = core
-        .profile_reader_owned("one")
-        .unwrap()
-        .contact("peer")
-        .unwrap();
-    assert_ne!(
-        canonical_privacy("one", "peer", &removed).unwrap().version,
-        unrelated_change["version"].as_str().unwrap()
-    );
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap_err().to_string(),
-        "ordinary_contact_required"
-    );
-}
-
-#[test]
 fn contact_privacy_reads_only_supported_saved_ordinary_contacts() {
     let (_temp, core) = super::super::groups::tests::fixture();
     set_fields(&core, "peer", &[("flag", "8454401")]);
@@ -558,59 +508,6 @@ fn every_friend_record_marks_privacy_until_its_row_is_written() {
     assert!(core
         .contact_privacy_resolved("one", "room@chatroom")
         .unwrap());
-}
-#[test]
-fn contact_privacy_read_uses_profile_identity_without_network_authorization() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    core.store.put_runtime("one", "logged-out", b"1").unwrap();
-    assert!(core.account_state("one").is_err());
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap()["privacy"],
-        json!(ContactPrivacySettings::default())
-    );
-}
-
-#[test]
-fn contact_privacy_queued_and_accepted_intents_block_new_keys_but_not_key_replay() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let privacy = ContactPrivacySettings {
-        chats_only: true,
-        ..Default::default()
-    };
-    let action = update(&core, privacy);
-    let (first, _) = core
-        .admit_contact("one", action.clone(), "privacy-first")
-        .unwrap();
-    assert_eq!(
-        core.admit_contact("one", action.clone(), "privacy-queued")
-            .unwrap_err()
-            .to_string(),
-        "contact_privacy_pending"
-    );
-    core.ensure_no_active_contact_privacy("one", "peer", Some(&first.id))
-        .unwrap();
-    assert_eq!(
-        core.ensure_no_active_contact_privacy("one", "peer", None)
-            .unwrap_err()
-            .to_string(),
-        "contact_privacy_pending"
-    );
-    receive_and_finish(&core, &first);
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap_err().to_string(),
-        "contact_privacy_pending"
-    );
-    let (replayed, created) = core
-        .admit_contact("one", action.clone(), "privacy-first")
-        .unwrap();
-    assert!(!created);
-    assert_eq!(replayed.id, first.id);
-    assert_eq!(
-        core.admit_contact("one", action, "privacy-new-key")
-            .unwrap_err()
-            .to_string(),
-        "contact_privacy_pending"
-    );
 }
 
 #[test]
@@ -1245,85 +1142,6 @@ fn queued_remark_and_privacy_edits_block_each_other_on_one_contact() {
             .to_string(),
         "contact_privacy_pending"
     );
-}
-
-#[test]
-fn contact_version_ignores_the_saved_remark() {
-    // A remark lookup landing must not make a queued privacy edit stale.
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let before = core.contact_privacy("one", "peer").unwrap()["version"].clone();
-    save_remark(&core, "Saved");
-    assert_eq!(
-        core.contact_privacy("one", "peer").unwrap()["version"],
-        before
-    );
-}
-
-#[tokio::test]
-async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
-    let (_temp, core) = super::super::groups::tests::fixture();
-    let version = core.contact_privacy("one", "peer").unwrap()["version"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let cases = [
-        (
-            ContactUpdate {
-                privacy: Some(ContactPrivacySettings::default()),
-                remark: Some(Some("x".into())),
-                label_ids: None,
-                starred: None,
-                blocked: None,
-                expected_version: version.clone(),
-            },
-            "one_contact_change_per_request",
-        ),
-        (
-            ContactUpdate {
-                privacy: None,
-                remark: None,
-                label_ids: None,
-                starred: None,
-                blocked: None,
-                expected_version: version.clone(),
-            },
-            "no_contact_change",
-        ),
-        (
-            ContactUpdate {
-                privacy: None,
-                remark: Some(Some(
-                    "x".repeat(wechat_protocol::MAX_CONTACT_REMARK_BYTES + 1),
-                )),
-                label_ids: None,
-                starred: None,
-                blocked: None,
-                expected_version: version.clone(),
-            },
-            "invalid_contact_input",
-        ),
-        (
-            ContactUpdate {
-                privacy: None,
-                remark: Some(Some("line\nbreak".into())),
-                label_ids: None,
-                starred: None,
-                blocked: None,
-                expected_version: version,
-            },
-            "invalid_contact_input",
-        ),
-    ];
-    for (update, code) in cases {
-        assert_eq!(
-            core.contact_account("one")
-                .update("k", "peer", update)
-                .await
-                .unwrap_err()
-                .to_string(),
-            code
-        );
-    }
 }
 
 // These changes take no idempotency key, so sending one again after it

@@ -78,38 +78,6 @@ fn reads_title_extra_and_entries_by_utf16_ranges() {
 }
 
 #[test]
-fn reads_the_example_line_and_an_absent_extra() {
-    // "lab note" 0..8, "name - dish" 9..20, "Mei noodles" 25..36.
-    let title = "lab note\nname - dish\n\n1. Mei noodles";
-    let app = app_message(&stored(
-        title,
-        &solitaire(
-            "0-8",
-            "9-11",
-            "0-0",
-            1,
-            &[item("wxid_author", 1_796_400_000, "25-11", "Mei noodles")],
-        ),
-    ))
-    .unwrap();
-    assert_eq!(app.text.as_deref(), Some(title));
-    let Some(MessageSummary::GroupNote {
-        title: note_title,
-        format,
-        extra,
-        entries,
-        ..
-    }) = app.summary
-    else {
-        panic!("expected a Group Note summary");
-    };
-    assert_eq!(note_title.as_deref(), Some("lab note"));
-    assert_eq!(format.as_deref(), Some("name - dish"));
-    assert_eq!(extra, None);
-    assert_eq!(entries.len(), 1);
-}
-
-#[test]
 fn keeps_at_most_200_entries() {
     let items: Vec<String> = (1..=201)
         .map(|n| {

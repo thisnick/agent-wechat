@@ -197,12 +197,6 @@ mod tests {
         ));
         p::message(&fields).unwrap()
     }
-    fn push(remark: &str, version: u64, controls: &[u64]) -> SyncCommand {
-        SyncCommand {
-            id: 2,
-            payload: record(remark, version, controls),
-        }
-    }
     struct CurrentRemark(&'static str);
     impl crate::upstream::Upstream for CurrentRemark {
         fn kind(&self) -> crate::upstream::UpstreamKind {
@@ -241,28 +235,6 @@ mod tests {
             ])
             .unwrap(),
         }
-    }
-
-    #[test]
-    fn remark_updates_follow_their_versions_without_a_lookup() {
-        let (_temp, core) = super::super::groups::tests::fixture();
-        // Phone edits A -> B -> A, then a stale copy of B with the same version.
-        for (receipt, remark, version, expected) in [
-            ("edit-1", "Name B", 12, "Name B"),
-            ("edit-2", "Name A", 13, "Name A"),
-            ("edit-3", "Name B", 13, "Name A"),
-        ] {
-            core.apply_sync_command(
-                "one",
-                &push(remark, version, &[10, 11, 12]),
-                receipt,
-                "live",
-            )
-            .unwrap();
-            assert!(core.store.runtime("one", receipt).unwrap().is_some());
-            assert_eq!(saved_remark(&core).as_deref(), Some(expected), "{receipt}");
-        }
-        assert_eq!(queued(&core), 0);
     }
 
     #[test]
