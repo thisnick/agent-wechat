@@ -198,7 +198,7 @@ async fn a_moments_reply_key_merges_into_the_shared_key_and_keeps_newsync_keys()
         key: key(&[(1, 90), (3, 9), (201, 5)]),
         ..Default::default()
     });
-    core.moments_sync_once("one", true).await.unwrap();
+    sync_once(&core, true).await.unwrap();
     assert_eq!(stored_key(&core), [(1, 100), (2, 50), (3, 9), (201, 5)]);
     // The request sent the stored key.
     let asked = lab.asked();
@@ -208,7 +208,7 @@ async fn a_moments_reply_key_merges_into_the_shared_key_and_keeps_newsync_keys()
     assert_eq!(sent, &key(&[(1, 100), (2, 50), (3, 7)]));
     // A reply with nothing new writes nothing.
     lab.syncs.lock().unwrap().push_back(SyncReply::default());
-    core.moments_sync_once("one", true).await.unwrap();
+    sync_once(&core, true).await.unwrap();
     assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
 }
 
@@ -221,7 +221,7 @@ async fn a_cold_start_takes_the_reply_key_as_it_is() {
         key: key(&[(201, 5)]),
         ..Default::default()
     });
-    core.moments_sync_once("one", true).await.unwrap();
+    sync_once(&core, true).await.unwrap();
     assert_eq!(stored_key(&core), [(201, 5)]);
     // The empty key went out as one zero byte, in the protocol crate.
     assert!(matches!(&lab.asked()[0], MomentsRequest::Sync(sent) if sent.is_empty()));
@@ -698,7 +698,7 @@ async fn a_refused_sync_leaves_the_key_and_the_next_trigger_syncs_again() {
     let (_temporary, core) = fixture(lab.clone());
     core.restore_cursor("one", &key(&[(1, 100)])).unwrap();
     lab.sync_refusals.lock().unwrap().push_back(-2006);
-    let error = core.moments_sync_once("one", true).await.unwrap_err();
+    let error = sync_once(&core, true).await.unwrap_err();
     assert!(codes::MOMENTS_REJECTED.is_in(&error), "{error:#}");
     assert_eq!(stored_key(&core), [(1, 100)]);
     assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
@@ -707,7 +707,7 @@ async fn a_refused_sync_leaves_the_key_and_the_next_trigger_syncs_again() {
         key: key(&[(201, 5)]),
         ..Default::default()
     });
-    core.moments_sync_once("one", true).await.unwrap();
+    sync_once(&core, true).await.unwrap();
     assert_eq!(lab.syncs_asked(), 2);
     assert_eq!(stored_key(&core), [(1, 100), (201, 5)]);
 }
@@ -747,7 +747,7 @@ async fn a_moments_sync_asked_for_during_a_catch_up_runs_after_its_last_page() {
     assert_eq!(state(&core), (false, true, true));
     // A Moments sync started by another trigger between the pages sends
     // nothing and waits too.
-    core.moments_sync_once("one", true).await.unwrap();
+    sync_once(&core, true).await.unwrap();
     assert_eq!(lab.syncs_asked(), 0);
     // The last page starts it.
     commit_page(&core, 3, 0, false).await;
@@ -762,4 +762,171 @@ async fn a_moments_sync_asked_for_during_a_catch_up_runs_after_its_last_page() {
     // It sent the key the last page left.
     let asked = lab.asked();
     assert!(matches!(&asked[0], MomentsRequest::Sync(sent) if sent == &key(&[(1, 3)])));
+}
+
+/// Apply what is staged, then, with `request`, run one sync and apply its
+/// reply, as one run of the Moments sync does.
+async fn sync_once(core: &Arc<Core>, request: bool) -> Result<()> {
+    core.apply_staged_moments("one").await?;
+    if request {
+        core.moments_sync_and_apply("one").await?;
+    }
+    Ok(())
+}
+
+/// A push connection whose message sync always fails.
+struct FailingPush;
+impl crate::upstream::PushConnection for FailingPush {
+    fn sync(
+        &mut self,
+        _: &mut AccountState,
+        _: &[u8],
+        _: u32,
+    ) -> Result<wechat_protocol::wire::SyncBatch> {
+        anyhow::bail!("connection reset")
+    }
+    fn heartbeat(
+        &mut self,
+        _: &mut AccountState,
+        _: &[u8],
+    ) -> Result<wechat_protocol::wire::Heartbeat> {
+        anyhow::bail!("unexpected heartbeat")
+    }
+    fn poll(
+        &mut self,
+        _: std::time::Duration,
+    ) -> Result<Option<wechat_protocol::push::Notification>> {
+        anyhow::bail!("unexpected poll")
+    }
+}
+
+/// Wait until `count` Moments syncs were sent and no run is going.
+async fn wait_for_syncs(lab: &MomentsLab, core: &Core, count: usize) {
+    for _ in 0..400 {
+        let idle = core
+            .moments
+            .lock()
+            .unwrap()
+            .sync_runs
+            .get("one")
+            .is_none_or(|run| !run.running);
+        if idle && lab.syncs_asked() == count {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("{} Moments syncs, expected {count}", lab.syncs_asked());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moments_bit_is_kept_when_the_message_drain_fails() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    core.restore_cursor("one", &key(&[(1, 1)])).unwrap();
+    let fence = core.session_fence("one").unwrap();
+    let both = 1 | SYNC_SELECTOR;
+    let beat = wechat_protocol::wire::Heartbeat {
+        next_interval: 30,
+        selector: both,
+    };
+    let drained = core
+        .on_push_heartbeat("one", Box::new(FailingPush), &fence, &beat)
+        .await;
+    assert!(drained.is_err());
+    wait_for_syncs(&lab, &core, 1).await;
+    let notice = wechat_protocol::push::Notification {
+        command: wechat_protocol::push::SYNC_NOTIFY_COMMAND,
+        selector: both,
+    };
+    let drained = core
+        .on_push_notice("one", Box::new(FailingPush), &fence, notice)
+        .await;
+    assert!(drained.is_err());
+    wait_for_syncs(&lab, &core, 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_whose_staged_replies_fail_waits_for_the_next_trigger() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    core.restore_cursor("one", &key(&[(1, 1)])).unwrap();
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    let reply = SyncReply {
+        commands: vec![item(
+            SYNC_CMD_ACTION_GROUP,
+            group(BIG + 1, 2, "c", 12, 0, 1),
+        )],
+        key: key(&[(201, 5)]),
+        ..Default::default()
+    };
+    core.stage_moments_reply("one", &reply).unwrap();
+    // Applying the staged reply fails in transport: nothing is sent, and the
+    // request is kept rather than tried again at once.
+    let reads = std::sync::atomic::Ordering::SeqCst;
+    lab.reads_fail.store(true, reads);
+    core.request_moments_sync("one", true);
+    wait_for_syncs(&lab, &core, 0).await;
+    assert!(core.moments.lock().unwrap().sync_runs["one"].request);
+    // A later trigger that only asks to apply also sends the kept request.
+    lab.reads_fail.store(false, reads);
+    core.request_moments_sync("one", false);
+    wait_for_syncs(&lab, &core, 1).await;
+    assert_eq!(notices(&core).len(), 1);
+}
+
+/// A text message from a contact, which projection writes to the profile.
+fn text(id: u32) -> wechat_protocol::wire::SyncCommand {
+    wechat_protocol::wire::SyncCommand {
+        id: 5,
+        payload: p::message(&[
+            p::uint(1, 1),
+            p::bytes(2, &p::bytes(1, b"peer")),
+            p::bytes(3, &p::bytes(1, OWN.as_bytes())),
+            p::uint(4, 1),
+            p::bytes(5, &p::bytes(1, b"Text")),
+            p::uint(6, 0),
+            p::uint(7, 0),
+            p::bytes(8, &p::buffer(b"")),
+            p::uint(9, u64::from(id)),
+            p::bytes(10, b"<msgsource/>"),
+            p::uint(12, u64::from(id)),
+            p::uint(13, 9),
+        ])
+        .unwrap(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_last_page_asking_for_moments_keeps_it_when_applying_the_page_fails() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    core.restore_cursor("one", &key(&[(1, 1)])).unwrap();
+    // A last page whose continue flag asks for a Moments sync, applied in two
+    // chunks; applying it stops between them.
+    let failed = {
+        let core = core.clone();
+        tokio::task::spawn_blocking(move || {
+            let batch = wechat_protocol::wire::SyncBatch {
+                code: 0,
+                flags: 1 | SYNC_SELECTOR,
+                cursor: key(&[(1, 2)]),
+                commands: (1..=12).map(text).collect(),
+                continuation: false,
+            };
+            let mut stop = || -> anyhow::Result<()> { anyhow::bail!("writer stopped") };
+            let stop: &mut dyn FnMut() -> anyhow::Result<()> = &mut stop;
+            core.commit_sync_batch_with_yield("one", batch, "longlink", "catchup", Some(stop))
+                .is_err()
+        })
+        .await
+        .unwrap()
+    };
+    assert!(failed);
+    assert_eq!(lab.syncs_asked(), 0);
+    // The next last page starts it.
+    commit_page(&core, 3, 0, false).await;
+    wait_for_syncs(&lab, &core, 1).await;
 }

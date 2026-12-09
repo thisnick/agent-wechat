@@ -217,24 +217,10 @@ impl Core {
                     Ok((connection, beat))
                 })
                 .await?;
-                connection = result.0;
                 next_heartbeat = Instant::now() + heartbeat_interval(&result.1);
-                // Messages first: a Moments sync never merges a key between
-                // the pages of a NewSync catch-up.
-                if result.1.requests_message_sync() {
-                    connection = self
-                        .drain_push_sync(account, connection, &fence, 7, "heartbeat")
-                        .await?;
-                }
-                if result.1.requests_moments_sync() {
-                    self.request_moments_sync(account, true);
-                }
-                if result.1.selector & OPENIM_SELECTOR != 0 {
-                    let run = self
-                        .run_openim_sync(account, &fence, OpenImTrigger::Heartbeat)
-                        .await;
-                    self.openim_outcome(account, run)?;
-                }
+                connection = self
+                    .on_push_heartbeat(account, result.0, &fence, &result.1)
+                    .await?;
             }
             let pieces = mailbox.clone();
             let result = blocking(move || {
@@ -254,9 +240,36 @@ impl Core {
             }
         }
     }
+    /// Act on a push heartbeat's selector. The Moments sync is asked for
+    /// first, so a failed message drain can't drop it; it still waits for the
+    /// last page of a catch-up. Then message work, then WeCom sync.
+    pub(crate) async fn on_push_heartbeat(
+        self: &Arc<Self>,
+        account: &str,
+        mut connection: Box<dyn crate::upstream::PushConnection>,
+        fence: &SessionFence,
+        beat: &wechat_protocol::wire::Heartbeat,
+    ) -> Result<Box<dyn crate::upstream::PushConnection>> {
+        if beat.requests_moments_sync() {
+            self.request_moments_sync(account, true);
+        }
+        if beat.requests_message_sync() {
+            connection = self
+                .drain_push_sync(account, connection, fence, 7, "heartbeat")
+                .await?;
+        }
+        if beat.selector & OPENIM_SELECTOR != 0 {
+            let run = self
+                .run_openim_sync(account, fence, OpenImTrigger::Heartbeat)
+                .await;
+            self.openim_outcome(account, run)?;
+        }
+        Ok(connection)
+    }
     /// Act on one push notice: the contact or WeCom contact sync, WeCom
-    /// sync, the Favorites sync, or message work and the Moments sync.
-    async fn on_push_notice(
+    /// sync, the Favorites sync, or message work and the Moments sync. A
+    /// notice's Moments bit is taken first, so a failed sync can't drop it.
+    pub(crate) async fn on_push_notice(
         self: &Arc<Self>,
         account: &str,
         mut connection: Box<dyn crate::upstream::PushConnection>,
@@ -282,29 +295,29 @@ impl Core {
                 .await;
             self.openim_outcome(account, run)?;
         } else if notification.is_openim_sync_notice() {
-            let run = self
-                .run_openim_sync(account, fence, OpenImTrigger::Push)
-                .await;
-            self.openim_outcome(account, run)?;
             // The same notice can also carry the Moments bit.
             if notification.requests_moments_sync() {
                 self.request_moments_sync(account, true);
             }
+            let run = self
+                .run_openim_sync(account, fence, OpenImTrigger::Push)
+                .await;
+            self.openim_outcome(account, run)?;
         } else if notification.is_favorites_notice() {
             // Every notice runs the whole sync, as the official client
             // does, whatever stream it names.
             self.start_favorites_sync(account, FavoriteSyncScene::Notified);
         } else {
             // A sync notice asks for message work, the Moments sync or both;
-            // a Moments-only notice syncs no messages. Messages are drained
-            // first.
+            // a Moments-only notice syncs no messages. The Moments sync waits
+            // for the last page of the message catch-up.
+            if notification.requests_moments_sync() {
+                self.request_moments_sync(account, true);
+            }
             if notification.requests_message_sync() {
                 connection = self
                     .drain_push_sync(account, connection, fence, 1, "native_push")
                     .await?;
-            }
-            if notification.requests_moments_sync() {
-                self.request_moments_sync(account, true);
             }
         }
         Ok(connection)
@@ -389,7 +402,7 @@ impl Core {
     }
 
     /// Journal the whole response and received cursor before applying it in chunks.
-    pub(super) fn commit_sync_batch_with_yield(
+    pub(crate) fn commit_sync_batch_with_yield(
         self: &Arc<Self>,
         account: &str,
         batch: SyncBatch,
@@ -419,6 +432,8 @@ impl Core {
         // official client after every NewSync reply.
         let moments = batch.requests_moments_sync();
         drop(batch);
+        // Noted before projection, so a failed projection can't drop it.
+        self.defer_moments_sync(account, moments);
         let projection = self.project_pending_with_yield(account, true, yield_writer)?;
         let _ = self.schedule_sticker_reconciliation(account);
         // Only a worker start clears it, so a batch that found it set has

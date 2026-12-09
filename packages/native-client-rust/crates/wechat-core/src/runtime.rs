@@ -2659,6 +2659,11 @@ impl Core {
                     retry_delay,
                 });
             }
+            // Asked for first, so a failed message sync can't drop it; it
+            // waits for the last page of a catch-up.
+            if heartbeat.requests_moments_sync() {
+                self.request_moments_sync(account, true);
+            }
             if !self.push_connected(account)
                 && (heartbeat.requests_message_sync()
                     || self.store.runtime(account, "history-caught-up")?.is_none())
@@ -2675,9 +2680,6 @@ impl Core {
                         break;
                     }
                 }
-            }
-            if heartbeat.requests_moments_sync() {
-                self.request_moments_sync(account, true);
             }
             // Linux's SyncCheck runs WeCom sync (CGI 810) for this selector bit.
             if !self.push_connected(account)

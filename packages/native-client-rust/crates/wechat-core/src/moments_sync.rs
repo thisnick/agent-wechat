@@ -171,6 +171,22 @@ impl Core {
         Ok(())
     }
 
+    /// Note that a NewSync page's continue flag asked for a Moments sync, so
+    /// that it runs after the catch-up's last page even when applying this
+    /// page fails.
+    pub(crate) fn defer_moments_sync(&self, account: &str, moments: bool) {
+        if !moments {
+            return;
+        }
+        if let Ok(mut memory) = self.moments.lock() {
+            memory
+                .sync_runs
+                .entry(account.to_owned())
+                .or_default()
+                .deferred = true;
+        }
+    }
+
     /// Whether a NewSync catch-up is between pages; if so, the Moments sync
     /// is marked to run after its last page.
     fn defer_during_catch_up(&self, account: &str) -> bool {
@@ -202,22 +218,30 @@ impl Core {
             let Some(request) = next else {
                 return;
             };
-            if let Err(error) = self.moments_sync_once(account, request).await {
+            if let Err(error) = self.apply_staged_moments(account).await {
+                // Nothing was sent: the request stays for the next trigger,
+                // and this run ends rather than trying again at once.
+                if let Ok(mut memory) = self.moments.lock() {
+                    let run = memory.sync_runs.entry(account.to_owned()).or_default();
+                    run.request |= request;
+                    run.running = false;
+                }
                 let code = code_of(&error);
-                eprintln!("[wechat-moments] Moments sync stopped with {code}: {error:#}");
+                eprintln!("[wechat-moments] staged Moments replies stopped with {code}: {error:#}");
+                return;
+            }
+            if request {
+                if let Err(error) = self.moments_sync_and_apply(account).await {
+                    let code = code_of(&error);
+                    eprintln!("[wechat-moments] Moments sync stopped with {code}: {error:#}");
+                }
             }
         }
     }
 
-    /// Apply what is staged, then, with `request`, run one sync and apply its
-    /// reply.
-    pub(crate) async fn moments_sync_once(
-        self: &Arc<Self>,
-        account: &str,
-        request: bool,
-    ) -> Result<()> {
-        self.apply_staged_moments(account).await?;
-        if request && self.moments_sync_request(account).await? {
+    /// Run one sync and apply its reply.
+    async fn moments_sync_and_apply(self: &Arc<Self>, account: &str) -> Result<()> {
+        if self.moments_sync_request(account).await? {
             self.apply_staged_moments(account).await?;
         }
         Ok(())
