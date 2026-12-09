@@ -11,6 +11,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "contact_hydration.rs"]
+mod contact_hydration;
 #[path = "contact_labels.rs"]
 pub(crate) mod contact_labels;
 #[path = "contact_profile_backfill.rs"]

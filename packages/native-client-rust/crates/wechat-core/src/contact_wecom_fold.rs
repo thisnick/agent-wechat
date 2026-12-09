@@ -105,7 +105,7 @@ impl Core {
         // Partial failures stay listed for contact sync to settle.
         op.result["partial"] = json!(true);
         op.result["code"] = json!(codes::WECOM_UNPIN_REJECTED.to_string());
-        op.result["profileProjection"] = json!("awaiting_contact_sync");
+        op.result["profileProjection"] = json!(super::finish::AWAITING_CONTACT_SYNC);
         if let ContactMutation::SetContactFlag { username, .. } = &attempt.action {
             op.result["peerId"] = json!(username);
         }

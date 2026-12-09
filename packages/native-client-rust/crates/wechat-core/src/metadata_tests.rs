@@ -78,6 +78,7 @@ fn malformed_raw_contact_receipt_and_rejection_rotation_survive_restart() {
                 service_code: 1,
             })
             .collect(),
+        unreadable: vec![],
     };
     core.record_contact_hydration("one", &failed).unwrap();
     let retry = contact_hydration(
@@ -816,10 +817,10 @@ fn uncertain_mute_suppresses_notifications_until_a_newer_known_update() {
     .unwrap();
     core.invalidate_contact_notifications("one", &record, "lookup")
         .unwrap();
-    core.settle_contact_notifications("one", &record, "older")
+    core.settle_contact_notifications("one", &record.username, "older")
         .unwrap();
     assert!(direct_muted(&core).is_null());
-    core.settle_contact_notifications("one", &record, "lookup")
+    core.settle_contact_notifications("one", &record.username, "lookup")
         .unwrap();
     assert_eq!(direct_muted(&core), false);
 }
