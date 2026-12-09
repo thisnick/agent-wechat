@@ -9,11 +9,13 @@
 //!
 //! A reply whose record for the contact can't be read either (malformed field
 //! controls) doesn't settle it: the lookup is retried like a failed one. When
-//! the lookups give up after WeChat answered at least once, the pin, mute and
-//! privacy marks left by the receipts that queued the lookup are released, so
-//! the profile's saved values stand, as when the official client can't parse a
-//! record. Marks a later receipt set stay, and so do pending friend and privacy
-//! operations. When every attempt failed to reach WeChat, the marks stay too.
+//! WeChat refuses the contact, or the lookups give up after WeChat answered at
+//! least once, the pin, mute and privacy marks left by the receipts that queued
+//! the lookup are released, so the profile's saved values stand, as when the
+//! official client can't parse a record. Marks a later receipt set stay, and so
+//! do pending friend and privacy operations; a privacy change WeChat applied in
+//! part keeps its privacy mark. When every attempt failed to reach WeChat, the
+//! marks stay too.
 use super::*;
 
 /// Retry delays grow from 30 seconds to an hour; a refresh is dropped after this
@@ -22,7 +24,8 @@ const MAX_ATTEMPTS: u8 = 8;
 /// Lookups sent per pass, so a backlog acknowledged at once (for example
 /// after a startup replay) is spread over several ticks.
 const LOOKUPS_PER_PASS: usize = 10;
-/// Earlier queuing receipts a re-queued lookup keeps.
+/// Earlier queuing receipts a re-queued lookup keeps. A receipt that still
+/// owns one of the contact's marks is kept beyond this.
 const MAX_EARLIER: usize = 16;
 
 /// Why a lookup didn't settle its contact, as the `contacts.lookup` event
@@ -89,7 +92,17 @@ impl Core {
         };
         let mut seen = std::collections::HashSet::from([source.to_owned()]);
         earlier.retain(|receipt| seen.insert(receipt.clone()));
-        earlier.drain(..earlier.len().saturating_sub(MAX_EARLIER));
+        if earlier.len() > MAX_EARLIER {
+            // Drop the oldest receipts, but never one whose mark a give-up
+            // must still release.
+            let owners = self.mark_owners(account, contact)?;
+            let mut excess = earlier.len() - MAX_EARLIER;
+            earlier.retain(|receipt| {
+                let drop = excess > 0 && !owners.contains(receipt);
+                excess -= usize::from(drop);
+                !drop
+            });
+        }
         let job = RemarkRefresh {
             contact: contact.to_owned(),
             source: source.to_owned(),
@@ -108,6 +121,20 @@ impl Core {
         // next scheduled one, which can be 30 seconds away.
         self.wake_account(account);
         Ok(())
+    }
+
+    /// The receipts that own the contact's pin, mute and privacy marks.
+    fn mark_owners(&self, account: &str, contact: &str) -> Result<Vec<String>> {
+        let mut owners = Vec::new();
+        for kind in ["notifications", "pinning"] {
+            let key = format!("contact-{kind}-unresolved:{contact}");
+            owners.extend(self.store.runtime(account, &key)?);
+        }
+        owners.extend(self.contact_privacy_owner(account, contact)?);
+        Ok(owners
+            .into_iter()
+            .map(|receipt| String::from_utf8_lossy(&receipt).into_owned())
+            .collect())
     }
 
     /// The lookup queued under `key`. One this build can't open counts as
@@ -164,7 +191,14 @@ impl Core {
                         (LookupFailure::RecordUnreadable, None)
                     }
                     Ok(answer) if !answer.settled.is_empty() => {
+                        // Saved or refused: WeChat answered for good. A
+                        // saved record already settled the marks; after a
+                        // refusal the saved values stand.
+                        let released = self.release_lookup_marks(account, &job)?;
                         self.clear_remark_refresh(account, &key, &job.source)?;
+                        if released {
+                            self.announce_released(account, &job.contact)?;
+                        }
                         settled += 1;
                         continue;
                     }
@@ -216,18 +250,23 @@ impl Core {
             self.store.append_event(
                 account,
                 "contacts.lookup",
-                &json!({"contactId":job.contact,"state":if dropped {"dropped"} else {"retrying"},"reason":failure,"attempts":job.attempts,"error":error}),
+                &json!({"contactId":job.contact,"state":if dropped {"dropped"} else {"retrying"},"reason":failure,"attempts":job.attempts,"error":error,"released":released}),
             )?;
         }
         if released {
-            // Clients refetch the contact, whose mute, pin and privacy now
-            // read the saved values.
-            self.store.append_event(
-                account,
-                "contacts.updated",
-                &json!({"contactId":job.contact,"origin":"lookup"}),
-            )?;
+            self.announce_released(account, &job.contact)?;
         }
+        Ok(())
+    }
+
+    /// Tell clients to refetch a contact whose marks were released: its
+    /// mute, pin and privacy now read the saved values.
+    fn announce_released(&self, account: &str, contact: &str) -> Result<()> {
+        self.store.append_event(
+            account,
+            "contacts.updated",
+            &json!({"contactId":contact,"origin":"lookup"}),
+        )?;
         Ok(())
     }
 

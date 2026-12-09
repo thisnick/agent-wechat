@@ -1,4 +1,7 @@
 //! Durable remote metadata refresh with sparse official-file projection.
+use super::contact_hydration::{
+    contact_hydration, AppliedReceipt, CatalogRejection, ContactHydration,
+};
 use super::contact_record::RecordPath;
 use super::*;
 use anyhow::ensure;
@@ -80,75 +83,12 @@ struct ContactWireReceipt {
 struct PinInvalidation {
     previous_revision: Option<Vec<u8>>,
 }
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CatalogRejection {
-    username: String,
-    service_code: i32,
-}
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CatalogHydration {
     schema: u32,
     settled: Vec<String>,
     rejections: Vec<CatalogRejection>,
-}
-/// What an exact lookup of known contacts answered.
-pub(super) struct ContactHydration {
-    applied: usize,
-    failed: usize,
-    unresolved: usize,
-    /// Contacts the service answered for: saved, refused, or a record that
-    /// couldn't be read.
-    pub(super) settled: Vec<String>,
-    rejections: Vec<CatalogRejection>,
-    /// Of `settled`, the contacts whose record couldn't be read, so nothing
-    /// was saved for them.
-    pub(super) unreadable: Vec<String>,
-}
-/// What applying a staged reply saved.
-#[derive(Debug)]
-struct AppliedReceipt {
-    /// Records, or roster members, saved.
-    count: usize,
-    /// Contacts whose record couldn't be read, so nothing was saved for them.
-    unreadable: Vec<String>,
-}
-fn contact_hydration(
-    requested: &[String],
-    reply: &ContactLookup,
-    applied: usize,
-) -> ContactHydration {
-    let mut out = ContactHydration {
-        applied,
-        failed: 0,
-        unresolved: 0,
-        settled: vec![],
-        rejections: vec![],
-        unreadable: vec![],
-    };
-    for (index, username) in requested.iter().enumerate() {
-        let present = reply
-            .contacts
-            .iter()
-            .any(|record| &record.username == username);
-        match reply.results.get(index).copied() {
-            Some(0) | None if present => out.settled.push(username.clone()),
-            Some(1) => {
-                out.failed += 1;
-                out.settled.push(username.clone());
-                out.rejections.push(CatalogRejection {
-                    username: username.clone(),
-                    service_code: 1,
-                });
-            }
-            _ => {
-                out.failed += 1;
-                out.unresolved += 1;
-            }
-        }
-    }
-    out
 }
 fn catalog_hydration(bytes: Option<&[u8]>, catalog: &[String]) -> Result<CatalogHydration> {
     let mut out = match bytes {

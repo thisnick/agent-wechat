@@ -159,7 +159,7 @@ impl Core {
         match self.refresh_contact_snapshot(account, batch) {
             Ok(answer) => {
                 pass.reached = true;
-                pass.settled = saved_or_refused(answer);
+                pass.settled = answer.saved_or_refused();
             }
             Err(error) if batch.len() == 1 => pass.error = Some(reason(error)),
             Err(_) => {
@@ -167,7 +167,7 @@ impl Core {
                     match self.refresh_contact_snapshot(account, std::slice::from_ref(name)) {
                         Ok(answer) => {
                             pass.reached = true;
-                            pass.settled.extend(saved_or_refused(answer));
+                            pass.settled.extend(answer.saved_or_refused());
                         }
                         Err(error) => pass.error = Some(reason(error)),
                     }
@@ -209,17 +209,6 @@ impl Core {
             }
         }
     }
-}
-
-/// The friends a lookup saved or WeChat refused. One whose record couldn't
-/// be read wasn't saved, so it stays pending and is asked again.
-fn saved_or_refused(answer: super::metadata::ContactHydration) -> Vec<String> {
-    let unreadable = answer.unreadable;
-    answer
-        .settled
-        .into_iter()
-        .filter(|name| !unreadable.contains(name))
-        .collect()
 }
 
 #[cfg(test)]

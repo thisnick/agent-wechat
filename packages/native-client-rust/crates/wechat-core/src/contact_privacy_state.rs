@@ -104,10 +104,12 @@ impl Core {
     }
 
     /// Clear the unresolved mark `receipt` left when no record will settle
-    /// it: a contact lookup that gave up after WeChat answered leaves the
-    /// saved flag canonical. Only the mark is cleared; pending friend and
-    /// privacy operations stay pending until a readable record arrives.
-    /// Returns whether a mark was cleared.
+    /// it: a contact lookup that WeChat answered without a readable record
+    /// leaves the saved flag canonical. Only the mark is cleared; pending
+    /// friend and privacy operations stay pending until a readable record
+    /// arrives. While a privacy change WeChat applied in part waits for that
+    /// record, the mark is its only read guard, so it stays. Returns whether
+    /// a mark was cleared.
     pub(super) fn release_contact_privacy(
         &self,
         account: &str,
@@ -121,10 +123,24 @@ impl Core {
             .as_deref()
             != Some(receipt.as_bytes())
             || self.store.runtime(account, &unresolved)?.is_none()
+            || self.partial_contact_privacy_waiting(account, username)?
         {
             return Ok(false);
         }
         self.store.clear_runtime(account, &unresolved)?;
         Ok(true)
+    }
+
+    /// The receipt that owns the contact's unresolved privacy mark, if one
+    /// is set.
+    pub(super) fn contact_privacy_owner(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        if self.contact_privacy_resolved(account, username)? {
+            return Ok(None);
+        }
+        self.store.runtime(account, &key("revision", username))
     }
 }

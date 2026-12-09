@@ -26,11 +26,18 @@ fn record(remark: &str, version: u64, controls: &[u64]) -> Vec<u8> {
     ));
     p::message(&fields).unwrap()
 }
-/// Answers every lookup of "peer" with `record` (CGI 182, result 0), or
-/// fails it before it reaches WeChat when there is none, and counts the
-/// lookups.
+/// How the fake upstream answers a lookup of "peer" (CGI 182).
+enum Reply {
+    /// This record, with result 0.
+    Record(Vec<u8>),
+    /// Refused: an empty slot with result 1.
+    Refused,
+    /// Failed before it reached WeChat.
+    Unreachable,
+}
+/// Answers every lookup of "peer" with `reply` and counts the lookups.
 struct Answer {
-    record: Option<Vec<u8>>,
+    reply: Reply,
     lookups: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl crate::upstream::Upstream for Answer {
@@ -40,26 +47,25 @@ impl crate::upstream::Upstream for Answer {
     fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
         assert_eq!(ids, ["peer"]);
         self.lookups.fetch_add(1, Ordering::SeqCst);
-        let Some(record) = &self.record else {
-            bail!("lookup unavailable");
+        let (slot, result) = match &self.reply {
+            Reply::Record(record) => (record.clone(), 0),
+            Reply::Refused => (p::message(&[p::bytes(1, b"")])?, 1),
+            Reply::Unreachable => bail!("lookup unavailable"),
         };
         p::message(&[
             p::bytes(1, &p::int32(1, 0)),
             p::uint(2, 1),
-            p::bytes(3, record),
-            p::uint(4, 0),
+            p::bytes(3, &slot),
+            p::uint(4, result),
         ])
     }
 }
-fn use_answer(
-    core: &mut Arc<Core>,
-    record: Option<Vec<u8>>,
-) -> Arc<std::sync::atomic::AtomicUsize> {
+fn use_answer(core: &mut Arc<Core>, reply: Reply) -> Arc<std::sync::atomic::AtomicUsize> {
     let lookups = Arc::default();
     Arc::get_mut(&mut Arc::get_mut(core).unwrap().shared)
         .unwrap()
         .upstream = Arc::new(Answer {
-        record,
+        reply,
         lookups: Arc::clone(&lookups),
     });
     lookups
@@ -67,7 +73,7 @@ fn use_answer(
 /// Answer lookups of "peer" with `record` from now on. Returns the lookup
 /// count.
 pub(crate) fn answer(core: &mut Arc<Core>, record: Vec<u8>) -> Arc<std::sync::atomic::AtomicUsize> {
-    use_answer(core, Some(record))
+    use_answer(core, Reply::Record(record))
 }
 fn lookups(count: &std::sync::atomic::AtomicUsize) -> usize {
     count.load(Ordering::SeqCst)
@@ -241,9 +247,10 @@ fn an_unreadable_lookup_reply_is_retried_then_the_queuing_updates_marks_clear() 
         } else {
             "dropped"
         };
+        let released = state == "dropped";
         assert_eq!(
             event,
-            &json!({"contactId":"peer","state":state,"reason":"contact_record_unreadable","attempts":index+1,"error":null})
+            &json!({"contactId":"peer","state":state,"reason":"contact_record_unreadable","attempts":index+1,"error":null,"released":released})
         );
     }
     // Clients are told to refetch the contact once its marks clear.
@@ -317,6 +324,16 @@ fn a_requeued_lookup_keeps_each_earlier_receipt_once_within_its_session() {
     let earlier = job(&core).earlier;
     assert_eq!(earlier.len(), MAX_EARLIER);
     assert_eq!(earlier.last().map(String::as_str), Some("r18"));
+    assert_eq!(earlier.first().map(String::as_str), Some("r3"));
+    // The oldest receipt is kept while it owns a mark a give-up must release.
+    core.store
+        .put_runtime("one", "contact-notifications-unresolved:peer", b"r3")
+        .unwrap();
+    core.queue_remark_refresh("one", "peer", "r20").unwrap();
+    let earlier = job(&core).earlier;
+    assert_eq!(earlier.len(), MAX_EARLIER);
+    assert_eq!(&earlier[..2], ["r3", "r5"]);
+    assert_eq!(earlier.last().map(String::as_str), Some("r19"));
     // A lookup queued before a logout hands nothing on.
     core.store
         .put_runtime("one", "logout-epoch", b"later-generation")
@@ -330,7 +347,7 @@ fn a_lookup_that_never_reaches_wechat_keeps_the_marks() {
     let (_temp, mut core) = super::super::groups::tests::fixture();
     core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
         .unwrap();
-    let count = use_answer(&mut core, None);
+    let count = use_answer(&mut core, Reply::Unreachable);
     give_up(&core);
     assert_eq!(lookups(&count), usize::from(MAX_ATTEMPTS));
     // Nothing shows WeChat's current values can't be read, so the marks stay.
@@ -341,6 +358,7 @@ fn a_lookup_that_never_reaches_wechat_keeps_the_marks() {
     assert_eq!(events[0]["state"], "dropped");
     assert_eq!(events[0]["reason"], "contact_lookup_failed");
     assert_eq!(events[0]["attempts"], MAX_ATTEMPTS);
+    assert_eq!(events[0]["released"], false);
     assert!(events[0]["error"]
         .as_str()
         .unwrap()
@@ -387,4 +405,21 @@ fn a_lookup_queued_before_logout_is_dropped_without_fetching() {
     assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 0);
     assert_eq!(queued(&core), 0);
     assert_eq!(saved_remark(&core), None);
+}
+
+#[test]
+fn a_refusal_releases_the_queuing_updates_marks() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    core.apply_sync_command("one", &unreadable("Name B"), "edit", "live")
+        .unwrap();
+    let count = use_answer(&mut core, Reply::Refused);
+    // WeChat answered for good, so the lookup settles at once and the saved
+    // values stand.
+    assert_eq!(core.refresh_contact_remarks("one", true, None).unwrap(), 1);
+    assert_eq!(lookups(&count), 1);
+    assert_eq!(queued(&core), 0);
+    assert_eq!(marks(&core), vec![None::<String>; 3]);
+    assert_eq!(muted(&core), false);
+    assert_eq!(released_events(&core), 1);
+    assert!(lookup_events(&core).is_empty());
 }

@@ -626,7 +626,7 @@ fn partial_privacy_change(core: &Core) -> (Operation, ContactMutation) {
 }
 
 #[test]
-fn a_contact_lookup_that_gives_up_leaves_a_partial_privacy_change_pending() {
+fn a_contact_lookup_that_gives_up_keeps_privacy_unresolved_for_a_partial_change() {
     let (_temp, mut core) = super::super::groups::tests::fixture();
     let (op, _) = partial_privacy_change(&core);
     let projection = |core: &Core| {
@@ -645,10 +645,19 @@ fn a_contact_lookup_that_gives_up_leaves_a_partial_privacy_change_pending() {
         .unwrap();
     super::super::contact_remarks::tests::answer(&mut core, remarks("Name B").payload);
     super::super::contact_remarks::tests::give_up(&core);
-    // The update's mark is released, but no record showed the change's
-    // outcome, so it still waits for contact sync.
-    assert!(core.contact_privacy_resolved("one", "peer").unwrap());
+    // No record showed the change's outcome, so it still waits for contact
+    // sync, and privacy stays unresolved: the mark is its only read guard.
     assert_eq!(projection(&core), "awaiting_contact_sync");
+    assert!(!core.contact_privacy_resolved("one", "peer").unwrap());
+    assert_eq!(
+        core.contact_privacy("one", "peer").unwrap_err().to_string(),
+        "contact_privacy_unresolved"
+    );
+    // Mute and pin are released.
+    for kind in ["notifications", "pinning"] {
+        let key = format!("contact-{kind}-unresolved:peer");
+        assert!(core.store.runtime("one", &key).unwrap().is_none());
+    }
 }
 
 #[test]

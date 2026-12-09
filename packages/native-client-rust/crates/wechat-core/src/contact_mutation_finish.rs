@@ -497,6 +497,37 @@ impl Core {
         account: &str,
         username: &str,
     ) -> Result<()> {
+        for record in self.partial_contact_privacy(account, username)? {
+            let mut op = record.operation;
+            op.result["profileProjection"] = json!("complete");
+            op.updated_at = now();
+            self.store
+                .advance_contact_mutation(&op, "failed", record.step)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a privacy change for `username` that WeChat applied in part
+    /// still waits for a contact record to show its outcome.
+    pub(in crate::runtime) fn partial_contact_privacy_waiting(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .partial_contact_privacy(account, username)?
+            .iter()
+            .any(|record| record.operation.result["profileProjection"] == "awaiting_contact_sync"))
+    }
+
+    /// Privacy changes for `username` that WeChat applied in part: failed
+    /// operations whose outcome a later contact record shows.
+    fn partial_contact_privacy(
+        &self,
+        account: &str,
+        username: &str,
+    ) -> Result<Vec<wechat_store::StoredContactMutation>> {
+        let mut out = Vec::new();
         for record in self.store.pending_contact_relationships(account)? {
             if record.operation.state != "failed" || record.operation.result["partial"] != true {
                 continue;
@@ -504,14 +535,10 @@ impl Core {
             let (attempt, _) = self.load_contact_attempt(&record)?;
             if matches!(&attempt.action, ContactMutation::UpdatePrivacy { username: peer, .. } if peer == username)
             {
-                let mut op = record.operation;
-                op.result["profileProjection"] = json!("complete");
-                op.updated_at = now();
-                self.store
-                    .advance_contact_mutation(&op, "failed", record.step)?;
+                out.push(record);
             }
         }
-        Ok(())
+        Ok(out)
     }
 
     pub(in crate::runtime) fn repair_contact_mutations(&self, account: &str) -> Result<()> {
