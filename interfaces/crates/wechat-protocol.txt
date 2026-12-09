@@ -813,6 +813,10 @@ field wechat_protocol::contact_card::ReceivedContactCard::province | core::optio
 field wechat_protocol::contact_card::ReceivedContactCard::small_head_url | core::option::Option<alloc::string::String> | Small avatar URL (`smallheadimgurl`, or a Channels card's `avatar`).
 field wechat_protocol::contact_card::ReceivedContactCard::username | alloc::string::String | Username as sent (`wxid_*`, `gh_*`, `*@openim`, a `@stranger` token, or a Channels ID).
 field wechat_protocol::contact_card::ReceivedContactCard::verified | core::option::Option<bool> | Verified: certification flag 8 on an Official Account card, or `auth_icon` 1 on a Channels card. None otherwise.
+field wechat_protocol::contact_fields::ContactFieldControl::fields | alloc::vec::Vec<u32> | The ModContact field numbers the entry covers (field 4).
+field wechat_protocol::contact_fields::ContactFieldControl::group_id | u32 | Group ID (field 1).
+field wechat_protocol::contact_fields::ContactFieldControl::raw | alloc::vec::Vec<u8> | The entry's bytes as received, which the profile saves verbatim.
+field wechat_protocol::contact_fields::ContactFieldControl::version | u64 | Version (field 2). 0 when absent; Linux ignores such an entry.
 field wechat_protocol::contact_labels::ContactLabel::id | u32 | Server-assigned label ID; never 0.
 field wechat_protocol::contact_labels::ContactLabel::name | alloc::string::String | Label name as the server returned it.
 field wechat_protocol::contact_labels::ContactLabelAssignment::label_ids | alloc::vec::Vec<u32> | Complete replacement set of label IDs; empty clears all labels.
@@ -2007,8 +2011,7 @@ fn wechat_protocol::contact_card::contact_card_xml | fn(profile: &wechat_protoco
 fn wechat_protocol::contact_card::decode_contact_card_profile | fn(raw_mod_contact: &[u8]) -> anyhow::Result<wechat_protocol::contact_card::ContactCardProfile> | Extract contact-card fields from a raw protobuf-encoded `ModContact` message.
 fn wechat_protocol::contact_card::parse_channels_card | fn(content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a Channels account card: a full `<msg><appmsg>` body with subtype `50` and a `<findernamecard>`, after any group sender prefix has been removed. A Channels account is not a WeChat contact, so the result has no friend-request ticket.
 fn wechat_protocol::contact_card::parse_contact_card | fn(message_type: u32, content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a received contact card: the attribute-only `<msg .../>` body of a type `42`, `66` or `67` message, after any group sender prefix has been removed. None for other message types, child elements, namespaced attributes, a missing username or oversized input.
-fn wechat_protocol::contact_fields::contact_mute_patch | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<bool>> | Whether a ModContact mutes a direct chat, when it says so. Only the understood masks (field 7 `0x200` or `0xa00`) are read from flag field 8; groups, other partial masks and version-controlled flag updates return `None` so the caller keeps their sync receipt.
-fn wechat_protocol::contact_fields::contact_pin_patch | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<bool>> | Whether a ModContact pins the chat, when it says so: mask `u32::MAX` or `0x800`, or `0xa00` for a direct chat, then bit `0x800` of flag field 8. Version-controlled flag updates return `None`.
+fn wechat_protocol::contact_fields::contact_field_controls | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::vec::Vec<wechat_protocol::contact_fields::ContactFieldControl>>> | The field controls (field 89) of a ModContact record, in order. `None` when the record has no field 89, which on Linux also clears the saved controls.
 fn wechat_protocol::contact_fields::decode_deleted_contact | fn(payload: &[u8]) -> anyhow::Result<alloc::string::String> | The username a DelContact (sync command 4) removes: field 1 is a nested SKBuiltinString whose field 1 is the username; optional fields 2 and 3 must be 32-bit varints.
 fn wechat_protocol::contact_labels::add_labels_request | fn(state: &wechat_protocol::client::AccountState, names: &[&str]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 635 request: `{1: BaseRequest, 2: count, 3: repeated {1: name, 2: 0xffffffff}}`.
 fn wechat_protocol::contact_labels::contact_label_list | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<alloc::string::String>> | The label ID string a ModContact carries in field 61, verbatim. `None` when the command does not carry the field, which is not the same as an empty string (no labels).
@@ -2030,7 +2033,7 @@ fn wechat_protocol::contact_search_request | fn(state: &wechat_protocol::client:
 fn wechat_protocol::contact_sync::decode | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::contact_sync::ContactSyncBatch> | MISSING DOC
 fn wechat_protocol::contact_sync::request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8], message_cursor: &[u8], continuation: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::contact_sync::validate_cursor | fn(input: &[u8]) -> anyhow::Result<()> | SyncKeyBuffer: repeated field1 SyncKeyPair { key1:u32, value2:u64 }. Keep the supplied encoding intact, including unknown fields, for publication.
-fn wechat_protocol::controlled_contact_fields | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<u32>> | Extract only the proved field-control IDs. Version ordering is deliberately not guessed: callers preserve these fields and retain the unresolved update.
+fn wechat_protocol::controlled_contact_fields | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<u32>> | The ModContact field numbers that a record's field controls (field 89) list, in any group and at any version. See [`contact_fields::contact_field_controls`](crate::contact_fields::contact_field_controls) for the versions.
 fn wechat_protocol::crypto::Ecdh::derive | fn(&self, point: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Derive the fixed-width shared secret `x`-coordinate with a peer's SEC1 point.
 fn wechat_protocol::crypto::Ecdh::from_private_for | fn(curve: wechat_protocol::crypto::Curve, private: &[u8]) -> anyhow::Result<Self> | Construct an ECDH key pair from a big-endian private scalar on `curve`.
 fn wechat_protocol::crypto::Ecdh::generate_for | fn(curve: wechat_protocol::crypto::Curve) -> anyhow::Result<Self> | Generate a fresh ECDH key pair for `curve`.
@@ -2487,6 +2490,7 @@ impl core::clone::Clone for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::clone::Clone for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::clone::Clone for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
@@ -2715,6 +2719,7 @@ impl core::cmp::Eq for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::cmp::Eq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
@@ -2873,6 +2878,7 @@ impl core::cmp::PartialEq for wechat_protocol::chat_history::ItemMedia | impl | 
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::cmp::PartialEq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
@@ -3108,6 +3114,7 @@ impl core::fmt::Debug for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::fmt::Debug for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
@@ -3380,6 +3387,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ItemMe
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
@@ -3805,7 +3813,7 @@ mod wechat_protocol::calls::voice_offer | - | Local voice advertisements are dis
 mod wechat_protocol::channels_card | - | Reading a received Channels post card (app message subtype `51`) from its `<finderFeed>`. A Channels card's own `title` and `url` hold WeChat's upgrade notice for clients that cannot render the post, so the card is read from `finderFeed` instead. Nothing here contacts Channels.
 mod wechat_protocol::chat_history | - | Combine and Forward chat histories: appmsg 49/19, and 49/40 stubs that carry one inline.
 mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML serialization for CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
-mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) on Linux 4.1.13.26.
+mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) and of their field controls (ModContact field 89) on Linux 4.1.13.26.
 mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the official Linux 4.1.13.26 client manages them.
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
@@ -3962,6 +3970,7 @@ struct wechat_protocol::chat_history::ForwardedChatHistory | #[non_exhaustive] s
 struct wechat_protocol::chat_history::ItemMedia | #[non_exhaustive] struct { public fields } | The download fields of one chat-history item, read from its `<dataitem>`. CDN addresses and keys are credential material: `Debug` output leaves them out.
 struct wechat_protocol::contact_card::ContactCardProfile | struct { public fields } | Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
 struct wechat_protocol::contact_card::ReceivedContactCard | #[non_exhaustive] struct { public fields } | A received card's fields, as sent. The username may be an opaque server-rewritten `@stranger` token, and `antispam_ticket` is the friend-request ticket; neither is meant for display. Debug output leaves out the ticket and avatar URLs.
+struct wechat_protocol::contact_fields::ContactFieldControl | #[non_exhaustive] struct { public fields } | One entry of a ModContact's field controls (field 89, `FieldUpdateCtrlInfo`): the version WeChat stamped on a group of fields.
 struct wechat_protocol::contact_labels::ContactLabel | struct { public fields } | One contact label of this account.
 struct wechat_protocol::contact_labels::ContactLabelAssignment | struct { public fields } | The label set to give one contact in a CGI 638 request.
 struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields } | MISSING DOC

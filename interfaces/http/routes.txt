@@ -788,6 +788,7 @@ response NativeAccountRemoval.accountId | string, required | ID of the account t
 response NativeAccountRemoval.filesRetained | boolean, required | True when the account's local files were kept. They are always kept.
 response NativeAccountRemoval.removed | boolean, required | True when the account was removed.
 response NativeContact | object | A contact saved in the account's profile.
+response NativeContact.addedAt | string, required, nullable | When the contact was added, in RFC 3339. Null when WeChat sent no time.
 response NativeContact.alias | string, required, nullable | The custom WeChat ID the contact chose, which they can change. Null when none is saved.
 response NativeContact.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeContact.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
@@ -821,7 +822,7 @@ response NativeContact.classification.openIm.wordings[] | object | A label in on
 response NativeContact.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeContact.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContact.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
-response NativeContact.gender | string, required, nullable, values male|female | The contact's gender from their saved details. Null when nothing is saved or the value is neither male nor female. Filled for WeCom (`@openim`) contacts.
+response NativeContact.gender | string, required, nullable, values male|female | The contact's gender, as their profile shows it: from the saved profile details, or the saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the value is neither male nor female.
 response NativeContact.id | string, required | Contact ID. It is the same as `username`.
 response NativeContact.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContact.labels[] | object | A label on one contact.
@@ -835,9 +836,17 @@ response NativeContact.privacy.hideTheirPosts | boolean, required | Hide this pe
 response NativeContact.privacyPending | boolean, nullable | True while an accepted relationship edit is awaiting contact sync.
 response NativeContact.privacyUnavailable | string, nullable | Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet: `contact_privacy_unresolved` (refresh the contact), `ordinary_contact_required` (not supported for this contact), `profile_identity_unavailable` or `contact_flags_unresolved`.
 response NativeContact.privacyVersion | string, nullable | Version to send as `expectedVersion` when changing this contact's privacy or remark. It changes when the privacy or the relationship changes.
+response NativeContact.region | object, required, nullable | Where the contact says they are, as WeChat sent it. Null when not set.
+response NativeContact.region.city | string, required, nullable | City, usually its English name. Null when not set.
+response NativeContact.region.country | string, required, nullable | Country or region code, such as `US` or `CN`. Null when not set.
+response NativeContact.region.province | string, required, nullable | Province or state, usually its English name, such as `California`. Null when not set.
 response NativeContact.relation | string, required | Relationship evidence: `friend` when membership is established, `non_contact` when known flags do not establish membership, or `unknown` when flags are unavailable.
 response NativeContact.remark | string, required, nullable | Your private name for the contact. Null when none is saved.
-response NativeContact.remarkPending | boolean, nullable | True while the remark is being fetched from WeChat after it changed, from this account or another device. Edits are still accepted meanwhile.
+response NativeContact.remarkPending | boolean, nullable | True while the contact is being fetched from WeChat: after this account changed the remark, or after an update the daemon couldn't read. Edits are still accepted meanwhile.
+response NativeContact.signature | string, required, nullable | The contact's "What's Up" text. Null when not set.
+response NativeContact.source | object, required, nullable | How the contact was added. Null when WeChat sent none.
+response NativeContact.source.code | integer, required, min 0, format uint32 | The source code WeChat sent.
+response NativeContact.source.kind | string, required, nullable, values qq_id|wechat_id_search|friend_verification|phone_contacts|group_chat|phone_number_search|contact_card|people_nearby|qr_code|facebook | What the code means. Null for a code the official client shows no name for.
 response NativeContact.username | string, required | The contact's WeChat username.
 response NativeContactLabelList | object | The account's contact labels, read from the profile without asking WeChat.
 response NativeContactLabelList.items | array of object, required | Every label, in `sortOrder` order.
@@ -852,6 +861,7 @@ response NativeContactPage.coverage | any, required | Which saved databases the 
 response NativeContactPage.items | array of object, required | The entries on this page, in list order.
 response NativeContactPage.items[] | object | One entry on a page: the resource itself, or a tombstone when the resource has been removed since the list was first read.
 response NativeContactPage.items[]<NativeContact> | object | A contact saved in the account's profile.
+response NativeContactPage.items[]<NativeContact>.addedAt | string, required, nullable | When the contact was added, in RFC 3339. Null when WeChat sent no time.
 response NativeContactPage.items[]<NativeContact>.alias | string, required, nullable | The custom WeChat ID the contact chose, which they can change. Null when none is saved.
 response NativeContactPage.items[]<NativeContact>.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeContactPage.items[]<NativeContact>.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
@@ -885,7 +895,7 @@ response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContactPage.items[]<NativeContact>.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
-response NativeContactPage.items[]<NativeContact>.gender | string, required, nullable, values male|female | The contact's gender from their saved details. Null when nothing is saved or the value is neither male nor female. Filled for WeCom (`@openim`) contacts.
+response NativeContactPage.items[]<NativeContact>.gender | string, required, nullable, values male|female | The contact's gender, as their profile shows it: from the saved profile details, or the saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the value is neither male nor female.
 response NativeContactPage.items[]<NativeContact>.id | string, required | Contact ID. It is the same as `username`.
 response NativeContactPage.items[]<NativeContact>.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContactPage.items[]<NativeContact>.labels[] | object | A label on one contact.
@@ -899,9 +909,17 @@ response NativeContactPage.items[]<NativeContact>.privacy.hideTheirPosts | boole
 response NativeContactPage.items[]<NativeContact>.privacyPending | boolean, nullable | True while an accepted relationship edit is awaiting contact sync.
 response NativeContactPage.items[]<NativeContact>.privacyUnavailable | string, nullable | Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet: `contact_privacy_unresolved` (refresh the contact), `ordinary_contact_required` (not supported for this contact), `profile_identity_unavailable` or `contact_flags_unresolved`.
 response NativeContactPage.items[]<NativeContact>.privacyVersion | string, nullable | Version to send as `expectedVersion` when changing this contact's privacy or remark. It changes when the privacy or the relationship changes.
+response NativeContactPage.items[]<NativeContact>.region | object, required, nullable | Where the contact says they are, as WeChat sent it. Null when not set.
+response NativeContactPage.items[]<NativeContact>.region.city | string, required, nullable | City, usually its English name. Null when not set.
+response NativeContactPage.items[]<NativeContact>.region.country | string, required, nullable | Country or region code, such as `US` or `CN`. Null when not set.
+response NativeContactPage.items[]<NativeContact>.region.province | string, required, nullable | Province or state, usually its English name, such as `California`. Null when not set.
 response NativeContactPage.items[]<NativeContact>.relation | string, required | Relationship evidence: `friend` when membership is established, `non_contact` when known flags do not establish membership, or `unknown` when flags are unavailable.
 response NativeContactPage.items[]<NativeContact>.remark | string, required, nullable | Your private name for the contact. Null when none is saved.
-response NativeContactPage.items[]<NativeContact>.remarkPending | boolean, nullable | True while the remark is being fetched from WeChat after it changed, from this account or another device. Edits are still accepted meanwhile.
+response NativeContactPage.items[]<NativeContact>.remarkPending | boolean, nullable | True while the contact is being fetched from WeChat: after this account changed the remark, or after an update the daemon couldn't read. Edits are still accepted meanwhile.
+response NativeContactPage.items[]<NativeContact>.signature | string, required, nullable | The contact's "What's Up" text. Null when not set.
+response NativeContactPage.items[]<NativeContact>.source | object, required, nullable | How the contact was added. Null when WeChat sent none.
+response NativeContactPage.items[]<NativeContact>.source.code | integer, required, min 0, format uint32 | The source code WeChat sent.
+response NativeContactPage.items[]<NativeContact>.source.kind | string, required, nullable, values qq_id|wechat_id_search|friend_verification|phone_contacts|group_chat|phone_number_search|contact_card|people_nearby|qr_code|facebook | What the code means. Null for a code the official client shows no name for.
 response NativeContactPage.items[]<NativeContact>.username | string, required | The contact's WeChat username.
 response NativeContactPage.items[]<NativeTombstone> | object | Stands in for a resource that was in the list when it was first read but is no longer in the saved profile. It keeps the resource's place in the list.
 response NativeContactPage.items[]<NativeTombstone>.deleted | boolean, required | Always true, marking the resource as removed.

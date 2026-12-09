@@ -156,12 +156,6 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
-    fn contact_patch(
-        &self,
-        record: &wechat_protocol::ContactRecord,
-    ) -> Result<wechat_profile::ContactProjection> {
-        native_contact_patch(record)
-    }
     fn validate_state(&self, state: &AccountState) -> Result<()> {
         state.validate()
     }
@@ -862,11 +856,4 @@ pub(crate) fn validate_profile_path(root: &Path, profile: &Path) -> Result<()> {
         codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES
     );
     Ok(())
-}
-
-/// Decode known contact fields without inventing local deletion state.
-pub fn native_contact_patch(
-    record: &wechat_protocol::ContactRecord,
-) -> Result<wechat_profile::ContactProjection> {
-    crate::runtime::metadata::contact_patch(record)
 }

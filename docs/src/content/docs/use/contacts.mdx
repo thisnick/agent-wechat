@@ -236,6 +236,10 @@ Retrying a label change is safe. Creating a name that a label already has return
 
 WeChat doesn't announce labels renamed or deleted on another device. The list is fetched again when the daemon starts, after your own changes, when a contact names a label it doesn't know, and with `wx contacts labels refresh` (`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`).
 
+## Profile details
+
+Each contact also has the details its WeChat profile shows: `gender`, `region` (the country code, province and city, as WeChat sends them), `signature` (the "What's Up" text), `source` (how you added them) and `addedAt`. A detail the contact hasn't set is `null`. `wx contacts get CONTACT_ID` shows them. After an upgrade, friends saved by an older version get their details a few at a time once the account has caught up.
+
 ## Privacy
 
 Privacy has three options: **Chats Only**, **Hide My Posts** and **Hide Their Posts**. Set them when you send or accept a request, or change them later for a friend. Omitted options default to full access, with both hide options off.

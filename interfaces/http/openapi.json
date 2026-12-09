@@ -1411,6 +1411,120 @@
         ],
         "type": "object"
       },
+      "ContactRegion": {
+        "description": "Where a contact says they are, as WeChat sent it.",
+        "properties": {
+          "city": {
+            "description": "City, usually its English name. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Country or region code, such as `US` or `CN`. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "province": {
+            "description": "Province or state, usually its English name, such as `California`. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "country",
+          "province",
+          "city"
+        ],
+        "type": "object"
+      },
+      "ContactSource": {
+        "description": "How a contact was added.",
+        "properties": {
+          "code": {
+            "description": "The source code WeChat sent.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactSourceKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the code means. Null for a code the official client shows no name for."
+          }
+        },
+        "required": [
+          "code",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ContactSourceKind": {
+        "description": "How a contact was added, as the official client names the source.",
+        "oneOf": [
+          {
+            "const": "qq_id",
+            "description": "\"QQ ID\" (code 1).",
+            "type": "string"
+          },
+          {
+            "const": "wechat_id_search",
+            "description": "\"Search Weixin ID\" (code 3).",
+            "type": "string"
+          },
+          {
+            "const": "friend_verification",
+            "description": "\"Friend Verification\" (code 6).",
+            "type": "string"
+          },
+          {
+            "const": "phone_contacts",
+            "description": "\"Mobile contacts\" (code 10).",
+            "type": "string"
+          },
+          {
+            "const": "group_chat",
+            "description": "\"Group chat\" (code 14).",
+            "type": "string"
+          },
+          {
+            "const": "phone_number_search",
+            "description": "\"Search mobile number\" (code 15).",
+            "type": "string"
+          },
+          {
+            "const": "contact_card",
+            "description": "\"Contact card\" (code 17).",
+            "type": "string"
+          },
+          {
+            "const": "people_nearby",
+            "description": "\"People Nearby\" (code 18).",
+            "type": "string"
+          },
+          {
+            "const": "qr_code",
+            "description": "\"Scan QR Code\" (code 30).",
+            "type": "string"
+          },
+          {
+            "const": "facebook",
+            "description": "\"Facebook contacts\" (code 31).",
+            "type": "string"
+          }
+        ]
+      },
       "ContentQuery": {
         "additionalProperties": false,
         "description": "Options for fetching media bytes.",
@@ -5595,6 +5709,14 @@
       "NativeContact": {
         "description": "A contact saved in the account's profile.",
         "properties": {
+          "addedAt": {
+            "default": null,
+            "description": "When the contact was added, in RFC 3339. Null when WeChat sent no time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "alias": {
             "description": "The custom WeChat ID the contact chose, which they can change. Null when none is saved.",
             "type": [
@@ -5628,7 +5750,8 @@
                 "type": "null"
               }
             ],
-            "description": "The contact's gender from their saved details. Null when nothing is saved or the value\nis neither male nor female. Filled for WeCom (`@openim`) contacts."
+            "default": null,
+            "description": "The contact's gender, as their profile shows it: from the saved profile details, or the\nsaved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the\nvalue is neither male nor female."
           },
           "id": {
             "description": "Contact ID. It is the same as `username`.",
@@ -5681,6 +5804,18 @@
               "null"
             ]
           },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactRegion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the contact says they are, as WeChat sent it. Null when not set."
+          },
           "relation": {
             "description": "Relationship evidence: `friend` when membership is established, `non_contact` when\nknown flags do not establish membership, or `unknown` when flags are unavailable.",
             "type": "string"
@@ -5693,11 +5828,31 @@
             ]
           },
           "remarkPending": {
-            "description": "True while the remark is being fetched from WeChat after it changed, from\nthis account or another device. Edits are still accepted meanwhile.",
+            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
             "type": [
               "boolean",
               "null"
             ]
+          },
+          "signature": {
+            "default": null,
+            "description": "The contact's \"What's Up\" text. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How the contact was added. Null when WeChat sent none."
           },
           "username": {
             "description": "The contact's WeChat username.",
@@ -5713,7 +5868,11 @@
           "alias",
           "gender",
           "relation",
-          "labels"
+          "labels",
+          "region",
+          "signature",
+          "source",
+          "addedAt"
         ],
         "type": "object"
       },

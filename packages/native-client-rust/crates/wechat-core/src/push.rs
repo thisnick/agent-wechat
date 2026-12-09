@@ -391,6 +391,7 @@ impl Core {
         // nothing to write.
         if !continuation && !caught_up {
             self.store.put_runtime(account, "history-caught-up", b"1")?;
+            self.queue_contact_profile_backfill(account)?;
         }
         self.store.append_event(account,"sync.received",&json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger}))?;
         Ok(
