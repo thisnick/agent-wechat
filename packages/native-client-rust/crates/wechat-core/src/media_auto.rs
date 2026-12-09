@@ -1,7 +1,7 @@
 //! Receipt-time hub downloads, independent of API clients and UI visibility.
 use super::*;
-use wechat_store::{Diagnostic, EventKind};
 use wechat_error::codes;
+use wechat_store::{Diagnostic, EventKind};
 
 // Keep the existing voice queue readable across daemon upgrades.
 const VOICE_PREFIX: &str = "received-voice:";
@@ -66,8 +66,8 @@ impl Core {
                     self.store.append_event_once(
                         account,
                         &format!("auto-media-unavailable:{message}"),
-                        &wechat_store::Diagnostic::new(
-                            wechat_store::EventKind::MediaAutoDownload,
+                        &Diagnostic::new(
+                            EventKind::MediaAutoDownload,
                             json!({"messageId":message,"state":"unavailable"}),
                         ),
                     )?;
@@ -158,8 +158,8 @@ impl Core {
                         "state": job.state,
                     });
                     let event = Diagnostic::new(EventKind::MediaAutoDownload, data);
-                    let key = format!("auto-media-job:{}", job.id);
-                    self.store.append_event_once(account, &key, &event)?;
+                    let event_key = format!("auto-media-job:{}", job.id);
+                    self.store.append_event_once(account, &event_key, &event)?;
                     self.store.clear_runtime(account, &key)?;
                     admitted += 1;
                 }
@@ -177,7 +177,10 @@ impl Core {
                         self.store.append_event_once(
                             account,
                             &format!("auto-media-unavailable:{key}"),
-                            &wechat_store::Diagnostic::new(wechat_store::EventKind::MediaAutoDownload, json!({"messageId":message_id,"quality":pending.request.quality,"state":"unavailable"})),
+                            &Diagnostic::new(
+                                EventKind::MediaAutoDownload,
+                                json!({"messageId":message_id,"quality":pending.request.quality,"state":"unavailable"}),
+                            ),
                         )?;
                         self.store.clear_runtime(account, &key)?;
                     } else {

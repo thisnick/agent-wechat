@@ -2310,8 +2310,10 @@ impl Core {
                     "blockedCommandCount": blocked_count,
                     "truncated": blocked_count > 50,
                 });
-                let event = wechat_store::Diagnostic::new(wechat_store::EventKind::ProjectionBlocked, data);
-                self.store.append_event_once(account, &format!("blocked-v2:{batch_id}"), &event)?;
+                let event =
+                    wechat_store::Diagnostic::new(wechat_store::EventKind::ProjectionBlocked, data);
+                self.store
+                    .append_event_once(account, &format!("blocked-v2:{batch_id}"), &event)?;
                 if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
                     held.push(json!({"batchId":batch_id,"stream":"message","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
                 }
