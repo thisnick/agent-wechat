@@ -3,7 +3,7 @@
 //! nothing and doesn't settle the contact. Metadata refresh, the catalog
 //! sync, the remark lookups and the friend profile backfill read the answer
 //! from here.
-use super::contact_remarks::MAX_ATTEMPTS;
+use super::contact_remarks::{LookupFailure, MAX_ATTEMPTS};
 use super::*;
 use anyhow::ensure;
 use std::collections::BTreeMap;
@@ -54,10 +54,6 @@ pub(super) struct CatalogHydration {
     schema: u32,
     pub(super) settled: Vec<String>,
     pub(super) rejections: Vec<CatalogRejection>,
-    /// Contacts whose record couldn't be read, with the passes that tried
-    /// them. One that reaches [`MAX_ATTEMPTS`] is settled and given up.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    unreadable: BTreeMap<String, u8>,
 }
 pub(super) fn catalog_hydration(
     bytes: Option<&[u8]>,
@@ -68,7 +64,7 @@ pub(super) fn catalog_hydration(
             Ok(settled) => CatalogHydration {
                 schema: 1,
                 settled,
-                ..Default::default()
+                rejections: vec![],
             },
             Err(_) => serde_json::from_slice(bytes)?,
         },
@@ -95,67 +91,108 @@ pub(super) fn catalog_hydration(
             && rejected.insert(r.username.clone())),
         codes::INVALID_METADATA_HYDRATION_CHECKPOINT
     );
-    ensure!(
-        out.unreadable.iter().all(|(name, attempts)| {
-            catalog.contains(name) && (1..=MAX_ATTEMPTS).contains(attempts)
-        }),
-        codes::INVALID_METADATA_HYDRATION_CHECKPOINT
-    );
     // Keep stable serialization and the existing catalog order on replay.
     out.settled
         .sort_by_key(|name| catalog.iter().position(|candidate| candidate == name));
     Ok(out)
 }
-impl CatalogHydration {
-    /// Take in one lookup of catalog contacts: settle those saved or refused,
-    /// and count a pass for each whose record couldn't be read. One still
-    /// unreadable after [`MAX_ATTEMPTS`] passes is settled too, so a single
-    /// malformed record can't hold the catalog. Returns those given up now.
-    fn record(&mut self, outcome: &ContactHydration) -> Vec<String> {
-        self.settled.extend(outcome.settled.iter().cloned());
-        self.rejections.extend(outcome.rejections.iter().cloned());
-        let mut given_up = Vec::new();
-        for name in &outcome.unreadable {
-            let attempts = self.unreadable.entry(name.clone()).or_default();
-            *attempts = attempts.saturating_add(1).min(MAX_ATTEMPTS);
-            if *attempts == MAX_ATTEMPTS && !self.settled.contains(name) {
-                self.settled.push(name.clone());
-                given_up.push(name.clone());
-            }
-        }
-        given_up
-    }
-    /// Contacts whose record couldn't be read and that are still retried, so
-    /// the page isn't finished yet.
-    pub(super) fn unreadable_waiting(&self) -> usize {
-        self.unreadable
-            .keys()
-            .filter(|name| !self.settled.contains(name))
-            .count()
-    }
-    /// Contacts given up after their record couldn't be read on every pass.
-    pub(super) fn unreadable_given_up(&self) -> usize {
-        self.unreadable.len() - self.unreadable_waiting()
-    }
+/// The runtime key counting, for catalog page `id`, the passes that couldn't
+/// read each contact's record. It sits beside the page's checkpoint rather
+/// than in it, so an earlier build still reads that checkpoint.
+fn unreadable_key(id: &str) -> String {
+    format!("metadata-unreadable:{id}")
 }
 
 impl Core {
-    /// Take one catalog lookup into the page's progress, reporting each
-    /// contact given up after its record couldn't be read on every pass.
+    /// The passes so far, for each contact of catalog page `id` whose record
+    /// couldn't be read.
+    pub(super) fn catalog_unreadable(
+        &self,
+        account: &str,
+        id: &str,
+        catalog: &[String],
+    ) -> Result<BTreeMap<String, u8>> {
+        let key = unreadable_key(id);
+        let Some(sealed) = self.store.runtime(account, &key)? else {
+            return Ok(BTreeMap::new());
+        };
+        let passes: BTreeMap<String, u8> =
+            serde_json::from_slice(&self.vault.open_record(account, &key, &sealed)?)?;
+        ensure!(
+            passes.iter().all(|(name, attempts)| {
+                catalog.contains(name) && (1..=MAX_ATTEMPTS).contains(attempts)
+            }),
+            codes::INVALID_METADATA_HYDRATION_CHECKPOINT
+        );
+        Ok(passes)
+    }
+
+    /// Take one lookup of catalog page `id`'s contacts into its progress:
+    /// settle those saved or refused, and count a pass for each whose record
+    /// couldn't be read. One still unreadable after [`MAX_ATTEMPTS`] passes is
+    /// settled too and reported, so a single malformed record can't hold the
+    /// catalog. Returns how many were given up now.
     pub(super) fn record_catalog_lookup(
         &self,
         account: &str,
+        (id, catalog): (&str, &[String]),
         progress: &mut CatalogHydration,
         outcome: &ContactHydration,
-    ) -> Result<()> {
-        for name in progress.record(outcome) {
-            self.store.append_event(
+    ) -> Result<usize> {
+        progress.settled.extend(outcome.settled.iter().cloned());
+        progress
+            .rejections
+            .extend(outcome.rejections.iter().cloned());
+        let mut passes = self.catalog_unreadable(account, id, catalog)?;
+        passes.retain(|name, _| !outcome.settled.contains(name));
+        let mut given_up = Vec::new();
+        let unreadable: std::collections::BTreeSet<&String> = outcome.unreadable.iter().collect();
+        for name in unreadable {
+            let attempts = passes.entry(name.clone()).or_default();
+            *attempts = attempts.saturating_add(1).min(MAX_ATTEMPTS);
+            if *attempts == MAX_ATTEMPTS && !progress.settled.contains(name) {
+                progress.settled.push(name.clone());
+                given_up.push(name.clone());
+            }
+        }
+        let key = unreadable_key(id);
+        self.store.put_runtime(
+            account,
+            &key,
+            &self
+                .vault
+                .seal(account, &key, &serde_json::to_vec(&passes)?)?,
+        )?;
+        for name in &given_up {
+            self.store.append_event_once(
                 account,
+                &format!("catalog-unreadable:{id}:{name}"),
                 "contacts.lookup",
-                &json!({"contactId":name,"state":"dropped","reason":"contact_record_unreadable","attempts":MAX_ATTEMPTS,"released":false,"error":null,"source":"catalog"}),
+                &json!({"contactId":name,"state":"dropped","reason":LookupFailure::RecordUnreadable,
+                    "attempts":MAX_ATTEMPTS,"released":false,"error":null,"source":"catalog"}),
             )?;
         }
-        Ok(())
+        Ok(given_up.len())
+    }
+
+    /// Contacts of catalog page `id` whose record couldn't be read and that
+    /// are still retried, so the page isn't finished yet.
+    pub(super) fn catalog_unreadable_waiting(
+        &self,
+        account: &str,
+        (id, catalog): (&str, &[String]),
+        progress: &CatalogHydration,
+    ) -> Result<usize> {
+        Ok(self
+            .catalog_unreadable(account, id, catalog)?
+            .keys()
+            .filter(|name| !progress.settled.contains(name))
+            .count())
+    }
+
+    /// Forget catalog page `id`'s pass counts once the page is finished.
+    pub(super) fn clear_catalog_unreadable(&self, account: &str, id: &str) -> Result<()> {
+        self.store.clear_runtime(account, &unreadable_key(id))
     }
 }
 
@@ -192,23 +229,46 @@ pub(super) fn contact_catalog_result(
         "profileProjection": if failed == 0 { "complete" } else { "partial" },
     })
 }
-/// A pass that stopped before finishing a page because some of its records
-/// couldn't be read yet; the next pass asks for them again.
+/// A pass that stopped before finishing a page because `waiting` of its
+/// records couldn't be read yet; the next pass asks for them again.
+/// `given_up` counts records this pass gave up on other pages.
 pub(super) fn unreadable_catalog_result(
     count: usize,
     pages: u32,
     unavailable: usize,
-    waiting: usize,
+    (waiting, given_up): (usize, usize),
 ) -> Value {
     json!({
         "recordCount": count,
-        "failedItems": unavailable + waiting,
+        "failedItems": unavailable + waiting + given_up,
         "pages": pages,
         "complete": false,
         "reason": "unreadable_contact_records",
         "catalogComplete": false,
         "unavailableCount": unavailable,
-        "unreadableCount": waiting,
+        "unreadableCount": waiting + given_up,
+        "resumeAvailable": true,
+        "coverage": "contact_inventory",
+        "profileProjection": "partial",
+    })
+}
+/// A pass that stopped because `unresolved` contacts got no answer.
+/// `unreadable` counts records this pass gave up on.
+pub(super) fn unresolved_catalog_result(
+    count: usize,
+    pages: u32,
+    unavailable: usize,
+    (unresolved, unreadable): (usize, usize),
+) -> Value {
+    json!({
+        "recordCount": count,
+        "failedItems": unavailable + unresolved + unreadable,
+        "pages": pages,
+        "complete": false,
+        "reason": "unresolved_contact_results",
+        "catalogComplete": false,
+        "unavailableCount": unavailable,
+        "unreadableCount": unreadable,
         "resumeAvailable": true,
         "profileProjection": "partial",
     })

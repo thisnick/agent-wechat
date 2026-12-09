@@ -32,7 +32,7 @@ const MAX_EARLIER: usize = 16;
 /// Why a lookup didn't settle its contact, as the `contacts.lookup` event
 /// reports it.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-enum LookupFailure {
+pub(super) enum LookupFailure {
     /// The reply's record for the contact couldn't be read, so nothing was saved.
     #[serde(rename = "contact_record_unreadable")]
     RecordUnreadable,
