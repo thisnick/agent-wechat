@@ -325,7 +325,7 @@ You can also share something to Moments the way the official client does:
 | `lite_app` | A LiteApp page | Optional |
 | `note` | A note from Favorites, with its items | Optional |
 
-A cover is an uploaded image or an `https://` image address. The daemon downloads an address itself, over HTTPS only, from public hosts only, and uploads the image as a photo.
+A cover is an uploaded image or an `https://` image address, in JPEG, PNG or BMP (as for photo posts). The daemon downloads an address itself, over HTTPS only, from public hosts only, and uploads the image as a photo. A cover in another format, such as WebP or GIF, fails the job with `moment_post_media_unsupported` before anything is sent.
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
