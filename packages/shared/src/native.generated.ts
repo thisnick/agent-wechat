@@ -4370,13 +4370,15 @@ title: string,
  */
 url: string,
 /**
- * The Official Account's WeChat ID (`gh_…`).
+ * The Official Account's WeChat ID (`gh_…`), written as the post's
+ * source. The official client leaves it empty when the article view
+ * gives none.
  */
-account: string,
+account?: string,
 /**
  * The Official Account's name.
  */
-accountName: string,
+accountName?: string,
 /**
  * The account's brand type (`publicBrandContactType`) as the article
  * view reports it; 6 is a public photo account.
@@ -4387,7 +4389,9 @@ brandType?: number,
  */
 cover?: MomentCover,
 /**
- * For a photo-set article, its photo count and photo-set cover.
+ * For a photo-set article, its photo count and photo-set cover. Give
+ * `cover` too: clients show the photo set only when the post has
+ * both images, and a plain article card otherwise.
  */
 photoSet?: MomentPhotoSet,
 /**

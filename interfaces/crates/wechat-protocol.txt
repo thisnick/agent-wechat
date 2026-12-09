@@ -60,7 +60,7 @@ const wechat_protocol::media::STICKER_HOSTS | &[&str] | Known Tencent sticker CD
 const wechat_protocol::media::TP_MEDIA_HOSTS | &[&str] | Approved Enterprise WeChat (WeCom) media download hosts.
 const wechat_protocol::media_send::VOICE_UPLOAD_CHUNK_BYTES | usize | Encoded SILK bytes carried by one `uploadvoice` request. A short-link request travels in one MMTLS record of at most 65,519 plaintext bytes, including the route, packet header and envelope, so a 60-second note (about 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB matches the `downloadvoice` range size and leaves room for that overhead.
 const wechat_protocol::mmtls::VERSION | u16 | MISSING DOC
-const wechat_protocol::moments::CHANNELS_POST_TITLE | &str | `<title>` of a Channels post, the official client's notice for clients that can't show it (its Chinese wording).
+const wechat_protocol::moments::CHANNELS_POST_TITLE | &str | `<title>` of a Channels post: the official client's notice for clients that can't show it. Its string table also has a wording that says WeChat instead of 微信; which of the two it writes is not determined.
 const wechat_protocol::moments::CHANNELS_POST_URL | &str | `<contentUrl>` of a Channels post, the official client's upgrade page.
 const wechat_protocol::moments::COMMENT_CGI | u16 | CGI number of the like and comment request (`mmsnscomment`).
 const wechat_protocol::moments::COMMENT_PATH | &str | Path of the like and comment request.

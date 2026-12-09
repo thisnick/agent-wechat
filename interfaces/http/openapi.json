@@ -5532,12 +5532,20 @@
             "description": "An Official Account article, shared as the official client shares one\nfrom its article view. With `photoSet` it is a photo-set article.",
             "properties": {
               "account": {
-                "description": "The Official Account's WeChat ID (`gh_…`).",
-                "type": "string"
+                "default": null,
+                "description": "The Official Account's WeChat ID (`gh_…`), written as the post's\nsource. The official client leaves it empty when the article view\ngives none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "accountName": {
+                "default": null,
                 "description": "The Official Account's name.",
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "appId": {
                 "default": null,
@@ -5583,7 +5591,7 @@
                   }
                 ],
                 "default": null,
-                "description": "For a photo-set article, its photo count and photo-set cover."
+                "description": "For a photo-set article, its photo count and photo-set cover. Give\n`cover` too: clients show the photo set only when the post has\nboth images, and a plain article card otherwise."
               },
               "text": {
                 "default": "",
@@ -5602,9 +5610,7 @@
             "required": [
               "kind",
               "title",
-              "url",
-              "account",
-              "accountName"
+              "url"
             ],
             "type": "object"
           },

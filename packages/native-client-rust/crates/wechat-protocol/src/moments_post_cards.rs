@@ -16,8 +16,9 @@ use anyhow::{ensure, Result};
 
 /// `<contentDescScene>` of a post shared from other content.
 pub(super) const SHARED_SCENE: &str = "3";
-/// `<title>` of a Channels post, the official client's notice for clients
-/// that can't show it (its Chinese wording).
+/// `<title>` of a Channels post: the official client's notice for clients
+/// that can't show it. Its string table also has a wording that says WeChat
+/// instead of 微信; which of the two it writes is not determined.
 pub const CHANNELS_POST_TITLE: &str = "当前微信版本不支持展示该内容，请升级至最新版本。";
 /// `<contentUrl>` of a Channels post, the official client's upgrade page.
 pub const CHANNELS_POST_URL: &str =

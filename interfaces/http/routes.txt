@@ -109,8 +109,8 @@ request MomentNoticesQuery.limit | integer, nullable, min 0, format uint | Retur
 request MomentNoticesQuery.unread | boolean, nullable | Only unread notices.
 request MomentPostRequest | object, rejects unknown fields | A post to publish to Moments.
 request MomentPostRequest.content | object, required | What the post holds.
-request MomentPostRequest.content.account | string, required, when kind article | The Official Account's WeChat ID (`gh_…`).
-request MomentPostRequest.content.accountName | string, required, when kind article | The Official Account's name.
+request MomentPostRequest.content.account | string, nullable, default null, when kind article | The Official Account's WeChat ID (`gh_…`), written as the post's source. The official client leaves it empty when the article view gives none.
+request MomentPostRequest.content.accountName | string, nullable, default null, when kind article | The Official Account's name.
 request MomentPostRequest.content.authIconType | integer, nullable, format int64, default null, when kind channels_video | The author's verification icon type.
 request MomentPostRequest.content.author | string, nullable, default null, when kind note | The note's author.
 request MomentPostRequest.content.avatar | string, nullable, default null, when kind channels_video | The author's avatar address.
@@ -149,7 +149,7 @@ request MomentPostRequest.content.minVersion | string, nullable, default null, w
 request MomentPostRequest.content.nonceId | string, required, when kind channels_live | The live stream's nonce ID (`finderNonceID`).
 request MomentPostRequest.content.objectNonceId | string, required, when kind channels_video | The Channels post's object nonce ID.
 request MomentPostRequest.content.path | string, nullable, default null, when kind lite_app | The page path inside the LiteApp.
-request MomentPostRequest.content.photoSet | object, nullable, default null, rejects unknown fields, when kind article | For a photo-set article, its photo count and photo-set cover.
+request MomentPostRequest.content.photoSet | object, nullable, default null, rejects unknown fields, when kind article | For a photo-set article, its photo count and photo-set cover. Give `cover` too: clients show the photo set only when the post has both images, and a plain article card otherwise.
 request MomentPostRequest.content.photoSet.count | integer, required, min 0, format uint32 | How many photos the article has; at least 1.
 request MomentPostRequest.content.photoSet.cover | object, required, rejects unknown fields | The photo set's cover.
 request MomentPostRequest.content.photoSet.cover.source | string, nullable, default null | ID of an image (JPEG, PNG or BMP) uploaded with `POST /uploads`.

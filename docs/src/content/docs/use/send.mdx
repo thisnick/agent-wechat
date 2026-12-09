@@ -314,6 +314,19 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 
 Post text, up to 9 photos (JPEG, PNG or BMP) or one video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) to your Moments, and choose who sees it. Photos are resized and videos re-encoded as the official client does before they're uploaded.
 
+You can also share something to Moments the way the official client does:
+
+| Kind | What it shares | Cover |
+| --- | --- | --- |
+| `link` | A web page: its title and address | Optional |
+| `article` | An Official Account article; with `photoSet`, a photo-set article | Optional; a photo-set article also takes the set's cover |
+| `channels_video` | A Channels post, by its object and nonce IDs | None; its own addresses are kept |
+| `channels_live` | A Channels live stream, by its live, host, object and nonce IDs | None |
+| `lite_app` | A LiteApp page | Optional |
+| `note` | A note from Favorites, with its items | Optional |
+
+A cover is an uploaded image or an `https://` image address. The daemon downloads an address itself, over HTTPS only, from public hosts only, and uploads the image as a photo.
+
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
@@ -321,10 +334,13 @@ Post text, up to 9 photos (JPEG, PNG or BMP) or one video of more than 1 and at 
 wx moments post --text "Hello" --only-me
 wx moments post --image a.jpg --image b.png --text "Weekend" --visible-to-label 3
 wx moments post --video clip.mp4 --hidden-from WXID --mention FRIEND_WXID
+wx moments post --link https://example.com/post --title "A good read" --cover cover.jpg
+wx moments post --article ARTICLE_URL --title "Weekly notes" --account-name "Example"
+wx moments post --card channels.json --text "Watch this"
 wx moments delete POST_ID
 ```
 
-The command waits up to 60 seconds and prints the job; its `result.momentId` is the new post's ID.
+The command waits up to 60 seconds and prints the job; its `result.momentId` is the new post's ID. `--card` takes a file with a `content` object as the HTTP API takes it, for the kinds that have no flags of their own.
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -336,6 +352,10 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   -H "Idempotency-Key: moment-001" \
   -d '{"content": {"kind": "images", "text": "Weekend", "sources": ["UPLOAD_ID"]},
        "visibility": {"kind": "visible_to", "labelIds": [3]}}' \
+  "$WX/accounts/$ACCOUNT/moments"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"content": {"kind": "link", "title": "A good read", "url": "https://example.com/post",
+                   "cover": {"url": "https://example.com/cover.jpg"}}}' \
   "$WX/accounts/$ACCOUNT/moments"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
 ```
@@ -350,6 +370,8 @@ Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`
 <Aside title="Good to know">
 - **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. To find a post job after a lost response, read it with `GET /account-operations/{id}`, or send the same request again with the same `Idempotency-Key`; `wx moments post` keeps a receipt and returns the same job when run again with the same `--idempotency-key`. Deleting a post again is harmless.
 - **Photos and videos upload only over an encrypted connection.** If WeChat offers none for your account, or the host can't open one, the post fails before anything is sent (`moment_upload_unsupported`). The official client would fall back to an unencrypted connection; agent-wechat doesn't.
+- **Music, Ting, Mini Program and Channels long-video cards can't be posted.** The official desktop client can't publish them either; it only shows them.
+- **A cover that can't be downloaded fails the post before anything is sent** (`moment_cover_unavailable`). Addresses with a port, a sign-in part or a private host are refused (`invalid_moment_cover_url`).
 - **A deleted post drops out of your feed and album.** Read by its ID within 30 days, it comes back marked `deleted: true`, with only its ID, author and time once the profile no longer holds it; its photos and video aren't served.
 </Aside>
 

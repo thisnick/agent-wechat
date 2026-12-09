@@ -87,10 +87,16 @@ pub enum MomentContent {
         title: String,
         /// The article's `https://` or `http://` address.
         url: String,
-        /// The Official Account's WeChat ID (`gh_…`).
-        account: String,
+        /// The Official Account's WeChat ID (`gh_…`), written as the post's
+        /// source. The official client leaves it empty when the article view
+        /// gives none.
+        #[ts(optional)]
+        #[serde(default)]
+        account: Option<String>,
         /// The Official Account's name.
-        account_name: String,
+        #[ts(optional)]
+        #[serde(default)]
+        account_name: Option<String>,
         /// The account's brand type (`publicBrandContactType`) as the article
         /// view reports it; 6 is a public photo account.
         #[ts(optional)]
@@ -100,7 +106,9 @@ pub enum MomentContent {
         #[ts(optional)]
         #[serde(default)]
         cover: Option<MomentCover>,
-        /// For a photo-set article, its photo count and photo-set cover.
+        /// For a photo-set article, its photo count and photo-set cover. Give
+        /// `cover` too: clients show the photo set only when the post has
+        /// both images, and a plain article card otherwise.
         #[ts(optional)]
         #[serde(default)]
         photo_set: Option<MomentPhotoSet>,

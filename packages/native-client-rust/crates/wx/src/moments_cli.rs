@@ -2,8 +2,12 @@
 //! post's photo or video, list notices, like, unlike, comment on and delete a
 //! comment of a post, and publish a post and delete your own post.
 use super::*;
+use moments_share_cli::ShareArgs;
 use sha2::{Digest, Sha256};
 use wechat_store::MomentPostJob;
+
+#[path = "moments_share_cli.rs"]
+mod moments_share_cli;
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
@@ -100,9 +104,11 @@ pub enum MomentsCommand {
 /// What to post and who may see it.
 #[derive(clap::Args)]
 pub struct PostArgs {
-    /// The post text; optional with photos or a video.
+    /// The post text; optional with photos, a video or a shared post.
     #[arg(long, value_name = "TEXT")]
     text: Option<String>,
+    #[command(flatten)]
+    share: ShareArgs,
     /// Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order.
     #[arg(long, value_name = "FILE")]
     image: Vec<PathBuf>,
@@ -146,6 +152,9 @@ pub struct PostArgs {
 impl PostArgs {
     /// The files to upload, in post order.
     fn files(&self) -> Vec<PathBuf> {
+        if self.share.sharing() {
+            return self.share.files();
+        }
         self.video
             .clone()
             .map_or_else(|| self.image.clone(), |video| vec![video])
@@ -153,9 +162,11 @@ impl PostArgs {
 
     /// The request body: content (with `sources`, the uploads' IDs or, for
     /// the receipt, the files' digests), visibility and mentions.
-    fn body(&self, sources: &[String]) -> Value {
+    fn body(&self, sources: &[String]) -> Result<Value> {
         let text = self.text.clone().unwrap_or_default();
-        let content = if self.video.is_some() {
+        let content = if let Some(shared) = self.share.content(&text, sources)? {
+            shared
+        } else if self.video.is_some() {
             json!({"kind": "video", "text": text, "source": sources.first()})
         } else if !self.image.is_empty() {
             json!({"kind": "images", "text": text, "sources": sources})
@@ -171,11 +182,11 @@ impl PostArgs {
         } else {
             json!({"kind": "everyone"})
         };
-        json!({
+        Ok(json!({
             "content": content,
             "visibility": visibility,
             "mentions": self.mention,
-        })
+        }))
     }
 }
 
@@ -336,8 +347,8 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
         bail!("wait must be at most 900 seconds");
     }
     let files = args.files();
-    if files.is_empty() && args.text.as_deref().is_none_or(str::is_empty) {
-        bail!("give --text, --image or --video");
+    if files.is_empty() && !args.share.sharing() && args.text.as_deref().is_none_or(str::is_empty) {
+        bail!("give --text, --image, --video, --link, --article or --card");
     }
     if files.len() > 9 {
         bail!("a post holds at most 9 photos");
@@ -358,7 +369,7 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
         .collect();
     let hash = format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&args.body(&digests))?)
+        Sha256::digest(serde_json::to_vec(&args.body(&digests)?)?)
     );
     let key = args
         .idempotency_key
@@ -399,7 +410,7 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
                 ids
             }
         };
-        let body = args.body(&sources);
+        let body = args.body(&sources)?;
         saved.set_state(ReceiptState::Submitting);
         saved.write(&path)?;
         let job = r
@@ -506,7 +517,7 @@ mod tests {
 
     #[test]
     fn post_flags_build_the_request_body() {
-        let body = post_args(&["--text", "hi", "--only-me"]).body(&[]);
+        let body = post_args(&["--text", "hi", "--only-me"]).body(&[]).unwrap();
         assert_eq!(body["visibility"], json!({"kind": "only_me"}));
         assert_eq!(body["content"], json!({"kind": "text", "text": "hi"}));
         let body = post_args(&[
@@ -519,32 +530,94 @@ mod tests {
             "--mention",
             "wxid_m",
         ])
-        .body(&[]);
+        .body(&[])
+        .unwrap();
         assert_eq!(
             body["visibility"],
             json!({"kind": "visible_to", "users": ["wxid_a"], "labelIds": [3]})
         );
         assert_eq!(body["mentions"], json!(["wxid_m"]));
-        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"]).body(&[]);
+        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"])
+            .body(&[])
+            .unwrap();
         assert_eq!(
             body["visibility"],
             json!({"kind": "hidden_from", "users": [], "labelIds": [7]})
         );
         assert_eq!(
-            post_args(&["--text", "hi"]).body(&[])["visibility"]["kind"],
+            post_args(&["--text", "hi"]).body(&[]).unwrap()["visibility"]["kind"],
             "everyone"
         );
         let photos = post_args(&["--image", "a.jpg", "--image", "b.png"]);
         assert_eq!(photos.files().len(), 2);
         assert_eq!(
-            photos.body(&["s1".into(), "s2".into()])["content"],
+            photos.body(&["s1".into(), "s2".into()]).unwrap()["content"],
             json!({"kind": "images", "text": "", "sources": ["s1", "s2"]})
         );
         let video = post_args(&["--video", "clip.mp4", "--text", "clip"]);
         assert_eq!(
-            video.body(&["s".into()])["content"],
+            video.body(&["s".into()]).unwrap()["content"],
             json!({"kind": "video", "text": "clip", "source": "s"})
         );
+        let link = post_args(&[
+            "--link",
+            "https://example.com/a",
+            "--title",
+            "A page",
+            "--cover",
+            "cover.png",
+        ]);
+        assert_eq!(link.files(), [PathBuf::from("cover.png")]);
+        assert_eq!(
+            link.body(&["c".into()]).unwrap()["content"],
+            json!({"kind": "link", "text": "", "url": "https://example.com/a",
+                   "title": "A page", "cover": {"source": "c"}})
+        );
+        let article = post_args(&[
+            "--article",
+            "https://mp.weixin.qq.com/s/x",
+            "--title",
+            "Photos",
+            "--account",
+            "gh_x",
+            "--account-name",
+            "X",
+            "--brand-type",
+            "6",
+            "--cover",
+            "https://example.com/c.jpg",
+            "--photo-count",
+            "5",
+            "--photo-cover",
+            "set.jpg",
+            "--text",
+            "look",
+        ]);
+        assert_eq!(article.files(), [PathBuf::from("set.jpg")]);
+        assert_eq!(
+            article.body(&["s".into()]).unwrap()["content"],
+            json!({"kind": "article", "text": "look", "url": "https://mp.weixin.qq.com/s/x",
+                   "title": "Photos", "account": "gh_x", "accountName": "X", "brandType": 6,
+                   "cover": {"url": "https://example.com/c.jpg"},
+                   "photoSet": {"count": 5, "cover": {"source": "s"}}})
+        );
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            file.path(),
+            br#"{"kind": "channels_live", "liveId": "1", "username": "u@finder",
+                 "objectId": "2", "nonceId": "n"}"#,
+        )
+        .unwrap();
+        let path = file.path().to_str().unwrap();
+        let card = post_args(&["--card", path, "--text", "live"])
+            .body(&[])
+            .unwrap();
+        assert_eq!(card["content"]["kind"], "channels_live");
+        assert_eq!(card["content"]["text"], "live");
+        assert_eq!(card["content"]["liveId"], "1");
+        std::fs::write(file.path(), br#"{"kind": "text", "text": "x"}"#).unwrap();
+        assert!(post_args(&["--card", path]).body(&[]).is_err());
+        assert!(post_args(&["--link", "https://e.com/"]).body(&[]).is_err());
         // Only me takes no list or mention, the two lists exclude each other,
         // and photos exclude a video.
         for argv in [
@@ -572,6 +645,16 @@ mod tests {
             vec![
                 "wx", "moments", "post", "--image", "a.jpg", "--video", "b.mp4",
             ],
+            vec![
+                "wx",
+                "moments",
+                "post",
+                "--link",
+                "https://e.com/",
+                "--image",
+                "a.jpg",
+            ],
+            vec!["wx", "moments", "post", "--account", "gh_x"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err());
         }

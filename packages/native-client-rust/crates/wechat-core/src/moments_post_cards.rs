@@ -164,7 +164,11 @@ pub(super) fn content(
             app_id,
             ..
         } => {
-            let mut post = link(title, url, (account, account_name), *brand_type, app_id);
+            let source = (
+                account.as_deref().unwrap_or_default(),
+                account_name.as_deref().unwrap_or_default(),
+            );
+            let mut post = link(title, url, source, *brand_type, app_id);
             post.cover = cover(given);
             match photo_set {
                 None => PostContent::Link(post),
