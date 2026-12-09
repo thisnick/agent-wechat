@@ -190,9 +190,9 @@ export function translationProblems(pages, folders, stampedPages, generated = {}
 }
 
 /** The pull request body: what changed, what was dropped and how to review. */
-export function prBody({ work, report, source, backTranslation }) {
+export function prBody({ work, report, backTranslation }) {
   const lines = [
-    source ? `Translations for the English changes in #${source}. Merge this into that branch before merging it.` : "Translations for English changes on main.",
+    "Translations for English changes on main.",
     "",
     "Written by Claude (Haiku) and checked by `pnpm i18n check`; nothing here has been reviewed by a person yet.",
     "",
@@ -223,9 +223,7 @@ async function publish(file) {
   const work = JSON.parse(readFileSync(file, "utf8"));
   const report = JSON.parse(readFileSync(file.replace(/\.json$/, ".report.json"), "utf8"));
   const changed = changedPaths().length > 0;
-  const source = process.env.SOURCE_PR || "";
-  const base = process.env.SOURCE_BRANCH || "main";
-  const branch = source ? `i18n/pr-${source}` : "i18n/sync";
+  const branch = "i18n/sync";
   const backFile = join(process.env.RUNNER_TEMP ?? "/tmp", "back-translation.md");
   const backTranslation = existsSync(backFile) ? readFileSync(backFile, "utf8") : "";
   const open = JSON.parse(gh("pr", "list", "--head", branch, "--state", "open", "--json", "number") || "[]");
@@ -238,18 +236,16 @@ async function publish(file) {
   git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
   git("checkout", "-B", branch);
   git("add", "-A");
-  git("commit", "-m", source ? `Translate the English changes in #${source}` : "Translate English changes on main");
+  git("commit", "-m", "Translate English changes on main");
   git("push", "--force", "origin", `HEAD:refs/heads/${branch}`);
-  const body = prBody({ work, report, source, backTranslation });
-  const title = source ? `Translations for #${source}` : "Translations for English changes on main";
+  const body = prBody({ work, report, backTranslation });
+  const title = "Translations for English changes on main";
   if (open.length) gh("pr", "edit", String(open[0].number), "--body", body, "--title", title);
-  else gh("pr", "create", "--head", branch, "--base", base, "--title", title, "--body", body);
-  if (!source) {
-    // A stacked translation pull request whose source merged first now targets main; this one replaces it.
-    for (const pr of JSON.parse(gh("pr", "list", "--base", "main", "--state", "open", "--json", "number,headRefName"))) {
-      if (pr.headRefName.startsWith("i18n/pr-"))
-        gh("pr", "close", String(pr.number), "--comment", "Replaced by the translations pull request for main.", "--delete-branch");
-    }
+  else gh("pr", "create", "--head", branch, "--base", "main", "--title", title, "--body", body);
+  // Close any legacy stacked `i18n/pr-*` pull requests that now target main; this one replaces them.
+  for (const pr of JSON.parse(gh("pr", "list", "--base", "main", "--state", "open", "--json", "number,headRefName"))) {
+    if (pr.headRefName.startsWith("i18n/pr-"))
+      gh("pr", "close", String(pr.number), "--comment", "Replaced by the translations pull request for main.", "--delete-branch");
   }
 }
 
