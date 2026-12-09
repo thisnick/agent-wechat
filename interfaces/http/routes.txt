@@ -44,15 +44,17 @@ request FavoriteQuery.tag | integer, nullable, min 0, format uint32 | Only favor
 request FavoriteQuery.type | string, nullable, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | Only favorites of this type, such as `link` or `chat_history`. `other` is refused.
 request FavoriteTagUpdate | object, rejects unknown fields | A tag's new name.
 request FavoriteTagUpdate.name | string, required | The new name, 1 to 28 characters.
-request FavoriteTagsUpdate | object, rejects unknown fields | Tags to add to a favorite and to remove from it, sent to WeChat together.
-request FavoriteTagsUpdate.addTags | array of integer, default [] | Tags to add: a stored tag's ID, or a name. A name no stored tag has creates the tag; it may have at most 28 characters.
-request FavoriteTagsUpdate.addTags[] | integer | A tag named in a change: a stored tag's ID, or a tag name.
-request FavoriteTagsUpdate.addTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
-request FavoriteTagsUpdate.addTags[]<variant2> | string | A tag name, matched exactly. Adding a name no stored tag has creates a tag; it may have at most 28 characters.
-request FavoriteTagsUpdate.removeTags | array of integer, default [] | Tags to remove: a stored tag's ID or exact name.
-request FavoriteTagsUpdate.removeTags[] | integer | A tag named in a change: a stored tag's ID, or a tag name.
-request FavoriteTagsUpdate.removeTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
-request FavoriteTagsUpdate.removeTags[]<variant2> | string | A tag name, matched exactly. Adding a name no stored tag has creates a tag; it may have at most 28 characters.
+request FavoriteUpdateInput | object, rejects unknown fields | A change to a favorite: tags to add to it and to remove from it, sent to WeChat together, or a note's new text. A note edit and a tag change are separate requests: a body with both is refused.
+request FavoriteUpdateInput.addTags | array of integer, default [] | Tags to add: a stored tag's ID, or a name. A name no stored tag has creates the tag; it may have at most 28 characters.
+request FavoriteUpdateInput.addTags[] | integer | A tag named in a change: a stored tag's ID, or a tag name.
+request FavoriteUpdateInput.addTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
+request FavoriteUpdateInput.addTags[]<variant2> | string | A tag name, matched exactly. Adding a name no stored tag has creates a tag; it may have at most 28 characters.
+request FavoriteUpdateInput.note | object, nullable, rejects unknown fields | The note's new text, replacing all of it, as WeChat's note editor saves an edit. Only a note of text can be edited, not one with pictures, videos or files.
+request FavoriteUpdateInput.note.text | string, required | The note's text. Each line becomes a paragraph; empty lines are kept. At most 100,000 characters, and 10,000 in one line.
+request FavoriteUpdateInput.removeTags | array of integer, default [] | Tags to remove: a stored tag's ID or exact name.
+request FavoriteUpdateInput.removeTags[] | integer | A tag named in a change: a stored tag's ID, or a tag name.
+request FavoriteUpdateInput.removeTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
+request FavoriteUpdateInput.removeTags[]<variant2> | string | A tag name, matched exactly. Adding a name no stored tag has creates a tag; it may have at most 28 characters.
 request ForwardKeyQuery | object, rejects unknown fields | Query parameters for looking up a message-forward operation by its idempotency key.
 request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
 request GroupNoteSendRequest | object | Start a Group Note (接龙) or add your entry to one.
@@ -575,6 +577,21 @@ response FavoriteTagsChange.tags[].action | string, required, values add|remove 
 response FavoriteTagsChange.tags[].id | integer, required, nullable, min 0, format uint32 | Tag ID; null for a new tag WeChat did not report back.
 response FavoriteTagsChange.tags[].name | string, required | Tag name.
 response FavoriteTagsChange.tags[].outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat did not report back. The favorite's tag list updates with the sync that follows.
+response FavoriteUpdate | object | The outcome of changing a favorite: of its tags, or of a note's text.
+response FavoriteUpdate<FavoriteChange> | object | A note's text was replaced.
+response FavoriteUpdate<FavoriteChange>.id | integer, required, min 0, format uint32 | Favorite or tag ID.
+response FavoriteUpdate<FavoriteChange>.outcome | string, required, values applied|refused|unconfirmed | What happened.
+response FavoriteUpdate<FavoriteChange>.profileError | string, required, nullable | Why the profile could not be updated after WeChat applied the change; null when it was, or when nothing needed storing. The next sync updates it.
+response FavoriteUpdate<FavoriteChange>.serviceCode | integer, required, nullable, format int32 | WeChat's result code when it refused the change; null otherwise.
+response FavoriteUpdate<FavoriteTagsChange> | object | Tags were added or removed.
+response FavoriteUpdate<FavoriteTagsChange>.id | integer, required, min 0, format uint32 | Favorite ID.
+response FavoriteUpdate<FavoriteTagsChange>.profileError | string, required, nullable | Why the tags WeChat created could not be stored in the profile; null when they were. The next sync stores them.
+response FavoriteUpdate<FavoriteTagsChange>.tags | array of object, required | Each tag added or removed, adds first, in request order.
+response FavoriteUpdate<FavoriteTagsChange>.tags[] | object | One tag added to or removed from a favorite.
+response FavoriteUpdate<FavoriteTagsChange>.tags[].action | string, required, values add|remove | Added or removed.
+response FavoriteUpdate<FavoriteTagsChange>.tags[].id | integer, required, nullable, min 0, format uint32 | Tag ID; null for a new tag WeChat did not report back.
+response FavoriteUpdate<FavoriteTagsChange>.tags[].name | string, required | Tag name.
+response FavoriteUpdate<FavoriteTagsChange>.tags[].outcome | string, required, values applied|refused|unconfirmed | `applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat did not report back. The favorite's tag list updates with the sync that follows.
 response MediaAsset | object | One copy of a message's attachment, and whether its bytes have been downloaded and checked.
 response MediaAsset.accountId | string, required | ID of the account the attachment belongs to.
 response MediaAsset.actualVariant | string, required, nullable, values best|thumbnail|standard|original|normal|encoded | Which copy the cached bytes really are, once checked. Null until bytes are cached.
@@ -2767,7 +2784,7 @@ route PATCH /v1/accounts/{a}/contact-labels/{id} | scope admin, request NativeCo
 route PATCH /v1/accounts/{a}/contacts/{id} | scope admin, request NativeContactUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key.
 route PATCH /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, request MoveCustomStickerRequest, response MediaJob, status 202, sdk request MoveCustomStickerRequest, sdk response MediaJob | Change Saved placement using If-Match and a relative anchor.
 route PATCH /v1/accounts/{a}/favorite-tags/{id} | scope admin, request FavoriteTagUpdate, response FavoriteChange, sdk response FavoriteChange | Rename a Favorites tag on WeChat.
-route PATCH /v1/accounts/{a}/favorites/{id} | scope admin, request FavoriteTagsUpdate, response FavoriteTagsChange, sdk response FavoriteTagsChange | Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.
+route PATCH /v1/accounts/{a}/favorites/{id} | scope admin, request FavoriteUpdateInput, response FavoriteUpdate, sdk response FavoriteTagsChange|FavoriteChange | Change a favorite on WeChat: add tags to it and remove tags from it in one request (names no tag has create tags), or replace a note's text. A note edit and a tag change are separate requests.
 route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key optional, request NativeGroupUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts. Renaming needs an Idempotency-Key, since each rename posts a notice in the chat; a remark or save-to-contacts change ignores it.
 route PATCH /v1/accounts/{a}/settings | scope media, request AccountSettings, response AccountSettings, sdk request AccountSettings, sdk response AccountSettings | Replace the account settings, such as the largest file to download automatically.
 route POST /v1/accounts | scope admin, request CreateAccountRequest, response untyped, status 201 | Register a new account, optionally with an ID and alias. The token must cover every account.

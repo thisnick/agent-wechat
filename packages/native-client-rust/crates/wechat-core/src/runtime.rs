@@ -30,7 +30,7 @@ pub use favorites::{
     FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
     FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
     FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
-    FavoriteTagsChange, FavoriteType, FavoriteUsage,
+    FavoriteTagsChange, FavoriteType, FavoriteUpdate, FavoriteUsage,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;

@@ -56,6 +56,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_media_unavailable", StatusCode::CONFLICT),
     // A picture's or video's upload failed; nothing was added.
     ("favorite_media_upload_failed", StatusCode::BAD_GATEWAY),
+    // Only a note's text can be edited; this favorite is not a note.
+    ("favorite_not_a_note", StatusCode::BAD_REQUEST),
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
     ("forbidden", StatusCode::FORBIDDEN),
@@ -142,6 +144,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
     ("unsupported_favorite_message_type", StatusCode::BAD_REQUEST),
+    // A note this build cannot edit: one with pictures, videos or files, or
+    // with fields an edit of plain text would drop.
+    ("unsupported_favorite_note", StatusCode::BAD_REQUEST),
     ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
     (
         "unsupported_sticker_send_format",

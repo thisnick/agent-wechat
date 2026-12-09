@@ -1,0 +1,229 @@
+use super::*;
+use crate::favorites::{favorite_note_body_digest, favorite_note_html, FavoriteCdnFile};
+
+// The expected request and reply bytes below are written by hand, in the
+// field shape a capture of the official Linux client showed for a note edit
+// (CGI 426: favorite ID, index count 1, one replace-object index {1, 0},
+// object count 0 and the whole XML in field 7; the reply's server copy, new
+// sequence, time and device info in field 8). Every value is synthetic. The
+// MD5 vector comes from Python's hashlib.
+
+/// A synthetic BaseRequest: field 2 = 42.
+const BASE: &[u8] = &[0x10, 0x2a];
+const DEVICE: &str = "QTAxMjM0NTY3ODlhYmNkZQ==";
+const SOURCE: &str = "65a89896fc06f30051299549562a4c70";
+
+fn hex(text: &str) -> Vec<u8> {
+    let digits: String = text.split_whitespace().collect();
+    ::hex::decode(digits).unwrap()
+}
+
+/// A stored text note in the server's form: the client's elements plus the
+/// tag lists, `<startype>` and `<starbizkey>` the server adds.
+fn stored(version: u32, device: &str, extra: &str) -> String {
+    format!(
+        "<favitem type=\"18\"><ctrlflag>127</ctrlflag><version>{version}</version>\
+         <deviceid>{device}</deviceid>\
+         <source sourcetype=\"6\" sourceid=\"{SOURCE}\">\
+         <fromusr>wxid_self</fromusr><createtime>1800000000</createtime></source>\
+         <datalist><dataitem datatype=\"8\" dataid=\"0123456789abcdef0123456789abcdef\" \
+         datasourceid=\"{SOURCE}\" htmlid=\"WeNoteHtmlFile\"><datafmt>.htm</datafmt>\
+         <datatitle>0123456789abcdef0123456789abcdef.htm</datatitle><datadesc>78B</datadesc>\
+         <cdn_dataurl>synthetic-file-id</cdn_dataurl>\
+         <cdn_datakey>00112233445566778899aabbccddeeff</cdn_datakey>\
+         <head256md5>0661a2dbfc34f8e85366ed486fdc0f76</head256md5>\
+         <fullmd5>0661a2dbfc34f8e85366ed486fdc0f76</fullmd5><fullsize>78</fullsize></dataitem>\
+         <dataitem datatype=\"1\" dataid=\"fedcba9876543210fedcba9876543210\" htmlid=\"-1\">\
+         <datadesc>lab note line one\na &lt; b &amp; \"c\" 'd'\n</datadesc></dataitem>{extra}\
+         </datalist><taglist></taglist><tagidlist></tagidlist><startype>0</startype>\
+         <starbizkey></starbizkey></favitem>"
+    )
+}
+
+#[test]
+fn an_edit_replaces_the_whole_object() {
+    assert_eq!(
+        edit_body(BASE.to_vec(), 8, "<favitem/>").unwrap(),
+        hex("0a02 102a  1008  1801  2204 0801 1000  2800  3a0a 3c6661766974656d2f3e")
+    );
+    assert!(edit_body(BASE.to_vec(), 0, "<favitem/>").is_err());
+    assert!(edit_body(BASE.to_vec(), 8, "").is_err());
+}
+
+#[test]
+fn an_edit_reply_reads_the_server_copy_sequence_time_and_device() {
+    let raw = hex("0a04 0800 1200
+         120a 3c6661766974656d2f3e
+         18c59b0c
+         2000
+         28fba4a7da06
+         3000
+         422b 0a18 515441784d6a4d304e5459334f446c68596d4e6b5a513d3d
+              1209 73796e746865746963
+              189abad0930f");
+    let reply = decode_edit(&raw).unwrap();
+    assert!(reply.applied());
+    assert_eq!(
+        (
+            reply.xml.as_str(),
+            reply.update_seq,
+            reply.update_time,
+            reply.device_id.as_str()
+        ),
+        ("<favitem/>", 200_133, 1_800_000_123, DEVICE)
+    );
+    assert!(reply.failed_file_ids.is_empty());
+    assert_eq!(reply.raw, raw);
+}
+
+#[test]
+fn a_version_conflict_is_our_own_edit_only_for_our_device_and_version() {
+    let server_copy = stored(3, DEVICE, "");
+    let raw = [
+        hex("0a0d 08cdfcffffffffffffff01 1200"),
+        p::bytes(2, server_copy.as_bytes()),
+        p::bytes(8, &p::bytes(1, DEVICE.as_bytes())),
+    ]
+    .concat();
+    let reply = decode_edit(&raw).unwrap();
+    assert_eq!(reply.ret, EDIT_VERSION_CONFLICT);
+    assert!(!reply.applied());
+    assert!(reply.is_own_edit(DEVICE, 3));
+    assert!(!reply.is_own_edit(DEVICE, 2));
+    assert!(!reply.is_own_edit("b3RoZXItZGV2aWNlLWlkLTE=", 3));
+    assert!(!reply.is_own_edit("", 3));
+    let mut other = reply.clone();
+    other.ret = -1;
+    assert!(!other.is_own_edit(DEVICE, 3));
+}
+
+#[test]
+fn missing_files_are_named_in_field_7() {
+    let raw = hex("0a0d 08f1fcffffffffffffff01 1200
+         3a06 0a04 66696c65
+         3a00");
+    let reply = decode_edit(&raw).unwrap();
+    assert_eq!(reply.ret, -399);
+    assert_eq!(reply.failed_file_ids, ["file", ""]);
+    assert!(reply.xml.is_empty() && reply.device_id.is_empty());
+}
+
+#[test]
+fn a_stored_text_note_is_read_in_the_server_form() {
+    let note = parse_favorite_note(&stored(1, DEVICE, "")).unwrap();
+    assert!(note.is_plain_text(), "{note:?}");
+    assert_eq!(
+        (
+            note.version,
+            note.device_id.as_str(),
+            note.source_id.as_str(),
+            note.own_username.as_str(),
+            note.created_at,
+            note.body_items,
+            note.text_items
+        ),
+        (1, DEVICE, SOURCE, "wxid_self", 1_800_000_000, 1, 1)
+    );
+    assert!(note.tags.is_empty() && note.tag_ids.is_empty());
+}
+
+#[test]
+fn an_edit_keeps_the_source_and_gets_a_new_body_and_text_item() {
+    let note = parse_favorite_note(&stored(1, "b3RoZXItZGV2aWNlLWlkLTE=", "")).unwrap();
+    let text = "lab note line one\n\na < b & \"c\" 'd'\nedited line";
+    let mut item = note
+        .edit(
+            text,
+            DEVICE,
+            "11111111111111111111111111111111",
+            "22222222222222222222222222222222",
+        )
+        .unwrap();
+    let html = favorite_note_html(text);
+    item.body = Some(FavoriteCdnFile {
+        url: "synthetic-new-file-id".into(),
+        key: "ffeeddccbbaa99887766554433221100".into(),
+        digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
+    });
+    assert_eq!(
+        item.xml().unwrap(),
+        format!(
+            "<favitem type=\"18\"><ctrlflag>127</ctrlflag><version>2</version>\
+             <deviceid>{DEVICE}</deviceid>\
+             <source sourcetype=\"6\" sourceid=\"{SOURCE}\">\
+             <fromusr>wxid_self</fromusr><createtime>1800000000</createtime></source>\
+             <datalist><dataitem datatype=\"8\" dataid=\"11111111111111111111111111111111\" \
+             datasourceid=\"{SOURCE}\" htmlid=\"WeNoteHtmlFile\">\
+             <datafmt>.htm</datafmt><datatitle>11111111111111111111111111111111.htm</datatitle>\
+             <datadesc>96B</datadesc><cdn_dataurl>synthetic-new-file-id</cdn_dataurl>\
+             <cdn_datakey>ffeeddccbbaa99887766554433221100</cdn_datakey>\
+             <head256md5>a3506176752a9773c59003b4e02a9fd6</head256md5>\
+             <fullmd5>a3506176752a9773c59003b4e02a9fd6</fullmd5>\
+             <fullsize>96</fullsize></dataitem>\
+             <dataitem datatype=\"1\" dataid=\"22222222222222222222222222222222\" htmlid=\"-1\">\
+             <datadesc>lab note line one\na &lt; b &amp; \"c\" 'd'\nedited line\n</datadesc>\
+             </dataitem></datalist></favitem>"
+        )
+    );
+}
+
+#[test]
+fn a_tagged_note_keeps_its_tags() {
+    let xml = stored(4, DEVICE, "").replace(
+        "<taglist></taglist><tagidlist></tagidlist>",
+        "<taglist><tag>Work &amp; home</tag><tag>B</tag></taglist>\
+         <tagidlist><tagid>3</tagid><tagid>7</tagid></tagidlist>",
+    );
+    let note = parse_favorite_note(&xml).unwrap();
+    assert!(note.is_plain_text());
+    assert_eq!(note.tags, ["Work & home", "B"]);
+    assert_eq!(note.tag_ids, [3, 7]);
+    let mut item = note.edit("x", DEVICE, "a", "b").unwrap();
+    item.body = Some(FavoriteCdnFile {
+        url: "u".into(),
+        key: "k".into(),
+        digest: favorite_note_body_digest(b"<p>x</p>").unwrap(),
+    });
+    let xml = item.xml().unwrap();
+    assert!(xml.contains("<version>5</version>"));
+    assert!(xml.ends_with(
+        "</datalist><taglist><tag>Work &amp; home</tag><tag>B</tag></taglist>\
+         <tagidlist><tagid>3</tagid><tagid>7</tagid></tagidlist></favitem>"
+    ));
+}
+
+#[test]
+fn notes_with_more_than_plain_text_are_not_edited_here() {
+    let picture = "<dataitem datatype=\"2\" dataid=\"33333333333333333333333333333333\" \
+                   htmlid=\"WeNote_1\"><datafmt>jpg</datafmt></dataitem>";
+    let note = parse_favorite_note(&stored(2, DEVICE, picture)).unwrap();
+    assert_eq!(note.media_items, 1);
+    assert!(!note.is_plain_text());
+    assert!(note.edit("x", DEVICE, "a", "b").is_err());
+
+    let titled = stored(2, DEVICE, "").replace(
+        "<deviceid>",
+        "<title>Conflicting edit(2026-12-8)</title><deviceid>",
+    );
+    let note = parse_favorite_note(&titled).unwrap();
+    assert_eq!(note.other_fields, ["title"]);
+    assert!(!note.is_plain_text());
+
+    let to_user = stored(2, DEVICE, "").replace("<createtime>", "<tousr>x</tousr><createtime>");
+    assert_eq!(
+        parse_favorite_note(&to_user).unwrap().other_fields,
+        ["source/tousr"]
+    );
+
+    let second_text =
+        "<dataitem datatype=\"1\" dataid=\"4\" htmlid=\"-1\"><datadesc>y</datadesc></dataitem>";
+    assert!(!parse_favorite_note(&stored(2, DEVICE, second_text))
+        .unwrap()
+        .is_plain_text());
+
+    assert!(parse_favorite_note("<favitem type=\"1\"><desc>t</desc></favitem>").is_err());
+    assert!(parse_favorite_note("<favitem type=\"18\">").is_err());
+    assert!(
+        parse_favorite_note(&stored(1, DEVICE, "").replace("<version>1", "<version>x")).is_err()
+    );
+}

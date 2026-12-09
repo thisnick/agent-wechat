@@ -279,6 +279,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "favorite_media_upload_failed",
     ),
+    (codes::FAVORITE_NOT_A_NOTE, 400, "favorite_not_a_note"),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
@@ -1246,6 +1247,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
         400,
         "unsupported_favorite_message_type",
+    ),
+    (
+        codes::UNSUPPORTED_FAVORITE_NOTE,
+        400,
+        "unsupported_favorite_note",
     ),
     (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,

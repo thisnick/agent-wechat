@@ -1,5 +1,5 @@
-//! Read saved Favorites and their tags; add chat messages, text or notes, remove
-//! favorites and change tags.
+//! Read saved Favorites and their tags; add chat messages, text or notes, edit
+//! a note's text, remove favorites and change tags.
 use super::*;
 
 #[derive(Subcommand)]
@@ -36,10 +36,13 @@ pub enum FavoriteCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Add tags to a favorite and remove tags from it on WeChat, in one request.
+    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or replace a note's text with --note.
     Set {
         /// Favorite ID from favorites list.
         id: u32,
+        /// Replace the note's text with this, as WeChat's note editor saves an edit: each line is a paragraph. Only a note of text can be edited, and not together with tags.
+        #[arg(long, conflicts_with_all = ["add_tags", "remove_tags"])]
+        note: Option<String>,
         /// Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more.
         #[arg(long = "add-tag", value_name = "NAME_OR_ID")]
         add_tags: Vec<String>,
@@ -122,11 +125,26 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         }
         FavoriteCommand::Set {
             id,
+            note: Some(note),
+            ..
+        } => {
+            let body = json!({ "note": { "text": note } });
+            single(
+                remote,
+                reqwest::Method::PATCH,
+                &format!("favorites/{id}"),
+                Some(body),
+            )
+            .await
+        }
+        FavoriteCommand::Set {
+            id,
+            note: None,
             add_tags,
             remove_tags,
         } => {
             if add_tags.is_empty() && remove_tags.is_empty() {
-                bail!("invalid input: give --add-tag or --remove-tag");
+                bail!("invalid input: give --add-tag, --remove-tag or --note");
             }
             let body = json!({
                 "addTags": tag_names(remote, &add_tags).await?,

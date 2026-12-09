@@ -621,6 +621,7 @@ tags: Array<FavoriteTagEdit>,
  * when they were. The next sync stores them.
  */
 profileError: string | null, };
+export type FavoriteUpdate = FavoriteTagsChange | FavoriteChange;
 export type FavoriteAdd = {
 /**
  * Favorite ID. Null when WeChat has not reported one.

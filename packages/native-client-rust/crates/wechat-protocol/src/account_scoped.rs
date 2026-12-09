@@ -479,6 +479,9 @@ impl AsyncAccountRequest {
         /// Move a Favorites item's time to `update_time`, as adding it again does. Sent once.
         favorites_touch(id: u32, update_time: u32) -> crate::favorites::FavoriteTouchReply);
     scoped!(
+        /// Replace a Favorites item's whole XML, as an edited note is saved. Sent once.
+        favorites_edit(id: u32, xml: &str) -> crate::favorites::FavoriteEditReply);
+    scoped!(
         /// Ask whether Favorites files are already on the Favorites CDN.
         favorites_check_fast_upload(checks: &[crate::favorites::FavoriteFastUploadCheck]) -> Vec<crate::favorites::FavoriteFastUploadResult>);
     scoped!(

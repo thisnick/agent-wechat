@@ -112,6 +112,16 @@ pub struct FavoriteTagsChange {
     pub profile_error: Option<String>,
 }
 
+/// The outcome of changing a favorite: of its tags, or of a note's text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum FavoriteUpdate {
+    /// Tags were added or removed.
+    Tags(FavoriteTagsChange),
+    /// A note's text was replaced.
+    Note(FavoriteChange),
+}
+
 /// One resolved tag of a tag change.
 #[derive(Clone)]
 struct ResolvedTag {

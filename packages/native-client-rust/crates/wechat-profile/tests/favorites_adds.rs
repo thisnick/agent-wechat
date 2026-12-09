@@ -426,3 +426,52 @@ fn new_items_need_ids_and_ownership() {
     };
     assert!(apply_favorite_upload_result(&location, &keys, 1, &added, &options()).is_err());
 }
+
+#[test]
+fn a_confirmed_edit_replaces_the_content_once() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let local = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    let added = FavoriteUploadResult::Added {
+        id: BIG_ID,
+        update_seq: 200_059,
+        version: 1,
+        update_time: 1_800_000_005,
+    };
+    apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap();
+    let db = raw(&location);
+    let edited = xml(SOURCE).replace("synthetic", "edited");
+    let edit = FavoriteEdited {
+        id: BIG_ID,
+        xml: edited.clone(),
+        update_seq: 200_070,
+        update_time: 1_800_000_009,
+    };
+    assert!(apply_favorite_edited(&location, &keys, &edit, &o).unwrap());
+    assert_eq!(
+        row(&db, local),
+        (i64::from(BIG_ID as i32), 200_070, 2, 1_800_000_009, 3, 2, 0)
+    );
+    let content: String = db
+        .query_row("SELECT content FROM fav_db_item", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(content, edited);
+    // Storing the same edit again, or after a sync stored a later change,
+    // counts nothing twice.
+    assert!(!apply_favorite_edited(&location, &keys, &edit, &o).unwrap());
+    assert_eq!(row(&db, local).2, 2);
+    // An edit of an item with no row, or with XML that does not parse,
+    // changes nothing.
+    let missing = FavoriteEdited {
+        id: 9,
+        ..edit.clone()
+    };
+    assert!(!apply_favorite_edited(&location, &keys, &missing, &o).unwrap());
+    let broken = FavoriteEdited {
+        xml: "<favitem>".into(),
+        update_seq: 200_080,
+        ..edit
+    };
+    assert!(apply_favorite_edited(&location, &keys, &broken, &o).is_err());
+    assert_eq!(row(&db, local).1, 200_070);
+}

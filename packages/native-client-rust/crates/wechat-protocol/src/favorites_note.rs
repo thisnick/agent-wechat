@@ -180,6 +180,12 @@ pub struct FavoriteNoteItem {
     pub body: Option<FavoriteCdnFile>,
     /// The text data item's ID, from [`super::favorite_data_id`].
     pub text_data_id: String,
+    /// Names of the note's tags (`<taglist>`), carried over when a tagged
+    /// note is edited; empty for a new note.
+    pub tags: Vec<String>,
+    /// IDs of the note's tags (`<tagidlist>`), carried over with
+    /// [`Self::tags`].
+    pub tag_ids: Vec<u32>,
 }
 
 impl FavoriteNoteItem {
@@ -201,7 +207,9 @@ impl FavoriteNoteItem {
     /// The `<favitem>` XML the official editor sends: control fields, the
     /// device, a source naming only the account and the time, the body
     /// file's data item and, when the text has a line with text, one text
-    /// data item. There is no `<title>` or `<desc>`.
+    /// data item, then the tags when the note has any. There is no
+    /// `<title>` or `<desc>`, and none of the elements the server adds to
+    /// its copy.
     pub fn xml(&self) -> Result<String> {
         for (value, what) in [
             (&self.own_username, "source user"),
@@ -284,11 +292,31 @@ impl FavoriteNoteItem {
             xml.close("dataitem");
         }
         xml.close("datalist");
+        // The official client writes the tag lists after the data items, and
+        // leaves each out when it is empty.
+        if !self.tags.is_empty() {
+            xml.open("taglist", &[])?;
+            for tag in &self.tags {
+                xml.leaf("tag", tag)?;
+            }
+            xml.close("taglist");
+        }
+        if !self.tag_ids.is_empty() {
+            xml.open("tagidlist", &[])?;
+            for tag in &self.tag_ids {
+                xml.leaf("tagid", &tag.to_string())?;
+            }
+            xml.close("tagidlist");
+        }
         xml.close("favitem");
         ensure!(xml.0.len() <= MAX_XML, "Favorite XML exceeds limit");
         Ok(xml.0)
     }
 }
+
+#[path = "favorites_note_edit.rs"]
+mod edit;
+pub use edit::*;
 
 #[cfg(test)]
 #[path = "favorites_note_tests.rs"]
