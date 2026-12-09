@@ -325,6 +325,9 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:group-refreshed:", 22 + RECEIPT),
     event("event:message:", MESSAGE),
     event("event:message-expanded:", MESSAGE),
+    // Keyed by a digest of the notice's content, not its profile row ID.
+    kind("event:moment-notice:", Tail::Sha256, 20 + 64, KEEP, Growth::Archive, "Once-only receipt of a Moments notice event, kept for the notice's life, one per notice like its profile row, so a notice the Moments sync names again is never announced twice."),
+    kind("event:moment-notice-removed:", Tail::Sha256, 28 + 64, KEEP, Growth::Archive, "Once-only receipt of a removed Moments notice event, kept like the notice's own receipt."),
     event("event:partial-thread-entry-read:", 32 + RECEIPT),
     event("event:partial-thread-exit-read:", 31 + RECEIPT),
     event("event:pat-recall:", 17 + RECEIPT),

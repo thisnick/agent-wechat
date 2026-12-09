@@ -529,6 +529,155 @@ async fn a_comment_and_its_deletion_in_one_reply_end_deleted_also_when_applied_a
     assert_eq!(kinds(&core), [1]);
 }
 
+/// The `data` of each event of `kind` on the account's event log, in order.
+fn events_of(core: &Core, kind: &str) -> Vec<serde_json::Value> {
+    let events = core.store.events("one", 0, 200).unwrap();
+    events
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .map(|e| e.data)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stored_notices_are_announced_once_as_the_list_shows_them() {
+    use crate::moments_notices::MOMENT_NOTICE_COMMITTED;
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    let reply = SyncReply {
+        commands: vec![
+            item(
+                SYNC_CMD_ACTION_GROUP,
+                group(BIG + 1, 2, "comment", 12, 0, 1),
+            ),
+            item(SYNC_CMD_ACTION_GROUP, group(BIG + 1, 1, "like", 0, 0, 2)),
+        ],
+        ..Default::default()
+    };
+    core.stage_moments_reply("one", &reply).unwrap();
+    core.apply_staged_moments("one").await.unwrap();
+    let announced: Vec<crate::MomentNotice> = events_of(&core, MOMENT_NOTICE_COMMITTED)
+        .into_iter()
+        .map(|data| serde_json::from_value(data).unwrap())
+        .collect();
+    // Each event carries the notice as the notice list returns it.
+    let listed = core
+        .moment_notices(
+            "one",
+            crate::MomentNoticeQuery::new(None, None, false).unwrap(),
+        )
+        .await
+        .unwrap();
+    let view = |n: &crate::MomentNotice| serde_json::to_value(n).unwrap();
+    let mut expected: Vec<_> = listed.items.iter().map(view).collect();
+    expected.reverse();
+    assert_eq!(announced.iter().map(view).collect::<Vec<_>>(), expected);
+    let comment = &announced[0];
+    assert_eq!(comment.kind, crate::MomentNoticeKind::Comment);
+    assert_eq!(comment.moment_id, (BIG + 1).to_string());
+    assert_eq!(comment.comment_id.as_deref(), Some("12"));
+    assert_eq!(
+        (comment.from.as_str(), comment.text.as_str()),
+        ("wxid_friend", "nice")
+    );
+    // Applied again, as after a restart before the reply was retired: nothing
+    // is announced twice.
+    core.apply_moments_reply("one", "replayed", reply)
+        .await
+        .unwrap();
+    assert_eq!(events_of(&core, MOMENT_NOTICE_COMMITTED).len(), 2);
+}
+
+/// The notices announced as `moment_notice.committed`, in order.
+fn committed(core: &Core) -> Vec<crate::MomentNotice> {
+    let kind = crate::moments_notices::MOMENT_NOTICE_COMMITTED;
+    events_of(core, kind)
+        .into_iter()
+        .map(|data| serde_json::from_value(data).unwrap())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notice_stored_before_a_stop_is_announced_on_replay_even_when_its_post_is_gone() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    let reply = SyncReply {
+        commands: vec![item(
+            SYNC_CMD_ACTION_GROUP,
+            group(BIG + 1, 2, "comment", 12, 0, 1),
+        )],
+        ..Default::default()
+    };
+    // The notice reaches the profile, then the daemon stops before its event
+    // is appended.
+    let staged = SnsActionGroup::decode(&reply.commands[0].payload).unwrap();
+    let write = notice_write(&staged, OWN);
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", INTENT).unwrap();
+    wechat_profile::apply_moments_sync(&location, &keys, &[write], &options).unwrap();
+    assert!(committed(&core).is_empty());
+    // After the restart the post can no longer be read (the lab has no such
+    // post), so the reply writes nothing, but the stored notice is announced.
+    core.apply_moments_reply("one", "replayed", reply.clone())
+        .await
+        .unwrap();
+    let announced = committed(&core);
+    assert_eq!(announced.len(), 1);
+    assert_eq!(announced[0].id, notices(&core)[0].local_id.to_string());
+    // Applied again, nothing more.
+    core.apply_moments_reply("one", "replayed", reply)
+        .await
+        .unwrap();
+    assert_eq!(committed(&core).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_comment_announces_its_notice_removed_once() {
+    use crate::moments_notices::MOMENT_NOTICE_REMOVED;
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    lab.posts
+        .lock()
+        .unwrap()
+        .insert(BIG + 1, post(BIG + 1, OWN));
+    let first = SyncReply {
+        commands: vec![item(
+            SYNC_CMD_ACTION_GROUP,
+            group(BIG + 1, 2, "c", 12, 0, 1),
+        )],
+        ..Default::default()
+    };
+    core.stage_moments_reply("one", &first).unwrap();
+    core.apply_staged_moments("one").await.unwrap();
+    let id = committed(&core)[0].id.clone();
+    let second = SyncReply {
+        commands: vec![item(
+            SYNC_CMD_ACTION_GROUP,
+            group(BIG + 1, 9, "d", 12, 0, 1),
+        )],
+        ..Default::default()
+    };
+    core.apply_moments_reply("one", "second", second.clone())
+        .await
+        .unwrap();
+    core.apply_moments_reply("one", "second", second)
+        .await
+        .unwrap();
+    let removed: Vec<crate::MomentNoticeRemoved> = events_of(&core, MOMENT_NOTICE_REMOVED)
+        .into_iter()
+        .map(|data| serde_json::from_value(data).unwrap())
+        .collect();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].id, id);
+    assert_eq!(removed[0].moment_id, (BIG + 1).to_string());
+    assert_eq!(removed[0].comment_id.as_deref(), Some("12"));
+    assert!(notices(&core).is_empty());
+}
+
 /// Whether a receipt's raw bytes and skip label are both kept.
 fn kept_as_skipped(core: &Core, receipt: &str) -> bool {
     let runtime = |key: String| core.store.runtime("one", &key).unwrap().is_some();

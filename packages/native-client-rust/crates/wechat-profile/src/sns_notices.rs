@@ -1,6 +1,9 @@
 //! Reading Moments interaction notices (`SnsMessage_tmp3`).
+use super::sync::{notice_condition, retract_condition, MAX_WRITES};
+use super::MomentSyncWrite;
 use crate::{ProfileError, ProfileReader, Result};
 use rusqlite::types::Value;
+use rusqlite::{params_from_iter, Connection};
 
 /// Most notices one read returns.
 pub const MAX_MOMENT_NOTICES: usize = 200;
@@ -126,6 +129,61 @@ type NoticeRow = (
     Option<i64>,
 );
 
+/// The `SnsMessage_tmp3` columns a [`NoticeRow`] holds, in its order.
+const NOTICE_COLUMNS: &str = "local_id,create_time,type,feed_id,is_unread,from_username,\
+     from_nickname,to_username,content,serialized_comment_buf,serialized_ref_buf,comment_id,\
+     comment64_id,comment_flag,is_relative_me";
+
+fn notice_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NoticeRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+        r.get(9)?,
+        r.get(10)?,
+        r.get(11)?,
+        r.get(12)?,
+        r.get(13)?,
+        r.get(14)?,
+    ))
+}
+
+/// The notices matching `condition`, whose values are numbered from `?1`, in
+/// row order.
+fn notices_where(
+    db: &Connection,
+    condition: &str,
+    values: Vec<Value>,
+) -> Result<Vec<MomentNoticeRecord>> {
+    let sql =
+        format!("SELECT {NOTICE_COLUMNS} FROM SnsMessage_tmp3 WHERE {condition} ORDER BY local_id");
+    let mut query = db.prepare(&sql)?;
+    let rows = query
+        .query_map(params_from_iter(values), notice_row)?
+        .collect::<std::result::Result<Vec<NoticeRow>, _>>()?;
+    Ok(rows.into_iter().map(record).collect())
+}
+
+/// The notices a Moments sync reply's writes name, as the profile holds them
+/// once [`apply_moments_sync`](crate::apply_moments_sync) has written them:
+/// what a caller announces after the write.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct MomentSyncNotices {
+    /// For each notice write, the stored notice it names, whether added by
+    /// this write or stored before, unless a deleted comment has marked it
+    /// deleted.
+    pub listed: Vec<MomentNoticeRecord>,
+    /// For each deleted comment, the notices it marks deleted, now or before.
+    pub removed: Vec<MomentNoticeRecord>,
+}
+
 fn record(row: NoticeRow) -> MomentNoticeRecord {
     let (id, time, kind, feed, unread, from, nick, to, content, comment, refer, cid, c64, flag, me) =
         row;
@@ -189,35 +247,58 @@ impl ProfileReader {
         }
         values.push(Value::Integer(limit as i64));
         let sql = format!(
-            "SELECT local_id,create_time,type,feed_id,is_unread,from_username,from_nickname,\
-             to_username,content,serialized_comment_buf,serialized_ref_buf,comment_id,comment64_id,\
-             comment_flag,is_relative_me FROM SnsMessage_tmp3 WHERE {} \
+            "SELECT {NOTICE_COLUMNS} FROM SnsMessage_tmp3 WHERE {} \
              ORDER BY create_time DESC,local_id DESC LIMIT ?{}",
             conditions.join(" AND "),
             values.len()
         );
         let mut query = db.prepare(&sql)?;
         let rows = query
-            .query_map(rusqlite::params_from_iter(values), |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                    r.get(9)?,
-                    r.get(10)?,
-                    r.get(11)?,
-                    r.get(12)?,
-                    r.get(13)?,
-                    r.get(14)?,
-                ))
-            })?
+            .query_map(rusqlite::params_from_iter(values), notice_row)?
             .collect::<std::result::Result<Vec<NoticeRow>, _>>()?;
         Ok(rows.into_iter().map(record).collect())
+    }
+
+    /// The notices `writes` name after they were applied with
+    /// [`apply_moments_sync`](crate::apply_moments_sync): each notice write's
+    /// stored notice, found as that write finds a stored duplicate, and each
+    /// deleted comment's notices. Other writes name none. An absent `sns.db`
+    /// has none.
+    pub fn moment_sync_notices(&self, writes: &[MomentSyncWrite]) -> Result<MomentSyncNotices> {
+        if writes.len() > MAX_WRITES {
+            return Err(ProfileError::ResourceLimit);
+        }
+        let mut found = MomentSyncNotices::default();
+        let Some(db) = self.open_sns(true)? else {
+            return Ok(found);
+        };
+        for write in writes {
+            match write {
+                MomentSyncWrite::Notice(notice) => {
+                    let (condition, values) = notice_condition(notice);
+                    let condition = format!("{condition} AND coalesce(del_status,0)!=1");
+                    found.listed.extend(notices_where(&db, &condition, values)?);
+                }
+                MomentSyncWrite::RetractComment {
+                    feed_id,
+                    comment_id,
+                    comment64_id,
+                } => {
+                    let Some((condition, values)) =
+                        retract_condition(*feed_id, *comment_id, *comment64_id)
+                    else {
+                        continue;
+                    };
+                    let condition = format!("{condition} AND del_status=1");
+                    found
+                        .removed
+                        .extend(notices_where(&db, &condition, values)?);
+                }
+                MomentSyncWrite::TopItem { .. }
+                | MomentSyncWrite::DeletePost { .. }
+                | MomentSyncWrite::Mute { .. } => {}
+            }
+        }
+        Ok(found)
     }
 }

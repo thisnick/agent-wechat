@@ -16,7 +16,8 @@
 //! when it reads them.
 use super::db::{compare, tid_parts};
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
 
 /// `SnsAction.CommentFlag` bit: the post's notices are muted. Such a notice
 /// is stored read, and the post is listed in `SnsIgnoredDataItem`.
@@ -31,7 +32,7 @@ pub const MOMENT_ACTION_COMMENT: u32 = 2;
 pub const MOMENT_ACTION_MENTION: u32 = 4;
 /// Notice types a deleted comment marks deleted (`type IN (2, 4, 8, 16)`).
 const RETRACTED_TYPES: &str = "2,4,8,16";
-const MAX_WRITES: usize = 8192;
+pub(super) const MAX_WRITES: usize = 8192;
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 /// One action of a notice (`micromsg.SnsAction`), the fields the official
@@ -510,25 +511,56 @@ fn delete_post(tx: &Transaction<'_>, tid: u64) -> Result<()> {
     Ok(())
 }
 
-fn retract(tx: &Transaction<'_>, feed_id: u64, comment_id: i32, comment64_id: u64) -> Result<()> {
-    let feed = tid_parts(feed_id).0;
+/// The `SnsMessage_tmp3` condition naming the notices a deleted comment
+/// marks deleted, with its values, or `None` when the deletion names neither
+/// comment ID: the official condition then matches nothing here rather than
+/// every notice of the post.
+pub(super) fn retract_condition(
+    feed_id: u64,
+    comment_id: i32,
+    comment64_id: u64,
+) -> Option<(String, Vec<Value>)> {
     let (column, value) = if comment64_id != 0 {
         ("comment64_id", comment64_id as i64)
     } else if comment_id > 0 {
         ("comment_id", i64::from(comment_id))
     } else {
-        // The official condition names neither ID; nothing is matched here
-        // rather than every notice of the post.
+        return None;
+    };
+    let condition = format!("feed_id IS ?1 AND {column}=?2 AND type IN ({RETRACTED_TYPES})");
+    Some((
+        condition,
+        vec![Value::Integer(tid_parts(feed_id).0), Value::Integer(value)],
+    ))
+}
+
+fn retract(tx: &Transaction<'_>, feed_id: u64, comment_id: i32, comment64_id: u64) -> Result<()> {
+    let Some((condition, values)) = retract_condition(feed_id, comment_id, comment64_id) else {
         return Ok(());
     };
     tx.execute(
-        &format!(
-            "UPDATE SnsMessage_tmp3 SET is_unread=0,del_status=1 \
-             WHERE feed_id IS ?1 AND {column}=?2 AND type IN ({RETRACTED_TYPES})"
-        ),
-        params![feed, value],
+        &format!("UPDATE SnsMessage_tmp3 SET is_unread=0,del_status=1 WHERE {condition}"),
+        params_from_iter(values),
     )?;
     Ok(())
+}
+
+/// The `SnsMessage_tmp3` condition naming a staged notice once stored, with
+/// its values: its client ID, or for an empty client ID, a notice of the same
+/// post and type with the same action bytes (see [`put_notice`]).
+pub(super) fn notice_condition(n: &StagedMomentNotice) -> (&'static str, Vec<Value>) {
+    if n.client_id.is_empty() {
+        (
+            "client_id='' AND feed_id IS ?1 AND type=?2 AND serialized_comment_buf=?3",
+            vec![
+                Value::Integer(tid_parts(n.feed_id).0),
+                Value::Integer(i64::from(n.kind)),
+                Value::Blob(n.comment_buf.clone()),
+            ],
+        )
+    } else {
+        ("client_id=?1", vec![Value::Text(n.client_id.clone())])
+    }
 }
 
 fn put_notice(tx: &Transaction<'_>, n: &StagedMomentNotice) -> Result<()> {
@@ -554,20 +586,12 @@ fn put_notice(tx: &Transaction<'_>, n: &StagedMomentNotice) -> Result<()> {
     // carry who acted, when, the text and the comment IDs. Applying a staged
     // reply again after a restart then adds nothing; the one difference from
     // adding every such notice is that byte-identical actions are kept once.
-    let stored: bool = if n.client_id.is_empty() {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE client_id='' AND feed_id IS ?1 \
-             AND type=?2 AND serialized_comment_buf=?3)",
-            params![tid_parts(n.feed_id).0, n.kind, n.comment_buf],
-            |r| r.get(0),
-        )?
-    } else {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE client_id=?1)",
-            [&n.client_id],
-            |r| r.get(0),
-        )?
-    };
+    let (condition, values) = notice_condition(n);
+    let stored: bool = tx.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE {condition})"),
+        params_from_iter(values),
+        |r| r.get(0),
+    )?;
     if stored {
         return Ok(());
     }

@@ -1,7 +1,7 @@
 ---
 title: HTTP API
 description: 发出第一个请求，然后了解 Daemon 的 /v1 API 如何组织、如何接收事件，以及如何安全地发送消息。
-sourceHash: "6a6cf0a08abf"
+sourceHash: "198956939a50"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -83,6 +83,8 @@ curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?n
 新消息以 `message.committed` 事件的形式到达，其 `data` 包含 `messageId` 和 `threadId`。使用 `GET /messages/{messageId}` 获取该消息。每个事件都有一个只会增大的 `cursor`。
 
 其他事件报告已保存数据的变化。例如，当已保存群聊的名称、通知设置、群公告或成员发生变化时，会触发 `group.updated`。收到后请重新读取该群。
+
+朋友圈通知（你的动态或评论收到的点赞、评论、回复或 @ 提醒）保存后，会以 `moment_notice.committed` 的形式到达。其 `data` 与 `GET /moment-notices` 返回的通知相同，`id` 也相同，因此无需再次获取。`moment_notice.removed` 携带因被删除的评论而从列表中移除的通知的 `id`、`momentId` 和 `commentId`；请忽略你未见过的 `id`。
 
 - **起点。** 没有游标时，事件流从日志开头开始。添加 `?newest=true`，即可只接收此后的事件。
 - **续传。** 断线或重启后，使用 `?after=CURSOR` 或标准的 `Last-Event-ID` 请求头重新连接，Daemon 会重放你错过的事件。
