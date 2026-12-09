@@ -668,8 +668,9 @@ fn a_refused_photo_is_a_service_refusal_and_no_connection_sends_nothing() {
     assert!(matches!(refusal.service, Service::CdnUpload));
     assert_eq!(refusal.code, -5_103_059);
     assert_eq!(refusing.requests().len(), 1);
-    // The CDN closes the connection after the request: the error says where.
-    let reset = Streams::new(0, |_| vec![]);
+    // The CDN closes the connection after the request: the error says where
+    // and shows the reply bytes that came first.
+    let reset = Streams::new(0, |_| b"HTTP/1.".to_vec());
     let error = block_on(upload_sns(
         &routes(),
         &photo(),
@@ -682,7 +683,8 @@ fn a_refused_photo_is_a_service_refusal_and_no_connection_sends_nothing() {
     assert!(
         message
             .starts_with("Moments photo upload to 9.9.9.9:443 (SnsDnsInfo 9.9.9.9 ports 443,80)")
-            && message.contains("closed before its reply, 0 reply bytes received"),
+            && message.contains("closed before its reply, after sending, 7 reply bytes received")
+            && message.contains("(first 7: 485454502f312e)"),
         "{message}"
     );
     // Every address refuses the connection: nothing was sent.

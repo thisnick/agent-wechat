@@ -16,6 +16,9 @@ const WRITE_CHUNK_BYTES: usize = 256 * 1024;
 /// Most reply frames read for one photo (progress frames, then the result).
 const MAX_REPLY_FRAMES: usize = 64;
 const READ_BYTES: usize = 16 * 1024;
+/// Reply bytes kept to show in an error when a reply is cut short or
+/// unreadable. A reply carries no account data before its fields.
+const SHOWN_REPLY_BYTES: usize = 64;
 
 pub(super) struct Link<'a> {
     streams: &'a dyn StreamTransport,
@@ -121,9 +124,13 @@ async fn photo_on(
     }
     let mut buffer = Vec::new();
     let mut received = 0;
+    // The first reply bytes, shown when the reply is cut short or unreadable.
+    let mut first = Vec::new();
     let mut frames = 0;
     loop {
-        while let Some((used, fields)) = reply_frame(&buffer)? {
+        while let Some((used, fields)) =
+            reply_frame(&buffer).with_context(|| reply_note(received, &first))?
+        {
             buffer.drain(..used);
             frames += 1;
             ensure!(
@@ -138,13 +145,26 @@ async fn photo_on(
         let before = buffer.len();
         let more = read_more(stream, &mut buffer, timeout)
             .await
-            .with_context(|| format!("after sending, {received} reply bytes received"))?;
+            .with_context(|| reply_note(received, &first))?;
         ensure!(
             more,
-            "Moments upload connection closed before its reply, {received} reply bytes received"
+            "Moments upload connection closed before its reply, {}",
+            reply_note(received, &first)
         );
-        received += buffer.len() - before;
+        let new = &buffer[before..];
+        let room = SHOWN_REPLY_BYTES.saturating_sub(first.len());
+        first.extend(&new[..new.len().min(room)]);
+        received += new.len();
     }
+}
+
+/// How much of a reply arrived, with its first bytes in hex.
+fn reply_note(received: usize, first: &[u8]) -> String {
+    format!(
+        "after sending, {received} reply bytes received (first {}: {})",
+        first.len(),
+        hex::encode(first)
+    )
 }
 
 async fn step_on(
