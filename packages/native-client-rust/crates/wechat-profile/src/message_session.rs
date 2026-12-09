@@ -1,0 +1,313 @@
+//! Reconciling a committed message into its desktop session, and into the
+//! folded-chats holder row when its chat is folded.
+//!
+//! The holder row (`SessionTable` `@placeholder_foldgroup`, shown as
+//! "Minimized Groups") is merged as Linux 4.1.13.26's `CoCheckMsgBoxMessage`
+//! merges it on the message-merge path, for every message saved into a folded
+//! chat: incoming, own, synced, system messages and pats. Recalls take their
+//! own session writer and never reach it, and neither do session repairs of
+//! an existing message. Each merge:
+//!
+//! - creates the row on demand (`type` 0, empty `draft`, zero unread markers,
+//!   `last_clear_unread_timestamp` 0) and clears any `SessionDeleteTable`
+//!   entry for it;
+//! - adds the unread the chat got for this message to `unread_count` (pats
+//!   and own messages add 0), floored at 0, never recounting other rows;
+//! - forces `is_hidden` to 0 and clears the send-failed bits of `status`
+//!   (this writer saves only accepted messages, so it never sets them);
+//! - when the message is not older than the row's (or the row has no
+//!   summary), sets `summary` to the chat's own summary, `last_timestamp` and
+//!   `sort_timestamp` to the message time, the last-message type columns, and
+//!   `last_msg_sender` to the sender (a group member's ID, not the group's)
+//!   with `last_sender_display_name` its remark, nickname or ID ("" for an own
+//!   message).
+//!
+//! Linux keeps, within one batch spanning several folded chats, the first
+//! chat in username order as the holder's source; this merges each message
+//! in turn, so the newest wins. `last_msg_ext_type` stays 0 here, as for the
+//! chat's own row. Folding, unfolding, reading or removing a chat never
+//! touches the holder row.
+use crate::projection::{check_known_table, identity, map_id, ownership, MessageSessionProjection};
+use crate::schema::quote_identifier;
+use crate::writer::{find_database, open_write};
+use crate::*;
+use md5::{Digest, Md5};
+use rusqlite::{params, OptionalExtension, Transaction};
+
+/// The session row the official client keeps for its folded chats.
+const FOLD_HOLDER: &str = "@placeholder_foldgroup";
+/// `status` bits a merge clears: the send-failed flags.
+const SEND_FAILED: i64 = 0xc00;
+
+/// Reconcile a committed message into a desktop session, preserving drafts,
+/// unrelated unread rows and preexisting counter/list discrepancies. It makes no
+/// server/phone read request and is retryable after a message-only commit.
+/// When the chat is folded and this intent saved the message, the folded-chats
+/// holder row (`@placeholder_foldgroup`) is merged in the same transaction.
+pub fn apply_message_session_projection(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &MessageSessionProjection,
+    options: &WriteOptions,
+) -> Result<()> {
+    ownership(location, keys, options)?;
+    identity(&input.peer)?;
+    if input.summary.len() > 4 * 1024 * 1024
+        || input.source.table != format!("Msg_{:x}", Md5::digest(input.peer.as_bytes()))
+    {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let messages = open_write(
+        location,
+        &input.source.database,
+        keys,
+        options.allow_plaintext,
+    )?;
+    crate::writer::exact_columns(
+        &messages,
+        &input.source.database,
+        &input.source.table,
+        crate::writer::MESSAGE_COLUMNS,
+    )?;
+    let local = input
+        .source
+        .local_id
+        .parse::<i64>()
+        .map_err(|_| ProfileError::InvalidMetadata)?;
+    let (server, time, kind, sort) = messages.query_row(
+        &format!(
+            "SELECT server_id,create_time,local_type,sort_seq FROM {} WHERE local_id=?1",
+            quote_identifier(&input.source.table)
+        ),
+        [local],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        },
+    )?;
+    // The official client never counts a pat as unread (`IsUnreadCountable`).
+    let pat = kind as u64 == crate::PAT_LOCAL_TYPE;
+    drop(messages);
+    // Only the official merge path writes the holder row, so only a message
+    // this intent saved is merged into it, never an adopted or repaired one.
+    let holder = if input.created_by_this_intent {
+        holder_sender(location, keys, input, options)?
+    } else {
+        None
+    };
+    let db = find_database(location, "session.db")?;
+    let mut c = open_write(location, &db, keys, options.allow_plaintext)?;
+    for t in [
+        "SessionTable",
+        "SessionUnreadListTable_1",
+        "SessionUnreadStatTable_1",
+    ] {
+        check_known_table(&c, t)?;
+    }
+    let tx = c.transaction()?;
+    let session = map_id(&tx, "Name2Id", "user_name", &input.peer)?;
+    let old=tx.query_row("SELECT unread_count,last_msg_locald_id,last_timestamp,last_clear_unread_timestamp FROM SessionTable WHERE username=?1",[&input.peer],|r|Ok((r.get::<_,Option<i64>>(0)?.unwrap_or(0),r.get::<_,Option<i64>>(1)?.unwrap_or(0),r.get::<_,Option<i64>>(2)?.unwrap_or(0),r.get::<_,Option<i64>>(3)?.unwrap_or(0)))).optional()?;
+    if old.is_none() {
+        tx.execute("INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,last_msg_ext_type)VALUES(?1,0,0,0,0,0,0,'','',0,0,0,0,0,0,0,'','',0)",[&input.peer])?;
+    }
+    let old = old.unwrap_or((0, 0, 0, 0));
+    if old.0 < 0 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let unread=tx.query_row("SELECT local_id,create_time FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",params![session,server],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
+    if unread.is_some_and(|v| v != (local, time)) {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let done = old.1 == local && old.2 == time;
+    if pat && input.created_by_this_intent && !done {
+        crate::pats::mark_first_unread_pat(&tx, &input.peer, local, sort)?;
+    }
+    let counted = !input.outgoing
+        && input.unread
+        && !pat
+        && input.created_by_this_intent
+        && unread.is_none()
+        && !done
+        && old.3 < time;
+    if counted {
+        // A newer sidebar summary is not a read marker: sync may arrive out of
+        // order. Only an intent-owned new row and the explicit local clear cutoff
+        // permit this addition; imported/adopted rows never regain unread.
+        tx.execute("INSERT INTO SessionUnreadListTable_1(username_id,server_id,local_id,create_time)VALUES(?1,?2,?3,?4)",params![session,server,local,time])?;
+        tx.execute("UPDATE SessionTable SET unread_first_msg_srv_id=CASE WHEN unread_count=0 THEN ?1 ELSE unread_first_msg_srv_id END,unread_count=unread_count+1 WHERE username=?2",params![server,input.peer])?;
+    }
+    if old.2 <= time && (old.2 < time || old.1 <= local) {
+        let sender = if input.peer.ends_with("@chatroom") {
+            input.sender.as_deref().unwrap_or("")
+        } else {
+            ""
+        };
+        let display = if input.peer.ends_with("@chatroom") {
+            input.sender_display.as_deref().unwrap_or("")
+        } else {
+            ""
+        };
+        tx.execute("UPDATE SessionTable SET summary=?1,last_timestamp=?2,sort_timestamp=?2,last_msg_locald_id=?3,last_msg_type=?4,last_msg_sub_type=?5,last_msg_sender=?6,last_sender_display_name=?7,last_msg_ext_type=0 WHERE username=?8",params![input.summary,time,local,kind&0x7fffffff,kind>>32,sender,display,input.peer])?;
+    }
+    // A retry after this transaction committed finds the chat's row done and
+    // leaves the holder alone; the holder's unread follows the chat's.
+    if let Some(sender) = holder.filter(|_| !done) {
+        let message = HolderMessage {
+            summary: &input.summary,
+            time,
+            local,
+            kind,
+            unread: i64::from(counted),
+        };
+        merge_fold_holder(&tx, &sender, &message)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The holder row's sender columns for a message in a folded chat.
+struct HolderSender {
+    sender: String,
+    display: String,
+}
+
+/// The message a holder merge records.
+struct HolderMessage<'a> {
+    summary: &'a str,
+    time: i64,
+    local: i64,
+    kind: i64,
+    /// The unread the chat got for this message: 0 or 1.
+    unread: i64,
+}
+
+/// The sender columns for the holder row when the message's chat is folded,
+/// read from `contact.db` with the fold rule of
+/// [`ProfileReader::thread_folded`]. `None` when it isn't folded, or the
+/// profile has no `contact.db` or contact row to say so.
+fn holder_sender(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &MessageSessionProjection,
+    options: &WriteOptions,
+) -> Result<Option<HolderSender>> {
+    let Ok(db) = find_database(location, "contact.db") else {
+        return Ok(None);
+    };
+    let c = open_write(location, &db, keys, options.allow_plaintext)?;
+    check_known_table(&c, "contact")?;
+    let row = c
+        .query_row(
+            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer FROM contact WHERE username=?1",
+            [&input.peer],
+            crate::reader::raw,
+        )
+        .optional()?;
+    let folded = row.is_some_and(|fields| {
+        crate::reader::thread_previews::row_folded(&input.peer, &fields) == Some(true)
+    });
+    if !folded {
+        return Ok(None);
+    }
+    let sender = match &input.sender {
+        Some(sender) => sender.clone(),
+        // An incoming direct message's sender is the chat.
+        None if !input.outgoing && !input.peer.ends_with("@chatroom") => input.peer.clone(),
+        None => String::new(),
+    };
+    let display = if input.outgoing || sender.is_empty() {
+        String::new()
+    } else {
+        let names = c
+            .query_row(
+                "SELECT remark,nick_name FROM contact WHERE username=?1",
+                [&sender],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (remark, nick) = names.unwrap_or_default();
+        [remark, nick]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.is_empty())
+            .unwrap_or_else(|| sender.clone())
+    };
+    Ok(Some(HolderSender { sender, display }))
+}
+
+/// Merge one message into the holder row inside the session transaction.
+fn merge_fold_holder(
+    tx: &Transaction<'_>,
+    sender: &HolderSender,
+    message: &HolderMessage<'_>,
+) -> Result<()> {
+    let existing = tx
+        .query_row(
+            "SELECT last_timestamp,summary FROM SessionTable WHERE username=?1",
+            [FOLD_HOLDER],
+            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    let kind = (message.kind & 0x7fff_ffff, message.kind >> 32);
+    let Some((last, summary)) = existing else {
+        tx.execute(
+            "INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,\
+             unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,\
+             status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,\
+             last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,\
+             last_msg_ext_type)VALUES(?1,0,?2,0,0,0,0,?3,'',0,?4,?4,0,?5,?6,?7,?8,?9,0)",
+            params![
+                FOLD_HOLDER,
+                message.unread.max(0),
+                message.summary,
+                message.time,
+                message.local,
+                kind.0,
+                kind.1,
+                sender.sender,
+                sender.display
+            ],
+        )?;
+        // Linux clears a deletion record for the row it creates. A deletion
+        // table of an unknown layout is left alone.
+        if check_known_table(tx, "SessionDeleteTable").is_ok() {
+            tx.execute(
+                "DELETE FROM SessionDeleteTable WHERE username=?1",
+                [FOLD_HOLDER],
+            )?;
+        }
+        return Ok(());
+    };
+    tx.execute(
+        "UPDATE SessionTable SET unread_count=MAX(0,coalesce(unread_count,0)+?2),is_hidden=0,\
+         status=coalesce(status,0)&~?3 WHERE username=?1",
+        params![FOLD_HOLDER, message.unread, SEND_FAILED],
+    )?;
+    if last.unwrap_or(0) <= message.time || summary.unwrap_or_default().is_empty() {
+        tx.execute(
+            "UPDATE SessionTable SET summary=?2,last_timestamp=?3,sort_timestamp=?3,\
+             last_msg_locald_id=?4,last_msg_type=?5,last_msg_sub_type=?6,last_msg_sender=?7,\
+             last_sender_display_name=?8,last_msg_ext_type=0 WHERE username=?1",
+            params![
+                FOLD_HOLDER,
+                message.summary,
+                message.time,
+                message.local,
+                kind.0,
+                kind.1,
+                sender.sender,
+                sender.display
+            ],
+        )?;
+    }
+    Ok(())
+}

@@ -447,3 +447,75 @@ fn chat_lists_filter_on_fold_and_hide_the_fold_holder() {
         .catalog_page("one", "contacts", None, &contacts)
         .is_err());
 }
+
+#[test]
+fn a_synced_message_in_a_folded_chat_writes_the_holder_row_lists_still_hide() {
+    use super::super::super::sync_projection::encrypted_roundtrip::{add, state};
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&directory.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::new(store, None).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    // A saved contact whose chat is folded: field 37 = 0x80 in a rebuilt row.
+    let folded = STANDARD.encode([0x50, 0xff, 0xff, 0xff, 0xff, 0x0f, 0xa8, 0x02, 0x80, 0x01]);
+    let columns = [
+        ("local_type", number(1)),
+        ("flag", number(1)),
+        ("delete_flag", number(0)),
+        ("extra_buffer", SqlValue::Blob(folded)),
+    ];
+    save(&core, "peer", &columns);
+    let batch = |value: u64, sid: u64| {
+        let key = p::message(&[p::uint(1, 1), p::uint(2, value)]).unwrap();
+        wechat_protocol::wire::SyncBatch {
+            code: 0,
+            flags: 0,
+            cursor: p::message(&[p::uint(1, 1), p::bytes(2, &key)]).unwrap(),
+            continuation: false,
+            commands: vec![add(
+                1,
+                "peer",
+                "synthetic_self",
+                b"Folded text",
+                sid,
+                sid as u32,
+            )],
+        }
+    };
+    core.commit_sync_batch("one", batch(1, 100), "fixture", "fixture")
+        .unwrap();
+    core.commit_sync_batch("one", batch(2, 101), "fixture", "fixture")
+        .unwrap();
+    let threads = core
+        .profile_reader_owned("one")
+        .unwrap()
+        .threads(&wechat_profile::ListQuery::default())
+        .unwrap();
+    let holder = threads
+        .items
+        .iter()
+        .find(|thread| thread.username == crate::thread_summaries::FOLD_HOLDER)
+        .expect("the holder row");
+    assert_eq!(holder.last_timestamp, Some(101));
+    assert_eq!(holder.hidden, Some(false));
+    let sender = &holder.raw_fields["last_msg_sender"];
+    assert_eq!(sender, &SqlValue::Text("peer".into()));
+    let peer = threads
+        .items
+        .iter()
+        .find(|thread| thread.username == "peer");
+    assert_eq!(holder.unread_count, peer.unwrap().unread_count);
+    let page = core
+        .catalog_page("one", "threads", None, &crate::CatalogQuery::default())
+        .unwrap();
+    let ids: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["peer"]);
+}

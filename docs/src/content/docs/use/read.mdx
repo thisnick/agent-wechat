@@ -193,6 +193,7 @@ The token needs `admin` scope to fold. The response is an operation. `folded=fal
 - **Folding a pinned chat also unpins it,** as the official client does. For a WeCom chat the unpin is a second request, sent only after WeChat accepts the fold.
 - **The new setting is saved once WeChat accepts it.** The official client saves it before WeChat replies. A WeCom chat's fold finishes when WeChat syncs the contact back.
 - **WeCom groups (`@im.chatroom`) can't be folded,** as in the official client.
+- **The profile's "Minimized Groups" row stays current.** Each message saved into a folded chat updates it, as the official client does, but chat lists leave it out.
 
 ## Follow new messages
 
