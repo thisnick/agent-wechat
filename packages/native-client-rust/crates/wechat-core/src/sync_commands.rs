@@ -93,7 +93,10 @@ impl Core {
             return Err(blocked.into());
         }
         self.retain_control_raw(account, command, receipt)?;
-        self.store.append_event_once(account, &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":4,"classification":"delete_contact_absent","projection":"no_change","policy":"linux_4_1_13_26","origin":origin})))?;
+        self.count_sync(crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::NoChange,
+            classification: "delete_contact_absent",
+        });
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }
@@ -155,11 +158,10 @@ impl Core {
             &state.own_username,
         ) {
             self.retain_control_raw(account, command, receipt)?;
-            self.store.append_event_once(
-                account,
-                &format!("control-no-local-effect:{receipt}"),
-                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":5,"messageType":51,"operationIds":control.operation_ids(),"classification":control.classification(),"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin})),
-            )?;
+            self.count_sync(crate::SyncWork::ControlObserved {
+                projection: crate::ControlProjection::NoLocalEffect,
+                classification: control.classification(),
+            });
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(None);
         }
@@ -168,11 +170,10 @@ impl Core {
             &state.own_username,
         ) {
             self.retain_control_raw(account, command, receipt)?;
-            self.store.append_event_once(
-                account,
-                &format!("control-no-local-effect:{receipt}"),
-                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":5,"messageType":10002,"classification":control.classification(),"projection":"no_local_effect","policy":"linux_4_1_13_26","origin":origin})),
-            )?;
+            self.count_sync(crate::SyncWork::ControlObserved {
+                projection: crate::ControlProjection::NoLocalEffect,
+                classification: control.classification(),
+            });
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(None);
         }
@@ -222,7 +223,7 @@ impl Core {
             account,
             command,
             receipt,
-            origin,
+            origin: _,
         } = step;
         if let Some(read) =
             crate::runtime::read_control::parse_remote_thread_read(message, &state.own_username)
@@ -273,11 +274,10 @@ impl Core {
             // and hidden sessions get an unread clear this writer skips,
             // so those stay blocked.
             if let Some(classification) = self.entry_read_completes(account, &read, receipt)? {
-                self.store.append_event_once(
-                    account,
-                    &format!("control-no-local-effect:{receipt}"),
-                    &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":5,"messageType":51,"operationIds":[2],"classification":classification,"projection":"no_further_effect","policy":"linux_4_1_13_26","origin":origin})),
-                )?;
+                self.count_sync(crate::SyncWork::ControlObserved {
+                    projection: crate::ControlProjection::NoFurtherEffect,
+                    classification,
+                });
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(true);
             }

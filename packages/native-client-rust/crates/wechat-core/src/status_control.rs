@@ -16,25 +16,17 @@ pub(super) enum NoLocalEffectStatus {
     EmptyHandOffMaster,
     EmptyHandOffMasterList,
     DeleteMessagesWithoutHandler,
-    /// Every op names an ID without a registered handler, in document order.
-    UnregisteredOperations(Vec<u32>),
+    /// Every op names an ID without a registered handler.
+    UnregisteredOperations,
 }
 
 impl NoLocalEffectStatus {
-    pub(super) fn operation_ids(&self) -> Vec<u32> {
-        match self {
-            Self::EmptyHandOffMaster | Self::EmptyHandOffMasterList => vec![11],
-            Self::DeleteMessagesWithoutHandler => vec![9],
-            Self::UnregisteredOperations(ids) => ids.clone(),
-        }
-    }
-
     pub(super) fn classification(&self) -> &'static str {
         match self {
             Self::EmptyHandOffMaster => "empty_handoff_master",
             Self::EmptyHandOffMasterList => "empty_handoff_master_list",
             Self::DeleteMessagesWithoutHandler => "delete_messages_without_handler",
-            Self::UnregisteredOperations(_) => "unregistered_operation",
+            Self::UnregisteredOperations => "unregistered_operation",
         }
     }
 }
@@ -124,8 +116,8 @@ pub(super) fn parse_no_local_effect_status(
             document.descendants().count() <= 4096,
             codes::UNSUPPORTED_STATUS_CONTROL
         );
-        if let Ok(ids) = unregistered_operations(&document) {
-            return Ok(NoLocalEffectStatus::UnregisteredOperations(ids));
+        if unregistered_operations(&document).is_ok() {
+            return Ok(NoLocalEffectStatus::UnregisteredOperations);
         }
         let identity = |value: &str| {
             !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)

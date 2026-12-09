@@ -37,7 +37,7 @@ mod group_notes;
 pub use group_handle::{group_change_is_repeatable, GroupAccount};
 mod loop_counts;
 mod qr_image;
-pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot, SyncWork};
+pub use loop_counts::{ControlProjection, LoopGuard, LoopKind, LoopSnapshot, SyncWork};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};

@@ -1861,7 +1861,8 @@ impl Core {
             };
             let complete = result.unwrap_or(false);
             self.store
-                .record_media_writeback_scan(account, family, id, complete)?;
+                .record_media_writeback_scan(account, family, id)?;
+            self.count_sync(crate::SyncWork::MediaWritebackExamined);
             if complete {
                 repaired += 1;
             } else {

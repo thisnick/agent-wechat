@@ -234,7 +234,7 @@ async fn openim_operation_reports_only_the_numeric_service_failure() {
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
     let op = core
-        .start_operation("one", "metadata", |_, _| async {
+        .start_operation("one", wechat_store::OperationKind::Metadata, |_, _| async {
             Err(wechat_protocol::openim::OpenImServiceError { service_code: -42 }.into())
         })
         .unwrap();

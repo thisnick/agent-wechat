@@ -170,17 +170,23 @@ fn missed_call_is_the_official_row_and_counts_as_unread() {
     assert_eq!(call_rows(&core, "peer").len(), 1);
     assert_eq!(events(&store, "message.committed").len(), 1);
     assert!(store.runtime("one", "missed-again").unwrap().is_some());
-    let observed = events(&store, "account.control_observed");
-    assert_eq!(observed.len(), 1);
-    assert_eq!(observed[0]["classification"], "call_record_for_saved_call");
+    let observed = |classification: &'static str| {
+        core.sync_counts()
+            .get(&crate::SyncWork::ControlObserved {
+                projection: crate::ControlProjection::NoLocalEffect,
+                classification,
+            })
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(observed("call_record_for_saved_call"), 1);
     // After a restart, which forgets saved calls, the saved server ID still
     // keeps it out.
     *core.seen_call_bubbles.lock().unwrap() = Default::default();
     core.apply_sync_command("one", &call, "missed-after-restart", "live")
         .unwrap();
     assert_eq!(call_rows(&core, "peer").len(), 1);
-    let observed = events(&store, "account.control_observed");
-    assert_eq!(observed[1]["classification"], "call_record_already_saved");
+    assert_eq!(observed("call_record_already_saved"), 1);
 }
 
 #[test]
@@ -276,19 +282,20 @@ fn records_the_client_saves_nothing_for_finish_without_a_row() {
     assert!(call_rows(&core, "peer").is_empty());
     assert!(session(&core, "peer").is_none());
     assert!(events(&store, "message.committed").is_empty());
-    let observed = events(&store, "account.control_observed");
-    let classes: Vec<_> = observed
-        .iter()
-        .map(|event| event["classification"].as_str().unwrap())
-        .collect();
+    let counts = core.sync_counts();
     assert_eq!(
-        classes,
-        [
-            "call_record_without_call",
-            "unreadable_call_record",
-            "unreadable_call_record",
-            "call_record_without_call"
-        ]
+        counts.get(&crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::NoLocalEffect,
+            classification: "call_record_without_call",
+        }),
+        Some(&2)
+    );
+    assert_eq!(
+        counts.get(&crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::NoLocalEffect,
+            classification: "unreadable_call_record",
+        }),
+        Some(&2)
     );
 }
 
@@ -413,8 +420,13 @@ fn a_second_bubble_for_a_saved_call_is_not_saved() {
     assert_eq!(row.server_message_id.as_deref(), Some("760"));
     assert_eq!(events(&store, "message.committed").len(), 1);
     assert_eq!(session(&core, "peer").unwrap().unread_count, Some(1));
-    let observed = events(&store, "account.control_observed");
-    assert_eq!(observed[0]["classification"], "call_record_for_saved_call");
+    assert_eq!(
+        core.sync_counts().get(&crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::NoLocalEffect,
+            classification: "call_record_for_saved_call",
+        }),
+        Some(&1)
+    );
     // Another call is saved.
     let other = bubble(1, 1, "Not answered", 1_800_000_800_000);
     core.apply_sync_command(
@@ -498,7 +510,10 @@ fn a_retry_after_the_row_was_written_finishes_it_once() {
     assert_eq!(call_rows(&core, "peer").len(), 1);
     assert_eq!(events(&store, "message.committed").len(), 1);
     // It was finished as this receipt's own row, not dropped as a duplicate.
-    assert!(events(&store, "account.control_observed").is_empty());
+    assert!(!core
+        .sync_counts()
+        .keys()
+        .any(|work| matches!(work, crate::SyncWork::ControlObserved { .. })));
     assert_eq!(session(&core, "peer").unwrap().unread_count, Some(1));
 }
 

@@ -5,8 +5,9 @@
 // each by label (the database and the store call); account lock acquisitions
 // by caller; and its background loops' passes begun, passes under way and
 // loops running, read both before (`loopsBefore`) and after (`loops`) the
-// store counts; and its sync work (`sync`: push notices, sync batches and
-// profile checkpoints), which the soak doesn't check. They count from the hub's start and live in memory, so a
+// store counts; and its sync and diagnostic work (`sync`: push notices, sync
+// batches, profile checkpoints, contact/WeCom syncs, auto-downloads and
+// observed controls), which the soak doesn't check. They count from the hub's start and live in memory, so a
 // restart sets them back to zero.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";

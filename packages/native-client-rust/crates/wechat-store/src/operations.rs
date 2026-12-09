@@ -572,7 +572,7 @@ impl Store {
         self.control(&op.account_id,|db|{
             let tx=db.transaction()?;
             let changed=tx.execute("INSERT INTO operations VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET state=excluded.state,result_json=excluded.result_json,updated_at=excluded.updated_at WHERE operations.state NOT IN ('cancelled','succeeded','failed','expired','rejected','needs_login','needs_review') OR operations.state=excluded.state",params![op.id,op.kind,op.state,serde_json::to_string(&op.result)?,op.created_at,op.updated_at])?;
-            if changed==1 {
+            if changed == 1 && OperationKind::name_emits_events(&op.kind) {
                 crate::insert_event(&tx, &OperationUpdatedEvent::of(op), &op.updated_at)?;
                 crate::trim_events(&tx)?;
             }
@@ -597,12 +597,20 @@ impl Store {
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };
             let now = chrono::Utc::now().to_rfc3339();
+            let mut wrote_event = false;
             for (id, kind) in &rows {
                 tx.execute("UPDATE operations SET state='failed',result_json=?1,updated_at=?2 WHERE id=?3", params![serde_json::to_string(&serde_json::json!({"code":"operation_interrupted","stagedDataRetained":true}))?,now,id])?;
-                if kind == "login" {
+                let parsed = OperationKind::from_name(kind);
+                if parsed == Some(OperationKind::Login) {
                     tx.execute("DELETE FROM runtime WHERE key=?1", [format!("qr:{id}")])?;
                 }
-                crate::insert_event(&tx, &OperationUpdatedEvent::new(id, kind, "failed"), &now)?;
+                if parsed.is_none_or(OperationKind::emits_events) {
+                    crate::insert_event(&tx, &OperationUpdatedEvent::new(id, kind, "failed"), &now)?;
+                    wrote_event = true;
+                }
+            }
+            if wrote_event {
+                crate::trim_events(&tx)?;
             }
             tx.commit()?;
             Ok(rows.len())

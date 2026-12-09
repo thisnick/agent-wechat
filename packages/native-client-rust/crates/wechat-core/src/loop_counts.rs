@@ -47,8 +47,41 @@ impl fmt::Display for LoopKind {
     }
 }
 
-/// Sync work counted in memory rather than appended to the account event
-/// log, where one entry per item crowded out the events consumers replay.
+/// How the daemon treated an observed sync or metadata control that left
+/// profile state unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ControlProjection {
+    /// Skipped as handled; raw bytes and a skip label remain in the sidecar.
+    Skipped,
+    /// Examined and confirmed to have no local profile effect in this build.
+    NoLocalEffect,
+    /// Supported partial effect already applied; nothing further to do.
+    NoFurtherEffect,
+    /// Target was already absent, so no profile mutation was needed.
+    NoChange,
+    /// Ignored by the native dispatcher on this build.
+    NotApplicable,
+    /// Contact record could not be decoded and was left untouched.
+    Unreadable,
+}
+
+impl ControlProjection {
+    /// The name the counts report uses.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Skipped => "skipped",
+            Self::NoLocalEffect => "no_local_effect",
+            Self::NoFurtherEffect => "no_further_effect",
+            Self::NoChange => "no_change",
+            Self::NotApplicable => "not_applicable_current_build",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// Sync and background work counted in memory rather than appended to the
+/// account event log, where one entry per item crowded out the events
+/// consumers replay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SyncWork {
     /// A push notice acted on.
@@ -57,22 +90,87 @@ pub enum SyncWork {
     SyncBatch,
     /// A sync position published to the official profile.
     ProfileCheckpoint,
+    /// A contact sync batch received and staged.
+    ContactSyncBatch,
+    /// A contact sync pass caught up to the server cursor.
+    ContactSyncCaughtUp,
+    /// A WeChat Work sync batch (CGI 810 or 15031) received and staged.
+    OpenImSyncBatch,
+    /// A WeChat Work contact sync reset (CGI 15031).
+    OpenImSyncReset,
+    /// A WeChat Work sync request failed or was rejected.
+    OpenImSyncFailed,
+    /// A WeChat Work contact sync hit its per-trigger page limit.
+    OpenImSyncPageLimit,
+    /// A WeChat Work lookup or label job failed or was unreadable.
+    OpenImJobFailed,
+    /// A contact remark lookup retried on an unreadable reply.
+    ContactLookupRetrying,
+    /// A contact remark lookup was dropped after reaching max attempts.
+    ContactLookupDropped,
+    /// An automatic media download job was admitted.
+    AutoDownloadAdmitted,
+    /// An automatic media download could not be queued or admitted.
+    AutoDownloadUnavailable,
+    /// A saved attachment or media job was examined for profile writeback.
+    MediaWritebackExamined,
+    /// Saved login credentials were projected into the official profile.
+    CredentialsProjected,
+    /// Profile recovery failed and requires attention.
+    ProfileRecoveryPending,
+    /// A managed profile's databases were converted to WAL journaling.
+    ProfileWalConverted,
+    /// Managed profile WAL conversion was skipped after an error.
+    ProfileWalConversionSkipped,
+    /// A sync or metadata control was observed without mutating profile state,
+    /// by projection outcome and classification.
+    ControlObserved {
+        projection: ControlProjection,
+        classification: &'static str,
+    },
 }
 
 impl SyncWork {
-    /// The name the counts report uses.
+    /// The static name for non-parameterized variants.
     pub fn name(self) -> &'static str {
         match self {
             Self::PushNotice => "pushNotice",
             Self::SyncBatch => "syncBatch",
             Self::ProfileCheckpoint => "profileCheckpoint",
+            Self::ContactSyncBatch => "contactSyncBatch",
+            Self::ContactSyncCaughtUp => "contactSyncCaughtUp",
+            Self::OpenImSyncBatch => "openimSyncBatch",
+            Self::OpenImSyncReset => "openimSyncReset",
+            Self::OpenImSyncFailed => "openimSyncFailed",
+            Self::OpenImSyncPageLimit => "openimSyncPageLimit",
+            Self::OpenImJobFailed => "openimJobFailed",
+            Self::ContactLookupRetrying => "contactLookupRetrying",
+            Self::ContactLookupDropped => "contactLookupDropped",
+            Self::AutoDownloadAdmitted => "autoDownloadAdmitted",
+            Self::AutoDownloadUnavailable => "autoDownloadUnavailable",
+            Self::MediaWritebackExamined => "mediaWritebackExamined",
+            Self::CredentialsProjected => "credentialsProjected",
+            Self::ProfileRecoveryPending => "profileRecoveryPending",
+            Self::ProfileWalConverted => "profileWalConverted",
+            Self::ProfileWalConversionSkipped => "profileWalConversionSkipped",
+            Self::ControlObserved { .. } => "controlObserved",
         }
     }
 }
 
 impl fmt::Display for SyncWork {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
+        match self {
+            Self::ControlObserved {
+                projection,
+                classification,
+            } => write!(
+                f,
+                "controlObserved:{}:{classification}",
+                projection.as_str()
+            ),
+            other => f.write_str(other.name()),
+        }
     }
 }
 
@@ -217,5 +315,13 @@ mod tests {
             BTreeMap::from([(SyncWork::SyncBatch, 2)])
         );
         assert_eq!(SyncWork::ProfileCheckpoint.to_string(), "profileCheckpoint");
+        let skipped = SyncWork::ControlObserved {
+            projection: ControlProjection::Skipped,
+            classification: "status_notification",
+        };
+        assert_eq!(
+            skipped.to_string(),
+            "controlObserved:skipped:status_notification"
+        );
     }
 }
