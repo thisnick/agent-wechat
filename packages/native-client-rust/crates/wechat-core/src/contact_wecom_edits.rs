@@ -270,8 +270,6 @@ impl Core {
         )?))
     }
 
-    /// Whether WeChat has the WeCom chat pinned: what the newest pin edit
-    /// still waiting for sync set, or else the saved flag (`flag`).
     /// A WeCom chat's pin or mute as it will be once sync catches up: the
     /// newest edit of it still waiting for sync, otherwise the saved bit.
     fn wecom_setting(
