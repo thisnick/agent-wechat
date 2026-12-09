@@ -109,11 +109,15 @@ if [ -f "$JOB_DIR/pid" ] && [ ! -f "$JOB_DIR/exit_code" ]; then
     exit 1
   fi
 fi
-rm -f "$JOB_DIR/exit_code" "$JOB_DIR/exit_code.tmp" "$JOB_DIR/finished_at" "$JOB_DIR/pid"
+rm -f "$JOB_DIR/exit_code" "$JOB_DIR/exit_code.tmp" "$JOB_DIR/finished_at" "$JOB_DIR/pid" "$JOB_DIR/boot_id"
 : > "$JOB_DIR/output.log"
 printf '%s\\n' ${shellQuote(remoteCmd)} > "$JOB_DIR/command.txt"
 STARTED_AT="$(date +%s)"
 printf '%s\\n' "$STARTED_AT" > "$JOB_DIR/started_at"
+BOOT_ID="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
+if [ -n "$BOOT_ID" ]; then
+  printf '%s\\n' "$BOOT_ID" > "$JOB_DIR/boot_id"
+fi
 printf '%s' ${shellQuote(runnerScript)} > "$JOB_DIR/run.sh"
 chmod 700 "$JOB_DIR/run.sh"
 printf '%s\\n' "$JOB_ID" > "$JOBS_ROOT/latest"
@@ -217,11 +221,15 @@ LOG_PATH="$JOB_DIR/output.log"
 PID="$(cat "$JOB_DIR/pid" 2>/dev/null || true)"
 STARTED_AT="$(cat "$JOB_DIR/started_at" 2>/dev/null || true)"
 FINISHED_AT="$(cat "$JOB_DIR/finished_at" 2>/dev/null || true)"
+RECORDED_BOOT_ID="$(cat "$JOB_DIR/boot_id" 2>/dev/null || true)"
+CURRENT_BOOT_ID="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
 NOW="$(date +%s)"
 EXIT_CODE=""
 if [ -f "$JOB_DIR/exit_code" ]; then
   STATE="completed"
   EXIT_CODE="$(cat "$JOB_DIR/exit_code" 2>/dev/null || true)"
+elif [ -n "$RECORDED_BOOT_ID" ] && [ -n "$CURRENT_BOOT_ID" ] && [ "$RECORDED_BOOT_ID" != "$CURRENT_BOOT_ID" ]; then
+  STATE="lost"
 elif [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
   STATE="running"
 elif [ -f "$JOB_DIR/exit_code" ]; then
@@ -409,6 +417,7 @@ export async function handleDetachedInspect(
     acquireRemoteLock = null,
     markRemoteLockStopping = null,
     releaseRemoteLock = null,
+    extendSandboxTtl = null,
   },
 ) {
   if (opts.dryRun) {
@@ -496,12 +505,22 @@ export async function handleDetachedInspect(
     }
   };
 
+  const maybeExtendSandboxTtl = () => {
+    if (opts.subcommand !== "wait" || !extendSandboxTtl || !opts.ttl) return;
+    try {
+      extendSandboxTtl(box.id, opts.ttl);
+    } catch (extErr) {
+      console.error(`[boat] Warning: failed to extend sandbox TTL on ${box.id}: ${extErr.message}`);
+    }
+  };
+
   if (opts.subcommand === "logs" || opts.waitTimeout === 0) {
     const info = inspectRemoteJob({ jobId: opts.jobId, tailLines: opts.tail, logOffset: null });
     if (!info.found) {
       throw new Error(`No detached job${opts.jobId ? ` "${opts.jobId}"` : ""} found on ${targetName} (${box.id}).`);
     }
     if (info.state === "running") {
+      maybeExtendSandboxTtl();
       const payload = { sandboxName: targetName, sandboxId: box.id, ...info };
       emitJobResult(payload, { json: opts.json });
       if (!opts.json) {
@@ -548,6 +567,10 @@ export async function handleDetachedInspect(
     const jobId = info.jobId;
     const initiallyTerminal = info.state !== "running";
     let logOffset = info.logBytes;
+
+    if (info.state === "running") {
+      maybeExtendSandboxTtl();
+    }
 
     if (!opts.json) {
       emitJobResult({ sandboxName: targetName, sandboxId: box.id, ...info }, { json: false });

@@ -994,12 +994,13 @@ test("CLI wait/status handles running timeout (exit 124), --status inspection, a
     const remoteRepo = path.join(fakeHome, "agent-wechat");
     const pullDest = path.join(tmp, "pulled.txt");
     const stopLog = path.join(tmp, "stops.log");
+    const extendLog = path.join(tmp, "extends.log");
     const mockLockPath = path.join(tmp, "mock-run.lock");
     fs.mkdirSync(remoteRepo, { recursive: true });
     fs.writeFileSync(path.join(remoteRepo, "artifact.txt"), "built-artifact\n");
 
     // Fake `boat` CLI that executes `boat exec` locally with HOME=fakeHome, redirects
-    // `/tmp/aw-boat-run.lock` into tmp, handles `list`, `scp`, and logs `stop`.
+    // `/tmp/aw-boat-run.lock` into tmp, handles `list`, `extend`, `scp`, and logs `stop`.
     const fakeBoat = path.join(tmp, "boat");
     fs.writeFileSync(
       fakeBoat,
@@ -1012,6 +1013,10 @@ const args = process.argv.slice(2).filter((a) => a !== "--no-update");
 const cmd = args[0];
 if (cmd === "list") {
   console.log(JSON.stringify({ sandboxes: [{ id: "bx_mock1", name: "aw-build-mock", state: "idle", type: "large" }] }));
+  process.exit(0);
+}
+if (cmd === "extend") {
+  fs.appendFileSync(${JSON.stringify(extendLog)}, args.join(" ") + "\\n");
   process.exit(0);
 }
 if (cmd === "stop") {
@@ -1070,10 +1075,11 @@ process.exit(1);
     assert.equal(statusJson.state, "running");
     assert.ok(!fs.existsSync(stopLog));
 
-    // 2. Bounded wait with --wait-timeout 0 returns 124 (still running) and does NOT stop sandbox.
-    const timeoutRes = runCli(["wait", "--name", "aw-build-mock", "--job-id", "mock-job", "--wait-timeout", "0", "--json"]);
+    // 2. Bounded wait with --wait-timeout 0 returns 124 (still running), refreshes TTL, and does NOT stop sandbox.
+    const timeoutRes = runCli(["wait", "--name", "aw-build-mock", "--job-id", "mock-job", "--wait-timeout", "0", "--ttl", "7200", "--json"]);
     assert.equal(timeoutRes.status, EXIT_CODE_STILL_RUNNING, timeoutRes.stderr);
     assert.ok(!fs.existsSync(stopLog));
+    assert.match(fs.readFileSync(extendLog, "utf8"), /extend bx_mock1 --ttl 7200/);
 
     // 3. Wait until completion with --pull: exits 0, pulls artifact, acquires stopping lock, and stops sandbox.
     const doneRes = runCli([
@@ -1124,6 +1130,20 @@ process.exit(1);
     const lostWait = runCli(["wait", "--name", "aw-build-mock", "--job-id", "lost-oom", "--wait-timeout", "1", "--json"]);
     assert.equal(lostWait.status, 1);
     assert.ok(!fs.existsSync(mockLockPath), "lost job wait should release detached-lost-oom lock");
+
+    // 7. A mismatched kernel boot_id reports `lost` even if the recorded PID now belongs to another live process.
+    if (fs.existsSync("/proc/sys/kernel/random/boot_id")) {
+      const rebootJobDir = path.join(fakeHome, ".local/share/agent-wechat-boat/jobs/rebooted-job");
+      fs.mkdirSync(rebootJobDir, { recursive: true });
+      fs.writeFileSync(path.join(rebootJobDir, "pid"), `${process.pid}\n`);
+      fs.writeFileSync(path.join(rebootJobDir, "boot_id"), "00000000-0000-0000-0000-000000000000\n");
+      fs.writeFileSync(path.join(rebootJobDir, "started_at"), "1700000000\n");
+      fs.writeFileSync(mockLockPath, "active:detached-rebooted-job\n");
+      const rebootWait = runCli(["wait", "--name", "aw-build-mock", "--job-id", "rebooted-job", "--wait-timeout", "1", "--json"]);
+      assert.equal(rebootWait.status, 1);
+      assert.equal(JSON.parse(rebootWait.stdout).state, "lost");
+      assert.ok(!fs.existsSync(mockLockPath), "rebooted lost job wait should release stale lock");
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

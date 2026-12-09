@@ -1005,6 +1005,7 @@ async function main(argv = process.argv.slice(2)) {
       acquireRemoteLock,
       markRemoteLockStopping,
       releaseRemoteLock,
+      extendSandboxTtl: (id, ttl) => runBoat(["extend", id, "--ttl", String(ttl)]),
     });
   }
 
