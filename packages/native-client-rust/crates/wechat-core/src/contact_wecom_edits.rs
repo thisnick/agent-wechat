@@ -6,7 +6,8 @@
 use super::*;
 use wechat_protocol::openim::{self, OpenImContactRecord, OpenImOplog};
 
-/// A setting of a WeCom contact's chat, changed with CGI 806.
+/// A contact setting kept as one `contact.flag` bit. A WeCom contact's is
+/// changed with CGI 806; an ordinary contact's star or block with CGI 681.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContactFlag {
@@ -14,6 +15,10 @@ pub enum ContactFlag {
     Pin,
     /// Mute the chat (type 5); `contact.flag` bit `0x200` after sync.
     Mute,
+    /// Star the contact (type 6); bit `0x40`.
+    Star,
+    /// Block the contact (type 2); bit `0x08`.
+    Block,
 }
 
 impl ContactFlag {
@@ -22,6 +27,8 @@ impl ContactFlag {
         match self {
             Self::Pin => 0x800,
             Self::Mute => 0x200,
+            Self::Star => 0x40,
+            Self::Block => 0x08,
         }
     }
 
@@ -30,6 +37,8 @@ impl ContactFlag {
         match self {
             Self::Pin => OpenImOplog::SetTop { username, on },
             Self::Mute => OpenImOplog::SetMute { username, on },
+            Self::Star => OpenImOplog::SetStar { username, on },
+            Self::Block => OpenImOplog::SetBlackList { username, on },
         }
     }
 }
@@ -49,6 +58,7 @@ pub(in crate::runtime) fn wecom_chat_setting(
         username: username.clone(),
         flag,
         on,
+        expected_version: None,
     })
 }
 
@@ -58,7 +68,7 @@ pub(super) fn wecom_edit_target(action: &ContactMutation) -> Option<&str> {
     edited_setting(action).map(|(username, _)| username)
 }
 
-fn saved_flag(contact: &wechat_profile::Contact) -> Result<u32> {
+pub(super) fn saved_flag(contact: &wechat_profile::Contact) -> Result<u32> {
     match contact.raw_fields.get("flag") {
         Some(wechat_profile::SqlValue::Integer(value)) => Ok(value
             .parse::<u32>()
@@ -175,6 +185,32 @@ impl Core {
         {
             return Ok(None);
         }
+        Ok(Some(openim::oplog_request(&flag.change(username, on))?))
+    }
+
+    /// Star or block a saved WeCom contact (type 6 or 2) against the version
+    /// returned with the contact. A setting already in place, with no earlier
+    /// edit of it still waiting for sync, sends nothing, so a repeat succeeds.
+    pub(super) fn wecom_mark_rpc(
+        &self,
+        account: &str,
+        username: &str,
+        flag: ContactFlag,
+        on: bool,
+        expected_version: &str,
+    ) -> Result<Option<ContactRpc>> {
+        let contact = self.wecom_friend(account, username)?;
+        if (saved_flag(&contact)? & flag.bit() != 0) == on
+            && !self.wecom_edit_awaiting(account, username, Setting::Flag(flag))?
+        {
+            return Ok(None);
+        }
+        let snapshot = canonical_privacy(account, username, &contact)?;
+        ensure!(
+            snapshot.version == expected_version,
+            codes::STALE_CONTACT_PRIVACY
+        );
+        self.authorized_contact_admission(account)?;
         Ok(Some(openim::oplog_request(&flag.change(username, on))?))
     }
 
@@ -314,7 +350,7 @@ fn edited_setting(action: &ContactMutation) -> Option<(&str, Setting)> {
         ContactMutation::UpdateRemark { username, .. } if is_wecom(username) => {
             Some((username, Setting::Remark))
         }
-        ContactMutation::SetContactFlag { username, flag, .. } => {
+        ContactMutation::SetContactFlag { username, flag, .. } if is_wecom(username) => {
             Some((username, Setting::Flag(*flag)))
         }
         _ => None,

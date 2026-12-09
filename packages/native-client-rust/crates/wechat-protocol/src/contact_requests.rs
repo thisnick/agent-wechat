@@ -1,6 +1,9 @@
 //! Contact discovery and verification. Each mutation submits once. Applications
 //! retain authenticated replies before decoding and own official-profile writes.
 use super::*;
+#[path = "contact_marks.rs"]
+mod contact_marks;
+pub use contact_marks::*;
 
 /// Resolved verification material. Contains account-specific secrets; do not log
 /// or serialize it into a public API response.

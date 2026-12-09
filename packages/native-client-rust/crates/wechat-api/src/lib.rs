@@ -564,6 +564,9 @@ struct PageQuery {
     kind: Option<String>,
     /// Contact lists only: friend (default), non_contact, unknown, or all cached people.
     relation: Option<String>,
+    /// Contact lists only: `true` lists only blocked friends, `false` only
+    /// unblocked ones.
+    blocked: Option<bool>,
 }
 impl PageQuery {
     fn catalog(&self) -> ApiResult<wechat_core::CatalogQuery> {
@@ -581,6 +584,7 @@ impl PageQuery {
             search: self.search.clone(),
             thread_kind: self.kind.clone(),
             relation: self.relation.clone(),
+            blocked: self.blocked,
         })
     }
     fn profile(&self) -> ApiResult<wechat_profile::ListQuery> {

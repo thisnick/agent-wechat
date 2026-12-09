@@ -188,6 +188,7 @@ fn flag(on: bool, setting: ContactFlag) -> ContactMutation {
         username: ANN.into(),
         flag: setting,
         on,
+        expected_version: None,
     }
 }
 
@@ -453,4 +454,38 @@ fn the_thread_routes_pin_and_mute_wecom_chats_as_contact_edits() {
         pinned: true,
     };
     assert!(wecom_chat_setting(&ordinary).is_none());
+}
+
+#[tokio::test]
+async fn star_and_block_send_806_and_finish_when_sync_shows_the_bit() {
+    let (_temp, core, server) = fixture(0);
+    let mark = |core: &Core, flag, on| ContactMutation::SetContactFlag {
+        username: ANN.into(),
+        flag,
+        on,
+        expected_version: Some(version(core)),
+    };
+    let star = run(&core, mark(&core, ContactFlag::Star, true), "star").await;
+    assert_eq!(sent(&server), [(6, ANN.into(), "1".into())]);
+    assert_eq!(star.result["action"], "star");
+    assert_eq!(star.result["profileProjection"], "awaiting_contact_sync");
+    sync(&core, 0x41, "Old", "openim-star:0");
+    assert_eq!(reload(&core, &star).result["profileProjection"], "complete");
+    let contact = core.catalog_item("one", "contacts", ANN).unwrap();
+    assert_eq!(
+        (&contact["starred"], &contact["blocked"]),
+        (&json!(true), &json!(false))
+    );
+
+    let block = run(&core, mark(&core, ContactFlag::Block, true), "block").await;
+    assert_eq!(sent(&server)[1], (2, ANN.into(), "1".into()));
+    sync(&core, 0x49, "Old", "openim-block:0");
+    assert_eq!(
+        reload(&core, &block).result["profileProjection"],
+        "complete"
+    );
+    // Already starred: nothing is sent.
+    let again = run(&core, mark(&core, ContactFlag::Star, true), "star-again").await;
+    assert_eq!(again.result["changed"], false);
+    assert_eq!(sent(&server).len(), 2);
 }

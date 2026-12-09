@@ -146,13 +146,15 @@ request NativeContactSearchRequest | object, rejects unknown fields | Live WeCha
 request NativeContactSearchRequest.groupId | string, nullable | The `@chatroom` group a WeCom person is a member of, to find them there as the official client does when their member card opens. Only for an `@openim` query: without it, an `@openim` query uses the ticket saved for that person, and fails with `wecom_context_required` when none is saved.
 request NativeContactSearchRequest.query | string, required | Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup has not been verified.
 request NativeContactUpdate | object, rejects unknown fields | Update supported contact settings after inspecting their current version.
+request NativeContactUpdate.blocked | boolean, nullable | Block (`true`) or unblock (`false`) the contact, ordinary or WeCom. A blocked contact stays in `GET /contacts` with `blocked: true`; chat history stays. Groups can't be blocked.
 request NativeContactUpdate.expectedVersion | string, required | Version from the contact's `privacyVersion` on this account.
 request NativeContactUpdate.labelIds | array of integer, nullable, items min 0, items format uint32 | The contact's complete new set of labels, as IDs from `GET /contact-labels`; `[]` removes all of them. The contact's `labels` change when WeChat sends the contact back through contact sync. WeCom contacts take no labels (`wecom_labels_unsupported`).
-request NativeContactUpdate.privacy | object, nullable, rejects unknown fields | Desired relationship settings; unrelated contact flags are preserved. Send one of `privacy`, `remark` and `labelIds` in one request.
+request NativeContactUpdate.privacy | object, nullable, rejects unknown fields | Desired relationship settings; unrelated contact flags are preserved. Send one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in one request.
 request NativeContactUpdate.privacy.chatsOnly | boolean, required | Restrict this relationship to chats.
 request NativeContactUpdate.privacy.hideMyPosts | boolean, required | Hide this account's Moments posts from this person.
 request NativeContactUpdate.privacy.hideTheirPosts | boolean, required | Hide this person's Moments posts from this account.
 request NativeContactUpdate.remark | string, nullable | New personal remark: a string sets it, `null` clears it, and omitting it keeps the current remark. Outer whitespace is removed. For a WeCom contact, the operation finishes when contact sync brings the remark.
+request NativeContactUpdate.starred | boolean, nullable | Star (`true`) or unstar (`false`) the contact, ordinary or WeCom. Groups can't be starred.
 request NativeForgetRequest | object, rejects unknown fields | Request to delete the account's saved login credentials.
 request NativeForgetRequest.confirm | boolean, required | Must be true. It confirms that the credentials should be deleted.
 request NativeGroupAnnouncementRequest | object, rejects unknown fields | Request to publish a text-only group announcement.
@@ -202,6 +204,7 @@ request OfficialProfileRequest | object, rejects unknown fields | Where to find 
 request OfficialProfileRequest.accountId | string, nullable | ID of the account expected to own this profile. The request is refused if the profile is not already attached to that account.
 request OfficialProfileRequest.path | string, nullable | Absolute path on the daemon's host to a home folder containing `xwechat_files`, to that folder, or to one account's folder. When omitted, the daemon searches only its own home folder.
 request PageQuery | object, rejects unknown fields | Paging and filter options for list routes.
+request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.
 request PageQuery.kind | string, nullable | Only list chats of this kind: `direct`, `group` or `system`.
 request PageQuery.limit | integer, nullable, min 0, format uint | Items per page, from 1 to 200.
@@ -849,6 +852,7 @@ response NativeAccountRemoval.removed | boolean, required | True when the accoun
 response NativeContact | object | A contact saved in the account's profile.
 response NativeContact.addedAt | string, required, nullable | When the contact was added, in RFC 3339. Null when WeChat sent no time.
 response NativeContact.alias | string, required, nullable | The custom WeChat ID the contact chose, which they can change. Null when none is saved.
+response NativeContact.blocked | boolean, nullable | Whether this friend is blocked (on the blacklist). Absent for anyone who isn't a friend.
 response NativeContact.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeContact.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
 response NativeContact.classification.businessType | integer, required, nullable, format int32 | Numeric service type saved for a business account: 0 official account, 1 service account, 2 enterprise, 3 enterprise child, 5 photo account. Null for other peers and when the saved values conflict.
@@ -906,6 +910,7 @@ response NativeContact.signature | string, required, nullable | The contact's "W
 response NativeContact.source | object, required, nullable | How the contact was added. Null when WeChat sent none.
 response NativeContact.source.code | integer, required, min 0, format uint32 | The source code WeChat sent.
 response NativeContact.source.kind | string, required, nullable, values qq_id|wechat_id_search|friend_verification|phone_contacts|group_chat|phone_number_search|contact_card|people_nearby|qr_code|facebook | What the code means. Null for a code the official client shows no name for.
+response NativeContact.starred | boolean, nullable | Whether this friend is starred. Absent for anyone who isn't a friend.
 response NativeContact.username | string, required | The contact's WeChat username.
 response NativeContactLabelList | object | The account's contact labels, read from the profile without asking WeChat.
 response NativeContactLabelList.items | array of object, required | Every label, in `sortOrder` order.
@@ -922,6 +927,7 @@ response NativeContactPage.items[] | object | One entry on a page: the resource 
 response NativeContactPage.items[]<NativeContact> | object | A contact saved in the account's profile.
 response NativeContactPage.items[]<NativeContact>.addedAt | string, required, nullable | When the contact was added, in RFC 3339. Null when WeChat sent no time.
 response NativeContactPage.items[]<NativeContact>.alias | string, required, nullable | The custom WeChat ID the contact chose, which they can change. Null when none is saved.
+response NativeContactPage.items[]<NativeContact>.blocked | boolean, nullable | Whether this friend is blocked (on the blacklist). Absent for anyone who isn't a friend.
 response NativeContactPage.items[]<NativeContact>.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeContactPage.items[]<NativeContact>.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
 response NativeContactPage.items[]<NativeContact>.classification.businessType | integer, required, nullable, format int32 | Numeric service type saved for a business account: 0 official account, 1 service account, 2 enterprise, 3 enterprise child, 5 photo account. Null for other peers and when the saved values conflict.
@@ -979,6 +985,7 @@ response NativeContactPage.items[]<NativeContact>.signature | string, required, 
 response NativeContactPage.items[]<NativeContact>.source | object, required, nullable | How the contact was added. Null when WeChat sent none.
 response NativeContactPage.items[]<NativeContact>.source.code | integer, required, min 0, format uint32 | The source code WeChat sent.
 response NativeContactPage.items[]<NativeContact>.source.kind | string, required, nullable, values qq_id|wechat_id_search|friend_verification|phone_contacts|group_chat|phone_number_search|contact_card|people_nearby|qr_code|facebook | What the code means. Null for a code the official client shows no name for.
+response NativeContactPage.items[]<NativeContact>.starred | boolean, nullable | Whether this friend is starred. Absent for anyone who isn't a friend.
 response NativeContactPage.items[]<NativeContact>.username | string, required | The contact's WeChat username.
 response NativeContactPage.items[]<NativeTombstone> | object | Stands in for a resource that was in the list when it was first read but is no longer in the saved profile. It keeps the resource's place in the list.
 response NativeContactPage.items[]<NativeTombstone>.deleted | boolean, required | Always true, marking the resource as removed.

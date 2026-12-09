@@ -66,7 +66,8 @@ pub struct NativeContactPrivacySettings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeContactUpdate {
     /// Desired relationship settings; unrelated contact flags are preserved.
-    /// Send one of `privacy`, `remark` and `labelIds` in one request.
+    /// Send one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in
+    /// one request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy: Option<NativeContactPrivacySettings>,
@@ -88,6 +89,17 @@ pub struct NativeContactUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub label_ids: Option<Vec<u32>>,
+    /// Star (`true`) or unstar (`false`) the contact, ordinary or WeCom.
+    /// Groups can't be starred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub starred: Option<bool>,
+    /// Block (`true`) or unblock (`false`) the contact, ordinary or WeCom. A
+    /// blocked contact stays in `GET /contacts` with `blocked: true`; chat
+    /// history stays. Groups can't be blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked: Option<bool>,
     /// Version from the contact's `privacyVersion` on this account.
     pub expected_version: String,
 }

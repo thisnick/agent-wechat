@@ -63,7 +63,7 @@ export { NativeApiError, validateNativeBaseUrl } from "./native-transport.ts";
 export type { NativeClientOptions, NativeListOptions } from "./native-transport.ts";
 export type { NativeBinaryContent, NativeImageQuality } from "./native-images.ts";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */
-export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all" };
+export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all"; blocked?: boolean };
 import type { NativeListOptions } from "./native-transport.ts";
 export function isNativeTombstone(value: unknown): value is NativeTombstone {
   const item = value as Partial<NativeTombstone> | null;
@@ -374,9 +374,18 @@ export class NativeWeChatClient extends NativeSocialMethods {
       signal,
     );
   }
-  /** Save privacy, the remark or the labels against the inspected version. It sets values, so after an uncertain result, send it again. */
+  /** Save privacy, the remark, the labels, a star or a block against the inspected version. It sets values, so after an uncertain result, send it again. */
   updateContact(accountId: string, username: string, input: NativeContactUpdate, signal?: AbortSignal): Promise<NativeOperation> {
-    const action = input.labelIds !== undefined ? "set_labels" : input.remark !== undefined ? "update_remark" : "update_privacy";
+    const action =
+      input.labelIds !== undefined
+        ? "set_labels"
+        : input.remark !== undefined
+          ? "update_remark"
+          : input.starred !== undefined
+            ? "star"
+            : input.blocked !== undefined
+              ? "block"
+              : "update_privacy";
     return this.contactMutation(accountId, `contacts/${id(username)}`, "PATCH", input, null, action, signal);
   }
   /** Delete this account's local request history; no server rejection or cancellation. Repeating it is harmless. */

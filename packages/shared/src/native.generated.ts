@@ -2468,6 +2468,15 @@ remarkPending?: boolean,
  */
 privacyUnavailable?: string,
 /**
+ * Whether this friend is starred. Absent for anyone who isn't a friend.
+ */
+starred?: boolean,
+/**
+ * Whether this friend is blocked (on the blacklist). Absent for anyone
+ * who isn't a friend.
+ */
+blocked?: boolean,
+/**
  * The contact's labels (tags), in the order the contact's saved list names
  * them. Empty when none are saved. A label not in the account's label list
  * (deleted, or not fetched yet) is left out, as the official client does.
@@ -2710,7 +2719,8 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send one of `privacy`, `remark` and `labelIds` in one request.
+ * Send one of `privacy`, `remark`, `labelIds`, `starred` and `blocked` in
+ * one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -2726,6 +2736,17 @@ remark?: string | null,
  * contacts take no labels (`wecom_labels_unsupported`).
  */
 labelIds?: Array<number>,
+/**
+ * Star (`true`) or unstar (`false`) the contact, ordinary or WeCom.
+ * Groups can't be starred.
+ */
+starred?: boolean,
+/**
+ * Block (`true`) or unblock (`false`) the contact, ordinary or WeCom. A
+ * blocked contact stays in `GET /contacts` with `blocked: true`; chat
+ * history stays. Groups can't be blocked.
+ */
+blocked?: boolean,
 /**
  * Version from the contact's `privacyVersion` on this account.
  */

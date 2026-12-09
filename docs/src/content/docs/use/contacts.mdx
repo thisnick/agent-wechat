@@ -196,6 +196,35 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 
 The new name can take a few seconds to appear. Until then, the contact shows `remarkPending: true`. A WeCom contact doesn't show `remarkPending`: its remark appears when WeChat syncs the contact back, and its operation finishes then.
 
+## Star or block
+
+Star a friend to keep them at the top of your contacts, or block someone to stop their messages and calls. A blocked contact stays in your contact list with `blocked: true`, and your chat history stays. Both work for WeCom contacts too; groups can't be starred or blocked.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx contacts set CONTACT_ID --starred true
+wx contacts set CONTACT_ID --blocked true
+wx contacts set CONTACT_ID --blocked false
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+
+{ "starred": true, "expectedVersion": "PRIVACY_VERSION" }
+```
+
+Send `blocked` the same way. Each contact has `starred` and `blocked`, and `GET /v1/accounts/ACCOUNT_ID/contacts?blocked=true` lists only blocked contacts (`false` leaves them out).
+
+</TabItem>
+</Tabs>
+
+A star or block sets a value, so it takes no `Idempotency-Key`: if you're unsure it went through, send it again. A WeCom contact's star or block shows once WeChat syncs the contact back.
+
 ## Labels
 
 Labels (tags) group your contacts, for example "Family" or "Work". You can create, rename and delete labels, and choose a friend's labels. A label is addressed by its ID, which `list` shows.

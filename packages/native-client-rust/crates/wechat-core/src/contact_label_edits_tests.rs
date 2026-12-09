@@ -631,6 +631,8 @@ async fn contact_updates_take_labels_alone() {
         privacy,
         remark,
         label_ids,
+        starred: None,
+        blocked: None,
         expected_version: "v".into(),
     };
     let cases = [
