@@ -136,7 +136,8 @@ pub enum Request {
         session: Session,
         room: String,
     },
-    /// A Moments request: see [`MomentsRpc`].
+    /// A Moments request. The reply is the raw response the native client
+    /// decodes.
     Moments {
         session: Session,
         request: MomentsRpc,
@@ -170,7 +171,7 @@ impl Request {
             Self::GroupDetail { .. } => "group_detail",
             Self::GroupQrCode { .. } => "group_qr_code",
             Self::Room { .. } => "room",
-            Self::Moments { .. } => "moments",
+            Self::Moments { request, .. } => request.op(),
         }
     }
 }
@@ -203,6 +204,63 @@ pub enum MediaRequest {
     },
 }
 
+/// A Moments request, by the CGI it stands for.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MomentsRpc {
+    /// A Moments sync (CGI 214) with the account's sync key.
+    Sync { key: Vec<u8> },
+    /// One post (CGI 210).
+    Post { id: u64 },
+    /// A like, or with `text` a comment (CGI 213).
+    Comment {
+        id: u64,
+        client_id: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// An unlike, or with `comment` deleting the comment with that 32-bit ID
+    /// (CGI 218).
+    ObjectOp {
+        id: u64,
+        #[serde(default)]
+        comment: Option<i32>,
+    },
+    /// Publish the post XML (`ObjectDesc`) the hub built, created at
+    /// `create_time` (CGI 209). A repeated client ID returns the post it
+    /// published.
+    Publish {
+        client_id: String,
+        create_time: u32,
+        xml: String,
+    },
+    /// Delete this account's own post (CGI 218); deleting a post that is
+    /// gone is harmless, as on WeChat.
+    DeletePost { id: u64 },
+    /// A feed page (CGI 211): posts older than `max_id`, or the newest when it
+    /// is 0.
+    Feed { max_id: u64 },
+    /// One person's album page (CGI 212), in the same way.
+    Album { username: String, max_id: u64 },
+}
+impl MomentsRpc {
+    /// The request's name, for counting what the hub asked for.
+    pub fn op(&self) -> &'static str {
+        match self {
+            Self::Sync { .. } => "moments_sync",
+            Self::Post { .. } => "moments_post",
+            Self::Comment { text: None, .. } => "moments_like",
+            Self::Comment { .. } => "moments_comment",
+            Self::ObjectOp { comment: None, .. } => "moments_unlike",
+            Self::ObjectOp { .. } => "moments_delete_comment",
+            Self::Publish { .. } => "moments_publish",
+            Self::DeletePost { .. } => "moments_delete",
+            Self::Feed { .. } => "moments_feed",
+            Self::Album { .. } => "moments_album",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Challenge {
     pub id: String,
@@ -231,45 +289,14 @@ pub struct PatReply {
     pub sysmsg: String,
 }
 
-/// The Moments requests the synthetic service answers: this account's own
-/// posts, enough to post (CGI 209), delete (CGI 218) and read the feed, album
-/// and single post the hub reads around them.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MomentsRpc {
-    /// Publish the post XML (`ObjectDesc`) the hub built, created at
-    /// `create_time`. Answered with the stored post; a repeated client ID
-    /// returns the post it published.
-    Post {
-        client_id: String,
-        create_time: u32,
-        xml: String,
-    },
-    /// Delete this account's own post. Answered with `null`; deleting a post
-    /// that is gone is harmless, as on WeChat.
-    Delete { id: u64 },
-    /// A feed page: posts older than `max_id`, or the newest when it is 0.
-    Feed { max_id: u64 },
-    /// An album page, in the same way.
-    Album { username: String, max_id: u64 },
-    /// One post, or `null`.
-    Detail { id: u64 },
-}
-
-/// A stored Moments post, as [`MomentsRpc`] answers it.
-#[derive(Serialize, Deserialize)]
-pub struct SimMoment {
-    pub id: u64,
-    pub username: String,
-    pub create_time: u32,
-    /// The post XML with the ID the service assigned.
-    pub xml: String,
-}
-
 #[derive(Serialize, Deserialize)]
 pub struct PollReply {
     pub sequence: u64,
     pub notified: bool,
+    /// A Moments notice is waiting. A poll takes it, so it is delivered once,
+    /// as a push notice is.
+    #[serde(default)]
+    pub moments: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -433,7 +460,46 @@ pub enum Control {
         #[serde(default)]
         patted: Option<String>,
     },
+    /// A contact, or the account from another device when `author` is
+    /// absent, publishes a Moments post. It reaches the account as a
+    /// Moments sync object. The reply carries the post's decimal `id`.
+    MomentPost {
+        account: String,
+        #[serde(default)]
+        author: Option<String>,
+        text: String,
+        /// Raise a Moments notice (push selector 0x100) now.
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// A contact likes or comments on a post, or deletes one of their own
+    /// comments. It reaches the account as a Moments action group; a comment's
+    /// reply carries its `commentId`.
+    MomentAction {
+        account: String,
+        /// The post's decimal ID.
+        post: String,
+        from: String,
+        kind: MomentActionKind,
+        #[serde(default)]
+        text: Option<String>,
+        /// The comment to delete, as `commentId` named it.
+        #[serde(default)]
+        comment: Option<i32>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
 }
+/// What a contact does on a Moments post, as [`Control::MomentAction`] sets.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentActionKind {
+    Like,
+    Comment,
+    /// Delete the contact's own comment named by `comment`.
+    DeleteComment,
+}
+
 fn yes() -> bool {
     true
 }

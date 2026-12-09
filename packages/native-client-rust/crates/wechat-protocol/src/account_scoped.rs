@@ -325,11 +325,20 @@ impl AsyncAccountRequest {
         /// Read one Moments post; `None` when the server returns no post.
         moments_object_detail(id: u64) -> Option<crate::moments::SnsObject>);
     scoped!(
+        /// Run one Moments sync with the account's sync key.
+        moments_sync(key: &[u8]) -> crate::moments::SyncReply);
+    scoped!(
+        /// Like or comment on a Moments post, once.
+        moments_comment(request: &crate::moments::CommentRequest) -> Option<crate::moments::SnsObject>);
+    scoped!(
         /// Post to Moments, once.
         moments_post(request: &crate::moments::PostRequest) -> crate::moments::SnsObject);
     scoped!(
-        /// Run one post operation, such as deleting this account's own post, once.
+        /// Unlike a Moments post or delete one of its comments, once.
         moments_object_op(id: u64, op: crate::moments::ObjectOp) -> ());
+    scoped!(
+        /// Delete this account's own Moments post, once.
+        moments_delete_post(id: u64) -> ());
     scoped!(
         /// Read the Moments upload routes of `getcdndns`.
         moments_cdn_routes() -> crate::moments::SnsCdnRoutes);
@@ -465,6 +474,15 @@ impl AsyncAccountRequest {
     scoped!(
         /// Delete Favorites tags. Sent once.
         favorites_delete_tags(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
+        /// Add a Favorites item. Sent once; repeat a lost add with the same client ID.
+        favorites_add(request: &crate::favorites::FavoriteAddRequest) -> crate::favorites::FavoriteAddReply);
+    scoped!(
+        /// Move a Favorites item's time to `update_time`, as adding it again does. Sent once.
+        favorites_touch(id: u32, update_time: u32) -> crate::favorites::FavoriteTouchReply);
+    scoped!(
+        /// Ask whether Favorites files are already on the Favorites CDN.
+        favorites_check_fast_upload(checks: &[crate::favorites::FavoriteFastUploadCheck]) -> Vec<crate::favorites::FavoriteFastUploadResult>);
     scoped!(
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);
@@ -648,4 +666,8 @@ impl AsyncAccountRequest {
             )
             .await
     }
+    scoped!(
+        /// Ask WeChat to authorize an http or https address for the signed-in account
+        /// (`geta8key` family).
+        resolve_web_a8key(request: &crate::webview_a8key::WebA8KeyRequest) -> crate::webview_a8key::WebA8KeyResponse);
 }

@@ -110,6 +110,25 @@ impl Core {
         .await
     }
 
+    /// The post a like, comment or other reaction is about: the stored post,
+    /// read from the server only when it is not stored. A post this account
+    /// deleted (its deletion record) is not found; no other deletion check is
+    /// made, so a reaction costs no extra request.
+    pub(crate) async fn live_moment_post(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+    ) -> Result<MomentPost> {
+        ensure!(
+            !self.moment_deleted(account, id).await?,
+            codes::MOMENT_NOT_FOUND
+        );
+        if let Some(post) = self.stored_moment(account, id).await? {
+            return Ok(post);
+        }
+        Ok(self.moment_post(account, id, false).await?.post)
+    }
+
     /// The post by ID, read from the server when it is not stored, when
     /// `refresh` asks for it, or when this account's own post is stored but
     /// unlisted; see the module comment for how a deleted post is told.
@@ -205,7 +224,9 @@ impl Core {
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
-            let mut moment = moments_view::moment(&read.post, own.as_deref());
+            let reader = core.profile_reader_owned(&a)?;
+            let cards = moments_view::cards(&reader, [(id, &read.post)])?;
+            let mut moment = moments_view::moment(&read.post, cards.get(&id), own.as_deref());
             moment.deleted = read.deleted;
             Ok(moment)
         })

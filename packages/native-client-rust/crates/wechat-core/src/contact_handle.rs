@@ -62,9 +62,11 @@ impl ContactAccount {
     pub async fn lookup(&self, ids: Vec<String>) -> Result<Value> {
         self.core.lookup_contacts(&self.account, ids).await
     }
-    /// Search WeChat once and return a session-bound recipient reference.
-    pub async fn search(&self, query: &str) -> Result<Value> {
-        self.core.search_contacts(&self.account, query).await
+    /// Search WeChat once and return a session-bound recipient reference. A
+    /// WeCom (`@openim`) query is looked up in `group`, an `@chatroom` it is a
+    /// member of, or with the ticket saved for that person.
+    pub async fn search(&self, query: &str, group: Option<&str>) -> Result<Value> {
+        self.core.search_contacts(&self.account, query, group).await
     }
     /// List saved request conversations.
     pub async fn requests(&self, query: ContactRequestQuery) -> Result<Value> {

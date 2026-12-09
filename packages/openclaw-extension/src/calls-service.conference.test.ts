@@ -451,6 +451,97 @@ test("owner consultation controls its conference without a chat-requester grant 
   assert.equal(client.ends, 1, "an old invocation cannot hang up the next call even with the same session and synthetic call ID");
 });
 
+/** An auto-joined conference in a group trusted for owner tools, with two invitable members. */
+async function ownerConference(t: { after(fn: () => unknown): void }, callControl = true) {
+  const cfg = conferenceConfiguration(true) as ReturnType<typeof conferenceConfiguration> & { commands?: { ownerAllowFrom: string[] } };
+  const voiceConfig = cfg.channels["agent-wechat"].calls.voice as unknown as { conferences: { groups: Record<string, { toolPolicy?: string }> } };
+  Object.assign(voiceConfig, { toolPolicy: "owner", allowConsultSessionPersistence: true, outboundAllowTo: ["allowed-peer", "contact-a"] });
+  voiceConfig.conferences.groups[conferenceGroup].toolPolicy = "owner";
+  cfg.commands = { ownerAllowFrom: [`agent-wechat:${conferenceGroup}`] };
+  const client = new ConferenceControl();
+  const voice = voiceFactory();
+  voice.prepared.callControl = callControl;
+  const runtime = { config: { current: () => cfg } } as unknown as PluginRuntime;
+  const account = resolveWeChatAccount(cfg as unknown as Record<string, unknown>);
+  assert.ok(account);
+  const service = new NativeCallService(account, cfg, runtime, { client, prepareVoice: async () => voice.prepared, host: cachedHost });
+  await service.start();
+  t.after(() => service.stop());
+  client.eventsQueue.push({ type: "conference.invitations", invitations: [conferenceInvitation] });
+  await until(() => client.attaches === 1);
+  return { client, voice };
+}
+
+test("an owner conference's voice model can invite allowlisted members through the service and hangs up after its goodbye", async (t) => {
+  // A held clock keeps queued speech from playing until the test moves it on.
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  const { client, voice } = await ownerConference(t);
+  assert.deepEqual(voice.state.contexts[0].invitees, [
+    { contactId: "allowed-peer", name: "Room allowed-peer" },
+    { contactId: "contact-a", name: "Room contact-a" },
+  ]);
+  const control = voice.state.callbacks?.control;
+  assert.ok(control?.invite);
+  await control.invite(["allowed-peer"], () => {});
+  assert.deepEqual(client.invited, [["allowed-peer"]]);
+  await assert.rejects(
+    control.invite(["unlisted"], () => {}),
+    /permitted/,
+  );
+  await assert.rejects(
+    control.invite(["allowed-peer"], () => {
+      throw Error("synthetic revocation");
+    }),
+    /revocation/,
+  );
+  assert.equal(client.invited.length, 1, "destination allowlists and the caller's authority are checked before each invitation");
+  // One second of goodbye at 16 kHz.
+  voice.state.callbacks?.audio(Buffer.alloc(32000), { itemId: "goodbye" });
+  const started = now;
+  const hangup = control.hangup("caller_asked", new AbortController().signal);
+  await delay(100);
+  assert.equal(client.ends, 0, "the hang-up waits while the clock is held");
+  while (client.ends === 0 && now - started < 10_000) {
+    now += 20;
+    await delay(5);
+  }
+  await hangup;
+  assert.equal(client.ends, 1);
+  assert.ok(now - started >= 1700, "it waits for the whole goodbye, then the quiet period, before hanging up");
+  await assert.rejects(control.hangup("other", new AbortController().signal), /No owned call/);
+  assert.equal(client.ends, 1);
+});
+
+test("speech over the goodbye leaves the conference at once instead of waiting for the goodbye", { timeout: 10000 }, async (t) => {
+  // The clock is held, so the queued goodbye never finishes playing on its own.
+  t.mock.method(performance, "now", () => 100);
+  const { client, voice } = await ownerConference(t);
+  const control = voice.state.callbacks?.control;
+  assert.ok(control);
+  voice.state.callbacks?.audio(Buffer.alloc(32000), { itemId: "goodbye" });
+  const cutShort = new AbortController();
+  const hangup = control.hangup("conversation_finished", cutShort.signal);
+  await delay(100);
+  assert.equal(client.ends, 0, "the goodbye is still queued");
+  cutShort.abort();
+  await hangup;
+  assert.equal(client.ends, 1, "a hang-up is final: the speech ends the wait, not the hang-up");
+});
+
+test("an owner conference looks up no invitees for a voice model without call-control tools", async (t) => {
+  const { voice } = await ownerConference(t, false);
+  assert.equal(voice.state.contexts[0].invitees, undefined);
+});
+
+test("a read-only conference offers its voice model nobody to invite", async (t) => {
+  const { service, client, voice } = await conferenceFixture(true);
+  t.after(() => service.stop());
+  client.eventsQueue.push({ type: "conference.invitations", invitations: [conferenceInvitation] });
+  await until(() => client.attaches === 1);
+  assert.equal(voice.state.contexts[0].invitees, undefined);
+});
+
 test("protocol v3 audio-only OpenClaw ignores video offers and stays healthy alongside conference video participants", async (t) => {
   let now = 100;
   t.mock.method(performance, "now", () => now);

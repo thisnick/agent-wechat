@@ -9,7 +9,8 @@
 // - notes kept forever stop growing once the contacts and groups are fixed;
 // - notes that grow with traffic grow at a steady rate per operation;
 // - no `.sqlite-admission-*` copy is left after a start;
-// - graceful shutdown checkpoints and removes `-wal`/`-shm` for both registry and control stores.
+// - graceful shutdown checkpoints and removes `-wal`/`-shm` for both registry and control stores;
+// - no staged sync reply, of messages or Moments, is left unapplied.
 // Before each checkpoint the hub must also stay quiet: while idle (with an active
 // SSE `/events/stream` consumer) it sends the simulator nothing but its notification
 // polls and heartbeats, keeps `control.sqlite-shm` mapped without inode churn, and
@@ -30,6 +31,12 @@
 //   functions in LIMITS, within their caps.
 // Every failure names the store call and its count.
 //
+// Each round also runs Moments activity (soak-moments.mjs): contacts' likes and
+// comments reach the hub through the Moments sync, and the account likes and
+// comments through the API. Each checkpoint compares the hub's Moments requests
+// with what the soak did: one sync per Moments notice, one post read per
+// notice, one request per reaction, and no sync key behind one already returned.
+//
 // SOAK_ROUNDS (default 6), SOAK_CHECKPOINT_EVERY (2), SOAK_IDLE_SECONDS (12) and
 // SOAK_SEED (1) size the run. SOAK_DATA_DIR keeps the data folder, and
 // SOAK_REPORT writes the checkpoint measurements as JSON.
@@ -41,6 +48,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import * as counted from "./soak-counts.mjs";
+import { MomentsActivity, findings as momentsFindings } from "./soak-moments.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const binary =
@@ -89,7 +97,7 @@ const LIMITS = {
 };
 const processes = new Set();
 const checkpoints = [];
-const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0, moments: 0 };
+const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0 };
 let remote;
 let hub;
 let hubToken;
@@ -97,6 +105,7 @@ let a;
 let controlToken;
 let room;
 let random = mulberry32(seed);
+let moments;
 // The hub's work counts (#960): the whole run's, summed over hub processes,
 // and the activity since the last checkpoint.
 const ledger = new counted.Ledger();
@@ -241,6 +250,15 @@ async function crashHub() {
   await waitFor("hub killed", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
   totals.crashes += 1;
 }
+// Checks the hub's Moments requests so far against what the soak did.
+async function checkMoments() {
+  const current = await state();
+  const simulated = current.accounts.find((item) => item.id === account)?.moments;
+  const asked = Object.keys(moments.expected).map((op) => `${op} ${current.requests?.[op] ?? 0}/${moments.expected[op]}`);
+  console.error(`  moments: ${asked.join(", ")} (requests/expected), ${JSON.stringify(simulated)}`);
+  const problems = momentsFindings(current.requests ?? {}, simulated, moments.expected, totals.crashes);
+  assert.deepEqual(problems, [], "Moments requests differ from the soak's activity");
+}
 async function audit() {
   const { stdout } = await execute(binary, ["audit", "--data-dir", data], { timeout: 60000, maxBuffer: 16 << 20 });
   return JSON.parse(stdout);
@@ -290,24 +308,6 @@ async function racedGroupChange(index) {
   totals.races += 1;
   return last;
 }
-// Posts a text Moment only this account sees, then deletes it. The post runs
-// as a job; a deleted post then reads back marked deleted, without asking the
-// simulator. That is two operations: the round counts this step as one, and
-// the deletion is added here. `totals.moments` counts post-and-delete pairs.
-async function postAndDeleteMoment(index) {
-  const content = { kind: "text", text: `Soak moment ${seed}.${index}` };
-  const job = await a.postMoment(account, { content, visibility: { kind: "only_me" } }, `soak-moment-${seed}-${index}`);
-  const posted = await finishOperation("Moments post", job);
-  const momentId = posted.result.momentId;
-  assert.ok(momentId, `Moments post without an ID: ${JSON.stringify(posted.result)}`);
-  const deleted = await a.deleteMoment(account, momentId);
-  assert.equal(deleted.profileError, null, `Moments delete: ${JSON.stringify(deleted)}`);
-  const before = (await requests()).moments ?? 0;
-  assert.equal((await a.moment(account, momentId)).deleted, true, "a deleted Moment reads as deleted");
-  assert.equal((await requests()).moments ?? 0, before, "reading a deleted Moment asked the simulator");
-  totals.moments += 1;
-  totals.operations += 1;
-}
 async function round(index) {
   // The first two rounds run every kind of operation in a fixed order, so the
   // first checkpoint has seen them all. Later rounds vary counts and order.
@@ -333,14 +333,15 @@ async function round(index) {
       totals.pins += 1;
       return finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`));
     });
-  if (fixed || random() < 0.5) steps.push(() => postAndDeleteMoment(index));
+  steps.push(...moments.steps(index, fixed, random));
   if (!fixed)
     for (let i = steps.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
       [steps[i], steps[j]] = [steps[j], steps[i]];
     }
   for (const step of steps) await step();
-  totals.operations += steps.length;
+  // A Moments post and its deletion are one step but two operations.
+  totals.operations += steps.length + moments.takeExtraOperations();
   let last;
   if (index % 2 === 1) last = await racedGroupChange(index);
   else {
@@ -545,6 +546,7 @@ async function checkpoint(afterRound) {
   const store = report.accounts[account];
   assert.ok(store, "audit found the account");
   assert.equal(store.walBytes, 0, `expected settled control.sqlite WAL (0 bytes) after graceful shutdown, got ${store.walBytes}`);
+  assert.equal(store.pendingSync, 0, "staged sync replies left unapplied after activity stopped");
   const point = { afterRound, operations: totals.operations, requests: await requests(), idle: idleMetrics, activity, store, leftovers: report.leftovers };
   checkpoints.push(point);
   const index = checkpoints.length - 1;
@@ -552,6 +554,7 @@ async function checkpoint(afterRound) {
     `checkpoint ${index} after round ${afterRound}: ${store.rows} notes, ${store.bytes} bytes, longest key ${store.maxKey}, file ${store.fileBytes} bytes (WAL ${store.walBytes}, journal ${store.journalBytes}), ${totals.operations} operations`,
   );
   checkCost(index, activity);
+  await checkMoments();
   assert.equal(store.unknownRows, 0, `notes of no registered kind: ${JSON.stringify(store.unknownSamples)}`);
   assert.equal(store.oversizedRows, 0, "notes with oversized keys");
   assert.equal(store.malformedRows, 0, `notes whose key doesn't match its kind: ${JSON.stringify(store.malformedSamples)}`);
@@ -602,6 +605,8 @@ try {
   await login();
   const created = await finishOperation("create soak group", await a.createGroup(account, { members: peers, name: "Soak group" }, `soak-group-${seed}`));
   room = created.result.groupId;
+  moments = new MomentsActivity({ client: () => a, control, requests, waitFor, finishOperation, account, peers, seed });
+  await moments.setup();
   await beginActivity();
   console.error(`soak: ${rounds} rounds, checkpoint every ${checkpointEvery}, idle ${idleSeconds}s, seed ${seed}`);
   for (let index = 0; index < rounds; index++) {

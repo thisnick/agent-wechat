@@ -3,11 +3,12 @@
 //! inferred from ordinary database creation.
 use crate::{
     keys::{derive_key, verify_first_page},
-    DatabaseKey, KeyFile, ProfileError, ProfileLocation, Result,
+    DatabaseKey, KeyFile, ProfileError, ProfileLocation, Result, SecretBytes,
 };
 use rusqlite::Connection;
 use serde::Serialize;
 use std::{fs, io::Read, path::Path};
+use zeroize::Zeroizing;
 
 /// The inspected friend-request and payment-status tables of `general.db`.
 pub(crate) const GENERAL_LAYOUT: &str = concat!(
@@ -87,22 +88,7 @@ pub fn initialize_profile(
         let file = root.join("db_storage").join(relative);
         fs::create_dir_all(file.parent().ok_or(ProfileError::InvalidProfile)?)?;
         let c = Connection::open(&file)?;
-        let available = c
-            .query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))
-            .ok()
-            .is_some_and(|v| !v.is_empty());
-        if !available {
-            return Err(ProfileError::SqlcipherUnavailable);
-        }
-        // sqlite3_key accepts binary passphrases, avoiding SQL interpolation and any
-        // accidental raw-key interpretation of an x'...' SQL literal.
-        let rc = unsafe {
-            rusqlite::ffi::sqlite3_key(c.handle(), password.as_ptr().cast(), password.len() as i32)
-        };
-        if rc != rusqlite::ffi::SQLITE_OK {
-            return Err(ProfileError::Database);
-        }
-        c.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;PRAGMA synchronous=FULL;")?;
+        let (salt, raw) = key_new_database(&c, password)?;
         enable_wal(&c)?;
         c.execute_batch(sql)?;
         if relative.ends_with("hardlink.db") {
@@ -121,9 +107,6 @@ pub fn initialize_profile(
         finish_wal_database(c, &file)?;
         let mut page = [0u8; 4096];
         fs::File::open(&file)?.read_exact(&mut page)?;
-        let mut salt = [0; 16];
-        salt.copy_from_slice(&page[..16]);
-        let raw = derive_key(password, &salt);
         if !verify_first_page(&page, raw.expose(), &salt) {
             return Err(ProfileError::KeyMismatch((*relative).into()));
         }
@@ -216,13 +199,7 @@ fn stage_keyed_database(
 ) -> Result<(tempfile::NamedTempFile, DatabaseKey)> {
     let staged = wechat_platform::private_tempfile_in(directory, prefix)?;
     let db = Connection::open(staged.path())?;
-    let rc = unsafe {
-        rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), password.len() as i32)
-    };
-    if rc != rusqlite::ffi::SQLITE_OK {
-        return Err(ProfileError::Database);
-    }
-    db.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;PRAGMA synchronous=FULL;")?;
+    let (salt, raw) = key_new_database(&db, password)?;
     enable_wal(&db)?;
     db.execute_batch(sql)?;
     let integrity: String = db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
@@ -234,9 +211,6 @@ fn stage_keyed_database(
     staged.as_file().sync_all()?;
     let mut page = [0u8; 4096];
     fs::File::open(staged.path())?.read_exact(&mut page)?;
-    let mut salt = [0u8; 16];
-    salt.copy_from_slice(&page[..16]);
-    let raw = derive_key(password, &salt);
     if !verify_first_page(&page, raw.expose(), &salt) {
         return Err(ProfileError::KeyMismatch(relative.into()));
     }
@@ -246,6 +220,43 @@ fn stage_keyed_database(
         .map_err(|_| ProfileError::InvalidKeysFile)?;
     let key = DatabaseKey::new(relative.into(), salt, raw)?;
     Ok((staged, key))
+}
+
+/// Key a new, empty database for `password` with a fresh random salt.
+///
+/// The page key is PBKDF2-HMAC-SHA512 of the password and salt with 256,000
+/// iterations, the same key SQLCipher derives from that passphrase. Deriving it
+/// here once and handing SQLCipher the raw key followed by the salt
+/// (`x'<key><salt>'`, which SQLCipher writes to the file header unchanged)
+/// avoids running the derivation a second time inside SQLCipher. The caller
+/// checks the written first page against the returned key and salt.
+fn key_new_database(c: &Connection, password: &[u8]) -> Result<([u8; 16], SecretBytes)> {
+    use std::fmt::Write;
+    let available = c
+        .query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))
+        .ok()
+        .is_some_and(|v| !v.is_empty());
+    if !available {
+        return Err(ProfileError::SqlcipherUnavailable);
+    }
+    let mut salt = [0u8; 16];
+    openssl::rand::rand_bytes(&mut salt).map_err(|_| ProfileError::Database)?;
+    let raw = derive_key(password, &salt);
+    // Passed to sqlite3_key rather than in SQL text, which SQLite would copy
+    // into its own memory without clearing it.
+    let mut key = Zeroizing::new(String::with_capacity(99));
+    key.push_str("x'");
+    for byte in raw.expose().iter().chain(&salt) {
+        let _ = write!(key, "{byte:02x}");
+    }
+    key.push('\'');
+    let rc =
+        unsafe { rusqlite::ffi::sqlite3_key(c.handle(), key.as_ptr().cast(), key.len() as i32) };
+    if rc != rusqlite::ffi::SQLITE_OK {
+        return Err(ProfileError::Database);
+    }
+    c.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;PRAGMA synchronous=FULL;")?;
+    Ok((salt, raw))
 }
 
 /// Switch a freshly keyed, still-empty database to WAL.
@@ -452,6 +463,38 @@ mod publication_tests {
         assert_eq!(fs::read(target.join("unknown")).unwrap(), b"another writer");
         assert_eq!(fs::read(source.join("created")).unwrap(), b"new profile");
         assert!(!target.join("created").exists());
+    }
+}
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    /// The key is derived here, not by SQLCipher, so check the file against
+    /// SQLCipher's own derivation from the password with the official settings.
+    #[test]
+    fn a_new_database_opens_from_the_password_alone() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("new.db");
+        let password = [0x5a_u8; 32];
+        let salt = {
+            let c = Connection::open(&path).unwrap();
+            let (salt, _) = key_new_database(&c, &password).unwrap();
+            c.execute_batch("CREATE TABLE kept(value TEXT); INSERT INTO kept VALUES('row');")
+                .unwrap();
+            salt
+        };
+        assert_eq!(&fs::read(&path).unwrap()[..16], &salt);
+        let c = Connection::open(&path).unwrap();
+        let rc = unsafe { rusqlite::ffi::sqlite3_key(c.handle(), password.as_ptr().cast(), 32) };
+        assert_eq!(rc, rusqlite::ffi::SQLITE_OK);
+        c.execute_batch(
+            "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+        )
+        .unwrap();
+        let value: String = c
+            .query_row("SELECT value FROM kept", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(value, "row");
     }
 }
 /// Observed directory naming in the inspected Linux profile. The suffix is the

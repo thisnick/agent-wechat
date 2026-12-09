@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
+description: List and search chats and messages, read shared articles, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments and their notices.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -88,6 +88,49 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 
 Search ignores letter case, and every word must match, so `invoice march` finds messages containing both words.
 
+## Read a shared article
+
+When a message carries a link to an Official Account article (`mp.weixin.qq.com`), you can read the article itself as Markdown. Use the message ID from `wx messages list --json`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages article MESSAGE_ID
+```
+
+```text
+# Weekend opening hours
+
+Book Club News · 2026-01-01T00:00:00+00:00
+
+We are open on **Saturday** from 10:00.
+
+![](https://mmbiz.qpic.cn/…)
+```
+
+Add `--json` for the title, author, account name, publish time and Markdown as separate fields.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+```
+
+The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName` and `publishedAt` when the page gives them. The token needs `read` scope.
+
+</TabItem>
+</Tabs>
+
+The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept; pictures appear as image links; videos, audio and Mini Program cards are left out. Nothing is saved, so each request fetches the page again.
+
+<Aside title="Good to know">
+- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
+- **A page with no article answers `article_unavailable` (HTTP 502):** a deleted article, a page that asks for verification, or a site that can't be reached. `article_upstream_rejected` means WeChat refused to open the page for this account.
+- **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
+</Aside>
+
 ## Pin chats
 
 <Tabs syncKey="client">
@@ -114,7 +157,7 @@ The token needs `admin` scope. The response is an operation. Pinned chats appear
 </TabItem>
 </Tabs>
 
-Pinning works on ordinary direct chats and groups already in your chat list. To mute a direct chat, use `wx chats mute` or `wx chats unmute` with the same key option; for groups, see [Manage groups](/use/groups/).
+Pinning works on direct chats, including WeCom (`@openim`) chats, and groups already in your chat list. A WeCom chat's pin or mute finishes when WeChat syncs the contact back. To mute a direct chat, use `wx chats mute` or `wx chats unmute` with the same key option; for groups, see [Manage groups](/use/groups/).
 
 ## Follow new messages
 
@@ -214,12 +257,14 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 
 Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet.
 
-### Remove favorites and change tags
+### Add, remove and tag favorites
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
 ```bash
+wx favorites add MESSAGE_ID
+wx favorites add --text "Buy oat milk"
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
 wx favorites tags rename TAG_ID Office
@@ -230,6 +275,10 @@ wx favorites tags remove TAG_ID
 <TabItem label="HTTP API">
 
 ```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"messageId":"MESSAGE_ID"}' "$WX/accounts/$ACCOUNT/favorites"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"text":"Buy oat milk"}' "$WX/accounts/$ACCOUNT/favorites"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
@@ -239,11 +288,16 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 </TabItem>
 </Tabs>
 
+Adding takes a message ID from the message list and works for texts, links, locations, pictures and videos. A picture or video is uploaded to Favorites first, downloading it from the chat if it isn't saved yet. The result includes the new favorite. Adding a message that is already a favorite moves that favorite to the top instead of saving it twice.
+
+You can also save a piece of text that isn't in any chat: give `text` instead of `messageId` (`--text` in the CLI). It is saved as a text favorite from your own account, the way WeChat saves text that doesn't come from a chat. Adding the exact same text again moves its favorite to the top.
+
 The token needs `admin` scope. Each result says whether WeChat `applied` the change, `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
 
 <Aside title="Good to know">
 - A change is sent once and never retried on its own. If the reply is lost, the result is `favorite_change_uncertain`, and the next sync shows what WeChat holds. Sending the same change again is safe: a removed favorite is then not found, adding or removing an existing tag again changes nothing, and before creating a tag the daemon checks WeChat's tag list, so a tag an earlier lost request created is reused rather than created twice.
-- Only favorites and tags already read from WeChat can be changed. Favorites can't be added or edited from here.
+- If the reply to an add is lost, the daemon reads Favorites once before answering: the add is `applied` if the favorite has arrived, and `unconfirmed` otherwise. Adding the same message again doesn't save it twice: if the favorite has arrived by then, its time moves; otherwise the daemon sends the same request again.
+- Only favorites and tags already read from WeChat can be changed. Files, voice messages and other kinds of message can't be added yet, and favorites can't be edited.
 </Aside>
 
 ## Read Moments
@@ -280,6 +334,29 @@ Add `author=WXID` for an album and `before=NEXT` for older posts.
 </TabItem>
 </Tabs>
 
-The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. To post or delete your own post, see [Post to Moments](/use/send/#post-to-moments). Liking and commenting are not available yet.
+The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
 
 Photos and videos are downloaded only over HTTPS, with the server's certificate checked. If a video's server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers. Some video servers do this today, so their videos can't be downloaded yet.
+
+### Moments notices
+
+When someone likes or comments on your posts, replies to your comments or mentions you, WeChat tells the daemon, which stores the notice in the profile as the official client does. List them newest first:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments notices --unread
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unread=true"
+```
+
+</TabItem>
+</Tabs>
+
+Each notice says whether it is a `like`, `comment`, `reply` or `mention`, who sent it, the post's ID and whether it is unread. Pass `next` as `--before` (`before=` in the HTTP API) for older notices. Notices of a post you muted arrive already read, and a deleted comment's notice disappears.

@@ -87,6 +87,7 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
+        moments::create(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -661,12 +662,13 @@ impl Engine {
                 check_session(&db, &session)?;
                 let sequence: u64 = db.query_row(
                     "SELECT notification FROM accounts WHERE id=?1",
-                    [session.account],
+                    [&session.account],
                     |r| r.get(0),
                 )?;
                 Ok(serde_json::to_value(PollReply {
                     sequence,
                     notified: sequence > after,
+                    moments: moments::take_notice(&db, &session.account)?,
                 })?)
             }
         }
@@ -690,6 +692,30 @@ impl Engine {
                 sender.as_deref(),
                 patted.as_deref(),
             )?,
+            Control::MomentPost {
+                account,
+                author,
+                text,
+                notify,
+            } => return moments::publish(&mut db, &account, author.as_deref(), &text, notify),
+            Control::MomentAction {
+                account,
+                post,
+                from,
+                kind,
+                text,
+                comment,
+                notify,
+            } => {
+                let action = moments::Action {
+                    post: &post,
+                    from: &from,
+                    kind,
+                    text: text.as_deref(),
+                    comment,
+                };
+                return moments::act(&mut db, &account, action, notify);
+            }
             Control::GroupFault { account, fault } => {
                 seed(&mut db, &account)?;
                 db.execute(
@@ -1002,6 +1028,9 @@ impl Engine {
                 .query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
                 .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
             accounts.push(json!({"id":id,"generation":generation,"revoked":revoked,"notifications":notification,"head":head(&db,&id)?,"acceptedSends":accepted,"acceptedMediaSends":media_accepted,"groupCount":db.query_row("SELECT COUNT(*) FROM groups WHERE account=?1",[&id],|r|r.get::<_,u64>(0))?,"metadataFaults":faults}));
+            if let Some(last) = accounts.last_mut() {
+                last["moments"] = moments::snapshot(&db, &id)?;
+            }
         }
         let requests = self
             .requests
@@ -1268,18 +1297,22 @@ fn encode_cursor(sequence: u64) -> Result<Vec<u8>> {
         p::bytes(2, &p::message(&[p::uint(1, 1), p::uint(2, sequence)])?),
     ])
 }
+/// The message stream's value (key ID 1) in a sync key. The hub merges the
+/// Moments stream's key into the same key.
 fn decode_cursor(cursor: &[u8]) -> Result<u64> {
     if cursor.is_empty() || cursor == [0] {
         return Ok(0);
     }
-    let fields = p::decode(cursor)?;
-    if p::scalar(&fields, 1)? == 0 {
-        return Ok(0);
-    }
-    ensure!(p::scalar(&fields, 1)? == 1, "invalid_simulator_cursor");
-    let item = p::decode(p::data(&fields, 2)?)?;
-    ensure!(p::scalar(&item, 1)? == 1, "invalid_simulator_cursor");
-    p::scalar(&item, 2)
+    let keys = wechat_protocol::wire::decode_cursor(cursor).context("invalid_simulator_cursor")?;
+    ensure!(
+        keys.iter()
+            .all(|(id, _)| *id == 1 || *id == moments::KEY_ID),
+        "invalid_simulator_cursor"
+    );
+    Ok(keys
+        .into_iter()
+        .find(|(id, _)| *id == 1)
+        .map_or(0, |(_, value)| value.into()))
 }
 fn message(
     kind: u32,

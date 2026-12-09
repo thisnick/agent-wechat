@@ -20,6 +20,11 @@ mod recorded;
 
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
+    // Reading a message's article: the message has no Official Account article link; the
+    // page could not be fetched or has no article; WeChat refused to authorize the page.
+    ("article_link_required", StatusCode::CONFLICT),
+    ("article_unavailable", StatusCode::BAD_GATEWAY),
+    ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
@@ -47,6 +52,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // A Favorites change was sent but its outcome is unknown; it is not sent
     // again, and the next sync shows what the server holds.
     ("favorite_change_uncertain", StatusCode::BAD_GATEWAY),
+    // A picture's or video's file could not be read before an add.
+    ("favorite_media_unavailable", StatusCode::CONFLICT),
+    // A picture's or video's upload failed; nothing was added.
+    ("favorite_media_upload_failed", StatusCode::BAD_GATEWAY),
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
     ("forbidden", StatusCode::FORBIDDEN),
@@ -63,6 +72,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
     ("invalid_contact_snapshot", StatusCode::CONFLICT),
     ("invalid_favorite_tag", StatusCode::BAD_REQUEST),
+    ("invalid_favorite_text", StatusCode::BAD_REQUEST),
     ("invalid_favorite_type", StatusCode::BAD_REQUEST),
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
@@ -77,6 +87,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
+    ("moment_comment_not_deletable", StatusCode::CONFLICT),
+    ("moment_comment_not_found", StatusCode::NOT_FOUND),
+    ("moment_comment_not_own", StatusCode::CONFLICT),
     // A post deletion was sent but its outcome is unknown; repeating it is
     // harmless.
     ("moment_delete_uncertain", StatusCode::BAD_GATEWAY),
@@ -86,6 +99,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("moment_post_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     ("moment_post_media_unsupported", StatusCode::BAD_REQUEST),
     ("moment_post_video_duration", StatusCode::BAD_REQUEST),
+    ("moment_reply_not_allowed", StatusCode::CONFLICT),
     // This host can't prepare or send a Moments upload (no TLS, no HEVC
     // encoder); nothing was sent.
     ("moment_upload_unsupported", StatusCode::NOT_IMPLEMENTED),
@@ -127,12 +141,21 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("sticker_trim_invalid", StatusCode::BAD_REQUEST),
     ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
+    ("unsupported_favorite_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
     (
         "unsupported_sticker_send_format",
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
     ),
     ("upload_in_use", StatusCode::CONFLICT),
+    // WeCom (`@openim`) contacts: a group is given for someone who isn't a
+    // WeCom person, no group or saved ticket says where to find them, a
+    // privacy option WeCom requests don't offer was chosen, or labels were
+    // set on a WeCom contact (the official client offers none).
+    ("wecom_contact_required", StatusCode::BAD_REQUEST),
+    ("wecom_context_required", StatusCode::BAD_REQUEST),
+    ("wecom_labels_unsupported", StatusCode::BAD_REQUEST),
+    ("wecom_privacy_unsupported", StatusCode::BAD_REQUEST),
     ("mention_all_forbidden", StatusCode::FORBIDDEN),
     (
         "unsupported_simulator_operation",

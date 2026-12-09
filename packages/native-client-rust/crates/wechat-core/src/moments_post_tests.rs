@@ -144,10 +144,10 @@ impl crate::upstream::Upstream for Server {
                 Answer::Refuse => Err(refused()),
                 Answer::Lose => bail!("reply lost"),
             },
-            MomentsRequest::ObjectOp(..) => match *self.delete.lock().unwrap() {
+            MomentsRequest::DeletePost(..) => match *self.delete.lock().unwrap() {
                 Answer::Accept => {
                     self.accepted();
-                    Ok(MomentsReply::ObjectOpDone)
+                    Ok(MomentsReply::ObjectOp)
                 }
                 Answer::Refuse => Err(refused()),
                 Answer::Lose => bail!("reply lost"),
@@ -179,6 +179,10 @@ impl crate::upstream::Upstream for Server {
                 }
             },
             MomentsRequest::CdnRoutes => Ok(MomentsReply::CdnRoutes(Box::new(cdn()))),
+            // Posting and deleting send no sync, like, comment or unlike.
+            MomentsRequest::Sync(_) | MomentsRequest::Comment(_) | MomentsRequest::ObjectOp(..) => {
+                bail!("unexpected Moments request")
+            }
         }
     }
     fn moments_upload(
@@ -332,11 +336,17 @@ async fn a_text_post_is_sent_once_and_the_feed_is_read_again() {
 async fn the_same_key_returns_the_same_job_and_another_body_conflicts() {
     let server = Arc::new(Server::default());
     let (_temporary, core) = fixture(server.clone());
-    let first = core.post_moment("one", "key", text("one")).await.unwrap();
-    let again = core.post_moment("one", "key", text("one")).await.unwrap();
+    let first = core
+        .post_moment("one", Some("key"), text("one"))
+        .await
+        .unwrap();
+    let again = core
+        .post_moment("one", Some("key"), text("one"))
+        .await
+        .unwrap();
     assert_eq!(first.id, again.id);
     let error = core
-        .post_moment("one", "key", text("two"))
+        .post_moment("one", Some("key"), text("two"))
         .await
         .err()
         .unwrap();
@@ -359,6 +369,29 @@ async fn the_same_key_returns_the_same_job_and_another_body_conflicts() {
         MomentPostPhase::Done
     );
     assert_eq!(posts(&server).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn posts_without_a_key_are_separate_jobs_each_sent_once() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let first = core.post_moment("one", None, text("one")).await.unwrap();
+    let second = core.post_moment("one", None, text("one")).await.unwrap();
+    assert_ne!(first.id, second.id);
+    let finished = |id: &str| core.store.moment_post("one", id).unwrap().phase.finished();
+    for _ in 0..400 {
+        if finished(&first.id) && finished(&second.id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    for id in [&first.id, &second.id] {
+        assert_eq!(
+            core.store.moment_post("one", id).unwrap().phase,
+            MomentPostPhase::Done
+        );
+    }
+    assert_eq!(posts(&server).len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -448,7 +481,11 @@ async fn invalid_posts_are_refused_before_admission() {
         ..text("hi")
     };
     for request in [text(""), text("bell\u{7}"), mentioned, crowd, empty_list] {
-        let error = core.post_moment("one", "key", request).await.err().unwrap();
+        let error = core
+            .post_moment("one", Some("key"), request)
+            .await
+            .err()
+            .unwrap();
         assert!(codes::INVALID_MOMENT_POST.is(&error), "{error:#}");
     }
     assert!(posts(&server).is_empty());
@@ -499,7 +536,7 @@ async fn deleting_an_own_post_removes_it_and_others_are_refused() {
     let asked = server.asked.lock().unwrap().clone();
     assert!(asked
         .iter()
-        .any(|r| matches!(r, MomentsRequest::ObjectOp(id, ObjectOp::Delete) if *id == BIG + 1)));
+        .any(|r| matches!(r, MomentsRequest::DeletePost(id) if *id == BIG + 1)));
     // Then the own album's first page is read again.
     assert!(asked
         .iter()
@@ -726,7 +763,11 @@ async fn unsupported_photos_fail_before_any_upload() {
         visibility: None,
         mentions: vec![],
     };
-    let error = core.post_moment("one", "ten", ten).await.err().unwrap();
+    let error = core
+        .post_moment("one", Some("ten"), ten)
+        .await
+        .err()
+        .unwrap();
     assert!(codes::INVALID_MOMENT_POST.is(&error));
 }
 
@@ -962,7 +1003,7 @@ async fn after_the_receipt_expires_an_unlisted_own_post_is_checked_once_per_read
             .lock()
             .unwrap()
             .iter()
-            .filter(|r| matches!(r, MomentsRequest::ObjectOp(..)))
+            .filter(|r| matches!(r, MomentsRequest::DeletePost(..)))
             .count()
     };
     let before = deletions();

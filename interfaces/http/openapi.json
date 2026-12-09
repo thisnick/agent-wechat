@@ -1365,6 +1365,21 @@
         ],
         "type": "object"
       },
+      "ContactGender": {
+        "description": "A contact's gender, as their saved details give it.",
+        "oneOf": [
+          {
+            "const": "male",
+            "description": "Saved as 1.",
+            "type": "string"
+          },
+          {
+            "const": "female",
+            "description": "Saved as 2.",
+            "type": "string"
+          }
+        ]
+      },
       "ContactLookupRequest": {
         "additionalProperties": false,
         "description": "Request to look up one or two contacts live on WeChat.",
@@ -1395,6 +1410,120 @@
           "key"
         ],
         "type": "object"
+      },
+      "ContactRegion": {
+        "description": "Where a contact says they are, as WeChat sent it.",
+        "properties": {
+          "city": {
+            "description": "City, usually its English name. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Country or region code, such as `US` or `CN`. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "province": {
+            "description": "Province or state, usually its English name, such as `California`. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "country",
+          "province",
+          "city"
+        ],
+        "type": "object"
+      },
+      "ContactSource": {
+        "description": "How a contact was added.",
+        "properties": {
+          "code": {
+            "description": "The source code WeChat sent.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactSourceKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the code means. Null for a code the official client shows no name for."
+          }
+        },
+        "required": [
+          "code",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ContactSourceKind": {
+        "description": "How a contact was added, as the official client names the source.",
+        "oneOf": [
+          {
+            "const": "qq_id",
+            "description": "\"QQ ID\" (code 1).",
+            "type": "string"
+          },
+          {
+            "const": "wechat_id_search",
+            "description": "\"Search Weixin ID\" (code 3).",
+            "type": "string"
+          },
+          {
+            "const": "friend_verification",
+            "description": "\"Friend Verification\" (code 6).",
+            "type": "string"
+          },
+          {
+            "const": "phone_contacts",
+            "description": "\"Mobile contacts\" (code 10).",
+            "type": "string"
+          },
+          {
+            "const": "group_chat",
+            "description": "\"Group chat\" (code 14).",
+            "type": "string"
+          },
+          {
+            "const": "phone_number_search",
+            "description": "\"Search mobile number\" (code 15).",
+            "type": "string"
+          },
+          {
+            "const": "contact_card",
+            "description": "\"Contact card\" (code 17).",
+            "type": "string"
+          },
+          {
+            "const": "people_nearby",
+            "description": "\"People Nearby\" (code 18).",
+            "type": "string"
+          },
+          {
+            "const": "qr_code",
+            "description": "\"Scan QR Code\" (code 30).",
+            "type": "string"
+          },
+          {
+            "const": "facebook",
+            "description": "\"Facebook contacts\" (code 31).",
+            "type": "string"
+          }
+        ]
       },
       "ContentQuery": {
         "additionalProperties": false,
@@ -2014,6 +2143,81 @@
           "dataItems",
           "chatHistory"
         ],
+        "type": "object"
+      },
+      "FavoriteAdd": {
+        "description": "The outcome of adding a chat message to Favorites.",
+        "properties": {
+          "favorite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Favorite"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The favorite, as `GET /favorites/{id}` returns it. Null when it has no\nID yet."
+          },
+          "id": {
+            "description": "Favorite ID. Null when WeChat has not reported one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteChangeOutcome",
+            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again sends the same\nrequest with the same client ID, unless the favorite has arrived by\nthen."
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat answered; null when\nit was. The next sync updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused; null otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "serviceCode",
+          "favorite",
+          "profileError"
+        ],
+        "type": "object"
+      },
+      "FavoriteAddInput": {
+        "additionalProperties": false,
+        "description": "What to add to Favorites: a chat message, or a piece of text on its own.\nGive exactly one of the two.",
+        "properties": {
+          "messageId": {
+            "default": null,
+            "description": "ID of a message, from the message list: a text, link, location,\npicture or video. Adding a message that is already a favorite moves\nthat favorite to the top, as WeChat does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": null,
+            "description": "Text to save as a text favorite of its own, from no chat, as the\nofficial client saves such text (at most 512 KiB). Adding the same text\nagain moves its favorite to the top.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "FavoriteChange": {
@@ -2949,6 +3153,17 @@
               "null"
             ]
           },
+          "music": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkMusic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Song details of a music card (subtype 3 or 76). Omitted for other cards."
+          },
           "sourceName": {
             "description": "Name of the site or account that published the card, such as a Channels account. Null when\nthere is none.",
             "type": [
@@ -2976,6 +3191,151 @@
           "description",
           "url",
           "sourceName"
+        ],
+        "type": "object"
+      },
+      "LinkMusic": {
+        "description": "The song details of a received music card. Addresses are http or https only; nothing is\nfetched from them. Where a field names two sources, the second is used when the first is\nmissing, as the official client reads the card.",
+        "properties": {
+          "album": {
+            "description": "Album name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "App ID. WeChat shows the icon and name registered under it below the card.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appName": {
+            "description": "App name as the card states it. WeChat doesn't show it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "Song cover address. When the card has none, the official client shows the card's\nthumbnail instead, which comes with the message's media like any link card's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataUrl": {
+            "description": "Audio stream address: the stream, else the lower-bitrate stream.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "description": "Song length as the card's `musicDuration` gives it. Its unit is set by the source app and\nhas not been verified.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lowDataUrl": {
+            "description": "Lower-bitrate audio stream address, as the card states it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lowUrl": {
+            "description": "Lower-bandwidth page address, as the card states it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lyric": {
+            "description": "Lyrics.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mid": {
+            "description": "Song ID in the source app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerNickname": {
+            "description": "Channels nickname of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerUsername": {
+            "description": "Channels username of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvNonceId": {
+            "description": "Channels nonce ID of a music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvObjectId": {
+            "description": "Channels object ID of a music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvOperationUrl": {
+            "description": "Address that operates the music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "singer": {
+            "description": "Singer: the card's song singer, else its description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtype": {
+            "description": "`3` for a song card, `76` for a music-video card.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subtype",
+          "singer",
+          "album",
+          "coverUrl",
+          "dataUrl",
+          "lowDataUrl",
+          "lowUrl",
+          "appId",
+          "appName",
+          "mid",
+          "duration",
+          "lyric",
+          "mvObjectId",
+          "mvNonceId",
+          "mvMakerNickname",
+          "mvMakerUsername",
+          "mvOperationUrl"
         ],
         "type": "object"
       },
@@ -3630,6 +3990,50 @@
           }
         ]
       },
+      "MessageArticle": {
+        "description": "An Official Account article as Markdown.",
+        "properties": {
+          "accountName": {
+            "description": "Name of the Official Account that published the article. Omitted when the page\nnames none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "author": {
+            "description": "Author named on the article. Omitted when the page names none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "markdown": {
+            "description": "The article body as Markdown: headings, paragraphs, emphasis, links, lists, quotes,\ncode blocks, simple tables and images by address. Scripts, styles and embedded\nplayers are left out.",
+            "type": "string"
+          },
+          "publishedAt": {
+            "description": "When the article was published, as an RFC 3339 time. Omitted when the page does\nnot say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Article title. Empty when the page has none.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The article's address as the message carries it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "title",
+          "markdown"
+        ],
+        "type": "object"
+      },
       "MessageDownload": {
         "description": "Ephemeral download bundle state and live transfer progress.",
         "properties": {
@@ -4149,7 +4553,7 @@
                 ]
               },
               "recipientRef": {
-                "description": "Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.",
+                "description": "Account-bound opaque handle accepted by `POST /contact-requests` for adding the\nperson on an unsaved personal or WeCom (`@openim`) card. Populated on single-message\nreads when the card carries a friend-request ticket.",
                 "type": [
                   "string",
                   "null"
@@ -4691,7 +5095,7 @@
                 "type": "null"
               }
             ],
-            "description": "The shared link, article or Channels post, for a post that shares one."
+            "description": "What the post shares, for a post that shares something: a link, an\narticle, a Channels post or live stream, a song, a Ting item, a Mini\nProgram, a LiteApp or a note."
           },
           "text": {
             "description": "Post text; empty when the post has none.",
@@ -4776,6 +5180,149 @@
           "at",
           "imageCount",
           "stickers"
+        ],
+        "type": "object"
+      },
+      "MomentCommentBody": {
+        "additionalProperties": false,
+        "description": "A comment to post on a Moments post.",
+        "properties": {
+          "replyTo": {
+            "description": "Reply to this comment of the post, by the ID the post's comments give\nit. Replying to the comment of someone who is not a friend is refused.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Comment text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "MomentCommentOperation": {
+        "description": "A `moment_comment` operation: an account operation whose `result` is a\n`MomentCommentResult`.",
+        "properties": {
+          "accountId": {
+            "description": "ID of the account the operation belongs to.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When the operation was created, as an RFC 3339 time.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Operation ID, to look the operation up under `/account-operations`.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Always `moment_comment`.",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/MomentCommentResult",
+            "description": "The comment's progress."
+          },
+          "state": {
+            "description": "`queued`, `running`, `succeeded`, `failed`, `needs_review` (WeChat may\nhave the comment; it is never sent again) or `expired`.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the operation last changed, as an RFC 3339 time.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "kind",
+          "state",
+          "result",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "MomentCommentOutcome": {
+        "description": "Whether WeChat has a comment.",
+        "oneOf": [
+          {
+            "const": "not_attempted",
+            "description": "It was not sent.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "It was sent and the outcome is not known; it is never sent again.",
+            "type": "string"
+          },
+          {
+            "const": "accepted",
+            "description": "WeChat accepted it.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "WeChat refused it.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentCommentResult": {
+        "description": "The `result` of a `moment_comment` operation.",
+        "properties": {
+          "code": {
+            "description": "The error code when the comment failed or needs review.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentComment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new comment as the profile stores it, only in the response to a\n`POST .../comments` made after the comment succeeded (a repeat with\nthe same key). The operation read under `/account-operations` carries\nonly `commentId`; read the post with `GET .../moments/{id}` for the\ncomment itself."
+          },
+          "commentId": {
+            "description": "The new comment's ID, written in decimal, once WeChat accepted it and\nits reply named it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "momentId": {
+            "description": "The post's ID, written in decimal.",
+            "type": "string"
+          },
+          "remoteOutcome": {
+            "$ref": "#/components/schemas/MomentCommentOutcome",
+            "description": "Whether WeChat has the comment."
+          },
+          "replyTo": {
+            "description": "The ID of the comment this one replies to, when it is a reply.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "momentId",
+          "replyTo",
+          "commentId",
+          "comment",
+          "remoteOutcome",
+          "code"
         ],
         "type": "object"
       },
@@ -4906,6 +5453,41 @@
           {
             "const": "channels",
             "description": "A shared Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A shared song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A shared Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A shared Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A shared Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A shared Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A shared LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A shared note from Favorites.",
             "type": "string"
           },
           {
@@ -5088,6 +5670,191 @@
             "type": "string"
           }
         ]
+      },
+      "MomentNotice": {
+        "description": "A like, comment, reply or mention on this account's posts or comments, as\nthe profile's interaction notices hold it.",
+        "properties": {
+          "at": {
+            "description": "When, in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "commentId": {
+            "description": "The comment's ID, written in decimal, for a comment, reply or mention.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "Who did it.",
+            "type": "string"
+          },
+          "fromName": {
+            "description": "Their display name, when given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Notice ID: the row's own ID in the profile, written in decimal. It\nstays the same for the notice's life and is never reused.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MomentNoticeKind",
+            "description": "What happened."
+          },
+          "momentId": {
+            "description": "The post's ID, an unsigned 64-bit number written in decimal.",
+            "type": "string"
+          },
+          "relatedToMe": {
+            "description": "Whether it concerns this account: a mention, a reply to one of its\ncomments, or one WeChat flags as concerning it.",
+            "type": "boolean"
+          },
+          "replyTo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MomentNoticeReplyTo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The comment a reply answers; null for anything but a reply."
+          },
+          "text": {
+            "description": "Comment text; empty for a like.",
+            "type": "string"
+          },
+          "unread": {
+            "description": "Whether it is unread. Notices of a muted post arrive read.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "momentId",
+          "from",
+          "fromName",
+          "text",
+          "commentId",
+          "replyTo",
+          "at",
+          "unread",
+          "relatedToMe"
+        ],
+        "type": "object"
+      },
+      "MomentNoticeKind": {
+        "description": "What a Moments notice says happened.",
+        "oneOf": [
+          {
+            "const": "like",
+            "description": "A like.",
+            "type": "string"
+          },
+          {
+            "const": "comment",
+            "description": "A comment.",
+            "type": "string"
+          },
+          {
+            "const": "reply",
+            "description": "A reply to a comment.",
+            "type": "string"
+          },
+          {
+            "const": "mention",
+            "description": "This account was mentioned or tagged.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "A kind the profile stores that this build does not name.",
+            "type": "string"
+          }
+        ]
+      },
+      "MomentNoticePage": {
+        "description": "A page of Moments notices, newest first.",
+        "properties": {
+          "items": {
+            "description": "Notices, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/MomentNotice"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The `before` value for the next page, or null at the end.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "type": "object"
+      },
+      "MomentNoticeReplyTo": {
+        "description": "The comment a reply notice answers, as far as the notice names it.",
+        "properties": {
+          "id": {
+            "description": "Its comment ID, written in decimal, or null when the notice does not\nname it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "Its author, or null when the notice does not name them.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "user"
+        ],
+        "type": "object"
+      },
+      "MomentNoticesQuery": {
+        "additionalProperties": false,
+        "description": "Which page of Moments notices to list.",
+        "properties": {
+          "before": {
+            "description": "Continue below this notice ID: the previous page's `next`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Return at most this many notices, 1 to 100 (default 20).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unread": {
+            "description": "Only unread notices.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "MomentPage": {
         "description": "A page of the feed or an album, newest first.",
@@ -5394,11 +6161,53 @@
         "type": "object"
       },
       "MomentShare": {
-        "description": "A shared link, article or Channels post.",
+        "description": "What a post shares: a link, an article, a Channels post or another card.",
         "properties": {
+          "album": {
+            "description": "A song's album.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audioUrl": {
+            "description": "A song's audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "A cover image address given by the card itself, http or https. Photos\nstored with the post are served by the media route instead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemId": {
+            "description": "The shared item's ID: a Ting item or category ID, or a Channels live\nstream ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MomentShareKind",
             "description": "What is shared."
+          },
+          "lowAudioUrl": {
+            "description": "A song's low-bandwidth audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "description": "The account or Channels author it comes from, when given.",
@@ -5407,12 +6216,19 @@
               "null"
             ]
           },
+          "subtitle": {
+            "description": "A second line: a song's singer, or the shared item's description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
-            "description": "Title, or the Channels post's text.",
+            "description": "Title, or the Channels post's or live stream's text.",
             "type": "string"
           },
           "url": {
-            "description": "The page address; article addresses keep only their public parameters.\nAbsent for Channels posts.",
+            "description": "The page address, http or https; article addresses keep only their\npublic parameters. Absent for Channels posts and live streams, Ting\nitems and notes, which open in WeChat rather than at an address.",
             "type": [
               "string",
               "null"
@@ -5443,6 +6259,41 @@
           {
             "const": "channels",
             "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A note from Favorites.",
             "type": "string"
           }
         ]
@@ -5668,6 +6519,14 @@
       "NativeContact": {
         "description": "A contact saved in the account's profile.",
         "properties": {
+          "addedAt": {
+            "default": null,
+            "description": "When the contact was added, in RFC 3339. Null when WeChat sent no time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "alias": {
             "description": "The custom WeChat ID the contact chose, which they can change. Null when none is saved.",
             "type": [
@@ -5691,6 +6550,18 @@
               "string",
               "null"
             ]
+          },
+          "gender": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactGender"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The contact's gender, as their profile shows it: from the saved profile details, or the\nsaved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the\nvalue is neither male nor female."
           },
           "id": {
             "description": "Contact ID. It is the same as `username`.",
@@ -5730,18 +6601,30 @@
             ]
           },
           "privacyUnavailable": {
-            "description": "Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:\n`contact_privacy_unresolved` (refresh the contact),\n`ordinary_contact_required` (not supported for this contact),\n`profile_identity_unavailable` or `contact_flags_unresolved`.",
+            "description": "Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet:\n`contact_privacy_unresolved` (refresh the contact),\n`ordinary_contact_required` (no privacy settings for this contact; a\nWeCom contact still has a `privacyVersion` for its remark),\n`profile_identity_unavailable` or `contact_flags_unresolved`.",
             "type": [
               "string",
               "null"
             ]
           },
           "privacyVersion": {
-            "description": "Version to send as `expectedVersion` when changing this contact's privacy\nor remark. It changes when the privacy or the relationship changes.",
+            "description": "Version to send as `expectedVersion` when changing this contact's privacy\nor remark. It changes when the privacy or the relationship changes. A\nWeCom contact has one too, for its remark, alongside `privacyUnavailable`.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactRegion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the contact says they are, as WeChat sent it. Null when not set."
           },
           "relation": {
             "description": "Relationship evidence: `friend` when membership is established, `non_contact` when\nknown flags do not establish membership, or `unknown` when flags are unavailable.",
@@ -5755,11 +6638,31 @@
             ]
           },
           "remarkPending": {
-            "description": "True while the remark is being fetched from WeChat after it changed, from\nthis account or another device. Edits are still accepted meanwhile.",
+            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
             "type": [
               "boolean",
               "null"
             ]
+          },
+          "signature": {
+            "default": null,
+            "description": "The contact's \"What's Up\" text. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How the contact was added. Null when WeChat sent none."
           },
           "username": {
             "description": "The contact's WeChat username.",
@@ -5773,8 +6676,13 @@
           "nickname",
           "remark",
           "alias",
+          "gender",
           "relation",
-          "labels"
+          "labels",
+          "region",
+          "signature",
+          "source",
+          "addedAt"
         ],
         "type": "object"
       },
@@ -6222,7 +7130,7 @@
             "description": "Existing request conversation for the resolved identity, when retained locally."
           },
           "source": {
-            "description": "Always `wechat` for this endpoint.",
+            "description": "`wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.",
             "type": "string"
           }
         },
@@ -6240,8 +7148,15 @@
         "additionalProperties": false,
         "description": "Live WeChat contact discovery input. Email and broad nickname search are not supported.",
         "properties": {
+          "groupId": {
+            "description": "The `@chatroom` group a WeCom person is a member of, to find them there as the official\nclient does when their member card opens. Only for an `@openim` query: without it, an\n`@openim` query uses the ticket saved for that person, and fails with\n`wecom_context_required` when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "query": {
-            "description": "Exact WeChat ID query. Phone lookup has not been verified.",
+            "description": "Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup\nhas not been verified.",
             "type": "string"
           }
         },
@@ -6259,7 +7174,7 @@
             "type": "string"
           },
           "labelIds": {
-            "description": "The contact's complete new set of labels, as IDs from\n`GET /contact-labels`; `[]` removes all of them. The contact's `labels`\nchange when WeChat sends the contact back through contact sync.",
+            "description": "The contact's complete new set of labels, as IDs from\n`GET /contact-labels`; `[]` removes all of them. The contact's `labels`\nchange when WeChat sends the contact back through contact sync. WeCom\ncontacts take no labels (`wecom_labels_unsupported`).",
             "items": {
               "format": "uint32",
               "minimum": 0,
@@ -6282,7 +7197,7 @@
             "description": "Desired relationship settings; unrelated contact flags are preserved.\nSend one of `privacy`, `remark` and `labelIds` in one request."
           },
           "remark": {
-            "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed.",
+            "description": "New personal remark: a string sets it, `null` clears it, and omitting\nit keeps the current remark. Outer whitespace is removed. For a WeCom\ncontact, the operation finishes when contact sync brings the remark.",
             "type": [
               "string",
               "null"
@@ -8308,6 +9223,20 @@
             },
             "type": "array"
           },
+          "channelsUsername": {
+            "description": "The peer's Channels username. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customInfo": {
+            "description": "The custom lines the peer's company shows on their profile, in order. Empty when none are\nsaved.",
+            "items": {
+              "$ref": "#/components/schemas/PeerOpenImCustomInfo"
+            },
+            "type": "array"
+          },
           "wordingId": {
             "description": "ID of the set of labels in `wordings`. Null when none is saved.",
             "type": [
@@ -8327,7 +9256,111 @@
           "appId",
           "wordingId",
           "wordings",
-          "applications"
+          "applications",
+          "customInfo",
+          "channelsUsername"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImAction": {
+        "description": "What tapping a WeCom custom profile line does.",
+        "properties": {
+          "mailTo": {
+            "description": "Email address to write to. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name of the Mini Program or account to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pagePath": {
+            "description": "Page to open in that Mini Program. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tel": {
+            "description": "Phone number to call. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "The action number WeCom gives the line. Null when only its details are saved.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Web address to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "tel",
+          "mailTo",
+          "name",
+          "pagePath"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImCustomInfo": {
+        "description": "One custom line a WeCom contact's company shows on their profile, such as a job title or a\nphone number.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerOpenImAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What tapping the line does. Absent when the line has no action."
+          },
+          "iconUrl": {
+            "description": "The line's icon. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageUrls": {
+            "description": "Images shown with the line.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "The line's text. A company wording the profile has saved replaces its ID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The line's title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "iconUrl",
+          "imageUrls"
         ],
         "type": "object"
       },
@@ -8513,49 +9546,215 @@
         "type": "object"
       },
       "ShareSendRequest": {
-        "additionalProperties": false,
         "description": "A share card to send: a link with a title, an optional description and an optional thumbnail\naddress. Nothing is fetched from the linked page.",
-        "properties": {
-          "description": {
-            "default": null,
-            "description": "Text shown under the title. Optional.",
-            "type": [
-              "string",
-              "null"
-            ]
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Send a link card to a chat.",
+            "properties": {
+              "description": {
+                "default": null,
+                "description": "Text shown under the title. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "share",
+                "type": "string"
+              },
+              "threadId": {
+                "description": "ID of the chat to send to.",
+                "type": "string"
+              },
+              "thumbnailUrl": {
+                "default": null,
+                "description": "Address of a preview image for the card. It must be an http or https address without a\nport or fragment.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title. It must not be blank.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Address the card opens. It must be an http or https address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "threadId",
+              "title",
+              "url"
+            ],
+            "type": "object"
           },
-          "kind": {
-            "const": "share",
-            "type": "string"
-          },
-          "threadId": {
-            "description": "ID of the chat to send to.",
-            "type": "string"
-          },
-          "thumbnailUrl": {
-            "default": null,
-            "description": "Address of a preview image for the card. It must be an http or https address without a\nport or fragment.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "title": {
-            "description": "Card title. It must not be blank.",
-            "type": "string"
-          },
-          "url": {
-            "description": "Address the card opens. It must be an http or https address.",
-            "type": "string"
+          {
+            "additionalProperties": false,
+            "description": "Send a music card to a chat: a song (subtype 3) or a music video (subtype 76). Nothing is\nfetched from the addresses.",
+            "properties": {
+              "album": {
+                "default": null,
+                "description": "Album name. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "appId": {
+                "default": null,
+                "description": "App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it\nbelow the card, and no footer without one. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "default": null,
+                "description": "Cover image address: an http or https address without a port, a fragment or a private IP\naddress. It is also the card's thumbnail address. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataUrl": {
+                "default": null,
+                "description": "Audio stream the card plays. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "duration": {
+                "default": null,
+                "description": "Song length, written as given to the card's `musicDuration`. Its unit is set by the source\napp and has not been verified. Optional.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "music",
+                "type": "string"
+              },
+              "lowDataUrl": {
+                "default": null,
+                "description": "Lower-bitrate audio stream. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lowUrl": {
+                "default": null,
+                "description": "Lower-bandwidth page address. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lyric": {
+                "default": null,
+                "description": "Lyrics. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mid": {
+                "default": null,
+                "description": "Song ID in the source app. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvMakerNickname": {
+                "default": null,
+                "description": "Channels nickname of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvMakerUsername": {
+                "default": null,
+                "description": "Channels username of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvNonceId": {
+                "default": null,
+                "description": "Channels nonce ID of the music video. Required on a music-video card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvObjectId": {
+                "default": null,
+                "description": "Channels object ID of the music video. Required on a music-video card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvOperationUrl": {
+                "default": null,
+                "description": "Address that operates the music video. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "singer": {
+                "default": null,
+                "description": "Singer. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subtype": {
+                "default": null,
+                "description": "`3` for a song card (the default) or `76` for a music-video card. The official Linux\nclient can't send or show a music-video card, so how one looks to the recipient is\nunverified.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threadId": {
+                "description": "ID of the chat to send to.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Card title. It must not be blank.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Address the card opens. It must be an http or https address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "threadId",
+              "title",
+              "url"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "kind",
-          "threadId",
-          "title",
-          "url"
-        ],
-        "type": "object"
+        ]
       },
       "SkippedControlCount": {
         "description": "Commands of one form that were skipped as handled because this build\ncan't apply them. Labels only: never a peer's identity or the command's\ncontents.",
@@ -9848,7 +11047,7 @@
     },
     "/v1/accounts/{a}/account-operations/{id}": {
       "delete": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelAccountOperation",
         "parameters": [
           {
@@ -9905,7 +11104,7 @@
         ]
       },
       "get": {
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getAccountOperation",
         "parameters": [
           {
@@ -11167,17 +12366,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -11215,7 +12403,7 @@
             ]
           }
         ],
-        "summary": "Delete local request history; does not reject or cancel on the server.",
+        "summary": "Delete local request history; does not reject or cancel on the server. Repeating it leaves the same state, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -11547,17 +12735,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -11585,7 +12762,7 @@
             ]
           }
         ],
-        "summary": "Remove this account contact relationship, preserving chat history.",
+        "summary": "Remove this contact, ordinary or WeCom, keeping chat history. Repeating it leaves the same state, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -11672,17 +12849,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -11720,7 +12886,7 @@
             ]
           }
         ],
-        "summary": "Change relationship privacy, the remark or the labels against the inspected version.",
+        "summary": "Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. It sets values against `expectedVersion`, so it takes no Idempotency-Key.",
         "tags": [
           "contacts"
         ],
@@ -12862,6 +14028,64 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteList"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "addFavorite",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteAdd"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Add a chat message (a text, link, location, picture or video), or a piece of text, to Favorites on WeChat. Adding the same again moves its favorite to the top.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteAdd"
           }
         ]
       }
@@ -15328,6 +16552,65 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/{id}/article": {
+      "get": {
+        "operationId": "getMessageArticle",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageArticle"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageArticle"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}/card-avatar": {
       "get": {
         "operationId": "getMessageCardAvatar",
@@ -15928,6 +17211,66 @@
         ]
       }
     },
+    "/v1/accounts/{a}/moment-notices": {
+      "get": {
+        "operationId": "listMomentNotices",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "momentNoticesQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MomentNoticesQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentNoticePage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentNoticePage"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/moments": {
       "get": {
         "operationId": "listMoments",
@@ -16003,7 +17346,7 @@
             "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": true,
+            "required": false,
             "schema": {
               "maxLength": 200,
               "minLength": 1,
@@ -16046,7 +17389,7 @@
             ]
           }
         ],
-        "summary": "Publish a post as a job: the same key returns the same job, and a post whose outcome is unknown is never sent again.",
+        "summary": "Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.",
         "tags": [
           "moments"
         ],
@@ -16183,6 +17526,275 @@
         ]
       }
     },
+    "/v1/accounts/{a}/moments/{id}/comments": {
+      "post": {
+        "operationId": "commentMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentCommentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentCommentOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentCommentBody"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentCommentOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/comments/{comment}": {
+      "delete": {
+        "operationId": "deleteMomentComment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comment ID, as the post's comments give it.",
+            "in": "path",
+            "name": "comment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/like": {
+      "delete": {
+        "operationId": "unlikeMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Take this account's like back and return the post. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "likeMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Like a post and return it. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/moments/{id}/media/{index}/content": {
       "get": {
         "operationId": "getMomentMedia",
@@ -16260,7 +17872,7 @@
     "/v1/accounts/{a}/operations/{id}": {
       "delete": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelOperation",
         "parameters": [
           {
@@ -16318,7 +17930,7 @@
       },
       "get": {
         "deprecated": true,
-        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getOperation",
         "parameters": [
           {
@@ -18007,7 +19619,7 @@
             ]
           }
         ],
-        "summary": "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
+        "summary": "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
         "tags": [
           "threads"
         ],
@@ -18076,7 +19688,7 @@
             ]
           }
         ],
-        "summary": "Pin or unpin a chat.",
+        "summary": "Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.",
         "tags": [
           "threads"
         ],
@@ -18694,7 +20306,7 @@
       "name": "events"
     },
     {
-      "description": "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
+      "description": "Saved Favorites and their tags, read from the account's profile; adding messages, deleting and tagging them on WeChat.",
       "name": "favorites"
     },
     {
@@ -18714,7 +20326,7 @@
       "name": "messages"
     },
     {
-      "description": "Moments: the feed, albums, posts and their photos and videos.",
+      "description": "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",
       "name": "moments"
     },
     {

@@ -37,6 +37,10 @@ impl ProfileReader {
             let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
             let ordinary = if name.ends_with("@chatroom") {
                 joined_group(&fields, flag)
+            } else if openim_chat(&name, &fields) {
+                // A WeCom chat keeps its pin in the same bit, whether or not
+                // the person is a saved contact.
+                true
             } else {
                 !name.contains('@')
                     && name != "filehelper"
@@ -104,6 +108,10 @@ impl ProfileReader {
                 num(&fields, "flag")
                     .and_then(|flag| u32::try_from(flag).ok())
                     .filter(|flag| flag & 1 != 0)
+                    .map(|flag| flag & 0x200 != 0)
+            } else if openim_chat(&name, &fields) {
+                num(&fields, "flag")
+                    .and_then(|flag| u32::try_from(flag).ok())
                     .map(|flag| flag & 0x200 != 0)
             } else {
                 None
@@ -231,4 +239,10 @@ pub(crate) fn joined_group(fields: &RawFields, flag: Option<u32>) -> bool {
     matches!(crate::reader::num(fields, "local_type"), Some(1..=3))
         && crate::reader::num(fields, "is_in_chat_room") == Some(1)
         && flag.is_some_and(|flag| flag & 2 != 0)
+}
+
+/// A WeCom (`@openim`) chat: a saved WeCom contact (local type 5) or someone
+/// met in a group (6).
+fn openim_chat(name: &str, fields: &RawFields) -> bool {
+    name.ends_with("@openim") && matches!(num(fields, "local_type"), Some(5 | 6))
 }

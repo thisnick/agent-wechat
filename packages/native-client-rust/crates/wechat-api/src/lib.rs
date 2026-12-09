@@ -1,5 +1,6 @@
 //! Authenticated, account-scoped native daemon API.
 mod actions;
+mod article;
 mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
@@ -452,7 +453,9 @@ fn require_operation_scope(claims: &Claims, account: &str, kind: &str) -> ApiRes
         match kind {
             "login" | "logout" | "forget_credentials" => "login",
             "media-writeback" => "media",
-            "message_recall" | "moment_post" => "send",
+            "message_recall"
+            | wechat_store::MOMENT_COMMENT_KIND
+            | wechat_store::MOMENT_POST_KIND => "send",
             "sync" | "metadata" => "read",
             _ => "admin",
         },
@@ -961,6 +964,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(groups::routes())
         .merge(contact_requests::routes())
         .merge(moments::routes())
+        .merge(article::routes())
         .merge(contact_labels::routes())
         .merge(call_routes())
         .with_state(app.clone());

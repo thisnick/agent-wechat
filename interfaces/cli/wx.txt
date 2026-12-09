@@ -408,9 +408,8 @@ wx contacts refresh --wait | takes <WAIT>, default 30 | Seconds to wait for comp
 wx contacts refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
 wx contacts remove | - | Remove this account's contact relationship while preserving chat history
 wx contacts remove --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx contacts remove --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts remove --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx contacts remove <ID> | position 1, required | Exact existing ordinary contact ID
+wx contacts remove <ID> | position 1, required | Exact existing contact ID, ordinary or WeCom
 wx contacts requests | - | Inspect, send, accept or locally delete friend-request conversations
 wx contacts requests accept | - | Accept the exact inspected version of an incoming request. When any privacy flag is supplied, omitted privacy flags default to false
 wx contacts requests accept --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
@@ -424,7 +423,6 @@ wx contacts requests accept <ID> | position 1, required | Request ID from list/g
 wx contacts requests delete | - | Delete local request conversation/history. Does not reject or cancel on WeChat
 wx contacts requests delete --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts requests delete --expected-version | required, takes <EXPECTED_VERSION> | Current version returned by list/get
-wx contacts requests delete --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts requests delete --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests delete <ID> | position 1, required | Request ID from list/get
 wx contacts requests get | - | Inspect one request, its verification history and current version
@@ -445,7 +443,8 @@ wx contacts requests send --message | required, takes <MESSAGE> | Owner-supplied
 wx contacts requests send --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts requests send <RECIPIENT_REF> | position 1, required | Exact recipientRef from discovery on this account
 wx contacts search | - | Discover a person on WeChat by WeChat ID. Phone lookup is unverified
-wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find
+wx contacts search --group | takes <GROUP> | Group (`@chatroom`) the WeCom person is a member of, to find them there
+wx contacts search <QUERY> | position 1, required | Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`
 wx contacts set | - | Change a contact's privacy settings, remark or labels; keep omitted settings
 wx contacts set --chats-only | takes <CHATS_ONLY>, values true|false | Whether to restrict this relationship to chats (true or false)
 wx contacts set --clear-labels | switch | Remove all labels from this contact
@@ -453,7 +452,6 @@ wx contacts set --clear-remark | switch | Clear your private name for this conta
 wx contacts set --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx contacts set --hide-my-posts | takes <HIDE_MY_POSTS>, values true|false | Whether to hide your posts from this contact (true or false)
 wx contacts set --hide-their-posts | takes <HIDE_THEIR_POSTS>, values true|false | Whether to hide this contact's posts (true or false)
-wx contacts set --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx contacts set --labels | takes <LABELS>, repeatable | Replace this contact's labels with these label IDs, comma-separated (from `wx contacts labels list`). Change privacy or the remark in a separate command
 wx contacts set --remark | takes <REMARK> | Set your private name for this contact; outer spaces are removed. Change privacy or labels in a separate command
 wx contacts set --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
@@ -489,7 +487,10 @@ wx events list --limit | takes <LIMIT>, default 100 | Return at most this many e
 wx events watch | - | Stream new events, optionally saving a resume cursor
 wx events watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx events watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx favorites | - | Read saved Favorites and their tags; remove favorites and change tags
+wx favorites | - | Read saved Favorites and their tags; add chat messages, remove favorites and change tags
+wx favorites add | - | Add a chat message (a text, link, location, picture or video), or a piece of text with --text, to Favorites on WeChat. Adding the same again moves its favorite to the top
+wx favorites add --text | takes <TEXT> | Save this text as a favorite of its own, from no chat
+wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text
 wx favorites get | - | Get one favorite with the fields of its type
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
 wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
@@ -633,6 +634,8 @@ wx media-jobs retry --reuse-completed-upload | switch | Reuse a completed file u
 wx media-jobs retry <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
 wx media-jobs status | hidden alias | Alias of wx media-jobs get
 wx messages | - | Read or send messages and retrieve their attachments
+wx messages article | - | Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
+wx messages article <ID> | position 1, required | Message ID from wx messages list (the id field)
 wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
 wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
 wx messages download --detach | switch | Return as soon as the download bundle is created instead of waiting or saving
@@ -687,8 +690,12 @@ wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key 
 wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
-wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
+wx messages send | - | Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
+wx messages send --album | takes <ALBUM> | Album name carried on the music card
+wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and name WeChat shows below the music card
+wx messages send --audio-url | takes <URL> | Audio stream URL the music card plays
 wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
+wx messages send --cover-url | takes <URL> | Cover image URL of the music card, without a port or fragment
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages send --file | takes <FILE> | Send this file as an attachment
@@ -699,17 +706,23 @@ wx messages send --group-note-title | takes <TITLE> | Start a new Group Note wit
 wx messages send --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx messages send --image | takes <IMAGE> | Send this image file
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original
+wx messages send --lyric | takes <LYRIC> | Lyrics carried on the music card
 wx messages send --mention | takes <MENTION>, repeatable | Mention a group member by account ID; repeat for multiple members
 wx messages send --mention-all | switch | Mention all group members (WeChat enforces the account's permissions)
+wx messages send --music | takes <URL> | Send a music card that opens this URL; --title is required
+wx messages send --music-video | switch | Send a music-video card instead of a song card; needs --video-object-id and --video-nonce-id
 wx messages send --pat | takes <USER_ID> | Pat this member of the chat
 wx messages send --pat-message | takes <MESSAGE_ID> | Message whose sender you pat; defaults to their latest message
 wx messages send --quote-message-id | takes <QUOTE_MESSAGE_ID> | Quote a stored message in this chat; also supply its exact server ID
 wx messages send --quote-server-id | takes <QUOTE_SERVER_ID> | Exact server ID of the quoted message; use it with --quote-message-id
 wx messages send --share | takes <SHARE> | Send this URL as a shared link card; --title is required
+wx messages send --singer | takes <SINGER> | Singer shown on the music card
 wx messages send --text | takes <TEXT> | Send this text message
 wx messages send --thumbnail-url | takes <THUMBNAIL_URL> | Thumbnail image URL shown on the shared link card
-wx messages send --title | takes <TITLE> | Title shown on the shared link card
+wx messages send --title | takes <TITLE> | Title shown on the shared link card or music card
 wx messages send --video | takes <VIDEO> | Send this MP4 video file
+wx messages send --video-nonce-id | takes <ID> | Channels nonce ID of the music video
+wx messages send --video-object-id | takes <ID> | Channels object ID of the music video
 wx messages send --video-quality | takes <VIDEO_QUALITY>, values normal|original | Prepare normal playback, or include the unchanged original video too
 wx messages send --voice | takes <VOICE> | Send this audio file as a voice message
 wx messages send --wait | takes <WAIT>, default 30 | Seconds to wait for the send to finish (up to 3600 for attachments, 900 otherwise)
@@ -741,12 +754,21 @@ wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx moments | - | Read the Moments feed, albums and posts, save their photos and videos, post and delete your own posts
+wx moments | - | Read the Moments feed, albums, posts and notices, save their photos and videos, like or comment on posts, and post and delete your own posts
+wx moments comment | - | Comment on a post, or reply to one of its comments. It is sent once: retry with the printed idempotency key, never without it
+wx moments comment --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx moments comment --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
+wx moments comment --reply-to | takes <REPLY_TO> | Reply to this comment ID, from the post's comments
+wx moments comment --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx moments comment <ID> | position 1, required | Post ID from wx moments list
+wx moments comment <TEXT> | position 2, required | Comment text
 wx moments delete | - | Delete one of your own posts. Deleting it again leaves it deleted
 wx moments delete <ID> | position 1, required | Post ID from wx moments list
 wx moments get | - | Show one Moments post with its likes and comments
 wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
 wx moments get <ID> | position 1, required | Post ID from wx moments list
+wx moments like | - | Like a post. Liking a post you already like changes nothing
+wx moments like <ID> | position 1, required | Post ID from wx moments list
 wx moments list | - | List the Moments feed, or one person's album, newest first
 wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
 wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
@@ -757,6 +779,10 @@ wx moments media --output | required, takes <OUTPUT>, short -o | File to create;
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
 wx moments media <ID> | position 1, required | Post ID from wx moments list
 wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
+wx moments notices | - | List the likes, comments, replies and mentions on your posts and comments that the Moments sync stored, newest first
+wx moments notices --before | takes <BEFORE> | Continue below this notice ID: the previous page's `next`
+wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
+wx moments notices --unread | switch | Only unread notices
 wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
 wx moments post --detach | switch | Return as soon as the post job is queued instead of waiting for it
 wx moments post --hidden-from | takes <WXID>, repeatable | Hide the post from this WeChat ID; repeat for more people
@@ -770,6 +796,11 @@ wx moments post --video | takes <FILE> | Post this video (MP4, MOV or 3GP, more 
 wx moments post --visible-to | takes <WXID>, repeatable | Show the post only to this WeChat ID; repeat for more people
 wx moments post --visible-to-label | takes <ID>, repeatable | Show the post only to contacts with this label ID (from wx labels); repeat for more labels
 wx moments post --wait | takes <SECONDS>, default 60 | Seconds to wait for the post job; it keeps running after the wait ends
+wx moments uncomment | - | Delete one of your comments on a post
+wx moments uncomment <COMMENT> | position 2, required | Comment ID, from the post's comments
+wx moments uncomment <ID> | position 1, required | Post ID from wx moments list
+wx moments unlike | - | Take your like of a post back
+wx moments unlike <ID> | position 1, required | Post ID from wx moments list
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

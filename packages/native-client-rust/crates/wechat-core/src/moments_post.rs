@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wechat_profile::{MomentPrivacy, MomentPublished, MomentPublishedMedia};
 use wechat_protocol::moments::{
-    post_client_id, ObjectOp, PostContent, PostMedia, PostObject, PostRequest, PostVisibility,
+    post_client_id, PostContent, PostMedia, PostObject, PostRequest, PostVisibility,
     MAX_POST_AUDIENCE, MAX_POST_MENTIONS, MAX_POST_PHOTOS, MAX_POST_TEXT_BYTES, POST_MEDIA_PHOTO,
     POST_MEDIA_VIDEO,
 };
@@ -327,12 +327,13 @@ fn cdn_refusal(error: &anyhow::Error) -> bool {
 }
 
 impl Core {
-    /// Publish a post as a job under `key` and return the job. The same key
-    /// and body return the job admitted first, whatever state it reached.
+    /// Publish a post as a job and return the job. With `key`, the same key
+    /// and body return the job admitted first, whatever state it reached;
+    /// without one, each call admits a new job.
     pub async fn post_moment(
         self: &Arc<Self>,
         account: &str,
-        key: &str,
+        key: Option<&str>,
         request: MomentPostRequest,
     ) -> Result<MomentPostJob> {
         ensure!(
@@ -343,7 +344,12 @@ impl Core {
         self.store.account(account)?;
         validate(&request)?;
         let guard = self.lock_account(account).await?;
-        let (core, owned, key) = (self.clone(), account.to_owned(), key.to_owned());
+        // Without a key the job gets one of its own, which no request repeats.
+        let key = key.map_or_else(
+            || format!("generated:{}", uuid::Uuid::new_v4()),
+            str::to_owned,
+        );
+        let (core, owned) = (self.clone(), account.to_owned());
         let (stored, created) = work(move || {
             let _guard = guard;
             core.admit_moment_post(&owned, &key, request)
@@ -702,9 +708,9 @@ impl Core {
                             core.moments_read(
                                 &account,
                                 &mut state,
-                                MomentsRequest::ObjectOp(tid, ObjectOp::Delete),
+                                MomentsRequest::DeletePost(tid),
                             )
-                            .and_then(MomentsReply::object_op_done)
+                            .and_then(MomentsReply::object_op)
                         });
                         if reply.is_ok() {
                             // WeChat deleted the post whatever happens to the

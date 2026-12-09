@@ -21,7 +21,9 @@ pub struct Moment {
     /// Photos or the video, in post order. Their content is at
     /// `/moments/{id}/media/{index}/content`.
     pub media: Vec<MomentMediaItem>,
-    /// The shared link, article or Channels post, for a post that shares one.
+    /// What the post shares, for a post that shares something: a link, an
+    /// article, a Channels post or live stream, a song, a Ting item, a Mini
+    /// Program, a LiteApp or a note.
     pub share: Option<MomentShare>,
     /// Where the post was made, when it names a place or city.
     pub location: Option<MomentLocation>,
@@ -53,6 +55,20 @@ pub enum MomentKind {
     Article,
     /// A shared Channels post.
     Channels,
+    /// A shared song.
+    Music,
+    /// A shared Ting audio item.
+    TingListen,
+    /// A shared Ting category or playlist.
+    TingCategory,
+    /// A shared Channels live stream.
+    ChannelsLive,
+    /// A shared Mini Program card.
+    MiniProgram,
+    /// A shared LiteApp card.
+    LiteApp,
+    /// A shared note from Favorites.
+    Note,
     /// Another kind of post; its text, media and share card are shown when present.
     Other,
 }
@@ -83,19 +99,50 @@ pub enum MomentMediaKind {
     Video,
 }
 
-/// A shared link, article or Channels post.
+/// What a post shares: a link, an article, a Channels post or another card.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentShare {
     /// What is shared.
     pub kind: MomentShareKind,
-    /// Title, or the Channels post's text.
+    /// Title, or the Channels post's or live stream's text.
     pub title: String,
     /// The account or Channels author it comes from, when given.
     pub source: Option<String>,
-    /// The page address; article addresses keep only their public parameters.
-    /// Absent for Channels posts.
+    /// The page address, http or https; article addresses keep only their
+    /// public parameters. Absent for Channels posts and live streams, Ting
+    /// items and notes, which open in WeChat rather than at an address.
     pub url: Option<String>,
+    /// A second line: a song's singer, or the shared item's description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subtitle: Option<String>,
+    /// A song's album.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub album: Option<String>,
+    /// A song's audio address, http or https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub audio_url: Option<String>,
+    /// A song's low-bandwidth audio address, http or https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub low_audio_url: Option<String>,
+    /// A cover image address given by the card itself, http or https. Photos
+    /// stored with the post are served by the media route instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cover_url: Option<String>,
+    /// The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_id: Option<String>,
+    /// The shared item's ID: a Ting item or category ID, or a Channels live
+    /// stream ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub item_id: Option<String>,
 }
 
 /// What a post shares.
@@ -108,6 +155,20 @@ pub enum MomentShareKind {
     Article,
     /// A Channels post.
     Channels,
+    /// A song.
+    Music,
+    /// A Ting audio item.
+    TingListen,
+    /// A Ting category or playlist.
+    TingCategory,
+    /// A Channels live stream.
+    ChannelsLive,
+    /// A Mini Program card.
+    MiniProgram,
+    /// A LiteApp card.
+    LiteApp,
+    /// A note from Favorites.
+    Note,
 }
 
 /// Where a post was made.
@@ -193,4 +254,109 @@ pub struct MomentPage {
     /// The server's footer text for an album that ends on this page, such as
     /// a limit on what the author shows; null otherwise.
     pub notice: Option<String>,
+}
+
+/// A like, comment, reply or mention on this account's posts or comments, as
+/// the profile's interaction notices hold it.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNotice {
+    /// Notice ID: the row's own ID in the profile, written in decimal. It
+    /// stays the same for the notice's life and is never reused.
+    pub id: String,
+    /// What happened.
+    pub kind: MomentNoticeKind,
+    /// The post's ID, an unsigned 64-bit number written in decimal.
+    pub moment_id: String,
+    /// Who did it.
+    pub from: String,
+    /// Their display name, when given.
+    pub from_name: Option<String>,
+    /// Comment text; empty for a like.
+    pub text: String,
+    /// The comment's ID, written in decimal, for a comment, reply or mention.
+    pub comment_id: Option<String>,
+    /// The comment a reply answers; null for anything but a reply.
+    pub reply_to: Option<MomentNoticeReplyTo>,
+    /// When, in Unix seconds.
+    pub at: i64,
+    /// Whether it is unread. Notices of a muted post arrive read.
+    pub unread: bool,
+    /// Whether it concerns this account: a mention, a reply to one of its
+    /// comments, or one WeChat flags as concerning it.
+    pub related_to_me: bool,
+}
+
+/// The comment a reply notice answers, as far as the notice names it.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticeReplyTo {
+    /// Its comment ID, written in decimal, or null when the notice does not
+    /// name it.
+    pub id: Option<String>,
+    /// Its author, or null when the notice does not name them.
+    pub user: Option<String>,
+}
+
+/// What a Moments notice says happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentNoticeKind {
+    /// A like.
+    Like,
+    /// A comment.
+    Comment,
+    /// A reply to a comment.
+    Reply,
+    /// This account was mentioned or tagged.
+    Mention,
+    /// A kind the profile stores that this build does not name.
+    Other,
+}
+
+/// A page of Moments notices, newest first.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticePage {
+    /// Notices, newest first.
+    pub items: Vec<MomentNotice>,
+    /// The `before` value for the next page, or null at the end.
+    pub next: Option<String>,
+}
+
+/// The `result` of a `moment_comment` operation.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentCommentResult {
+    /// The post's ID, written in decimal.
+    pub moment_id: String,
+    /// The ID of the comment this one replies to, when it is a reply.
+    pub reply_to: Option<String>,
+    /// The new comment's ID, written in decimal, once WeChat accepted it and
+    /// its reply named it.
+    pub comment_id: Option<String>,
+    /// The new comment as the profile stores it, only in the response to a
+    /// `POST .../comments` made after the comment succeeded (a repeat with
+    /// the same key). The operation read under `/account-operations` carries
+    /// only `commentId`; read the post with `GET .../moments/{id}` for the
+    /// comment itself.
+    pub comment: Option<MomentComment>,
+    /// Whether WeChat has the comment.
+    pub remote_outcome: MomentCommentOutcome,
+    /// The error code when the comment failed or needs review.
+    pub code: Option<String>,
+}
+
+/// Whether WeChat has a comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentCommentOutcome {
+    /// It was not sent.
+    NotAttempted,
+    /// It was sent and the outcome is not known; it is never sent again.
+    Unknown,
+    /// WeChat accepted it.
+    Accepted,
+    /// WeChat refused it.
+    Rejected,
 }

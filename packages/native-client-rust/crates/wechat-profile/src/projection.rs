@@ -407,7 +407,7 @@ pub struct GroupProjection {
     pub members: Vec<String>,
     pub complete_roster: bool,
 }
-fn proto_var(data: &[u8], at: &mut usize) -> Result<u64> {
+pub(crate) fn proto_var(data: &[u8], at: &mut usize) -> Result<u64> {
     let mut n = 0;
     for i in 0..10 {
         let b = *data.get(*at).ok_or(ProfileError::InvalidMetadata)?;
@@ -847,7 +847,7 @@ pub fn apply_contact_patch(
     drop(c);
     apply_contact_projection(location, keys, &input, options)
 }
-fn nullable_fields(
+pub(crate) fn nullable_fields(
     c: &Connection,
     database: &str,
     table: &str,

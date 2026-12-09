@@ -508,13 +508,22 @@ what the screen needs by role and text, never by sleeping, and mask what is rand
 QR code, the hub address). The tests fail when a route has no scene.
 
 The page settles before a scene's actions and again before the screenshot: warmed
-avatars and photos shown, no hub request in flight, two frames painted. A click or
+avatars, photos and stickers shown, no hub request in flight, two frames painted. A photo
+or sticker placeholder in view means "not yet", so a scene shows only photos and stickers
+that load. A click or
 hover scrolls its target into view only when it isn't visible yet, so acting on a page
 that is still loading leaves it in a different place from run to run. Something the UI
 waits for without a request in flight, such as a debounced lookup, marks itself
-`aria-busy` until it is done; the screenshot waits for that too. Seed what a screen
+`aria-busy` until it is done; the screenshot waits for that too, and a scene that acts
+after typing a search waits for it before clicking. Seed what a screen
 shows before it opens (`warmAvatars`, `warmPhotos`, `autoDownloaded`) instead of racing
 the hub to it.
+
+Animated GIFs show their first frame. A GIF that loads after the page settled would
+show whichever frame was playing, so the scene fails instead, naming the image. A scene
+that ends mid-drag moves the pointer in whole pixels (`glide` in `sticker-scenes.mjs`):
+the drag preview follows the pointer on its own compositor layer, and after fractional
+positions its edges came out slightly different from run to run.
 
 A scene that checks behavior (a retry, a sync, a second way to open the same card) and
 ends on a screen another scene already captures takes no screenshot: give it

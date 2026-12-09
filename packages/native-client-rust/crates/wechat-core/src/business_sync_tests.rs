@@ -50,10 +50,11 @@ fn business_sync_replays_once_and_updates_the_two_canonical_representations() {
     );
     drop(reader);
 
-    // An unrelated sparse contact update does not invent business defaults.
+    // A record without the verified-account bit makes it an ordinary contact
+    // again: every record replaces the whole row, as on Linux.
     core.apply_sync_command("one", &command(None, false), "business-sparse", "live")
         .unwrap();
-    assert_eq!(read()["businessType"], 1);
+    assert_eq!(read()["businessType"], serde_json::Value::Null);
 
     // An admitted complete business record uses its defaults when extras vanish.
     core.apply_sync_command("one", &command(None, true), "business-reset", "live")

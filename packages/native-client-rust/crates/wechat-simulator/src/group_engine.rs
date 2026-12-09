@@ -66,6 +66,25 @@ fn label(username: &str) -> &str {
         _ => "Alex Morgan",
     }
 }
+/// Synthetic profile details for the seeded friends: gender (5), "What's Up"
+/// (21), country code (38), province (19), city (20), source (27) and added
+/// time (87).
+fn profile_fields(username: &str) -> Vec<Vec<u8>> {
+    let (sex, signature, region, source) = match username {
+        "sim_mei" => (2, "Coffee first.", ["US", "California", "San Francisco"], 3),
+        "sim_daniel" => (1, "", ["CN", "Shanghai", ""], 30),
+        _ => return vec![p::uint(5, 0)],
+    };
+    vec![
+        p::uint(5, sex),
+        p::bytes(21, signature.as_bytes()),
+        p::bytes(38, region[0].as_bytes()),
+        p::bytes(19, region[1].as_bytes()),
+        p::bytes(20, region[2].as_bytes()),
+        p::uint(27, source),
+        p::uint(87, 1_700_000_000),
+    ]
+}
 pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<Vec<u8>> {
     let group = username.ends_with("@chatroom");
     let is_self = username == super::own(account);
@@ -138,9 +157,10 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
     fields.push(p::bytes(10, &p::bytes(1, remark.as_bytes())));
     fields.push(p::bytes(11, &p::bytes(1, remark_initials.as_bytes())));
     fields.push(p::bytes(12, &p::bytes(1, remark_quan_pin.as_bytes())));
-    for n in [5, 9, 13, 14] {
+    for n in [9, 13, 14] {
         fields.push(p::uint(n, 0));
     }
+    fields.extend(profile_fields(username));
     fields.push(p::bytes(6, &p::buffer(b"")));
     fields.push(p::bytes(2, &p::bytes(1, name.as_bytes())));
     if !group && !is_self {

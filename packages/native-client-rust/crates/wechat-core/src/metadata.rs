@@ -1,11 +1,11 @@
 //! Durable remote metadata refresh with sparse official-file projection.
+use super::contact_record::RecordPath;
 use super::*;
 use anyhow::ensure;
 use wechat_error::codes;
 use wechat_profile::{ContactProjection, RawFields, SqlValue};
 use wechat_protocol::{
-    protobuf as p, ContactLookup, ContactRecord, GroupMetadataPage, InitContactPage, MetadataReply,
-    RoomRoster,
+    ContactLookup, ContactRecord, GroupMetadataPage, InitContactPage, MetadataReply, RoomRoster,
 };
 #[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(
@@ -179,117 +179,6 @@ fn valid_name(value: &str) -> Result<()> {
     };
     Ok(())
 }
-fn contact_pin_relevant(record: &ContactRecord) -> Result<bool> {
-    let fields = p::decode(&record.raw)?;
-    Ok(match p::optional(&fields, 7)? {
-        Some(p::Value::Varint(mask)) => mask & 0x800 != 0,
-        Some(_) => true,
-        None => p::optional(&fields, 8)?.is_some(),
-    })
-}
-pub(crate) fn contact_patch(record: &ContactRecord) -> Result<ContactProjection> {
-    let fields = p::decode(&record.raw)?;
-    let controlled = wechat_protocol::controlled_contact_fields(&record.raw)?;
-    let mut out = RawFields::new();
-    let sk = |number| -> Result<Option<String>> {
-        p::optional_data(&fields, number)?
-            .map(|v| {
-                let f = p::decode(v)?;
-                Ok(std::str::from_utf8(p::optional_data(&f, 1)?.unwrap_or_default())?.to_string())
-            })
-            .transpose()
-    };
-    for (n, name) in [
-        (2, "nick_name"),
-        (3, "pin_yin_initial"),
-        (4, "quan_pin"),
-        (10, "remark"),
-        (11, "remark_pin_yin_initial"),
-        (12, "remark_quan_pin"),
-    ] {
-        if controlled.contains(&n) {
-            continue;
-        }
-        if let Some(v) = sk(n)? {
-            out.insert(name.into(), SqlValue::Text(v));
-        }
-    }
-    for (n, name) in [
-        (30, "alias"),
-        (39, "big_head_url"),
-        (40, "small_head_url"),
-        (45, "encrypt_username"),
-    ] {
-        if let Some(v) = p::optional_data(&fields, n)? {
-            out.insert(
-                name.into(),
-                SqlValue::Text(std::str::from_utf8(v)?.to_string()),
-            );
-        }
-    }
-    if let Some(p::Value::Varint(v)) = p::optional(&fields, 24)? {
-        out.insert(
-            "verify_flag".into(),
-            SqlValue::Integer(u32::try_from(*v)?.to_string()),
-        );
-    }
-    if let (Some(p::Value::Varint(mask)), Some(p::Value::Varint(value))) =
-        (p::optional(&fields, 7)?, p::optional(&fields, 8)?)
-    {
-        let mask = u32::try_from(*mask)?;
-        if mask == u32::MAX && !controlled.contains(&8) {
-            let flag = mask & u32::try_from(*value)?;
-            out.insert("flag".into(), SqlValue::Integer(flag.to_string()));
-            if flag & 1 != 0 {
-                out.insert("local_type".into(), SqlValue::Integer("1".into()));
-            } else if flag & 2 != 0 && record.username.ends_with("@chatroom") {
-                out.insert("local_type".into(), SqlValue::Integer("2".into()));
-            }
-        }
-    }
-    for (field, name) in [(17, "chat_room_notify"), (85, "is_in_chat_room")] {
-        if let Some(value) = p::optional(&fields, field)? {
-            let p::Value::Varint(value) = value else {
-                bail!(codes::INVALID_GROUP_METADATA);
-            };
-            out.insert(
-                name.into(),
-                SqlValue::Integer(u32::try_from(*value)?.to_string()),
-            );
-        }
-    }
-    valid_name(&record.username)?;
-    Ok(ContactProjection {
-        username: record.username.clone(),
-        fields: out,
-    })
-}
-/// Personal remark fields that WeChat versions with field controls (field 89).
-pub(crate) const REMARK_FIELDS: [(u32, &str); 3] = [
-    (10, "remark"),
-    (11, "remark_pin_yin_initial"),
-    (12, "remark_quan_pin"),
-];
-/// The controlled remark fields of a contact record, as `contact_patch` would
-/// write them without the control. Only an exact lookup reply may supply these:
-/// it is the service's current value, so no version ordering is needed. Pushed
-/// updates queue such a lookup instead (see `contact_remarks`).
-pub(crate) fn controlled_remark_fields(record: &ContactRecord) -> Result<RawFields> {
-    let controlled = wechat_protocol::controlled_contact_fields(&record.raw)?;
-    let fields = p::decode(&record.raw)?;
-    let mut out = RawFields::new();
-    for (n, name) in REMARK_FIELDS {
-        if !controlled.contains(&n) {
-            continue;
-        }
-        if let Some(v) = p::optional_data(&fields, n)? {
-            let f = p::decode(v)?;
-            let text = std::str::from_utf8(p::optional_data(&f, 1)?.unwrap_or_default())?;
-            out.insert(name.into(), SqlValue::Text(text.to_string()));
-        }
-    }
-    Ok(out)
-}
 fn contact_catalog_result(
     count: usize,
     pages: u32,
@@ -311,9 +200,6 @@ impl Core {
     ) -> Result<()> {
         valid_name(&record.username)?;
         let phase = format!("contact-pinning:{receipt}:{}", record.username);
-        if !contact_pin_relevant(record)? {
-            return Ok(());
-        }
         let current = self.group_revision(account, &record.username)?;
         let invalidation = if let Some(bytes) = self.store.runtime(account, &phase)? {
             serde_json::from_slice::<PinInvalidation>(&bytes)?
@@ -345,9 +231,7 @@ impl Core {
         record: &ContactRecord,
         receipt: &str,
     ) -> Result<bool> {
-        Ok(contact_pin_relevant(record)?
-            && self.group_revision(account, &record.username)?.as_deref()
-                != Some(receipt.as_bytes()))
+        Ok(self.group_revision(account, &record.username)?.as_deref() != Some(receipt.as_bytes()))
     }
     pub(super) fn contact_pin_time(
         &self,
@@ -369,24 +253,24 @@ impl Core {
             .put_runtime(account, &key, &serde_json::to_vec(&value)?)?;
         Ok(value)
     }
+    /// Every record replaces the flag column, which holds the pin bit, or
+    /// keeps the saved one: either way the saved row is current once written.
     pub(super) fn settle_contact_pinning(
         &self,
         account: &str,
         record: &ContactRecord,
-        patch: &ContactProjection,
-        pin_applied: bool,
         receipt: &str,
     ) -> Result<()> {
         let key = format!("contact-pinning-unresolved:{}", record.username);
-        if (patch.fields.contains_key("flag") || pin_applied)
-            && self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes())
-        {
+        if self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
             self.store.clear_runtime(account, &key)?;
         }
         Ok(())
     }
     /// This is an unresolved-work marker, never a second stored preference.
     /// Receipt phases keep an old retained update from invalidating a newer read.
+    /// Every record replaces the flag column (a direct chat's mute bit) and
+    /// `chat_room_notify` (a group's), so every record marks it.
     pub(super) fn invalidate_contact_notifications(
         &self,
         account: &str,
@@ -398,24 +282,12 @@ impl Core {
         if self.store.runtime(account, &phase)?.is_some() {
             return Ok(());
         }
-        let fields = p::decode(&record.raw)?;
-        let relevant = if record.username.ends_with("@chatroom") {
-            p::optional(&fields, 17)?.is_some()
-        } else {
-            match p::optional(&fields, 7)? {
-                Some(p::Value::Varint(mask)) => mask & 0x200 != 0,
-                Some(_) => true,
-                None => p::optional(&fields, 8)?.is_some(),
-            }
-        };
-        if relevant {
-            self.mark_group_revision(account, &record.username, receipt)?;
-            self.store.put_runtime(
-                account,
-                &format!("contact-notifications-unresolved:{}", record.username),
-                receipt.as_bytes(),
-            )?;
-        }
+        self.mark_group_revision(account, &record.username, receipt)?;
+        self.store.put_runtime(
+            account,
+            &format!("contact-notifications-unresolved:{}", record.username),
+            receipt.as_bytes(),
+        )?;
         self.store.put_runtime(account, &phase, b"1")?;
         Ok(())
     }
@@ -423,21 +295,11 @@ impl Core {
         &self,
         account: &str,
         record: &ContactRecord,
-        patch: &ContactProjection,
-        mute_applied: bool,
         receipt: &str,
     ) -> Result<()> {
-        let known = patch
-            .fields
-            .contains_key(if record.username.ends_with("@chatroom") {
-                "chat_room_notify"
-            } else {
-                "flag"
-            })
-            || mute_applied;
         let key = format!("contact-notifications-unresolved:{}", record.username);
         // Do not clear uncertainty introduced by a later contact receipt.
-        if known && self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
+        if self.store.runtime(account, &key)?.as_deref() == Some(receipt.as_bytes()) {
             self.store.clear_runtime(account, &key)?;
         }
         Ok(())
@@ -544,7 +406,25 @@ impl Core {
         let mut cursor: Option<(&str, Vec<u8>)> = None;
         let mut count = 0;
         let mut rejected_slots = 0;
-        let mut apply = |record: &ContactRecord, exact_lookup: bool| -> Result<()> {
+        let mut apply = |record: &ContactRecord, path: RecordPath| -> Result<()> {
+            // Read the record before marking anything uncertain. One the
+            // official parser couldn't read either is reported and left
+            // out, the contact's state untouched; the rest of the reply is
+            // still saved.
+            let target = (&location, &keys, &options);
+            let projection = match self.contact_record_projection(account, target, record, path) {
+                Ok(projection) => projection,
+                Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
+                    self.store.append_event_once(
+                        account,
+                        &format!("contact-record-unreadable:{id}:{}", record.username),
+                        "account.control_observed",
+                        &json!({"classification":"contact_record_unreadable","contactId":record.username}),
+                    )?;
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             self.invalidate_contact_pinning(account, record, id)?;
             if self.contact_pin_superseded(account, record, id)? {
                 self.store.discard_metadata(account, id)?;
@@ -552,12 +432,9 @@ impl Core {
             }
             self.invalidate_contact_privacy(account, record, id)?;
             self.invalidate_contact_notifications(account, record, id)?;
-            let mut patch = self.upstream.contact_patch(record)?;
-            if exact_lookup {
-                patch.fields.extend(controlled_remark_fields(record)?);
-            }
-            let pin = wechat_protocol::contact_fields::contact_pin_patch(record)?;
-            // Inspect the previous flag and update ordering before a full flag
+            let pin =
+                super::contact_record::written_flag(&projection).map(|flag| flag & 0x800 != 0);
+            // Inspect the previous flag and update ordering before the row's
             // replacement can erase evidence that pin state transitioned.
             let pin_projection = if let Some(pinned) = pin {
                 wechat_profile::apply_contact_pin_patch(
@@ -572,23 +449,10 @@ impl Core {
             } else {
                 None
             };
-            if let Some(business) = crate::business_contacts::business_contact_patch(record)? {
-                wechat_profile::apply_contact_business_patch(
-                    &location, &keys, &patch, &business, &options,
-                )?;
-            } else {
-                wechat_profile::apply_contact_patch(&location, &keys, &patch, &options)?;
-            }
-            self.save_contact_label_list(
-                account,
-                (&location, &keys, &options),
-                record,
-                exact_lookup,
-                id,
-            )?;
-            self.settle_contact_privacy_projection(account, record, &patch, id)?;
-            self.settle_contact_notifications(account, record, &patch, false, id)?;
-            self.settle_contact_pinning(account, record, &patch, pin_projection.is_some(), id)?;
+            self.save_contact_record(account, target, record, &projection)?;
+            self.settle_contact_privacy_projection(account, record, id)?;
+            self.settle_contact_notifications(account, record, id)?;
+            self.settle_contact_pinning(account, record, id)?;
             if pin_projection.is_some_and(|projection| projection.changed) {
                 self.store.append_event_once(
                     account,
@@ -628,14 +492,14 @@ impl Core {
                     };
                     if reply.value.results.is_empty() || reply.value.results.get(index) == Some(&0)
                     {
-                        apply(record, true)?;
+                        apply(record, RecordPath::Contacts)?;
                     }
                 }
                 "contacts"
             }
             ReceiptBody::GroupCatalog(page) => {
                 for record in &page.contacts {
-                    apply(record, false)?;
+                    apply(record, RecordPath::GroupMetadata)?;
                 }
                 if let Some(next) = page.next_cursor {
                     cursor = Some((
@@ -890,12 +754,17 @@ impl Core {
         self.record_contact_hydration(account, &hydration)?;
         Ok(hydration)
     }
-    /// Exact lookup of one known contact for a queued remark refresh. Returns
-    /// whether the service gave a settled answer (applied or rejected).
-    pub(super) fn refresh_contact_snapshot(&self, account: &str, username: &str) -> Result<bool> {
-        valid_name(username)?;
-        let outcome = self.metadata_contact_lookup(account, &[username.to_owned()])?;
-        Ok(outcome.unresolved == 0)
+    /// Exact lookup of known contacts for a queued refresh. Returns the ones
+    /// the service gave a settled answer for (applied or rejected).
+    pub(super) fn refresh_contact_snapshot(
+        &self,
+        account: &str,
+        usernames: &[String],
+    ) -> Result<Vec<String>> {
+        for username in usernames {
+            valid_name(username)?;
+        }
+        Ok(self.metadata_contact_lookup(account, usernames)?.settled)
     }
     fn run_metadata(
         &self,

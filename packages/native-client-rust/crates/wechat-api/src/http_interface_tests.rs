@@ -57,6 +57,8 @@ payloads! {
     "FavoriteList" => wechat_core::FavoriteList,
     "Favorite" => wechat_core::Favorite,
     "FavoriteTags" => wechat_core::FavoriteTags,
+    "FavoriteAddInput" => crate::favorites::FavoriteAddInput,
+    "FavoriteAdd" => wechat_core::FavoriteAdd,
     "FavoriteTagsUpdate" => crate::favorites::FavoriteTagsUpdate,
     "FavoriteTagUpdate" => crate::favorites::FavoriteTagUpdate,
     "FavoriteTagsChange" => wechat_core::FavoriteTagsChange,
@@ -66,7 +68,12 @@ payloads! {
     "MomentQuery" => crate::moments::MomentQuery,
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
+    "MessageArticle" => wechat_core::MessageArticle,
     "Moment" => wechat_core::Moment,
+    "MomentNoticesQuery" => crate::moments::MomentNoticesQuery,
+    "MomentNoticePage" => wechat_core::MomentNoticePage,
+    "MomentCommentBody" => crate::moments::MomentCommentBody,
+    "MomentCommentOperation" => crate::moments::MomentCommentOperation,
     "MomentPostRequest" => wechat_core::MomentPostRequest,
     "MomentPostJob" => wechat_store::MomentPostJob,
     "MomentDeletion" => wechat_core::MomentDeletion,
@@ -348,6 +355,7 @@ fn param_doc(path: &str, name: &str) -> String {
         "stickerId" => "Stable content identity of an item in the selected pack.",
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
         "index" => "Position of the photo or video in the post, from 0.",
+        "comment" => "Comment ID, as the post's comments give it.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
@@ -572,7 +580,7 @@ const TAGS: &[(&str, &str)] = &[
     ("events", "The replayable event log and stream."),
     (
         "favorites",
-        "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
+        "Saved Favorites and their tags, read from the account's profile; adding messages, deleting and tagging them on WeChat.",
     ),
     ("groups", "Saved groups, their members and group changes."),
     ("media", "Uploads, media assets, downloads and jobs."),
@@ -583,7 +591,7 @@ const TAGS: &[(&str, &str)] = &[
     ("messages", "Saved messages, sending and recall."),
     (
         "moments",
-        "Moments: the feed, albums, posts and their photos and videos.",
+        "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",
     ),
     ("system", "Daemon health, status and shutdown."),
     ("threads", "Chats, read state and chat settings."),

@@ -290,3 +290,41 @@ fn append_authorization_fence_is_checked_before_each_file_and_partial_replays() 
         b"synthetic-next"
     );
 }
+#[test]
+fn openim_sync_buffer_is_sync_12_beside_the_contact_drain_sync_11() {
+    let account = "synthetic_self";
+    let key = account_mmkv_key(account).unwrap();
+    let seed = create_mmkv_v4(&key, [5; 16], 4096).unwrap();
+    let contact =
+        stage_account_contact_sync_key(seed.data(), seed.metadata(), account, b"contact-cursor")
+            .unwrap();
+    let openim = stage_account_openim_sync_buffer(
+        contact.data(),
+        contact.metadata(),
+        account,
+        b"openim-buffer",
+    )
+    .unwrap();
+    assert_eq!(openim.changed_keys, ["sync_12"]);
+    let records = decode_mmkv_records(openim.data(), openim.metadata(), &key).unwrap();
+    assert_eq!(
+        records.string_value("sync_12").unwrap().unwrap().as_slice(),
+        b"openim-buffer"
+    );
+    assert_eq!(
+        records.string_value("sync_11").unwrap().unwrap().as_slice(),
+        b"contact-cursor"
+    );
+    let replay = stage_account_openim_sync_buffer(
+        openim.data(),
+        openim.metadata(),
+        account,
+        b"openim-buffer",
+    )
+    .unwrap();
+    assert!(replay.changed_keys.is_empty());
+    assert!(matches!(
+        stage_account_openim_sync_buffer(openim.data(), openim.metadata(), account, &[0; 65537]),
+        Err(ProfileError::ResourceLimit)
+    ));
+}

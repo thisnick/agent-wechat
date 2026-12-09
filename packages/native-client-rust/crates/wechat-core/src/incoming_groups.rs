@@ -546,7 +546,10 @@ impl Core {
         let command = commands
             .get(index)
             .context(codes::INVALID_GROUP_SOURCE_RECEIPT)?;
-        ensure!(command.id == 2, codes::GROUP_SOURCE_COMMAND_MISMATCH);
+        ensure!(
+            matches!(command.id, 2 | 17),
+            codes::GROUP_SOURCE_COMMAND_MISMATCH
+        );
         ensure!(
             wechat_protocol::wire::decode_contact_record(&command.payload)?.username == job.group,
             codes::GROUP_SOURCE_COMMAND_MISMATCH
@@ -593,12 +596,14 @@ impl Core {
             .iter()
             .find(|c| c.username == job.group)
             .context(codes::GROUP_REFRESH_UNAVAILABLE)?;
-        wechat_profile::apply_contact_patch(
-            &location,
-            &keys,
-            &super::metadata::contact_patch(contact)?,
-            &options,
+        let target = (&location, &keys, &options);
+        let projection = self.contact_record_projection(
+            account,
+            target,
+            contact,
+            super::contact_record::RecordPath::Contacts,
         )?;
+        self.save_contact_record(account, target, contact, &projection)?;
         self.mark_group_revision(account, &job.group, intent)?;
         wechat_profile::apply_group_patch(
             &location,

@@ -18,6 +18,7 @@ mod cli_help;
 mod client_actions;
 mod media_cli;
 use media_cli::private_media_output;
+mod article_cli;
 mod completions;
 mod config;
 mod connection;
@@ -122,7 +123,7 @@ enum Command {
         #[command(subcommand)]
         command: stickers_cli::StickerCommand,
     },
-    /// Read saved Favorites and their tags; remove favorites and change tags.
+    /// Read saved Favorites and their tags; add chat messages, remove favorites and change tags.
     Favorites {
         #[command(subcommand)]
         command: favorites_cli::FavoriteCommand,
@@ -261,7 +262,8 @@ enum Command {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Read the Moments feed, albums and posts, save their photos and videos, post and delete your own posts.
+    /// Read the Moments feed, albums, posts and notices, save their photos and
+    /// videos, like or comment on posts, and post and delete your own posts.
     Moments {
         #[command(subcommand)]
         command: moments_cli::MomentsCommand,
@@ -411,8 +413,11 @@ enum ContactCommand {
 
     /// Discover a person on WeChat by WeChat ID. Phone lookup is unverified.
     Search {
-        /// Discovery query, distinct from local contacts find.
+        /// Discovery query, distinct from local contacts find. A WeCom person's ID ends in `@openim`.
         query: String,
+        /// Group (`@chatroom`) the WeCom person is a member of, to find them there.
+        #[arg(long)]
+        group: Option<String>,
     },
     /// List, refresh, create, rename or delete the account's contact labels (tags).
     Labels {
@@ -436,14 +441,14 @@ enum ContactCommand {
         #[command(flatten)]
         labels: contact_labels_cli::ContactLabelOptions,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
     /// Remove this account's contact relationship while preserving chat history.
     Remove {
-        /// Exact existing ordinary contact ID.
+        /// Exact existing contact ID, ordinary or WeCom.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
 
     #[command(flatten)]
@@ -515,7 +520,7 @@ enum ContactRequestCommand {
         #[arg(long)]
         expected_version: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
 }
 
@@ -927,7 +932,12 @@ enum MessageCommand {
         /// Message ID from wx messages list, checked to belong to the chat.
         id: Option<String>,
     },
-    /// Send text, a URL share, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
+    /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
+    Article {
+        /// Message ID from wx messages list (the id field).
+        id: String,
+    },
+    /// Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat.
     Send(Box<MessageSendArgs>),
     /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.
     Forward {

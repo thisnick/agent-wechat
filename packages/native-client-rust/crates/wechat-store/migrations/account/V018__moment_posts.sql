@@ -11,4 +11,4 @@ CREATE TABLE moment_posts(
     client_id TEXT NOT NULL,
     encrypted_request BLOB NOT NULL
 );
-PRAGMA user_version=17;
+PRAGMA user_version=18;

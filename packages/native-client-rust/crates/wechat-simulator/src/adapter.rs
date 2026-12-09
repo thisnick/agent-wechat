@@ -7,17 +7,17 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use wechat_core::moments_upstream::{MomentsReply, MomentsRequest};
 use wechat_core::upstream::{LoginChallenge, PushConnection, Upstream, UpstreamKind};
 use wechat_protocol::{
-    push::Notification,
+    moments,
+    push::{Notification, SYNC_NOTIFY_COMMAND},
     wire::{Heartbeat, SyncBatch, TextSendResult},
     AccountState, DeviceProfile, LoginStatus, NativeOptions,
 };
 
 #[path = "media_adapter.rs"]
 mod media;
-#[path = "moments_adapter.rs"]
-mod moments;
 
 #[derive(Clone)]
 pub struct SimulatorUpstream {
@@ -112,20 +112,6 @@ impl SimulatorUpstream {
     }
 }
 impl Upstream for SimulatorUpstream {
-    fn contact_patch(
-        &self,
-        record: &wechat_protocol::ContactRecord,
-    ) -> Result<wechat_profile::ContactProjection> {
-        // Synthetic fixtures describe active contacts. The production mapper
-        // deliberately preserves unknown local deletion state.
-        let mut patch = wechat_core::upstream::native_contact_patch(record)?;
-        patch.fields.insert(
-            "delete_flag".into(),
-            wechat_profile::SqlValue::Integer("0".into()),
-        );
-        Ok(patch)
-    }
-
     fn group_mutation_raw(
         &self,
         state: &mut AccountState,
@@ -237,15 +223,74 @@ impl Upstream for SimulatorUpstream {
     ) -> Result<wechat_protocol::wire::VoiceChunk> {
         media::voice(self, self.session(state)?, server_id, length, offset)
     }
-    fn moments(
-        &self,
-        state: &mut AccountState,
-        request: &wechat_core::moments_upstream::MomentsRequest,
-    ) -> Result<wechat_core::moments_upstream::MomentsReply> {
-        moments::request(self, state, request)
-    }
     fn kind(&self) -> UpstreamKind {
         UpstreamKind::Simulator
+    }
+    fn answers_moments(&self) -> bool {
+        true
+    }
+    /// The sync, one post, likes, comments, unlikes and comment deletions,
+    /// publishing and deleting the account's own posts, and feed and album
+    /// pages; the Moments CDN (upload routes and uploads) is not simulated.
+    /// Each reply is decoded as the native client decodes it.
+    fn moments(&self, state: &mut AccountState, request: &MomentsRequest) -> Result<MomentsReply> {
+        let session = self.session(state)?;
+        let rpc = match request {
+            MomentsRequest::Sync(key) => MomentsRpc::Sync { key: key.clone() },
+            MomentsRequest::ObjectDetail(id) => MomentsRpc::Post { id: *id },
+            MomentsRequest::Comment(comment) => MomentsRpc::Comment {
+                id: comment.id,
+                client_id: comment.client_id.clone(),
+                text: (comment.kind == moments::CommentKind::Comment)
+                    .then(|| comment.content.clone()),
+            },
+            MomentsRequest::ObjectOp(id, op) => MomentsRpc::ObjectOp {
+                id: *id,
+                comment: match op {
+                    moments::ObjectOp::Unlike => None,
+                    moments::ObjectOp::DeleteComment { comment_id } => Some(*comment_id),
+                },
+            },
+            MomentsRequest::Post(post) => MomentsRpc::Publish {
+                client_id: post.client_id.clone(),
+                create_time: post.object.create_time,
+                // The `ObjectDesc` the native client sends for this post.
+                xml: moments::post_timeline_object(&post.object, &post.visibility)?,
+            },
+            MomentsRequest::DeletePost(id) => MomentsRpc::DeletePost { id: *id },
+            MomentsRequest::Timeline(read) => MomentsRpc::Feed {
+                max_id: read.max_id,
+            },
+            MomentsRequest::UserPage(read) => MomentsRpc::Album {
+                username: read.username.clone(),
+                max_id: read.max_id,
+            },
+            MomentsRequest::CdnRoutes => {
+                bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION)
+            }
+        };
+        let raw: Vec<u8> = self.rpc(&Request::Moments {
+            session,
+            request: rpc,
+        })?;
+        Ok(match request {
+            MomentsRequest::Sync(_) => MomentsReply::Sync(moments::decode_sync(&raw)?),
+            MomentsRequest::ObjectDetail(id) => {
+                MomentsReply::ObjectDetail(moments::decode_object_detail(&raw, *id)?.map(Box::new))
+            }
+            MomentsRequest::Comment(comment) => {
+                MomentsReply::Comment(moments::decode_comment(&raw, comment.id)?.map(Box::new))
+            }
+            MomentsRequest::Post(_) => MomentsReply::Posted(Box::new(moments::decode_post(&raw)?)),
+            MomentsRequest::Timeline(_) => MomentsReply::Timeline(moments::decode_timeline(&raw)?),
+            MomentsRequest::UserPage(_) => MomentsReply::UserPage(moments::decode_user_page(&raw)?),
+            MomentsRequest::ObjectOp(..)
+            | MomentsRequest::DeletePost(_)
+            | MomentsRequest::CdnRoutes => {
+                moments::decode_object_op(&raw)?;
+                MomentsReply::ObjectOp
+            }
+        })
     }
     fn download_sticker(
         &self,
@@ -344,10 +389,14 @@ impl Upstream for SimulatorUpstream {
         })
     }
     fn sync(&self, state: &mut AccountState, cursor: &[u8]) -> Result<SyncBatch> {
-        self.rpc(&Request::Sync {
+        let mut batch: SyncBatch = self.rpc(&Request::Sync {
             session: self.session(state)?,
             cursor: cursor.into(),
-        })
+        })?;
+        // The native client merges the reply's key into the key it sent, which
+        // keeps the Moments stream's key.
+        batch.cursor = wechat_protocol::wire::apply_cursor(cursor, &batch.cursor, batch.code)?;
+        Ok(batch)
     }
     fn send_text(
         &self,
@@ -606,10 +655,16 @@ impl PushConnection for SimulatorPush {
             after: self.sequence,
         })?;
         self.sequence = reply.sequence;
-        if reply.notified {
+        let selector = u32::from(reply.notified)
+            | if reply.moments {
+                moments::SYNC_SELECTOR
+            } else {
+                0
+            };
+        if selector != 0 {
             return Ok(Some(Notification {
-                command: 24,
-                selector: 1,
+                command: SYNC_NOTIFY_COMMAND,
+                selector,
             }));
         }
         std::thread::sleep(timeout.min(Duration::from_millis(100)));

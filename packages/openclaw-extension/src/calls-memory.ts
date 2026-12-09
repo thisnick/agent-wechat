@@ -1,7 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CallToolPolicy } from "./calls-permissions.ts";
-import type { NativeMessage } from "@agent-wechat/shared";
+import type { ResolvedWeChatVoiceCallsConfig } from "./calls-config.ts";
+import { isNativeTombstone, type NativeMessage, type NativePage } from "@agent-wechat/shared";
 
 /** What the voice model heard and said, in order: the input to a call summary. */
 export type CallTranscriptEntry = { at: number; role: "user" | "assistant"; text: string };
@@ -234,4 +235,31 @@ export function formatRecentCallContext(summaries: CallSummary[], messages: Nati
     text = build();
   }
   return text.slice(0, MAX_CONTEXT_CHARS);
+}
+
+/** What a call starts with: a recap for the voice model (earlier call summaries and the
+ * latest chat messages) and the latest chat messages for the agent's first consultation.
+ * One history read serves both; a failed read leaves its part out. */
+export async function loadCallStartContext(
+  config: Pick<ResolvedWeChatVoiceCallsConfig, "realtime" | "toolPolicy" | "consultation">,
+  peer: string,
+  read: { summaries(): Promise<CallSummary[]>; messages?(limit: number): Promise<NativePage<NativeMessage>> },
+): Promise<{ recentContext?: string; consultContext?: string }> {
+  const voice = config.realtime.recentContext;
+  const consulting = config.toolPolicy !== "none" ? config.consultation.recentMessages : 0;
+  const limit = Math.max(voice.enabled ? voice.maxMessages : 0, consulting);
+  if (!voice.enabled && !limit) return {};
+  const [summaries, messages] = await Promise.all([
+    voice.enabled ? read.summaries().catch(() => []) : [],
+    read.messages && limit
+      ? read
+          .messages(limit)
+          .then((page) => page.items.filter((item): item is NativeMessage => !isNativeTombstone(item) && item.threadId === peer))
+          .catch(() => [] as NativeMessage[])
+      : [],
+  ]);
+  return {
+    recentContext: voice.enabled ? formatRecentCallContext(summaries, messages.slice(0, voice.maxMessages)) : undefined,
+    consultContext: consulting ? formatConsultChatContext(messages.slice(0, consulting)) : undefined,
+  };
 }

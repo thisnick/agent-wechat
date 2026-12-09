@@ -1,6 +1,6 @@
 ---
 title: Send messages
-description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, recall a message you sent, and post to Moments.
+description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, recall a message you sent, and post to, like or comment on Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -112,6 +112,44 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </Tabs>
 
 The card shows the title you give. Nothing is fetched from the linked page.
+
+## Share a music card
+
+A song card shows a title, a singer and a cover, and plays an audio stream when tapped.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --music https://example.com/song --title "Song" \
+  --singer "Singer" --audio-url https://example.com/song.mp3 --cover-url https://example.com/cover.jpg
+```
+
+Add `--album` and `--lyric` for the song's details, and `--app-id` to show an app's icon and name below the card.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: post-music-001" \
+  -d '{"kind": "music", "threadId": "CHAT_ID", "url": "https://example.com/song", "title": "Song", "singer": "Singer", "dataUrl": "https://example.com/song.mp3"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+</TabItem>
+</Tabs>
+
+The card opens the `url` page and plays the audio address. Nothing is fetched from either. Received music cards carry the same details in the message's `link.music`.
+
+<Aside title="Good to know">
+
+- WeChat shows the icon and name registered for the app ID, and no app line without one. You can't set the app name yourself.
+- The recipient's phone downloads the cover from `--cover-url` (`coverUrl`) itself. Use an address that any client can load directly, with no redirect and no blocking of unknown apps; otherwise the card shows without a cover. The card still plays.
+- The song length (`duration`) is passed on as you give it. Its unit is set by the music app and hasn't been checked.
+- `--music-video` (or `"subtype": 76`) sends a music-video card, with the video's Channels IDs. The official desktop client can't send this kind itself; a test card showed as a music card and played on a phone.
+
+</Aside>
 
 ## Share a contact card
 
@@ -297,7 +335,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
 ```
 
-The token needs `send` scope. Posting returns `202` with a `moment_post` job to poll with `GET /account-operations/{id}`. Sending the same request with the same key returns the same job.
+The token needs `send` scope. Posting returns `202` with a `moment_post` job to poll with `GET /account-operations/{id}`. The `Idempotency-Key` is optional: sending the same request with the same key returns the same job, while each request without one starts a new post. `wx` always sends a key.
 
 </TabItem>
 </Tabs>
@@ -308,6 +346,42 @@ Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`
 - **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. Deleting a post again is harmless.
 - **Photos and videos upload only over an encrypted connection.** If WeChat offers none for your account, or the host can't open one, the post fails before anything is sent (`moment_upload_unsupported`). The official client would fall back to an unencrypted connection; agent-wechat doesn't.
 - **A deleted post drops out of your feed and album.** Read by its ID, it can still come back marked `deleted: true` (its photos and video aren't served), or as not found once the profile no longer holds it.
+- **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
+- **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
+</Aside>
+
+## React to Moments
+
+Like a Moments post, take the like back, comment, reply to a comment or delete your own comment. Get post and comment IDs from `wx moments list` or `wx moments get`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments like POST_ID
+wx moments comment POST_ID "Looks great!"
+wx moments comment POST_ID "Thanks" --reply-to COMMENT_ID
+wx moments uncomment POST_ID COMMENT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID/like"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: comment-001" -d '{"text": "Looks great!"}' \
+  "$WX/accounts/$ACCOUNT/moments/POST_ID/comments"
+```
+
+`DELETE …/like` takes the like back and `DELETE …/comments/COMMENT_ID` deletes a comment; both, like the like itself, return the post and need no idempotency key. A comment returns `202` with an operation to poll; once it succeeds, the operation's result holds the new comment's `commentId`, and `GET …/moments/POST_ID` returns the comment itself. The token needs `send` scope.
+
+</TabItem>
+</Tabs>
+
+<Aside title="Good to know">
+- **A comment is sent once.** If the daemon can't tell whether WeChat got it, the operation stops at `needs_review` instead of sending it again. Over HTTP the `Idempotency-Key` is optional: retrying with the same key returns the same operation, while a retry without one may post the comment twice. The comment operation and its key are removed 7 days after the comment was made, whatever its state; after that the operation reads as expired and reusing the key posts a new comment. `wx` always sends a key and prints it; retry with `--idempotency-key` and that key. `wx moments comment` shows the new comment's ID; `wx moments get POST_ID` shows the comment.
+- **You can reply only to a friend's comment**, as in the official client.
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
 </Aside>

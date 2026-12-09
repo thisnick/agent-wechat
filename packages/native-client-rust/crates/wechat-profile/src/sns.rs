@@ -14,16 +14,30 @@
 //! - A post this account published keeps its `<publish_data>` in
 //!   `SnsPendingDraftDeletionTable` (see [`apply_moment_published`]), and
 //!   deleting it removes its feed row (see [`apply_moment_deleted`]).
+//! - A Moments sync reply writes the feed's red-dot row, the interaction
+//!   notices and the muted posts (see [`apply_moments_sync`]); a like,
+//!   comment, unlike or comment deletion rewrites the post's row (see
+//!   [`stage_moment_edit`]).
 use crate::{ProfileError, Result};
 
+#[cfg(test)]
+#[path = "sns_post_cards_tests.rs"]
+mod card_tests;
+#[cfg(test)]
+#[path = "sns_channels_tests.rs"]
+mod channels_tests;
 #[path = "sns_db.rs"]
 mod db;
 #[path = "sns_media.rs"]
 mod media;
 #[path = "sns_model.rs"]
 mod model;
+#[path = "sns_notices.rs"]
+mod notices;
 #[path = "sns_post.rs"]
 mod post;
+#[path = "sns_post_cards.rs"]
+mod post_cards;
 #[path = "sns_publish.rs"]
 mod publish;
 #[cfg(test)]
@@ -33,6 +47,11 @@ mod publish_tests;
 mod reader;
 #[path = "sns_xml.rs"]
 mod sns_xml;
+#[path = "sns_sync.rs"]
+mod sync;
+#[cfg(test)]
+#[path = "sns_sync_tests.rs"]
+mod sync_tests;
 #[cfg(test)]
 #[path = "sns_tests.rs"]
 mod tests;
@@ -42,9 +61,12 @@ mod timeline_xml;
 pub use db::*;
 pub use media::*;
 pub use model::*;
+pub use notices::*;
 pub use post::*;
+pub use post_cards::*;
 pub use publish::*;
 pub use reader::*;
+pub use sync::*;
 
 use sns_xml::{Src, Xml};
 use timeline_xml::{write_timeline, TimelineOverlay};
@@ -161,19 +183,94 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
     })
 }
 
-/// Write a stored row again from its own values, as the official client does
-/// when it rewrites a row it already holds.
-#[cfg(test)]
-fn restage_stored(content: &str) -> Result<String> {
+/// A change to a stored post's likes or comments after an unlike or a
+/// comment deletion the server accepted. Its reply carries no post, so the
+/// official client removes the entry from the post it holds and writes the
+/// row again; `like_flag` is left as it is (it stays set after an unlike).
+#[derive(Clone, PartialEq, Eq)]
+pub enum MomentEdit {
+    /// Remove every like by this WeChat ID.
+    RemoveLike(String),
+    /// Remove the comment with these IDs, matched as a deleted comment's
+    /// notices are: by the 64-bit ID when it is nonzero, otherwise by the
+    /// 32-bit ID among comments without a 64-bit one. With neither, nothing is
+    /// removed. Nothing marks it deleted: the entry is gone.
+    RemoveComment {
+        /// 32-bit comment ID.
+        comment_id: i32,
+        /// 64-bit comment ID, or 0.
+        comment_64id: u64,
+    },
+}
+
+/// Prepare a stored row again with `edit` applied, as the official client
+/// writes a row it already holds: the stored `<TimelineObject>` and
+/// `<LocalExtraInfo>` are read and written again with the official rules.
+/// `None` when the edit removes nothing, so the row is left as it is; a bare
+/// `<TimelineObject>` row, which the reader reads without likes or comments,
+/// is always left as it is. Content that is neither is refused.
+pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<Option<StagedMoment>> {
+    restage(content, |extra| {
+        let before = (extra.likes.len(), extra.comments.len());
+        match edit {
+            MomentEdit::RemoveLike(username) => extra.likes.retain(|l| &l.username != username),
+            MomentEdit::RemoveComment {
+                comment_id,
+                comment_64id,
+            } => extra.comments.retain(|c| {
+                let named = if *comment_64id != 0 {
+                    c.comment_64id == *comment_64id
+                } else {
+                    *comment_id != 0 && c.comment_64id == 0 && c.comment_id == *comment_id
+                };
+                !named
+            }),
+        }
+        before != (extra.likes.len(), extra.comments.len())
+    })
+}
+
+/// Write a stored row again with `edit` applied to its `<LocalExtraInfo>`;
+/// `None` when `edit` reports no change.
+fn restage(
+    content: &str,
+    edit: impl FnOnce(&mut MomentLocalExtra) -> bool,
+) -> Result<Option<StagedMoment>> {
+    if content.len() > MAX_MOMENT_CONTENT_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
     let (content, controls) = sns_xml::parseable(content, true);
     let doc = roxmltree::Document::parse(&content).map_err(|_| ProfileError::InvalidMetadata)?;
     let (timeline, local) = split_item(&doc)?;
     let overlay = TimelineOverlay::from_stored(timeline);
-    Ok(write_item(
-        timeline,
-        &overlay,
-        &MomentLocalExtra::parse(local),
-        controls,
-        controls,
-    ))
+    if overlay.id == 0 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut extra = MomentLocalExtra::parse(local);
+    if !edit(&mut extra) {
+        return Ok(None);
+    }
+    let written = write_item(timeline, &overlay, &extra, controls, controls);
+    if written.len() > MAX_MOMENT_CONTENT_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
+    let user_name = timeline.str("username");
+    Ok(Some(StagedMoment {
+        tid: overlay.id,
+        user_name: if controls {
+            sns_xml::with_controls(user_name)
+        } else {
+            user_name.to_owned()
+        },
+        content: Some(written),
+    }))
+}
+
+/// Write a stored row again from its own values, as the official client does
+/// when it rewrites a row it already holds.
+#[cfg(test)]
+fn restage_stored(content: &str) -> Result<String> {
+    Ok(restage(content, |_| true)?
+        .and_then(|row| row.content)
+        .unwrap_or_default())
 }

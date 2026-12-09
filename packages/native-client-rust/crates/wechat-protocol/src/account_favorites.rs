@@ -1,7 +1,7 @@
 //! Account-owned Favorites requests: the reads (CGI 438 `getfavinfo`, 400
 //! `favsync` and 402 `batchgetfavitem`) and the changes (CGI 403
-//! `batchdelfavitem`, 6983 `batchbindtags`, 6926 `batchrenametags` and 6919
-//! `batchdeltags`). A change is sent once; when its reply is lost the outcome
+//! `batchdelfavitem`, 6983 `batchbindtags`, 6926 `batchrenametags`, 6919
+//! `batchdeltags`, 401 `addfavitem` and 426 `modfavitem`). A change is sent once; when its reply is lost the outcome
 //! is unknown, so never repeat it on that account's behalf: sync instead.
 use super::*;
 use crate::favorites as fav;
@@ -141,6 +141,74 @@ impl NativeClient {
                 ))
             },
             move |_, raw| fav::decode_delete_tags(&raw, &requested),
+        )
+        .await
+    }
+
+    /// Add one Favorites item. A non-zero result comes back in
+    /// [`fav::FavoriteAddReply::ret`], with the item ID when the server still
+    /// returned one. A rejected session is reported by the transport. Sent
+    /// once: repeat a lost add with the same
+    /// [`fav::FavoriteAddRequest::client_id`], as the official client does.
+    pub async fn favorites_add(
+        &self,
+        request: &fav::FavoriteAddRequest,
+    ) -> Result<fav::FavoriteAddReply> {
+        let request = request.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::ADD_CGI,
+                    Cow::Borrowed(fav::ADD_PATH),
+                    fav::add_request(state, &request)?,
+                ))
+            },
+            |_, raw| fav::decode_add(&raw),
+        )
+        .await
+    }
+
+    /// Move one Favorites item's time to `update_time` (Unix seconds), as the
+    /// official client does when a message already in Favorites is added
+    /// again. A non-zero result comes back in
+    /// [`fav::FavoriteTouchReply::ret`].
+    pub async fn favorites_touch(
+        &self,
+        id: u32,
+        update_time: u32,
+    ) -> Result<fav::FavoriteTouchReply> {
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::MODIFY_CGI,
+                    Cow::Borrowed(fav::MODIFY_PATH),
+                    fav::touch_request(state, id, update_time)?,
+                ))
+            },
+            |_, raw| fav::decode_touch(&raw),
+        )
+        .await
+    }
+
+    /// Ask whether up to [`fav::CHECK_LIMIT`] files are already on the
+    /// Favorites CDN (CGI 8756), as the official client does before it
+    /// uploads a picture's or video's files. A found file comes back with its
+    /// CDN file ID and key and need not be uploaded. A refused request is a
+    /// [`crate::ServiceRejected`] with [`crate::Service::Favorites`].
+    pub async fn favorites_check_fast_upload(
+        &self,
+        checks: &[fav::FavoriteFastUploadCheck],
+    ) -> Result<Vec<fav::FavoriteFastUploadResult>> {
+        let checks = checks.to_vec();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::CHECK_CGI,
+                    Cow::Borrowed(fav::CHECK_PATH),
+                    fav::check_request(state, &checks)?,
+                ))
+            },
+            |_, raw| fav::decode_check(&raw),
         )
         .await
     }

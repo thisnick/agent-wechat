@@ -116,6 +116,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Ask WeChat to authorize a web address for the account (`geta8key` family). The
+    /// reply is credential material and stays inside the daemon.
+    fn resolve_web_a8key(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -155,12 +164,6 @@ pub trait Upstream: Send + Sync {
                 "account_runtime_required"
             }
         )
-    }
-    fn contact_patch(
-        &self,
-        record: &wechat_protocol::ContactRecord,
-    ) -> Result<wechat_profile::ContactProjection> {
-        native_contact_patch(record)
     }
     fn validate_state(&self, state: &AccountState) -> Result<()> {
         state.validate()
@@ -295,8 +298,10 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteBatch> {
         bail!(unavailable(self.kind()))
     }
-    /// Moments: a feed or album page, one post (CGI 211, 212, 210), a new
-    /// post (CGI 209) or a post operation (CGI 218).
+    /// Send a Moments request: a feed or album page or one post (CGI 211, 212,
+    /// 210), a sync (CGI 214), a like or comment (CGI 213), an unlike or
+    /// comment deletion (CGI 218), a new post (CGI 209), deleting this
+    /// account's own post (CGI 218) or the upload routes (CGI 379).
     fn moments(
         &self,
         _state: &mut AccountState,
@@ -312,6 +317,11 @@ pub trait Upstream: Send + Sync {
         _upload: &wechat_protocol::moments::SnsUpload,
     ) -> Result<wechat_protocol::moments::SnsUploaded> {
         bail!(unavailable(self.kind()))
+    }
+    /// Whether [`Self::moments`] answers Moments requests. The native
+    /// upstream does; a simulator that implements it says so.
+    fn answers_moments(&self) -> bool {
+        self.kind() == UpstreamKind::Native
     }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
@@ -344,6 +354,41 @@ pub trait Upstream: Send + Sync {
         _state: &mut AccountState,
         _ids: &[u32],
     ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Add a Favorites item (CGI 401). Sent once; a lost reply is an unknown
+    /// outcome, and a repeat carries the same client ID.
+    fn favorites_add(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::favorites::FavoriteAddRequest,
+    ) -> Result<wechat_protocol::favorites::FavoriteAddReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Ask whether Favorites files are already on the Favorites CDN (CGI 8756).
+    fn favorites_check_fast_upload(
+        &self,
+        _state: &mut AccountState,
+        _checks: &[wechat_protocol::favorites::FavoriteFastUploadCheck],
+    ) -> Result<Vec<wechat_protocol::favorites::FavoriteFastUploadResult>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload one file to the Favorites CDN storage, on the account's CDN.
+    fn favorites_upload(
+        &self,
+        state: &mut AccountState,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+    ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
+        self.media_transport_route(state, None)?
+            .upload_favorite(prepared)
+    }
+    /// Move a Favorites item's time (CGI 426, update-time index). Sent once.
+    fn favorites_touch(
+        &self,
+        _state: &mut AccountState,
+        _id: u32,
+        _update_time: u32,
+    ) -> Result<wechat_protocol::favorites::FavoriteTouchReply> {
         bail!(unavailable(self.kind()))
     }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
@@ -823,6 +868,13 @@ fn unavailable(kind: UpstreamKind) -> wechat_error::ErrorCode {
     }
 }
 
+/// Refuse a Moments request the upstream does not answer, before anything is
+/// written or sent.
+pub(crate) fn require_moments(upstream: &dyn Upstream) -> Result<()> {
+    ensure!(upstream.answers_moments(), unavailable(upstream.kind()));
+    Ok(())
+}
+
 pub(crate) fn require_native(kind: UpstreamKind) -> Result<()> {
     ensure!(
         kind == UpstreamKind::Native,
@@ -837,11 +889,4 @@ pub(crate) fn validate_profile_path(root: &Path, profile: &Path) -> Result<()> {
         codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES
     );
     Ok(())
-}
-
-/// Decode known contact fields without inventing local deletion state.
-pub fn native_contact_patch(
-    record: &wechat_protocol::ContactRecord,
-) -> Result<wechat_profile::ContactProjection> {
-    crate::runtime::metadata::contact_patch(record)
 }

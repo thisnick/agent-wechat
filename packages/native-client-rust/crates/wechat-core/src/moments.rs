@@ -41,6 +41,8 @@ const NETWORK_TYPE: u32 = 1;
 #[derive(Default)]
 pub(crate) struct MomentsMemory {
     accounts: BTreeMap<String, AccountMoments>,
+    /// Per account: the Moments sync run and what it was asked for.
+    pub(crate) sync_runs: BTreeMap<String, crate::moments_sync::SyncRun>,
 }
 
 #[derive(Default, Clone)]
@@ -65,13 +67,26 @@ struct ListEnd {
 /// One page reply: its posts, or `None` when the server says the first page
 /// is unchanged, the first-page hash and feed session buffer to remember once
 /// the page is stored, and for an album how its code ends it.
-struct FetchedPage {
-    objects: Option<Vec<SnsObject>>,
-    first_page_md5: Option<String>,
-    session: Option<Vec<u8>>,
+pub(crate) struct FetchedPage {
+    pub(crate) objects: Option<Vec<SnsObject>>,
+    pub(crate) first_page_md5: Option<String>,
+    pub(crate) session: Option<Vec<u8>>,
     album: Option<AlbumReply>,
     /// Posts the reply carried that could not be decoded.
-    skipped: Vec<SkippedObject>,
+    pub(crate) skipped: Vec<SkippedObject>,
+}
+
+impl FetchedPage {
+    /// One post read on its own.
+    pub(crate) fn post(object: Option<SnsObject>) -> Self {
+        Self {
+            objects: Some(object.into_iter().collect()),
+            first_page_md5: None,
+            session: None,
+            album: None,
+            skipped: Vec::new(),
+        }
+    }
 }
 
 /// How an album reply ends the album.
@@ -83,8 +98,8 @@ struct AlbumReply {
 
 /// What reading from the server found: whether the reply held posts, and
 /// the album's footer text when the reply ended the album.
-struct Refreshed {
-    found: bool,
+pub(crate) struct Refreshed {
+    pub(crate) found: bool,
     notice: Option<String>,
     /// For one post read by ID: WeChat returned it with its own
     /// `DeleteFlag` set. See `moments_read.rs`.
@@ -154,7 +169,7 @@ pub(crate) fn parse_id(value: &str) -> Result<u64> {
 /// Moments service is `moments_rejected` (its service code is logged with the
 /// request's name, without account data), an error that already has a code
 /// keeps it, and any other is `moments_request_failed`.
-fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
+pub(crate) fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
     move |error| match error.downcast_ref::<wechat_protocol::ServiceRejected>() {
         Some(rejection) if matches!(rejection.service, wechat_protocol::Service::Moments) => {
             eprintln!(
@@ -272,7 +287,11 @@ impl Core {
 
     /// Make sure the profile has `sns/sns.db`, creating it with the official
     /// layout and publishing its key when absent.
-    fn ensure_moments_database(&self, account: &str, state: &AccountState) -> Result<()> {
+    pub(crate) fn ensure_moments_database(
+        &self,
+        account: &str,
+        state: &AccountState,
+    ) -> Result<()> {
         let (location, mut keys) = self.profile_location_keys(account)?;
         let relative = "sns/sns.db";
         let exists = location.root().join("db_storage").join(relative).exists();
@@ -449,7 +468,7 @@ impl Core {
 
     /// Store what a request returned: one post's row, or a page with the
     /// window rules (and, for an album, its extra delete and where it ends).
-    fn store_moments(
+    pub(crate) fn store_moments(
         &self,
         account: &str,
         own: &str,
@@ -569,7 +588,7 @@ impl Core {
     }
 
     /// Read one page (or one post, with `detail`) from the server and store it.
-    async fn refresh_moments(
+    pub(crate) async fn refresh_moments(
         self: &Arc<Self>,
         account: &str,
         timeline: MomentTimeline,
@@ -590,6 +609,7 @@ impl Core {
                     guard: Some(guard),
                     runtime,
                 };
+                crate::upstream::require_moments(&*core.upstream)?;
                 // Refuse a profile this daemon may not write before asking WeChat.
                 core.write_options(&account, INTENT)?;
                 let mut state = core.session_state(&account, &fence)?;
@@ -605,13 +625,7 @@ impl Core {
                         .moments_read(&account, &mut state, MomentsRequest::ObjectDetail(id))
                         .and_then(MomentsReply::object_detail)
                         .map_err(failed("post"))
-                        .map(|object| FetchedPage {
-                            objects: Some(object.into_iter().collect()),
-                            first_page_md5: None,
-                            session: None,
-                            album: None,
-                            skipped: Vec::new(),
-                        }),
+                        .map(FetchedPage::post),
                     None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
                 })?;
                 // Keep what the request changed in the account state (such as
@@ -693,9 +707,10 @@ impl Core {
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
-            let rows = core
-                .profile_reader_owned(&a)?
-                .moments(&timeline, before, limit)?;
+            let reader = core.profile_reader_owned(&a)?;
+            let rows = reader.moments(&timeline, before, limit)?;
+            let posts = rows.iter().filter_map(|r| Some((r.tid, r.post.as_ref()?)));
+            let cards = moments_view::cards(&reader, posts)?;
             let full = rows.len() == limit;
             let mut items = Vec::new();
             let mut last = None;
@@ -707,7 +722,8 @@ impl Core {
                 if let Some(post) = &row.post {
                     let mine = own.as_deref() == Some(post.username.as_str());
                     if !(mine && core.has_deletion_receipt(&a, row.tid)?) {
-                        items.push(moments_view::moment(post, own.as_deref()));
+                        let card = cards.get(&row.tid);
+                        items.push(moments_view::moment(post, card, own.as_deref()));
                     }
                 }
                 let gap = row.break_flag != 0;

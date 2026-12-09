@@ -1,7 +1,7 @@
 ---
 title: 设置通话
 description: 开启语音通话、选择可以呼叫的人、添加语音服务凭据，并选择智能体的应答方式。
-sourceHash: "918fbd84d1a3"
+sourceHash: "3f03df3ad9f5"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -159,6 +159,15 @@ Gemini Live 轮流说话，呼叫者打断时停止，并通过咨询工具询�
 ```
 
 `toolPolicy` 可以是 `none`、`safe-read-only` 或 `owner`。参见[所有者咨询](#owner-consultations)。
+
+### 挂断与邀请他人 \{#hanging-up-and-inviting-people}
+
+Gemini Live 和 `gpt-realtime-2.1` 会自行挂断和邀请他人，无需询问你的智能体：
+
+- **挂断。** 通话中的任何人都可以要求语音模型挂断。双方都说过再见后，它也会挂断。它会先说再见，并在告别语播放完毕后挂断；如果有人在告别语播放时插话，它会立即挂断。一旦决定挂断，它就不会改变主意。在会议中，它会离开，其他人继续通话。
+- **邀请。** 在设有[会议中的所有者工具](#owner-tools-in-a-conference)的会议中，有人提出要求时，它可以呼叫 `outboundAllowTo` 中列出的群成员。只读的会议无法邀请任何人。
+
+`gpt-live` 模型和 `agent` 模式则通过智能体的 `wechat_call` 工具完成这些操作，并且仅限所有者。
 
 ### 智能体与文字转语音（`agent`） \{#agent-and-text-to-speech-agent}
 

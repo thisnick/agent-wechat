@@ -1,6 +1,6 @@
 //! Reading the feed, albums and posts stored in `sns/sns.db`.
 use super::db::{check_schema, compare, tid_parts, MomentTimeline};
-use super::MomentPost;
+use super::{MomentCard, MomentPost};
 use crate::snapshot::ReadConnection;
 use crate::{ProfileError, ProfileReader, Result};
 use rusqlite::{types::Value, OptionalExtension};
@@ -25,6 +25,12 @@ pub struct MomentRow {
 
 impl ProfileReader {
     fn sns(&self) -> Result<Option<ReadConnection<'_>>> {
+        self.open_sns(false)
+    }
+
+    /// The profile's `sns.db` with its timeline tables checked, and with
+    /// `notices` its notice tables too, or `None` when it has none.
+    pub(super) fn open_sns(&self, notices: bool) -> Result<Option<ReadConnection<'_>>> {
         let databases: Vec<_> = self
             .inventory()
             .iter()
@@ -35,6 +41,9 @@ impl ProfileReader {
             [one] => {
                 let db = self.snapshot.open(&one.relative_path)?;
                 check_schema(&db, &one.relative_path)?;
+                if notices {
+                    super::sync::check_notice_schema(&db, &one.relative_path)?;
+                }
                 Ok(Some(db))
             }
             _ => Err(ProfileError::UnsupportedSchema("sns.db".into())),
@@ -201,8 +210,9 @@ impl ProfileReader {
         )?)
     }
 
-    /// One stored post by ID, or `None` when it is not stored or unreadable.
-    pub fn moment(&self, tid: u64) -> Result<Option<MomentPost>> {
+    /// One stored post's `SnsTimeLine.content` as stored, or `None` when it
+    /// is not stored. [`stage_moment_edit`](crate::stage_moment_edit) reads it.
+    pub fn moment_content(&self, tid: u64) -> Result<Option<String>> {
         let Some(db) = self.sns()? else {
             return Ok(None);
         };
@@ -213,6 +223,42 @@ impl ProfileReader {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(content.flatten().and_then(|c| MomentPost::parse(&c).ok()))
+        Ok(content.flatten())
+    }
+
+    /// One stored post by ID, or `None` when it is not stored or unreadable.
+    pub fn moment(&self, tid: u64) -> Result<Option<MomentPost>> {
+        Ok(self
+            .moment_content(tid)?
+            .and_then(|c| MomentPost::parse(&c).ok()))
+    }
+
+    /// The share cards of these stored posts (at most [`MAX_MOMENT_ROWS`]),
+    /// as [`MomentCard::parse`] reads them, paired with their post IDs. Posts
+    /// that are not stored, are unreadable or have no card are left out.
+    pub fn moment_cards(&self, tids: &[u64]) -> Result<Vec<(u64, MomentCard)>> {
+        if tids.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if tids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut query = db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?;
+        let mut out = Vec::new();
+        for &tid in tids {
+            let content: Option<Option<String>> = query
+                .query_row([tid_parts(tid).0], |r| r.get(0))
+                .optional()?;
+            let card = content
+                .flatten()
+                .and_then(|c| MomentCard::parse(&c).ok().flatten());
+            if let Some(card) = card {
+                out.push((tid, card));
+            }
+        }
+        Ok(out)
     }
 }

@@ -90,7 +90,7 @@ impl Core {
     /// A non-thumbnail copy of a selected message's media: the best cached copy, else the first
     /// one that downloads. Copies larger than `max_bytes` are skipped before any download.
     /// Errors with `cancelled` only when this forward is cancelled.
-    pub(super) async fn resolve_source_media_asset(
+    pub(crate) async fn resolve_source_media_asset(
         self: &Arc<Self>,
         account: &str,
         source_message_id: &str,
@@ -124,7 +124,7 @@ impl Core {
 
     /// The thumbnail copy of a selected message's media, cached or downloaded, or `None` when it
     /// has none or it can't be had. Errors only when the forward is cancelled or the daemon stops.
-    pub(super) async fn resolve_source_thumbnail(
+    pub(crate) async fn resolve_source_thumbnail(
         self: &Arc<Self>,
         account: &str,
         source_message_id: &str,
