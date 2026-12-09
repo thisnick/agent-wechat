@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，并撤回你发出的消息。
-sourceHash: "40ca802203e3"
+sourceHash: "5de8c556ce14"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -113,6 +113,44 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </Tabs>
 
 卡片显示你设置的标题，不会抓取链接页面的内容。
+
+## 分享音乐卡片 \{#share-a-music-card}
+
+歌曲卡片会显示标题、歌手和封面，点击后播放音频流。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --music https://example.com/song --title "Song" \
+  --singer "Singer" --audio-url https://example.com/song.mp3 --cover-url https://example.com/cover.jpg
+```
+
+添加 `--album` 和 `--lyric` 可设置歌曲的详细信息，添加 `--app-id` 可在卡片下方显示应用的图标和名称。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: post-music-001" \
+  -d '{"kind": "music", "threadId": "CHAT_ID", "url": "https://example.com/song", "title": "Song", "singer": "Singer", "dataUrl": "https://example.com/song.mp3"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+</TabItem>
+</Tabs>
+
+卡片会打开 `url` 页面并播放音频地址，两者都不会被抓取。收到的音乐卡片在消息的 `link.music` 中携带相同的详细信息。
+
+<Aside title="使用提示">
+
+- 微信会显示该应用 ID 对应登记的图标和名称；没有应用 ID 时不显示应用信息行。你无法自行设置应用名称。
+- 接收方的手机会自行从 `--cover-url`（`coverUrl`）下载封面。请使用任何客户端都能直接加载的地址，不要有重定向，也不要屏蔽未知应用；否则卡片会在没有封面的情况下显示，但仍可播放。
+- 歌曲时长（`duration`）会按你提供的值原样传递，其单位由音乐应用设定，尚未经过验证。
+- `--music-video`（或 `"subtype": 76`）会发送音乐视频卡片，附带视频的视频号 ID。官方桌面客户端本身无法发送这类卡片；一张测试卡片在手机上显示为音乐卡片，并且可以播放。
+
+</Aside>
 
 ## 分享联系人名片 \{#share-a-contact-card}
 

@@ -71,6 +71,8 @@ const wechat_protocol::moments::TIMELINE_CGI | u16 | CGI number of the feed requ
 const wechat_protocol::moments::TIMELINE_PATH | &str | Path of the feed request.
 const wechat_protocol::moments::USER_PAGE_CGI | u16 | CGI number of the album request (`mmsnsuserpage`).
 const wechat_protocol::moments::USER_PAGE_PATH | &str | Path of the album request.
+const wechat_protocol::music_card::SUBTYPE_MUSIC | u32 | App message subtype of a song card (`49/3`).
+const wechat_protocol::music_card::SUBTYPE_MUSIC_VIDEO | u32 | App message subtype of a music-video card (`49/76`).
 const wechat_protocol::openim::ACCEPT_CGI | (u16, &str) | CGI and path of accepting an incoming WeCom request.
 const wechat_protocol::openim::ADD_CGI | (u16, &str) | CGI and path of the direct add.
 const wechat_protocol::openim::CHATROOM_CONTACT_CGI | (u16, &str) | CGI and path of the WeCom group lookup that command 404 asks for.
@@ -78,11 +80,9 @@ const wechat_protocol::openim::CONTACT_SYNC_CGI | (u16, &str) | CGI and path of 
 const wechat_protocol::openim::DEL_CONTACT_COMMAND | i32 | Command deleting one WeCom contact; only field 1 (username) is read.
 const wechat_protocol::openim::HIDE_THEIR_POSTS_FLAG | u64 | The privacy flag for "Hide Their Moments", the only privacy option Linux offers for WeCom contacts; 0 leaves it off.
 const wechat_protocol::openim::MAX_CUSTOM_INFO_BYTES | usize | Longest custom-info JSON text accepted in one record.
-const wechat_protocol::openim::MAX_OPENIM_REMARK_BYTES | usize | Longest WeCom remark accepted, in UTF-8 bytes (the ordinary remark limit).
 const wechat_protocol::openim::MOD_CHATROOM_COMMAND | i32 | Command saving one WeCom group (`micromsg.OpenIMChatRoomContact`).
 const wechat_protocol::openim::MOD_CONTACT_COMMAND | i32 | Command saving one WeCom contact (`micromsg.OpenIMContact`).
 const wechat_protocol::openim::OPENIM_SELECTOR | u32 | The selector CGI 810 always sends. The same bit in a push command 24 selector, a heartbeat selector or a NewSync continue flag asks for CGI 810.
-const wechat_protocol::openim::OPLOG_CGI | (u16, &str) | CGI and path of the WeCom contact edit request.
 const wechat_protocol::openim::REFRESH_COMMAND | i32 | Command asking to refresh one WeCom contact (CGI 881) or group (CGI 407).
 const wechat_protocol::openim::RESET_CODE | i32 | Code a reliable-sync reply returns when the server resets the buffer.
 const wechat_protocol::openim::RESOURCE_CGI | (u16, &str) | CGI and path of the company-label request.
@@ -150,7 +150,6 @@ enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux cl
 enum wechat_protocol::openim::ContactSyncScene | enum | Why a CGI 15031 request is sent; each maps to the scene Linux sends.
 enum wechat_protocol::openim::OpenImAddOutcome | enum | What an accepted CGI 667 reply means.
 enum wechat_protocol::openim::OpenImCommand | enum | One decoded WeCom sync command.
-enum wechat_protocol::openim::OpenImOplog | enum | One WeCom contact change. Settings are sent as 1 for on and 2 for off.
 enum wechat_protocol::payments::TransferAction | enum | What to do with a received transfer.
 enum wechat_protocol::payments::TransferState | enum | A transfer's status in a query reply's `trans_status`.
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
@@ -814,6 +813,10 @@ field wechat_protocol::contact_card::ReceivedContactCard::province | core::optio
 field wechat_protocol::contact_card::ReceivedContactCard::small_head_url | core::option::Option<alloc::string::String> | Small avatar URL (`smallheadimgurl`, or a Channels card's `avatar`).
 field wechat_protocol::contact_card::ReceivedContactCard::username | alloc::string::String | Username as sent (`wxid_*`, `gh_*`, `*@openim`, a `@stranger` token, or a Channels ID).
 field wechat_protocol::contact_card::ReceivedContactCard::verified | core::option::Option<bool> | Verified: certification flag 8 on an Official Account card, or `auth_icon` 1 on a Channels card. None otherwise.
+field wechat_protocol::contact_fields::ContactFieldControl::fields | alloc::vec::Vec<u32> | The ModContact field numbers the entry covers (field 4).
+field wechat_protocol::contact_fields::ContactFieldControl::group_id | u32 | Group ID (field 1).
+field wechat_protocol::contact_fields::ContactFieldControl::raw | alloc::vec::Vec<u8> | The entry's bytes as received, which the profile saves verbatim.
+field wechat_protocol::contact_fields::ContactFieldControl::version | u64 | Version (field 2). 0 when absent; Linux ignores such an entry.
 field wechat_protocol::contact_labels::ContactLabel::id | u32 | Server-assigned label ID; never 0.
 field wechat_protocol::contact_labels::ContactLabel::name | alloc::string::String | Label name as the server returned it.
 field wechat_protocol::contact_labels::ContactLabelAssignment::label_ids | alloc::vec::Vec<u32> | Complete replacement set of label IDs; empty clears all labels.
@@ -1273,6 +1276,44 @@ field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string:
 field wechat_protocol::moments::UserPageRequest::max_id | u64 | Field 4: zero for the first page, otherwise the ID of the oldest post already read.
 field wechat_protocol::moments::UserPageRequest::min_filter_id | u64 | Field 6.
 field wechat_protocol::moments::UserPageRequest::username | alloc::string::String | Field 3: whose album.
+field wechat_protocol::music_card::MusicCard::album | core::option::Option<alloc::string::String> | Album name (`musicShareItem/mvAlbumName`).
+field wechat_protocol::music_card::MusicCard::app_id | core::option::Option<alloc::string::String> | App ID (`appmsg@appid`). WeChat shows the icon and name registered under it below the card.
+field wechat_protocol::music_card::MusicCard::app_name | core::option::Option<alloc::string::String> | App name as the card states it: `appinfo/appname`, else `sourcedisplayname`. WeChat doesn't show it.
+field wechat_protocol::music_card::MusicCard::cover_url | core::option::Option<alloc::string::String> | Song cover address (`songalbumurl`). [`MusicCard::cover`] applies the official fallback.
+field wechat_protocol::music_card::MusicCard::data_url | core::option::Option<alloc::string::String> | Audio stream address: `dataurl`, else `lowdataurl`.
+field wechat_protocol::music_card::MusicCard::duration | core::option::Option<u32> | Song length as written in `musicShareItem/musicDuration`. WeChat passes the number on unchanged; the source app sets its unit, which has not been verified.
+field wechat_protocol::music_card::MusicCard::low_data_url | core::option::Option<alloc::string::String> | Lower-bitrate audio address as the card states it (`lowdataurl`).
+field wechat_protocol::music_card::MusicCard::low_url | core::option::Option<alloc::string::String> | Lower-bandwidth page address as the card states it (`lowurl`).
+field wechat_protocol::music_card::MusicCard::lyric | core::option::Option<alloc::string::String> | Lyrics (`songlyric`).
+field wechat_protocol::music_card::MusicCard::mid | core::option::Option<alloc::string::String> | Song ID in the source app (`musicShareItem/mid`).
+field wechat_protocol::music_card::MusicCard::mv_maker_nickname | core::option::Option<alloc::string::String> | Channels nickname of the music video's maker (`musicShareItem/mvMakerFinderNickname`). Music-video cards only.
+field wechat_protocol::music_card::MusicCard::mv_maker_username | core::option::Option<alloc::string::String> | Channels username of the music video's maker (`musicShareItem/mvMakerFinderUsername`). Music-video cards only.
+field wechat_protocol::music_card::MusicCard::mv_nonce_id | core::option::Option<alloc::string::String> | Channels nonce ID of a music video (`musicShareItem/mvNonceId`). Music-video cards only.
+field wechat_protocol::music_card::MusicCard::mv_object_id | core::option::Option<alloc::string::String> | Channels object ID of a music video (`musicShareItem/mvObjectId`). Music-video cards only.
+field wechat_protocol::music_card::MusicCard::mv_operation_url | core::option::Option<alloc::string::String> | Address that operates the music video (`musicShareItem/mvOperationUrl`). Music-video cards only.
+field wechat_protocol::music_card::MusicCard::singer | core::option::Option<alloc::string::String> | Singer: `musicShareItem/mvSingerName`, else `des`.
+field wechat_protocol::music_card::MusicCard::subtype | u32 | `3` for a song card, `76` for a music-video card.
+field wechat_protocol::music_card::MusicCard::thumbnail_url | core::option::Option<alloc::string::String> | The card's thumbnail address (`thumburl`), which may be signed. The official client shows it as the cover when `cover_url` is missing, and downloads the message thumbnail from it.
+field wechat_protocol::music_card::MusicCard::title | core::option::Option<alloc::string::String> | Card title: `title`, else `musicShareItem/mvAlbumName`.
+field wechat_protocol::music_card::MusicCard::url | core::option::Option<alloc::string::String> | Page the card opens: `url`, else `lowurl`.
+field wechat_protocol::music_card::MusicCardDraft::album | core::option::Option<alloc::string::String> | Album name (`musicShareItem/mvAlbumName`).
+field wechat_protocol::music_card::MusicCardDraft::app_id | core::option::Option<alloc::string::String> | App ID (`appmsg@appid`): letters, digits, `_` and `-`. WeChat shows the icon and name registered under it below the card.
+field wechat_protocol::music_card::MusicCardDraft::cover_url | core::option::Option<alloc::string::String> | Cover image address, written to both `songalbumurl` and `thumburl`. An http or https address without a port, a fragment or a private IP address.
+field wechat_protocol::music_card::MusicCardDraft::data_url | core::option::Option<alloc::string::String> | Audio stream the card plays (`dataurl`).
+field wechat_protocol::music_card::MusicCardDraft::duration | core::option::Option<u32> | Song length, written as given to `musicShareItem/musicDuration`. The source app sets its unit, which has not been verified.
+field wechat_protocol::music_card::MusicCardDraft::low_data_url | core::option::Option<alloc::string::String> | Lower-bitrate audio stream (`lowdataurl`).
+field wechat_protocol::music_card::MusicCardDraft::low_url | core::option::Option<alloc::string::String> | Lower-bandwidth page address (`lowurl`).
+field wechat_protocol::music_card::MusicCardDraft::lyric | core::option::Option<alloc::string::String> | Lyrics (`songlyric`).
+field wechat_protocol::music_card::MusicCardDraft::mid | core::option::Option<alloc::string::String> | Song ID in the source app (`musicShareItem/mid`).
+field wechat_protocol::music_card::MusicCardDraft::mv_maker_nickname | core::option::Option<alloc::string::String> | Channels nickname of the music video's maker (`mvMakerFinderNickname`).
+field wechat_protocol::music_card::MusicCardDraft::mv_maker_username | core::option::Option<alloc::string::String> | Channels username of the music video's maker (`mvMakerFinderUsername`).
+field wechat_protocol::music_card::MusicCardDraft::mv_nonce_id | core::option::Option<alloc::string::String> | Channels nonce ID of the music video (`mvNonceId`). Required on a music-video card.
+field wechat_protocol::music_card::MusicCardDraft::mv_object_id | core::option::Option<alloc::string::String> | Channels object ID of the music video (`mvObjectId`). Required on a music-video card.
+field wechat_protocol::music_card::MusicCardDraft::mv_operation_url | core::option::Option<alloc::string::String> | Address that operates the music video (`mvOperationUrl`).
+field wechat_protocol::music_card::MusicCardDraft::singer | core::option::Option<alloc::string::String> | Singer (`des`, and `musicShareItem/mvSingerName`).
+field wechat_protocol::music_card::MusicCardDraft::subtype | u32 | [`SUBTYPE_MUSIC`] for a song card or [`SUBTYPE_MUSIC_VIDEO`] for a music-video card.
+field wechat_protocol::music_card::MusicCardDraft::title | alloc::string::String | Card title.
+field wechat_protocol::music_card::MusicCardDraft::url | alloc::string::String | Page the card opens (`url`). An http or https address.
 field wechat_protocol::openim::OpenImAccountTypeResource::id | alloc::string::String | Field 1: account type ID, such as `wework`.
 field wechat_protocol::openim::OpenImAccountTypeResource::raw | alloc::vec::Vec<u8> | The message as received.
 field wechat_protocol::openim::OpenImAccountTypeResource::urls | alloc::vec::Vec<wechat_protocol::openim::resource::OpenImResourceEntry> | Field 3: URLs.
@@ -1322,19 +1363,6 @@ field wechat_protocol::openim::OpenImContactSyncReply::continuation | alloc::vec
 field wechat_protocol::openim::OpenImContactSyncReply::reset | bool | True for code [`RESET_CODE`]: Linux saves `buffer` (when non-empty) and stops without processing commands.
 field wechat_protocol::openim::OpenImCustomInfo::detail | alloc::string::String | Field 2: the JSON text, kept verbatim; empty when absent.
 field wechat_protocol::openim::OpenImCustomInfo::visible | u32 | Field 1 as sent; 0 when absent.
-field wechat_protocol::openim::OpenImOplog::DelContact::username | alloc::string::String | The `@openim` username.
-field wechat_protocol::openim::OpenImOplog::SetBlackList::on | bool | True to block, false to unblock.
-field wechat_protocol::openim::OpenImOplog::SetBlackList::username | alloc::string::String | The `@openim` username.
-field wechat_protocol::openim::OpenImOplog::SetMsgFold::on | bool | True to fold, false to unfold.
-field wechat_protocol::openim::OpenImOplog::SetMsgFold::username | alloc::string::String | The `@openim` username.
-field wechat_protocol::openim::OpenImOplog::SetMute::on | bool | True to mute, false to unmute.
-field wechat_protocol::openim::OpenImOplog::SetMute::username | alloc::string::String | The `@openim` username.
-field wechat_protocol::openim::OpenImOplog::SetRemark::remark | alloc::string::String | The new remark, or empty to clear it.
-field wechat_protocol::openim::OpenImOplog::SetRemark::username | alloc::string::String | The `@openim` username.
-field wechat_protocol::openim::OpenImOplog::SetStar::on | bool | True to star, false to unstar.
-field wechat_protocol::openim::OpenImOplog::SetStar::username | alloc::string::String | The `@openim` username.
-field wechat_protocol::openim::OpenImOplog::SetTop::on | bool | True to pin, false to unpin.
-field wechat_protocol::openim::OpenImOplog::SetTop::username | alloc::string::String | The `@openim` username.
 field wechat_protocol::openim::OpenImResource::account_type | core::option::Option<wechat_protocol::openim::resource::OpenImAccountTypeResource> | Field 3, when present.
 field wechat_protocol::openim::OpenImResource::app | core::option::Option<wechat_protocol::openim::resource::OpenImAppResource> | Field 2, when present.
 field wechat_protocol::openim::OpenImResource::wordings | alloc::vec::Vec<wechat_protocol::openim::resource::OpenImWording> | Field 4 entries in reply order.
@@ -1983,8 +2011,7 @@ fn wechat_protocol::contact_card::contact_card_xml | fn(profile: &wechat_protoco
 fn wechat_protocol::contact_card::decode_contact_card_profile | fn(raw_mod_contact: &[u8]) -> anyhow::Result<wechat_protocol::contact_card::ContactCardProfile> | Extract contact-card fields from a raw protobuf-encoded `ModContact` message.
 fn wechat_protocol::contact_card::parse_channels_card | fn(content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a Channels account card: a full `<msg><appmsg>` body with subtype `50` and a `<findernamecard>`, after any group sender prefix has been removed. A Channels account is not a WeChat contact, so the result has no friend-request ticket.
 fn wechat_protocol::contact_card::parse_contact_card | fn(message_type: u32, content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a received contact card: the attribute-only `<msg .../>` body of a type `42`, `66` or `67` message, after any group sender prefix has been removed. None for other message types, child elements, namespaced attributes, a missing username or oversized input.
-fn wechat_protocol::contact_fields::contact_mute_patch | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<bool>> | Whether a ModContact mutes a direct chat, when it says so. Only the understood masks (field 7 `0x200` or `0xa00`) are read from flag field 8; groups, other partial masks and version-controlled flag updates return `None` so the caller keeps their sync receipt.
-fn wechat_protocol::contact_fields::contact_pin_patch | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<bool>> | Whether a ModContact pins the chat, when it says so: mask `u32::MAX` or `0x800`, or `0xa00` for a direct chat, then bit `0x800` of flag field 8. Version-controlled flag updates return `None`.
+fn wechat_protocol::contact_fields::contact_field_controls | fn(raw: &[u8]) -> anyhow::Result<core::option::Option<alloc::vec::Vec<wechat_protocol::contact_fields::ContactFieldControl>>> | The field controls (field 89) of a ModContact record, in order. `None` when the record has no field 89, which on Linux also clears the saved controls.
 fn wechat_protocol::contact_fields::decode_deleted_contact | fn(payload: &[u8]) -> anyhow::Result<alloc::string::String> | The username a DelContact (sync command 4) removes: field 1 is a nested SKBuiltinString whose field 1 is the username; optional fields 2 and 3 must be 32-bit varints.
 fn wechat_protocol::contact_labels::add_labels_request | fn(state: &wechat_protocol::client::AccountState, names: &[&str]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 635 request: `{1: BaseRequest, 2: count, 3: repeated {1: name, 2: 0xffffffff}}`.
 fn wechat_protocol::contact_labels::contact_label_list | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<alloc::string::String>> | The label ID string a ModContact carries in field 61, verbatim. `None` when the command does not carry the field, which is not the same as an empty string (no labels).
@@ -2006,7 +2033,7 @@ fn wechat_protocol::contact_search_request | fn(state: &wechat_protocol::client:
 fn wechat_protocol::contact_sync::decode | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::contact_sync::ContactSyncBatch> | MISSING DOC
 fn wechat_protocol::contact_sync::request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8], message_cursor: &[u8], continuation: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::contact_sync::validate_cursor | fn(input: &[u8]) -> anyhow::Result<()> | SyncKeyBuffer: repeated field1 SyncKeyPair { key1:u32, value2:u64 }. Keep the supplied encoding intact, including unknown fields, for publication.
-fn wechat_protocol::controlled_contact_fields | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<u32>> | Extract only the proved field-control IDs. Version ordering is deliberately not guessed: callers preserve these fields and retain the unresolved update.
+fn wechat_protocol::controlled_contact_fields | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<u32>> | The ModContact field numbers that a record's field controls (field 89) list, in any group and at any version. See [`contact_fields::contact_field_controls`](crate::contact_fields::contact_field_controls) for the versions.
 fn wechat_protocol::crypto::Ecdh::derive | fn(&self, point: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Derive the fixed-width shared secret `x`-coordinate with a peer's SEC1 point.
 fn wechat_protocol::crypto::Ecdh::from_private_for | fn(curve: wechat_protocol::crypto::Curve, private: &[u8]) -> anyhow::Result<Self> | Construct an ECDH key pair from a big-endian private scalar on `curve`.
 fn wechat_protocol::crypto::Ecdh::generate_for | fn(curve: wechat_protocol::crypto::Curve) -> anyhow::Result<Self> | Generate a fresh ECDH key pair for `curve`.
@@ -2210,14 +2237,15 @@ fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
+fn wechat_protocol::music_card::MusicCard::cover | fn(&self) -> core::option::Option<&str> | The cover the official client shows: `cover_url`, else `thumbnail_url`.
+fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the wire XML of a song or music-video card: `<appmsg>…</appmsg>` followed by `<fromusername>`, with no outer `<msg>`. Send it with AppMsg type `draft.subtype`, and store the account's own copy wrapped in `<msg>`.
+fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
 fn wechat_protocol::openim::ContactSyncScene::wire | fn(self) -> u64 | The request's scene number.
 fn wechat_protocol::openim::OpenImChatroomRecord::local_type | fn(&self) -> u32 | The `contact.local_type` Linux stores: 1 for a group saved to contacts, 2 otherwise.
 fn wechat_protocol::openim::OpenImContactRecord::is_friend | fn(&self) -> bool | Whether field 3 marks this person as a saved contact.
 fn wechat_protocol::openim::OpenImContactRecord::local_type | fn(&self) -> u32 | The `contact.local_type` Linux stores: 5 for a saved WeCom contact and 6 for anyone else.
 fn wechat_protocol::openim::OpenImContactSyncReply::has_more | fn(&self) -> bool | Whether Linux asks for the next page (scene 4).
-fn wechat_protocol::openim::OpenImOplog::username | fn(&self) -> &str | The WeCom username the change is for.
-fn wechat_protocol::openim::OpenImOplog::wire_type | fn(&self) -> u64 | The request's type number.
 fn wechat_protocol::openim::accept_request | fn(username: &str, ticket: &str, hide_their_posts: bool) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 853 request: username, the incoming request's ticket and privacy flag.
 fn wechat_protocol::openim::add_request | fn(username: &str, ticket: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 667 request: the WeCom username and its anti-spam ticket.
 fn wechat_protocol::openim::chatroom_contact_request | fn(room: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 407 request: the `@im.chatroom` username only, no BaseRequest.
@@ -2233,7 +2261,6 @@ fn wechat_protocol::openim::decode_resource | fn(raw: &[u8]) -> anyhow::Result<w
 fn wechat_protocol::openim::decode_response | fn(bytes: &[u8], requested_username: &str) -> anyhow::Result<wechat_protocol::openim::OpenImContact> | Decode an authenticated OpenIM response and require the exact requested contact identity.
 fn wechat_protocol::openim::decode_sync | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::openim::sync::OpenImSyncReply> | Decode a CGI 810 reply. A non-zero code is a [`ServiceRejected`] and Linux processes nothing from such a reply.
 fn wechat_protocol::openim::language_id | fn(language: &str) -> u32 | The language number Linux stores with each label: 1 for `zh_CN`, 2 for `zh_TW` and 3 for any other language.
-fn wechat_protocol::openim::oplog_request | fn(change: &wechat_protocol::openim::oplog::OpenImOplog) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 806 request for one change.
 fn wechat_protocol::openim::request | fn(username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an exact OpenIM lookup with optional ordinary/OpenIM group context and ticket.
 fn wechat_protocol::openim::resource_request | fn(language: &str, app_id: &str, wording_ids: &[&str]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 453 request for one application's labels in `language`.
 fn wechat_protocol::openim::sync_request | fn(state: &wechat_protocol::client::AccountState, sync_key: &[u8]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The CGI 810 request: selector [`OPENIM_SELECTOR`] and the shared SyncKey, or a single zero byte when the account has none yet.
@@ -2463,6 +2490,7 @@ impl core::clone::Clone for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::clone::Clone for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::clone::Clone for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
@@ -2559,6 +2587,8 @@ impl core::clone::Clone for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::clone::Clone for wechat_protocol::music_card::MusicCard | impl | -
+impl core::clone::Clone for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::clone::Clone for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -2569,7 +2599,6 @@ impl core::clone::Clone for wechat_protocol::openim::OpenImContact | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImContactRecord | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImContactSyncReply | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImCustomInfo | impl | -
-impl core::clone::Clone for wechat_protocol::openim::OpenImOplog | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImResource | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -2690,6 +2719,7 @@ impl core::cmp::Eq for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::cmp::Eq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
@@ -2743,6 +2773,8 @@ impl core::cmp::Eq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::music_card::MusicCard | impl | -
+impl core::cmp::Eq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -2752,7 +2784,6 @@ impl core::cmp::Eq for wechat_protocol::openim::OpenImCommand | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContactRecord | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImCustomInfo | impl | -
-impl core::cmp::Eq for wechat_protocol::openim::OpenImOplog | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImResource | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -2847,6 +2878,7 @@ impl core::cmp::PartialEq for wechat_protocol::chat_history::ItemMedia | impl | 
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::cmp::PartialEq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
@@ -2905,6 +2937,8 @@ impl core::cmp::PartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCard | impl | -
+impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -2914,7 +2948,6 @@ impl core::cmp::PartialEq for wechat_protocol::openim::OpenImCommand | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContactRecord | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImCustomInfo | impl | -
-impl core::cmp::PartialEq for wechat_protocol::openim::OpenImOplog | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImResource | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -2981,6 +3014,8 @@ impl core::default::Default for wechat_protocol::moments::TimelineRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPage | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
+impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
@@ -3079,6 +3114,7 @@ impl core::fmt::Debug for wechat_protocol::chat_history::ItemMedia | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::fmt::Debug for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
@@ -3147,6 +3183,8 @@ impl core::fmt::Debug for wechat_protocol::moments::SkippedObject | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::music_card::MusicCard | impl | -
+impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -3156,7 +3194,6 @@ impl core::fmt::Debug for wechat_protocol::openim::OpenImCommand | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContactRecord | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImCustomInfo | impl | -
-impl core::fmt::Debug for wechat_protocol::openim::OpenImOplog | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImResource | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -3350,6 +3387,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::chat_history::ItemMe
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ReceivedContactCard | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::contact_fields::ContactFieldControl | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
@@ -3408,6 +3446,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMediaKin
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCard | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -3417,7 +3457,6 @@ impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImComman
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContactRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImCustomInfo | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImOplog | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImResource | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -3575,7 +3614,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImContact
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImContactRecord | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImContactSyncReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImCustomInfo | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImOplog | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImResource | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImResourceEntry | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImSyncReply | impl<'de> | -
@@ -3719,7 +3757,6 @@ impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContact | imp
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContactRecord | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContactSyncReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImCustomInfo | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImOplog | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImResource | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImResourceEntry | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImSyncReply | impl | -
@@ -3776,7 +3813,7 @@ mod wechat_protocol::calls::voice_offer | - | Local voice advertisements are dis
 mod wechat_protocol::channels_card | - | Reading a received Channels post card (app message subtype `51`) from its `<finderFeed>`. A Channels card's own `title` and `url` hold WeChat's upgrade notice for clients that cannot render the post, so the card is read from `finderFeed` instead. Nothing here contacts Channels.
 mod wechat_protocol::chat_history | - | Combine and Forward chat histories: appmsg 49/19, and 49/40 stubs that carry one inline.
 mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML serialization for CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
-mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) on Linux 4.1.13.26.
+mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) and of their field controls (ModContact field 89) on Linux 4.1.13.26.
 mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the official Linux 4.1.13.26 client manages them.
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
@@ -3789,7 +3826,8 @@ mod wechat_protocol::media | - | Bounded native CDN transport. This uses the obs
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments reads: the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN.
-mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and removal (CGI 806).
+mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
+mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031) and the requests that add or accept a WeCom contact (CGI 667, 243 and 853).
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
 mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refuse a received transfer through CGI 385 `tenpay`.
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
@@ -3932,6 +3970,7 @@ struct wechat_protocol::chat_history::ForwardedChatHistory | #[non_exhaustive] s
 struct wechat_protocol::chat_history::ItemMedia | #[non_exhaustive] struct { public fields } | The download fields of one chat-history item, read from its `<dataitem>`. CDN addresses and keys are credential material: `Debug` output leaves them out.
 struct wechat_protocol::contact_card::ContactCardProfile | struct { public fields } | Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
 struct wechat_protocol::contact_card::ReceivedContactCard | #[non_exhaustive] struct { public fields } | A received card's fields, as sent. The username may be an opaque server-rewritten `@stranger` token, and `antispam_ticket` is the friend-request ticket; neither is meant for display. Debug output leaves out the ticket and avatar URLs.
+struct wechat_protocol::contact_fields::ContactFieldControl | #[non_exhaustive] struct { public fields } | One entry of a ModContact's field controls (field 89, `FieldUpdateCtrlInfo`): the version WeChat stamped on a group of fields.
 struct wechat_protocol::contact_labels::ContactLabel | struct { public fields } | One contact label of this account.
 struct wechat_protocol::contact_labels::ContactLabelAssignment | struct { public fields } | The label set to give one contact in a CGI 638 request.
 struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields } | MISSING DOC
@@ -4019,6 +4058,8 @@ struct wechat_protocol::moments::TimelinePage | struct { public fields } | One f
 struct wechat_protocol::moments::TimelineRequest | struct { public fields } | One feed request (`SnsTimeLineRequest`, CGI 211).
 struct wechat_protocol::moments::UserPage | struct { public fields } | One album reply (`SnsUserPageResponse`).
 struct wechat_protocol::moments::UserPageRequest | struct { public fields } | One album request (`SnsUserPageRequest`, CGI 212).
+struct wechat_protocol::music_card::MusicCard | #[non_exhaustive] struct { public fields } | A received music card. A field is absent when the card leaves it out or it fails validation; addresses are kept only when they are http or https without credentials. Where a field names two tags, the second is read when the first is missing, as the official client does.
+struct wechat_protocol::music_card::MusicCardDraft | struct { public fields } | A music card to send. Only `subtype`, `title` and `url` are required; the `mv_` fields belong to a music-video card and are refused on a song card.
 struct wechat_protocol::openim::OpenImAccountTypeResource | struct { public fields } | Reply field 3 (`AcctTypeResource`).
 struct wechat_protocol::openim::OpenImAppResource | struct { public fields } | Reply field 2 (`AppIdResource`).
 struct wechat_protocol::openim::OpenImChatroomRecord | struct { public fields } | The fields of one `OpenIMChatRoomContact` that Linux writes to the group's `contact` row. The other fields (2, 4, 5, 7, 11, and data fields 1, 4 and 8 to 11) are not used.
@@ -4311,13 +4352,6 @@ variant wechat_protocol::openim::OpenImCommand::DelContact | (alloc::string::Str
 variant wechat_protocol::openim::OpenImCommand::ModChatroom | (wechat_protocol::openim::chatroom::OpenImChatroomRecord) | Command 403: save this WeCom group.
 variant wechat_protocol::openim::OpenImCommand::ModContact | (alloc::boxed::Box<wechat_protocol::openim::record::OpenImContactRecord>) | Command 400: replace the contact row with this record.
 variant wechat_protocol::openim::OpenImCommand::Refresh | (alloc::string::String) | Command 404: refresh this contact (`@openim`) or group (`@im.chatroom`).
-variant wechat_protocol::openim::OpenImOplog::DelContact | { public fields } | Type 4: remove the person from contacts.
-variant wechat_protocol::openim::OpenImOplog::SetBlackList | { public fields } | Type 2: block or unblock the person.
-variant wechat_protocol::openim::OpenImOplog::SetMsgFold | { public fields } | Type 17: fold or unfold the chat.
-variant wechat_protocol::openim::OpenImOplog::SetMute | { public fields } | Type 5: mute or unmute the chat.
-variant wechat_protocol::openim::OpenImOplog::SetRemark | { public fields } | Type 3: set the remark; an empty remark clears it.
-variant wechat_protocol::openim::OpenImOplog::SetStar | { public fields } | Type 6: star or unstar the person.
-variant wechat_protocol::openim::OpenImOplog::SetTop | { public fields } | Type 1: pin or unpin the chat.
 variant wechat_protocol::payments::TransferAction::Accept | - | Take the money (`op=confirm`).
 variant wechat_protocol::payments::TransferAction::Refuse | - | Send it back to the payer (`op=refuse`).
 variant wechat_protocol::payments::TransferState::Accepted | - | 2001: accepted.

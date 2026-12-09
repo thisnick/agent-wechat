@@ -695,7 +695,10 @@ pub(super) async fn send(
             ),
         ));
     }
-    if input.get("kind").is_some_and(|v| v == "share") {
+    if input
+        .get("kind")
+        .is_some_and(|v| v == "share" || v == "music")
+    {
         let request: wechat_core::ShareSendRequest = serde_json::from_value(input)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
         request

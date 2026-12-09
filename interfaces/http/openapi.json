@@ -1411,6 +1411,120 @@
         ],
         "type": "object"
       },
+      "ContactRegion": {
+        "description": "Where a contact says they are, as WeChat sent it.",
+        "properties": {
+          "city": {
+            "description": "City, usually its English name. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Country or region code, such as `US` or `CN`. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "province": {
+            "description": "Province or state, usually its English name, such as `California`. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "country",
+          "province",
+          "city"
+        ],
+        "type": "object"
+      },
+      "ContactSource": {
+        "description": "How a contact was added.",
+        "properties": {
+          "code": {
+            "description": "The source code WeChat sent.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactSourceKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the code means. Null for a code the official client shows no name for."
+          }
+        },
+        "required": [
+          "code",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ContactSourceKind": {
+        "description": "How a contact was added, as the official client names the source.",
+        "oneOf": [
+          {
+            "const": "qq_id",
+            "description": "\"QQ ID\" (code 1).",
+            "type": "string"
+          },
+          {
+            "const": "wechat_id_search",
+            "description": "\"Search Weixin ID\" (code 3).",
+            "type": "string"
+          },
+          {
+            "const": "friend_verification",
+            "description": "\"Friend Verification\" (code 6).",
+            "type": "string"
+          },
+          {
+            "const": "phone_contacts",
+            "description": "\"Mobile contacts\" (code 10).",
+            "type": "string"
+          },
+          {
+            "const": "group_chat",
+            "description": "\"Group chat\" (code 14).",
+            "type": "string"
+          },
+          {
+            "const": "phone_number_search",
+            "description": "\"Search mobile number\" (code 15).",
+            "type": "string"
+          },
+          {
+            "const": "contact_card",
+            "description": "\"Contact card\" (code 17).",
+            "type": "string"
+          },
+          {
+            "const": "people_nearby",
+            "description": "\"People Nearby\" (code 18).",
+            "type": "string"
+          },
+          {
+            "const": "qr_code",
+            "description": "\"Scan QR Code\" (code 30).",
+            "type": "string"
+          },
+          {
+            "const": "facebook",
+            "description": "\"Facebook contacts\" (code 31).",
+            "type": "string"
+          }
+        ]
+      },
       "ContentQuery": {
         "additionalProperties": false,
         "description": "Options for fetching media bytes.",
@@ -3039,6 +3153,17 @@
               "null"
             ]
           },
+          "music": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkMusic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Song details of a music card (subtype 3 or 76). Omitted for other cards."
+          },
           "sourceName": {
             "description": "Name of the site or account that published the card, such as a Channels account. Null when\nthere is none.",
             "type": [
@@ -3066,6 +3191,151 @@
           "description",
           "url",
           "sourceName"
+        ],
+        "type": "object"
+      },
+      "LinkMusic": {
+        "description": "The song details of a received music card. Addresses are http or https only; nothing is\nfetched from them. Where a field names two sources, the second is used when the first is\nmissing, as the official client reads the card.",
+        "properties": {
+          "album": {
+            "description": "Album name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "App ID. WeChat shows the icon and name registered under it below the card.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appName": {
+            "description": "App name as the card states it. WeChat doesn't show it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "Song cover address. When the card has none, the official client shows the card's\nthumbnail instead, which comes with the message's media like any link card's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataUrl": {
+            "description": "Audio stream address: the stream, else the lower-bitrate stream.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "description": "Song length as the card's `musicDuration` gives it. Its unit is set by the source app and\nhas not been verified.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lowDataUrl": {
+            "description": "Lower-bitrate audio stream address, as the card states it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lowUrl": {
+            "description": "Lower-bandwidth page address, as the card states it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lyric": {
+            "description": "Lyrics.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mid": {
+            "description": "Song ID in the source app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerNickname": {
+            "description": "Channels nickname of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvMakerUsername": {
+            "description": "Channels username of the music video's maker.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvNonceId": {
+            "description": "Channels nonce ID of a music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvObjectId": {
+            "description": "Channels object ID of a music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mvOperationUrl": {
+            "description": "Address that operates the music video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "singer": {
+            "description": "Singer: the card's song singer, else its description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtype": {
+            "description": "`3` for a song card, `76` for a music-video card.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subtype",
+          "singer",
+          "album",
+          "coverUrl",
+          "dataUrl",
+          "lowDataUrl",
+          "lowUrl",
+          "appId",
+          "appName",
+          "mid",
+          "duration",
+          "lyric",
+          "mvObjectId",
+          "mvNonceId",
+          "mvMakerNickname",
+          "mvMakerUsername",
+          "mvOperationUrl"
         ],
         "type": "object"
       },
@@ -5439,6 +5709,14 @@
       "NativeContact": {
         "description": "A contact saved in the account's profile.",
         "properties": {
+          "addedAt": {
+            "default": null,
+            "description": "When the contact was added, in RFC 3339. Null when WeChat sent no time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "alias": {
             "description": "The custom WeChat ID the contact chose, which they can change. Null when none is saved.",
             "type": [
@@ -5472,7 +5750,8 @@
                 "type": "null"
               }
             ],
-            "description": "The contact's gender from their saved details. Null when nothing is saved or the value\nis neither male nor female. Filled for WeCom (`@openim`) contacts."
+            "default": null,
+            "description": "The contact's gender, as their profile shows it: from the saved profile details, or the\nsaved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the\nvalue is neither male nor female."
           },
           "id": {
             "description": "Contact ID. It is the same as `username`.",
@@ -5525,6 +5804,18 @@
               "null"
             ]
           },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactRegion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the contact says they are, as WeChat sent it. Null when not set."
+          },
           "relation": {
             "description": "Relationship evidence: `friend` when membership is established, `non_contact` when\nknown flags do not establish membership, or `unknown` when flags are unavailable.",
             "type": "string"
@@ -5537,11 +5828,31 @@
             ]
           },
           "remarkPending": {
-            "description": "True while the remark is being fetched from WeChat after it changed, from\nthis account or another device. Edits are still accepted meanwhile.",
+            "description": "True while the contact is being fetched from WeChat: after this account\nchanged the remark, or after an update the daemon couldn't read. Edits are\nstill accepted meanwhile.",
             "type": [
               "boolean",
               "null"
             ]
+          },
+          "signature": {
+            "default": null,
+            "description": "The contact's \"What's Up\" text. Null when not set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContactSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How the contact was added. Null when WeChat sent none."
           },
           "username": {
             "description": "The contact's WeChat username.",
@@ -5557,7 +5868,11 @@
           "alias",
           "gender",
           "relation",
-          "labels"
+          "labels",
+          "region",
+          "signature",
+          "source",
+          "addedAt"
         ],
         "type": "object"
       },
@@ -8421,49 +8736,215 @@
         "type": "object"
       },
       "ShareSendRequest": {
-        "additionalProperties": false,
         "description": "A share card to send: a link with a title, an optional description and an optional thumbnail\naddress. Nothing is fetched from the linked page.",
-        "properties": {
-          "description": {
-            "default": null,
-            "description": "Text shown under the title. Optional.",
-            "type": [
-              "string",
-              "null"
-            ]
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Send a link card to a chat.",
+            "properties": {
+              "description": {
+                "default": null,
+                "description": "Text shown under the title. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "share",
+                "type": "string"
+              },
+              "threadId": {
+                "description": "ID of the chat to send to.",
+                "type": "string"
+              },
+              "thumbnailUrl": {
+                "default": null,
+                "description": "Address of a preview image for the card. It must be an http or https address without a\nport or fragment.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title. It must not be blank.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Address the card opens. It must be an http or https address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "threadId",
+              "title",
+              "url"
+            ],
+            "type": "object"
           },
-          "kind": {
-            "const": "share",
-            "type": "string"
-          },
-          "threadId": {
-            "description": "ID of the chat to send to.",
-            "type": "string"
-          },
-          "thumbnailUrl": {
-            "default": null,
-            "description": "Address of a preview image for the card. It must be an http or https address without a\nport or fragment.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "title": {
-            "description": "Card title. It must not be blank.",
-            "type": "string"
-          },
-          "url": {
-            "description": "Address the card opens. It must be an http or https address.",
-            "type": "string"
+          {
+            "additionalProperties": false,
+            "description": "Send a music card to a chat: a song (subtype 3) or a music video (subtype 76). Nothing is\nfetched from the addresses.",
+            "properties": {
+              "album": {
+                "default": null,
+                "description": "Album name. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "appId": {
+                "default": null,
+                "description": "App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it\nbelow the card, and no footer without one. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverUrl": {
+                "default": null,
+                "description": "Cover image address: an http or https address without a port, a fragment or a private IP\naddress. It is also the card's thumbnail address. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "dataUrl": {
+                "default": null,
+                "description": "Audio stream the card plays. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "duration": {
+                "default": null,
+                "description": "Song length, written as given to the card's `musicDuration`. Its unit is set by the source\napp and has not been verified. Optional.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "music",
+                "type": "string"
+              },
+              "lowDataUrl": {
+                "default": null,
+                "description": "Lower-bitrate audio stream. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lowUrl": {
+                "default": null,
+                "description": "Lower-bandwidth page address. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lyric": {
+                "default": null,
+                "description": "Lyrics. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mid": {
+                "default": null,
+                "description": "Song ID in the source app. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvMakerNickname": {
+                "default": null,
+                "description": "Channels nickname of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvMakerUsername": {
+                "default": null,
+                "description": "Channels username of the music video's maker. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvNonceId": {
+                "default": null,
+                "description": "Channels nonce ID of the music video. Required on a music-video card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvObjectId": {
+                "default": null,
+                "description": "Channels object ID of the music video. Required on a music-video card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mvOperationUrl": {
+                "default": null,
+                "description": "Address that operates the music video. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "singer": {
+                "default": null,
+                "description": "Singer. Optional.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subtype": {
+                "default": null,
+                "description": "`3` for a song card (the default) or `76` for a music-video card. The official Linux\nclient can't send or show a music-video card, so how one looks to the recipient is\nunverified.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "threadId": {
+                "description": "ID of the chat to send to.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Card title. It must not be blank.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Address the card opens. It must be an http or https address.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "threadId",
+              "title",
+              "url"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "kind",
-          "threadId",
-          "title",
-          "url"
-        ],
-        "type": "object"
+        ]
       },
       "SkippedControlCount": {
         "description": "Commands of one form that were skipped as handled because this build\ncan't apply them. Labels only: never a peer's identity or the command's\ncontents.",

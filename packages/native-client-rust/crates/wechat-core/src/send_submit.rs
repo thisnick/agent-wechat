@@ -99,13 +99,14 @@ impl Core {
                 .and_then(|reply| self.keep_pat_reply(account, id, &reply))
         } else if let Some(share) = &payload.share {
             let xml = share.xml(&state.own_username)?;
-            native
-                .send_share(
+            share
+                .submit(
+                    native,
                     state,
                     &payload.thread_id,
                     &payload.client_id.to_string(),
                     payload.created_at,
-                    &xml,
+                    xml,
                 )
                 .map(|result| SendReceipt {
                     accepted: result.status

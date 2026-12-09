@@ -9,7 +9,9 @@ pub mod call_types;
 pub mod calls;
 mod catalog_search;
 mod contact_cards;
+mod contact_profile;
 pub use contact_cards::ContactCardSendRequest;
+pub use contact_profile::{ContactRegion, ContactSource, ContactSourceKind};
 mod contact_sort;
 pub mod downloads;
 pub use downloads::{
@@ -35,6 +37,8 @@ pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
+mod music_cards;
+pub use music_cards::{LinkMusic, MusicSendRequest, SUBTYPE_MUSIC_VIDEO};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;

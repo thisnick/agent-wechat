@@ -371,7 +371,7 @@ pub(crate) fn add_openim_details(
     openim.channels_username = non_empty(&details.channels_username);
 }
 
-fn openim_peer(id: &str) -> bool {
+pub(crate) fn openim_peer(id: &str) -> bool {
     id.contains("@openim") || id.contains("@kefu.openim")
 }
 

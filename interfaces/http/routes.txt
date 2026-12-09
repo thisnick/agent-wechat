@@ -140,12 +140,12 @@ request NativeContactSearchRequest.groupId | string, nullable | The `@chatroom` 
 request NativeContactSearchRequest.query | string, required | Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup has not been verified.
 request NativeContactUpdate | object, rejects unknown fields | Update supported contact settings after inspecting their current version.
 request NativeContactUpdate.expectedVersion | string, required | Version from the contact's `privacyVersion` on this account.
-request NativeContactUpdate.labelIds | array of integer, nullable, items min 0, items format uint32 | The contact's complete new set of labels, as IDs from `GET /contact-labels`; `[]` removes all of them. The contact's `labels` change when WeChat sends the contact back through contact sync. WeCom contacts take no labels (`wecom_labels_unsupported`).
+request NativeContactUpdate.labelIds | array of integer, nullable, items min 0, items format uint32 | The contact's complete new set of labels, as IDs from `GET /contact-labels`; `[]` removes all of them. The contact's `labels` change when WeChat sends the contact back through contact sync.
 request NativeContactUpdate.privacy | object, nullable, rejects unknown fields | Desired relationship settings; unrelated contact flags are preserved. Send one of `privacy`, `remark` and `labelIds` in one request.
 request NativeContactUpdate.privacy.chatsOnly | boolean, required | Restrict this relationship to chats.
 request NativeContactUpdate.privacy.hideMyPosts | boolean, required | Hide this account's Moments posts from this person.
 request NativeContactUpdate.privacy.hideTheirPosts | boolean, required | Hide this person's Moments posts from this account.
-request NativeContactUpdate.remark | string, nullable | New personal remark: a string sets it, `null` clears it, and omitting it keeps the current remark. Outer whitespace is removed. For a WeCom contact, the operation finishes when contact sync brings the remark.
+request NativeContactUpdate.remark | string, nullable | New personal remark: a string sets it, `null` clears it, and omitting it keeps the current remark. Outer whitespace is removed.
 request NativeForgetRequest | object, rejects unknown fields | Request to delete the account's saved login credentials.
 request NativeForgetRequest.confirm | boolean, required | Must be true. It confirms that the credentials should be deleted.
 request NativeGroupAnnouncementRequest | object, rejects unknown fields | Request to publish a text-only group announcement.
@@ -214,10 +214,26 @@ request RoomQuery.version | integer, min 0, format uint32, default 0 | The membe
 request SendKeyQuery | object, rejects unknown fields | Options for finding a send by its idempotency key.
 request SendKeyQuery.key | string, required | The `Idempotency-Key` the send was submitted with, up to 200 characters.
 request ShareSendRequest | object | A share card to send: a link with a title, an optional description and an optional thumbnail address. Nothing is fetched from the linked page.
-request ShareSendRequest.description | string, nullable, default null | Text shown under the title. Optional.
-request ShareSendRequest.kind | string, required, values share | share: Send a link card to a chat
+request ShareSendRequest.album | string, nullable, default null, when kind music | Album name. Optional.
+request ShareSendRequest.appId | string, nullable, default null, when kind music | App ID (letters, digits, `_` and `-`). WeChat shows the icon and name registered under it below the card, and no footer without one. Optional.
+request ShareSendRequest.coverUrl | string, nullable, default null, when kind music | Cover image address: an http or https address without a port, a fragment or a private IP address. It is also the card's thumbnail address. Optional.
+request ShareSendRequest.dataUrl | string, nullable, default null, when kind music | Audio stream the card plays. Optional.
+request ShareSendRequest.description | string, nullable, default null, when kind share | Text shown under the title. Optional.
+request ShareSendRequest.duration | integer, nullable, min 0, format uint32, default null, when kind music | Song length, written as given to the card's `musicDuration`. Its unit is set by the source app and has not been verified. Optional.
+request ShareSendRequest.kind | string, required, values share|music | share: Send a link card to a chat; music: Send a music card to a chat: a song (subtype 3) or a music video (subtype 76). Nothing is fetched from the addresses
+request ShareSendRequest.lowDataUrl | string, nullable, default null, when kind music | Lower-bitrate audio stream. Optional.
+request ShareSendRequest.lowUrl | string, nullable, default null, when kind music | Lower-bandwidth page address. Optional.
+request ShareSendRequest.lyric | string, nullable, default null, when kind music | Lyrics. Optional.
+request ShareSendRequest.mid | string, nullable, default null, when kind music | Song ID in the source app. Optional.
+request ShareSendRequest.mvMakerNickname | string, nullable, default null, when kind music | Channels nickname of the music video's maker. Optional.
+request ShareSendRequest.mvMakerUsername | string, nullable, default null, when kind music | Channels username of the music video's maker. Optional.
+request ShareSendRequest.mvNonceId | string, nullable, default null, when kind music | Channels nonce ID of the music video. Required on a music-video card.
+request ShareSendRequest.mvObjectId | string, nullable, default null, when kind music | Channels object ID of the music video. Required on a music-video card.
+request ShareSendRequest.mvOperationUrl | string, nullable, default null, when kind music | Address that operates the music video. Optional.
+request ShareSendRequest.singer | string, nullable, default null, when kind music | Singer. Optional.
+request ShareSendRequest.subtype | integer, nullable, min 0, format uint32, default null, when kind music | `3` for a song card (the default) or `76` for a music-video card. The official Linux client can't send or show a music-video card, so how one looks to the recipient is unverified.
 request ShareSendRequest.threadId | string, required | ID of the chat to send to.
-request ShareSendRequest.thumbnailUrl | string, nullable, default null | Address of a preview image for the card. It must be an http or https address without a port or fragment.
+request ShareSendRequest.thumbnailUrl | string, nullable, default null, when kind share | Address of a preview image for the card. It must be an http or https address without a port or fragment.
 request ShareSendRequest.title | string, required | Card title. It must not be blank.
 request ShareSendRequest.url | string, required | Address the card opens. It must be an http or https address.
 request StickerDownloadRequest | object, rejects unknown fields | Explicit target for acquiring a Saved original, one pack item or one pack.
@@ -772,6 +788,7 @@ response NativeAccountRemoval.accountId | string, required | ID of the account t
 response NativeAccountRemoval.filesRetained | boolean, required | True when the account's local files were kept. They are always kept.
 response NativeAccountRemoval.removed | boolean, required | True when the account was removed.
 response NativeContact | object | A contact saved in the account's profile.
+response NativeContact.addedAt | string, required, nullable | When the contact was added, in RFC 3339. Null when WeChat sent no time.
 response NativeContact.alias | string, required, nullable | The custom WeChat ID the contact chose, which they can change. Null when none is saved.
 response NativeContact.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeContact.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
@@ -805,7 +822,7 @@ response NativeContact.classification.openIm.wordings[] | object | A label in on
 response NativeContact.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeContact.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContact.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
-response NativeContact.gender | string, required, nullable, values male|female | The contact's gender from their saved details. Null when nothing is saved or the value is neither male nor female. Filled for WeCom (`@openim`) contacts.
+response NativeContact.gender | string, required, nullable, values male|female | The contact's gender, as their profile shows it: from the saved profile details, or the saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the value is neither male nor female.
 response NativeContact.id | string, required | Contact ID. It is the same as `username`.
 response NativeContact.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContact.labels[] | object | A label on one contact.
@@ -817,11 +834,19 @@ response NativeContact.privacy.chatsOnly | boolean, required | Restrict this rel
 response NativeContact.privacy.hideMyPosts | boolean, required | Hide this account's Moments posts from this person.
 response NativeContact.privacy.hideTheirPosts | boolean, required | Hide this person's Moments posts from this account.
 response NativeContact.privacyPending | boolean, nullable | True while an accepted relationship edit is awaiting contact sync.
-response NativeContact.privacyUnavailable | string, nullable | Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet: `contact_privacy_unresolved` (refresh the contact), `ordinary_contact_required` (no privacy settings for this contact; a WeCom contact still has a `privacyVersion` for its remark), `profile_identity_unavailable` or `contact_flags_unresolved`.
-response NativeContact.privacyVersion | string, nullable | Version to send as `expectedVersion` when changing this contact's privacy or remark. It changes when the privacy or the relationship changes. A WeCom contact has one too, for its remark, alongside `privacyUnavailable`.
+response NativeContact.privacyUnavailable | string, nullable | Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet: `contact_privacy_unresolved` (refresh the contact), `ordinary_contact_required` (not supported for this contact), `profile_identity_unavailable` or `contact_flags_unresolved`.
+response NativeContact.privacyVersion | string, nullable | Version to send as `expectedVersion` when changing this contact's privacy or remark. It changes when the privacy or the relationship changes.
+response NativeContact.region | object, required, nullable | Where the contact says they are, as WeChat sent it. Null when not set.
+response NativeContact.region.city | string, required, nullable | City, usually its English name. Null when not set.
+response NativeContact.region.country | string, required, nullable | Country or region code, such as `US` or `CN`. Null when not set.
+response NativeContact.region.province | string, required, nullable | Province or state, usually its English name, such as `California`. Null when not set.
 response NativeContact.relation | string, required | Relationship evidence: `friend` when membership is established, `non_contact` when known flags do not establish membership, or `unknown` when flags are unavailable.
 response NativeContact.remark | string, required, nullable | Your private name for the contact. Null when none is saved.
-response NativeContact.remarkPending | boolean, nullable | True while the remark is being fetched from WeChat after it changed, from this account or another device. Edits are still accepted meanwhile.
+response NativeContact.remarkPending | boolean, nullable | True while the contact is being fetched from WeChat: after this account changed the remark, or after an update the daemon couldn't read. Edits are still accepted meanwhile.
+response NativeContact.signature | string, required, nullable | The contact's "What's Up" text. Null when not set.
+response NativeContact.source | object, required, nullable | How the contact was added. Null when WeChat sent none.
+response NativeContact.source.code | integer, required, min 0, format uint32 | The source code WeChat sent.
+response NativeContact.source.kind | string, required, nullable, values qq_id|wechat_id_search|friend_verification|phone_contacts|group_chat|phone_number_search|contact_card|people_nearby|qr_code|facebook | What the code means. Null for a code the official client shows no name for.
 response NativeContact.username | string, required | The contact's WeChat username.
 response NativeContactLabelList | object | The account's contact labels, read from the profile without asking WeChat.
 response NativeContactLabelList.items | array of object, required | Every label, in `sortOrder` order.
@@ -836,6 +861,7 @@ response NativeContactPage.coverage | any, required | Which saved databases the 
 response NativeContactPage.items | array of object, required | The entries on this page, in list order.
 response NativeContactPage.items[] | object | One entry on a page: the resource itself, or a tombstone when the resource has been removed since the list was first read.
 response NativeContactPage.items[]<NativeContact> | object | A contact saved in the account's profile.
+response NativeContactPage.items[]<NativeContact>.addedAt | string, required, nullable | When the contact was added, in RFC 3339. Null when WeChat sent no time.
 response NativeContactPage.items[]<NativeContact>.alias | string, required, nullable | The custom WeChat ID the contact chose, which they can change. Null when none is saved.
 response NativeContactPage.items[]<NativeContact>.classification | object, nullable | What kind of peer this is, worked out from the saved profile each time it is read. Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
 response NativeContactPage.items[]<NativeContact>.classification.businessKind | string, required, nullable, values official_account|service_account|enterprise|enterprise_child|photo_account | Kind of business account, worked out from the numeric `businessType`.
@@ -869,7 +895,7 @@ response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].languageId | integer, required, format int32 | The language of the text, as the number WeChat stores. Choose the language to show in your app.
 response NativeContactPage.items[]<NativeContact>.classification.openIm.wordings[].text | string, required | The label text.
 response NativeContactPage.items[]<NativeContact>.displayName | string, required, nullable | Name to show: the remark if set, else the nickname, else the username.
-response NativeContactPage.items[]<NativeContact>.gender | string, required, nullable, values male|female | The contact's gender from their saved details. Null when nothing is saved or the value is neither male nor female. Filled for WeCom (`@openim`) contacts.
+response NativeContactPage.items[]<NativeContact>.gender | string, required, nullable, values male|female | The contact's gender, as their profile shows it: from the saved profile details, or the saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the value is neither male nor female.
 response NativeContactPage.items[]<NativeContact>.id | string, required | Contact ID. It is the same as `username`.
 response NativeContactPage.items[]<NativeContact>.labels | array of object, required | The contact's labels (tags), in the order the contact's saved list names them. Empty when none are saved. A label not in the account's label list (deleted, or not fetched yet) is left out, as the official client does.
 response NativeContactPage.items[]<NativeContact>.labels[] | object | A label on one contact.
@@ -881,11 +907,19 @@ response NativeContactPage.items[]<NativeContact>.privacy.chatsOnly | boolean, r
 response NativeContactPage.items[]<NativeContact>.privacy.hideMyPosts | boolean, required | Hide this account's Moments posts from this person.
 response NativeContactPage.items[]<NativeContact>.privacy.hideTheirPosts | boolean, required | Hide this person's Moments posts from this account.
 response NativeContactPage.items[]<NativeContact>.privacyPending | boolean, nullable | True while an accepted relationship edit is awaiting contact sync.
-response NativeContactPage.items[]<NativeContact>.privacyUnavailable | string, nullable | Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet: `contact_privacy_unresolved` (refresh the contact), `ordinary_contact_required` (no privacy settings for this contact; a WeCom contact still has a `privacyVersion` for its remark), `profile_identity_unavailable` or `contact_flags_unresolved`.
-response NativeContactPage.items[]<NativeContact>.privacyVersion | string, nullable | Version to send as `expectedVersion` when changing this contact's privacy or remark. It changes when the privacy or the relationship changes. A WeCom contact has one too, for its remark, alongside `privacyUnavailable`.
+response NativeContactPage.items[]<NativeContact>.privacyUnavailable | string, nullable | Why a friend has no `privacy` or `privacyVersion`, so it can't be edited yet: `contact_privacy_unresolved` (refresh the contact), `ordinary_contact_required` (not supported for this contact), `profile_identity_unavailable` or `contact_flags_unresolved`.
+response NativeContactPage.items[]<NativeContact>.privacyVersion | string, nullable | Version to send as `expectedVersion` when changing this contact's privacy or remark. It changes when the privacy or the relationship changes.
+response NativeContactPage.items[]<NativeContact>.region | object, required, nullable | Where the contact says they are, as WeChat sent it. Null when not set.
+response NativeContactPage.items[]<NativeContact>.region.city | string, required, nullable | City, usually its English name. Null when not set.
+response NativeContactPage.items[]<NativeContact>.region.country | string, required, nullable | Country or region code, such as `US` or `CN`. Null when not set.
+response NativeContactPage.items[]<NativeContact>.region.province | string, required, nullable | Province or state, usually its English name, such as `California`. Null when not set.
 response NativeContactPage.items[]<NativeContact>.relation | string, required | Relationship evidence: `friend` when membership is established, `non_contact` when known flags do not establish membership, or `unknown` when flags are unavailable.
 response NativeContactPage.items[]<NativeContact>.remark | string, required, nullable | Your private name for the contact. Null when none is saved.
-response NativeContactPage.items[]<NativeContact>.remarkPending | boolean, nullable | True while the remark is being fetched from WeChat after it changed, from this account or another device. Edits are still accepted meanwhile.
+response NativeContactPage.items[]<NativeContact>.remarkPending | boolean, nullable | True while the contact is being fetched from WeChat: after this account changed the remark, or after an update the daemon couldn't read. Edits are still accepted meanwhile.
+response NativeContactPage.items[]<NativeContact>.signature | string, required, nullable | The contact's "What's Up" text. Null when not set.
+response NativeContactPage.items[]<NativeContact>.source | object, required, nullable | How the contact was added. Null when WeChat sent none.
+response NativeContactPage.items[]<NativeContact>.source.code | integer, required, min 0, format uint32 | The source code WeChat sent.
+response NativeContactPage.items[]<NativeContact>.source.kind | string, required, nullable, values qq_id|wechat_id_search|friend_verification|phone_contacts|group_chat|phone_number_search|contact_card|people_nearby|qr_code|facebook | What the code means. Null for a code the official client shows no name for.
 response NativeContactPage.items[]<NativeContact>.username | string, required | The contact's WeChat username.
 response NativeContactPage.items[]<NativeTombstone> | object | Stands in for a resource that was in the list when it was first read but is no longer in the saved profile. It keeps the resource's place in the list.
 response NativeContactPage.items[]<NativeTombstone>.deleted | boolean, required | Always true, marking the resource as removed.
@@ -1263,6 +1297,24 @@ response NativeMessage.id | string, required | Message ID. Pass it back unchange
 response NativeMessage.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
 response NativeMessage.link.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessage.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessage.link.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessage.link.music.album | string, required, nullable | Album name.
+response NativeMessage.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessage.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessage.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessage.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessage.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessage.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessage.link.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessage.link.music.lyric | string, required, nullable | Lyrics.
+response NativeMessage.link.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessage.link.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessage.link.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessage.link.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessage.link.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessage.link.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessage.link.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessage.link.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessage.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessage.link.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessage.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1289,6 +1341,24 @@ response NativeMessage.quote.embeddedImage | boolean, required, nullable | True 
 response NativeMessage.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
 response NativeMessage.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessage.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessage.quote.embeddedLink.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessage.quote.embeddedLink.music.album | string, required, nullable | Album name.
+response NativeMessage.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessage.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessage.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessage.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessage.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessage.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessage.quote.embeddedLink.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessage.quote.embeddedLink.music.lyric | string, required, nullable | Lyrics.
+response NativeMessage.quote.embeddedLink.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessage.quote.embeddedLink.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessage.quote.embeddedLink.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessage.quote.embeddedLink.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessage.quote.embeddedLink.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessage.quote.embeddedLink.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessage.quote.embeddedLink.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessage.quote.embeddedLink.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessage.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessage.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessage.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1461,6 +1531,24 @@ response NativeMessagePage.items[]<NativeMessage>.id | string, required | Messag
 response NativeMessagePage.items[]<NativeMessage>.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
 response NativeMessagePage.items[]<NativeMessage>.link.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessagePage.items[]<NativeMessage>.link.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessagePage.items[]<NativeMessage>.link.music.album | string, required, nullable | Album name.
+response NativeMessagePage.items[]<NativeMessage>.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessagePage.items[]<NativeMessage>.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessagePage.items[]<NativeMessage>.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessagePage.items[]<NativeMessage>.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessagePage.items[]<NativeMessage>.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessagePage.items[]<NativeMessage>.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.link.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.link.music.lyric | string, required, nullable | Lyrics.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.link.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessagePage.items[]<NativeMessage>.link.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessagePage.items[]<NativeMessage>.link.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessagePage.items[]<NativeMessage>.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.link.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1487,6 +1575,24 @@ response NativeMessagePage.items[]<NativeMessage>.quote.embeddedImage | boolean,
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.album | string, required, nullable | Album name.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.lyric | string, required, nullable | Lyrics.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mid | string, required, nullable | Song ID in the source app.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1933,6 +2039,24 @@ response NativeTransferPage.items[].message.id | string, required | Message ID. 
 response NativeTransferPage.items[].message.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
 response NativeTransferPage.items[].message.link.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeTransferPage.items[].message.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeTransferPage.items[].message.link.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeTransferPage.items[].message.link.music.album | string, required, nullable | Album name.
+response NativeTransferPage.items[].message.link.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeTransferPage.items[].message.link.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeTransferPage.items[].message.link.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeTransferPage.items[].message.link.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeTransferPage.items[].message.link.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeTransferPage.items[].message.link.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeTransferPage.items[].message.link.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeTransferPage.items[].message.link.music.lyric | string, required, nullable | Lyrics.
+response NativeTransferPage.items[].message.link.music.mid | string, required, nullable | Song ID in the source app.
+response NativeTransferPage.items[].message.link.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeTransferPage.items[].message.link.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeTransferPage.items[].message.link.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeTransferPage.items[].message.link.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeTransferPage.items[].message.link.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeTransferPage.items[].message.link.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeTransferPage.items[].message.link.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeTransferPage.items[].message.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeTransferPage.items[].message.link.title | string, required, nullable | Card title. Null when there is none.
 response NativeTransferPage.items[].message.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -1959,6 +2083,24 @@ response NativeTransferPage.items[].message.quote.embeddedImage | boolean, requi
 response NativeTransferPage.items[].message.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
 response NativeTransferPage.items[].message.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
 response NativeTransferPage.items[].message.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeTransferPage.items[].message.quote.embeddedLink.music | object, nullable | Song details of a music card (subtype 3 or 76). Omitted for other cards.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.album | string, required, nullable | Album name.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.appId | string, required, nullable | App ID. WeChat shows the icon and name registered under it below the card.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.appName | string, required, nullable | App name as the card states it. WeChat doesn't show it.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.coverUrl | string, required, nullable | Song cover address. When the card has none, the official client shows the card's thumbnail instead, which comes with the message's media like any link card's.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.dataUrl | string, required, nullable | Audio stream address: the stream, else the lower-bitrate stream.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.duration | integer, required, nullable, min 0, format uint32 | Song length as the card's `musicDuration` gives it. Its unit is set by the source app and has not been verified.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.lowDataUrl | string, required, nullable | Lower-bitrate audio stream address, as the card states it.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.lowUrl | string, required, nullable | Lower-bandwidth page address, as the card states it.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.lyric | string, required, nullable | Lyrics.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mid | string, required, nullable | Song ID in the source app.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvMakerNickname | string, required, nullable | Channels nickname of the music video's maker.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvMakerUsername | string, required, nullable | Channels username of the music video's maker.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvNonceId | string, required, nullable | Channels nonce ID of a music video.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvObjectId | string, required, nullable | Channels object ID of a music video.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.mvOperationUrl | string, required, nullable | Address that operates the music video.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.singer | string, required, nullable | Singer: the card's song singer, else its description.
+response NativeTransferPage.items[].message.quote.embeddedLink.music.subtype | integer, required, min 0, format uint32 | `3` for a song card, `76` for a music-video card.
 response NativeTransferPage.items[].message.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
 response NativeTransferPage.items[].message.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
 response NativeTransferPage.items[].message.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
@@ -2432,7 +2574,7 @@ route DELETE /v1/accounts/{a} | scope admin, request NativeAccountRemovalRequest
 route DELETE /v1/accounts/{a}/account-operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/contact-labels/{id} | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Delete a saved contact label, addressed by its ID. It no longer shows on any contact. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.
 route DELETE /v1/accounts/{a}/contact-requests/{id} | scope admin, idempotency key required, request NativeContactRequestVersion, response NativeOperation, status 202, sdk response NativeOperation | Delete local request history; does not reject or cancel on the server.
-route DELETE /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key optional, response NativeOperation, status 202, sdk response NativeOperation | Remove this contact, ordinary or WeCom, keeping chat history. With an Idempotency-Key, a repeat returns the original operation.
+route DELETE /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Remove this account contact relationship, preserving chat history.
 route DELETE /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove Saved membership asynchronously using If-Match.
 route DELETE /v1/accounts/{a}/downloads/{id} | scope varies, response MessageDownload, sdk response MessageDownload | Cancel an in-progress message download bundle and release its ephemeral state. Scope: Needs read; bundles containing media attachments also need media.
 route DELETE /v1/accounts/{a}/favorite-tags/{id} | scope admin, response FavoriteChange, sdk response FavoriteChange | Delete a Favorites tag on WeChat, which removes it from every favorite.
@@ -2509,7 +2651,7 @@ route GET /v1/status | scope read, response NativeStatus, sdk response NativeSta
 route GET /v1/tokens | scope owner token, response untyped | List the API tokens that have been issued, without their secret values.
 route PATCH /v1/accounts/{a} | scope admin, request UpdateAccountRequest, response untyped | Change an account alias or whether it connects automatically when the daemon starts.
 route PATCH /v1/accounts/{a}/contact-labels/{id} | scope admin, request NativeContactLabelName, response NativeOperation, status 202, sdk response NativeOperation | Rename a saved contact label, addressed by its ID. Takes no idempotency key; renaming a label to its current name sends nothing.
-route PATCH /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key optional, request NativeContactUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change relationship privacy, the remark or the labels against the inspected version. A WeCom contact takes only a remark. With an Idempotency-Key, a repeat returns the original operation.
+route PATCH /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key required, request NativeContactUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change relationship privacy, the remark or the labels against the inspected version.
 route PATCH /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, request MoveCustomStickerRequest, response MediaJob, status 202, sdk request MoveCustomStickerRequest, sdk response MediaJob | Change Saved placement using If-Match and a relative anchor.
 route PATCH /v1/accounts/{a}/favorite-tags/{id} | scope admin, request FavoriteTagUpdate, response FavoriteChange, sdk response FavoriteChange | Rename a Favorites tag on WeChat.
 route PATCH /v1/accounts/{a}/favorites/{id} | scope admin, request FavoriteTagsUpdate, response FavoriteTagsChange, sdk response FavoriteTagsChange | Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.
@@ -2573,5 +2715,5 @@ route POST /v1/tokens | scope owner token, request TokenRequest, response untype
 route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
-route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
-route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat. A WeCom chat's change is a contact operation (`kind: contact_mutation`) with the same `action` and `targetId`.
+route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.
+route PUT /v1/accounts/{a}/threads/{id}/pin | scope admin, request NativeThreadPinRequest, response NativeOperation, status 202, sdk response NativeOperation | Pin or unpin a chat.

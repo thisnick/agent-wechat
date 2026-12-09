@@ -177,6 +177,8 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("account-sync-store-create", "Sealed parameters for creating the sync store; removed once it exists."),
     singleton("auto-connect", "Whether the account connects when the daemon starts."),
     singleton("contact-labels-receipt", "Sealed reply of the last contact label list fetch."),
+    singleton("contact-profile-backfill:done", "The one-time lookup of friends saved before whole contact records has finished."),
+    singleton("contact-profile-backfill:queue", "Sealed queue of friends the one-time lookup still has to look up; removed when it finishes."),
     singleton("contact-cursor-publication", "Sealed contact cursor journal while it is published."),
     singleton("contact-projected-cursor", "Contact sync cursor already projected into the profile."),
     singleton("contact-projected-received-generation", "Generation of the projected contact cursor."),
