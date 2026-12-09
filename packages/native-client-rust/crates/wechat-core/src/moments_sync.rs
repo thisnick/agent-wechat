@@ -644,7 +644,6 @@ fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<(usize, Moment
     })
 }
 
-/// Copy a notice field for field into the profile's input.
 /// The write a like, comment, mention or comment deletion makes: its notice
 /// row, or the deletion of the comment's notices.
 fn notice_write(group: &SnsActionGroup, own: &str) -> MomentSyncWrite {
@@ -661,6 +660,7 @@ fn notice_write(group: &SnsActionGroup, own: &str) -> MomentSyncWrite {
     ))
 }
 
+/// Copy a notice field for field into the profile's input.
 fn action_input(group: &SnsActionGroup) -> MomentActionGroupInput {
     let a = &group.current;
     MomentActionGroupInput {
