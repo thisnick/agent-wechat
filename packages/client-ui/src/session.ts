@@ -1227,16 +1227,7 @@ export class HubSession {
           if (this.current(account, generation)) {
             this.cursor = event.cursor;
             if (metadataOnly) continue;
-            if (
-              [
-                "message.committed",
-                "message.updated",
-                "message.recalled",
-                "group.updated",
-                "metadata.changed",
-                "thread.read-state",
-              ].includes(event.kind)
-            )
+            if (["message.committed", "message.updated", "message.recalled", "group.updated", "metadata.changed", "thread.read-state"].includes(event.kind))
               this.persist();
             else void this.cache?.checkpoint(account, this.cursor);
           }

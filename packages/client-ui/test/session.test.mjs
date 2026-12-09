@@ -1660,7 +1660,7 @@ test("a contact sync burst refreshes thread preferences in one catalog pass", as
   await eventually(() => contacts === 1);
   const before = { lists, contacts, details };
   muted = true;
-  for (let index = 0; index < 50; index++) await hub.consume({ kind: "contact.updated", data: { origin: "contact_sync", source: "remote_sync", contactId: "peer" } }, "a");
+  for (let i = 0; i < 50; i++) await hub.consume({ kind: "contact.updated", data: { origin: "contact_sync", source: "remote_sync", contactId: "peer" } }, "a");
   await eventually(() => hub.snapshot().threads[0].muted === true);
   assert.equal(lists, before.lists + 1);
   assert.equal(contacts, before.contacts + 1);
