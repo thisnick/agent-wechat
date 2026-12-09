@@ -71,9 +71,10 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<Option<FavoriteMediaBytes>> {
-        let core = self.clone();
+        // Outside the account lock: read in a read view, which the daemon's
+        // own writes don't disturb.
         let (owned, id) = (account.to_owned(), message_id.to_owned());
-        let needed = blocking(move || {
+        let needed = self.read(account, move |core| {
             let own = core.account_state(&owned)?.own_username.clone();
             let mut draft = core.favorite_draft(&owned, &id, &own)?;
             let super::AddItem::Chat(item) = &mut draft.item else {
@@ -83,7 +84,7 @@ impl Core {
                 return Ok(false);
             }
             let rows = core
-                .profile_reader(&owned)?
+                .profile_reader_owned(&owned)?
                 .favorite_source_rows(&draft.source_id)?;
             Ok(match rows.first() {
                 None => true,

@@ -487,6 +487,9 @@ pub(crate) fn classify(error: &anyhow::Error) -> (StatusCode, &'static str) {
             CursorExpired => (StatusCode::CONFLICT, "cursor_expired"),
             ImageQualityUnavailable => (StatusCode::CONFLICT, "image_quality_unavailable"),
             InvalidQuery | InvalidCursor => (StatusCode::BAD_REQUEST, "invalid_request"),
+            // A copy of a profile that changed while it was read: the profile
+            // is fine, so say to try again rather than that it is unavailable.
+            SourceChanged => (StatusCode::SERVICE_UNAVAILABLE, "profile_busy"),
             _ => (StatusCode::CONFLICT, "profile_unavailable"),
         };
     }
@@ -567,6 +570,25 @@ mod tests {
         assert_eq!(
             classify(&anyhow!("Invalid thing")),
             (StatusCode::BAD_REQUEST, "invalid_request")
+        );
+    }
+
+    /// A profile copy that changed while it was read is a retryable state,
+    /// not an unavailable profile (#1137); other profile errors keep their codes.
+    #[test]
+    fn a_profile_that_changed_while_read_is_busy_not_unavailable() {
+        use wechat_profile::ProfileError;
+        assert_eq!(
+            classify(&anyhow::Error::new(ProfileError::SourceChanged)),
+            (StatusCode::SERVICE_UNAVAILABLE, "profile_busy")
+        );
+        assert_eq!(
+            classify(&anyhow::Error::new(ProfileError::SourceChanged).context("reading favorites")),
+            (StatusCode::SERVICE_UNAVAILABLE, "profile_busy")
+        );
+        assert_eq!(
+            classify(&anyhow::Error::new(ProfileError::InvalidProfile)),
+            (StatusCode::CONFLICT, "profile_unavailable")
         );
     }
 

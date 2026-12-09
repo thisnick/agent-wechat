@@ -224,7 +224,7 @@ fn fixture(answers: Vec<Answer>) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) 
 }
 
 fn stored_tags(core: &Core) -> Vec<(u32, String, u64)> {
-    core.favorite_tags("one")
+    core.favorite_tags("one").await
         .unwrap()
         .tags
         .into_iter()
@@ -278,7 +278,7 @@ async fn a_refused_or_unanswered_delete_keeps_the_favorite() {
     );
     let silent = core.delete_favorite("one", 1).await.unwrap();
     assert_eq!(silent.outcome, FavoriteChangeOutcome::Unconfirmed);
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     assert_eq!(server.sent().len(), 2);
 }
 
@@ -287,7 +287,7 @@ async fn a_lost_reply_is_uncertain_writes_nothing_and_is_not_retried() {
     let (_temporary, core, server) = fixture(vec![Answer::Lost]);
     let lost = core.delete_favorite("one", 1).await.unwrap_err();
     assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&lost));
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     assert_eq!(server.sent(), [Sent::Delete(vec![1])]);
 }
 
@@ -307,7 +307,7 @@ async fn a_logout_during_the_request_writes_nothing_and_is_uncertain() {
     let (_temporary, core, _server) = fixture(vec![Answer::LogoutDuring]);
     let error = core.delete_favorite("one", 1).await.unwrap_err();
     assert!(codes::FAVORITE_CHANGE_UNCERTAIN.is(&error));
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
 }
 
 fn name(text: &str) -> FavoriteTagName {
@@ -491,7 +491,7 @@ async fn an_applied_change_is_reported_even_when_storing_it_fails() {
         change.profile_error.as_deref(),
         Some(codes::PROFILE_WRITES_NOT_ENABLED.as_str())
     );
-    assert!(core.favorite("one", 1).is_ok());
+    assert!(core.favorite("one", 1).await.is_ok());
     // Without profile writes, the next change is refused before it is sent.
     let refused = core.delete_favorite("one", 2).await.unwrap_err();
     assert!(codes::PROFILE_WRITES_NOT_ENABLED.is(&refused));
