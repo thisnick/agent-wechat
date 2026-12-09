@@ -383,27 +383,6 @@ impl NativeClient {
         .await
     }
 
-    pub async fn contact_sync(
-        &self,
-        cursor: &[u8],
-        message_cursor: &[u8],
-        continuation: bool,
-    ) -> Result<crate::contact_sync::ContactSyncBatch> {
-        let cursor = cursor.to_vec();
-        let message_cursor = message_cursor.to_vec();
-        self.account_single_rpc(
-            move |state| {
-                Ok((
-                    8674,
-                    Cow::Borrowed("/cgi-bin/micromsg-bin/contactsync"),
-                    crate::contact_sync::request(state, &cursor, &message_cursor, continuation)?,
-                ))
-            },
-            |_, raw| crate::contact_sync::decode(&raw),
-        )
-        .await
-    }
-
     pub async fn send_share(
         &self,
         destination: &str,

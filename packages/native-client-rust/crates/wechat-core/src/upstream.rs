@@ -257,22 +257,6 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
-    fn contact_sync(
-        &self,
-        _state: &mut AccountState,
-        _cursor: &[u8],
-        _message_cursor: &[u8],
-        _continuation: bool,
-    ) -> Result<wechat_protocol::contact_sync::ContactSyncBatch> {
-        bail!(
-            "{}",
-            if self.kind() == UpstreamKind::Simulator {
-                "unsupported_simulator_operation"
-            } else {
-                "account_runtime_required"
-            }
-        )
-    }
     /// Read the account's Favorites storage usage (CGI 438).
     fn favorites_info(
         &self,

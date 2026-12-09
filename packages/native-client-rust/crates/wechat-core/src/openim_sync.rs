@@ -158,16 +158,25 @@ impl Core {
     /// WeCom sync never ends the push session, except when the session itself
     /// needs a new sign-in or renewal; other failures are recorded.
     pub(super) fn openim_outcome(&self, account: &str, result: Result<()>) -> Result<()> {
+        self.sync_outcome(account, wechat_store::EventKind::ContactsOpenimSync, result)
+    }
+
+    /// The end of a pushed contact sync: a failure other than a rejected
+    /// session is recorded as an event of `kind` and the push session goes
+    /// on, as Linux waits for the next trigger after a failed sync.
+    pub(super) fn sync_outcome(
+        &self,
+        account: &str,
+        kind: wechat_store::EventKind,
+        result: Result<()>,
+    ) -> Result<()> {
         match result {
             Ok(()) => Ok(()),
             Err(error) if auth_rejected(&error) || authentication_required(&error) => Err(error),
             Err(_) => {
                 self.store.append_event(
                     account,
-                    &wechat_store::Diagnostic::new(
-                        wechat_store::EventKind::ContactsOpenimSync,
-                        json!({"state":"failed"}),
-                    ),
+                    &wechat_store::Diagnostic::new(kind, json!({"state":"failed"})),
                 )?;
                 Ok(())
             }
