@@ -21,8 +21,9 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -32,72 +33,217 @@ const SCRATCH: &str = ".sqlite-admission-";
 const RETAINED: &str = "retained";
 /// Marks a scratch directory whose admission went on to open the original.
 const OPENING: &str = "opening";
+#[path = "admission_probe.rs"]
+mod probe;
 #[path = "admission_wal.rs"]
 mod wal;
+pub use probe::{probe_wal_locks, WalLockProbeReport};
 pub(crate) type AdmissionCache = BTreeMap<PathBuf, Family>;
-struct Member {
+
+/// Raw OS descriptor opened on a store database family member, routed through
+/// [`open_live_member`] or [`open_live_probe`] so opens and any unsafe close
+/// while SQLite holds locks on the same database are counted (#1209).
+pub(crate) struct LiveFile {
     file: File,
+    track: Option<LiveFileTrack>,
+}
+
+struct LiveFileTrack {
+    counted: Counted,
+    path: PathBuf,
+    locks_inode: bool,
+}
+
+impl std::ops::Deref for LiveFile {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.file
+    }
+}
+
+impl Drop for LiveFile {
+    fn drop(&mut self) {
+        if let Some(track) = &self.track {
+            if track.locks_inode && track.counted.has_open_connection(&track.path) {
+                track.counted.record_raw_fd_close_while_open();
+            }
+        }
+    }
+}
+
+/// Single helper for opening a read-only raw descriptor on a store database
+/// family member (`""`, `"-wal"`, `"-shm"`, `"-journal"`).
+fn open_live_member(
+    db_path: &Path,
+    suffix: &str,
+    name: &Path,
+    counted: Option<&Counted>,
+) -> std::io::Result<LiveFile> {
+    let file = wechat_platform::OpenOptions::new().read(true).open(name)?;
+    let track = counted.map(|counted| {
+        counted.record_raw_fd_open();
+        LiveFileTrack {
+            counted: counted.clone(),
+            path: db_path.to_owned(),
+            locks_inode: cfg!(unix) && matches!(suffix, "" | "-shm"),
+        }
+    });
+    Ok(LiveFile { file, track })
+}
+
+/// Single helper for opening a read-write permission probe on a store database
+/// before any SQLite connection opens in this process.
+fn open_live_probe(path: &Path, counted: Option<&Counted>) -> std::io::Result<LiveFile> {
+    let file = wechat_platform::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let track = counted.map(|counted| {
+        counted.record_raw_fd_open();
+        LiveFileTrack {
+            counted: counted.clone(),
+            path: path.to_owned(),
+            locks_inode: cfg!(unix),
+        }
+    });
+    Ok(LiveFile { file, track })
+}
+
+#[cfg(unix)]
+type PinnedFileMap = BTreeMap<(u64, u64), Vec<Arc<LiveFile>>>;
+
+/// Keeps admission read handles on POSIX-locked SQLite family members (`""` and
+/// `"-shm"`) alive until every SQLite connection on that database in this
+/// process has closed. Closing any descriptor to an inode drops all POSIX
+/// `fcntl` advisory locks the process holds on it, including SQLite's WAL locks
+/// (`#1209`). On Windows, locks are per-handle and companions cannot be unlinked
+/// while open, so nothing is retained here.
+#[derive(Default)]
+pub(crate) struct PinnedHandles {
+    #[cfg(unix)]
+    files: std::sync::Mutex<PinnedFileMap>,
+}
+
+#[cfg(unix)]
+impl PinnedHandles {
+    fn get(&self, key: (u64, u64)) -> Option<Arc<LiveFile>> {
+        let guard = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.get(&key).and_then(|files| files.first()).cloned()
+    }
+
+    fn insert(&self, key: (u64, u64), file: Arc<LiveFile>) {
+        let mut guard = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = guard.entry(key).or_default();
+        if !entry.iter().any(|existing| Arc::ptr_eq(existing, &file)) {
+            entry.push(file);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn pins_suffix(suffix: &str) -> bool {
+    matches!(suffix, "" | "-shm")
+}
+
+fn member_metadata_private(path: &Path, metadata: &fs::Metadata) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        Ok(!metadata.is_symlink()
+            && metadata.uid() == unsafe { libc::geteuid() }
+            && metadata.mode() & 0o077 == 0)
+    }
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        wechat_platform::private_path(path)
+    }
+}
+
+struct Member {
+    file: Arc<LiveFile>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
     length: u64,
     modified: SystemTime,
     #[cfg(unix)]
     changed: (i64, i64),
-    /// Content digest captured for `-shm` when remembering an admitted family so
-    /// delayed OS `mtime`/`ctime` flushes on memory-mapped `-shm` pages do not
-    /// trigger false tamper evictions when the bytes are unchanged.
-    shm_digest: Option<[u8; 32]>,
     /// The member's first `HEAD_BYTES`, compared on every check (#1118).
     head: Vec<u8>,
 }
-const MAX_SHM_DIGEST_BYTES: u64 = 4 * 1024 * 1024;
 /// SQLite changes these leading bytes on every commit, so an outside SQLite
 /// edit that keeps a member's length and lands in the same timestamp tick as the
 /// store's last write is still noticed: the database header (file change counter at
 /// offset 24, schema cookie, `user_version`), the WAL header and first frame
 /// header (checkpoint sequence, salts), the wal-index header in `-shm` (change
-/// counter, last valid frame) and the rollback journal's header (nonce). It
-/// stops at offset 100, where the `-shm` read marks begin: readers write those
-/// without changing the database, and SQLite's locks follow at offset 120. A raw
-/// overwrite past these bytes that keeps the length and the timestamps is not
-/// noticed.
+/// counter, last valid frame, and `nBackfill` at offsets 96..100) and the rollback
+/// journal's header (nonce). It stops at offset 100, where the `-shm` read marks
+/// begin: readers write those without changing the database, and SQLite's locks
+/// follow at offset 120.
+///
+/// For the main file, `-wal`, and `-journal`, a raw overwrite past these bytes
+/// that keeps both the length and the timestamps is not noticed. For `-shm`,
+/// `Family::unchanged` compares only presence, privacy, identity, length, and
+/// these first 100 bytes (ignoring `-shm` timestamps), so any same-length
+/// overwrite of `-shm` at offset 100 or later (including read marks and the
+/// wal-index hash tables from offset 136 on) goes unnoticed regardless of
+/// timestamps (#1209).
 const HEAD_BYTES: usize = 100;
 const _: () = assert!(HEAD_BYTES <= 100, "read marks in -shm begin at offset 100");
+pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_at(file, buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+    }
+}
+pub(super) fn read_exact_at(
+    file: &File,
+    mut buf: &mut [u8],
+    mut offset: u64,
+) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        match read_at(file, buf, offset) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "unexpected end of database file",
+                ));
+            }
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
 fn read_head(file: &File) -> Result<Vec<u8>> {
     let mut head = [0; HEAD_BYTES];
     let mut filled = 0;
     while filled < HEAD_BYTES {
-        #[cfg(unix)]
-        let read = std::os::unix::fs::FileExt::read_at(file, &mut head[filled..], filled as u64)?;
-        #[cfg(windows)]
-        let read =
-            std::os::windows::fs::FileExt::seek_read(file, &mut head[filled..], filled as u64)?;
-        if read == 0 {
-            break;
+        match read_at(file, &mut head[filled..], filled as u64) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
         }
-        filled += read;
     }
     Ok(head[..filled].to_vec())
-}
-fn hash_file(file: &File, expected_length: u64) -> Result<Option<[u8; 32]>> {
-    let mut input = file.try_clone()?;
-    input.seek(SeekFrom::Start(0))?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    let mut remaining = expected_length;
-    while remaining > 0 {
-        let wanted = remaining.min(buffer.len() as u64) as usize;
-        match input.read(&mut buffer[..wanted])? {
-            0 => return Ok(None),
-            n => {
-                hash.update(&buffer[..n]);
-                remaining -= n as u64;
-            }
-        }
-    }
-    let mut extra = [0u8; 1];
-    if input.read(&mut extra)? != 0 {
-        return Ok(None);
-    }
-    Ok(Some(hash.finalize().into()))
 }
 pub(crate) struct Family(BTreeMap<&'static str, Member>);
 fn member_path(path: &Path, suffix: &str) -> Result<PathBuf> {
@@ -110,31 +256,107 @@ fn member_path(path: &Path, suffix: &str) -> Result<PathBuf> {
 }
 impl Family {
     fn read(path: &Path) -> Result<Self> {
+        Self::read_with_handles(path, None, None, None)
+    }
+    fn read_with_handles(
+        path: &Path,
+        pinned: Option<&PinnedHandles>,
+        existing: Option<&Self>,
+        counted: Option<&Counted>,
+    ) -> Result<Self> {
         let mut members = BTreeMap::new();
         for suffix in SUFFIXES {
             let name = member_path(path, suffix)?;
-            match fs::symlink_metadata(&name) {
+            let path_meta = match fs::symlink_metadata(&name) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() => {
                     continue
                 }
                 Err(e) => return Err(e.into()),
-                Ok(metadata) => ensure!(
-                    metadata.is_file() && !wechat_platform::is_link(&metadata),
-                    "database family must contain regular files"
-                ),
-            }
-            let file = wechat_platform::OpenOptions::new().read(true).open(&name)?;
-            ensure!(
-                wechat_platform::private_file(&file)?
-                    && wechat_platform::same_path_file(&name, &file)?,
-                "database family must be private and stable"
-            );
+                Ok(metadata) => {
+                    ensure!(
+                        metadata.is_file() && !wechat_platform::is_link(&metadata),
+                        "database family must contain regular files"
+                    );
+                    metadata
+                }
+            };
+            #[cfg(unix)]
+            let file = {
+                use std::os::unix::fs::MetadataExt;
+                let key = (path_meta.dev(), path_meta.ino());
+                let from_pinned = if pins_suffix(suffix) {
+                    pinned.and_then(|handles| handles.get(key))
+                } else {
+                    None
+                };
+                let from_existing = if from_pinned.is_none() {
+                    existing
+                        .and_then(|family| family.0.get(suffix))
+                        .filter(|member| (member.dev, member.ino) == key)
+                        .map(|member| member.file.clone())
+                } else {
+                    None
+                };
+                if let Some(file) = from_pinned.or(from_existing) {
+                    if pins_suffix(suffix) {
+                        if let Some(handles) = pinned {
+                            handles.insert(key, file.clone());
+                        }
+                    }
+                    ensure!(
+                        member_metadata_private(&name, &path_meta)?,
+                        "database family must be private and stable"
+                    );
+                    file
+                } else {
+                    ensure!(
+                        member_metadata_private(&name, &path_meta)?,
+                        "database family must be private and stable"
+                    );
+                    let opened = Arc::new(open_live_member(path, suffix, &name, counted)?);
+                    let fd_meta = opened.metadata()?;
+                    // Pin before checking metadata so an error path never closes
+                    // a descriptor to an inode another live connection may lock.
+                    if pins_suffix(suffix) {
+                        if let Some(handles) = pinned {
+                            handles.insert((fd_meta.dev(), fd_meta.ino()), opened.clone());
+                        }
+                    }
+                    ensure!(
+                        member_metadata_private(&name, &fd_meta)?
+                            && wechat_platform::same_file(&path_meta, &fd_meta),
+                        "database family must be private and stable"
+                    );
+                    opened
+                }
+            };
+            #[cfg(windows)]
+            let file = {
+                let _ = (pinned, existing, &path_meta);
+                let opened = Arc::new(open_live_member(path, suffix, &name, counted)?);
+                ensure!(
+                    wechat_platform::private_file(&opened)?
+                        && wechat_platform::same_path_file(&name, &opened)?,
+                    "database family must be private and stable"
+                );
+                opened
+            };
             let metadata = file.metadata()?;
             let head = read_head(&file)?;
             members.insert(
                 suffix,
                 Member {
                     file,
+                    #[cfg(unix)]
+                    dev: {
+                        use std::os::unix::fs::MetadataExt;
+                        metadata.dev()
+                    },
+                    #[cfg(unix)]
+                    ino: {
+                        use std::os::unix::fs::MetadataExt;
+                        metadata.ino()
+                    },
                     length: metadata.len(),
                     modified: metadata.modified()?,
                     #[cfg(unix)]
@@ -142,68 +364,126 @@ impl Family {
                         use std::os::unix::fs::MetadataExt;
                         (metadata.ctime(), metadata.ctime_nsec())
                     },
-                    shm_digest: None,
                     head,
                 },
             );
         }
         Ok(Self(members))
     }
-    fn read_remembered(path: &Path) -> Result<Self> {
-        let mut family = Self::read(path)?;
-        if let Some(shm) = family.0.get_mut("-shm") {
-            if shm.length <= MAX_SHM_DIGEST_BYTES {
-                shm.shm_digest = hash_file(&shm.file, shm.length)?;
+    fn pin_into(&self, pinned: Option<&PinnedHandles>) {
+        #[cfg(unix)]
+        if let Some(handles) = pinned {
+            for (suffix, member) in &self.0 {
+                if pins_suffix(suffix) {
+                    handles.insert((member.dev, member.ino), member.file.clone());
+                }
             }
         }
-        Ok(family)
+        #[cfg(not(unix))]
+        let _ = pinned;
     }
     pub(crate) fn unchanged(&self, path: &Path) -> Result<bool> {
-        let current = Self::read(path)?;
-        if self.0.keys().ne(current.0.keys()) {
-            return Ok(false);
-        }
-        for (suffix, before) in &self.0 {
-            let after = &current.0[suffix];
-            if !wechat_platform::same_path_file(&member_path(path, suffix)?, &before.file)?
-                || before.length != after.length
-                || before.head != after.head
-            {
-                return Ok(false);
-            }
-            let mut timestamp_changed = before.modified != after.modified;
-            #[cfg(unix)]
-            if before.changed != after.changed {
-                timestamp_changed = true;
-            }
-            if timestamp_changed {
-                if *suffix == "-shm" {
-                    if let Some(expected) = before.shm_digest {
-                        if hash_file(&after.file, after.length)? == Some(expected) {
-                            continue;
-                        }
+        let mut present = 0usize;
+        for suffix in SUFFIXES {
+            let name = member_path(path, suffix)?;
+            let metadata = match fs::symlink_metadata(&name) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !suffix.is_empty() => {
+                    if self.0.contains_key(suffix) {
+                        return Ok(false);
                     }
+                    continue;
                 }
+                Err(e) => return Err(e.into()),
+                Ok(metadata) => metadata,
+            };
+            ensure!(
+                metadata.is_file() && !wechat_platform::is_link(&metadata),
+                "database family must contain regular files"
+            );
+            ensure!(
+                member_metadata_private(&name, &metadata)?,
+                "database family must be private and stable"
+            );
+            let Some(before) = self.0.get(suffix) else {
+                return Ok(false);
+            };
+            present += 1;
+            let same_identity = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    metadata.dev() == before.dev && metadata.ino() == before.ino
+                }
+                #[cfg(windows)]
+                {
+                    wechat_platform::same_path_file(&name, &before.file)?
+                }
+            };
+            if !same_identity {
                 return Ok(false);
             }
+            // On Windows, `symlink_metadata` reads cached directory-entry
+            // attributes which can lag behind live NTFS FCB metadata captured
+            // by `file.metadata()` when remembering the family.
+            #[cfg(windows)]
+            let metadata = before.file.metadata()?;
+            if metadata.len() != before.length {
+                return Ok(false);
+            }
+            if read_head(&before.file)? != before.head {
+                return Ok(false);
+            }
+            if suffix == "-shm" {
+                // Readers update `-shm` read marks from offset 100 on without
+                // changing the database, and the OS can flush mapped `-shm`
+                // timestamps lazily. Identity, length, and the first `HEAD_BYTES`
+                // (both wal-index headers plus `nBackfill`) cover every WAL
+                // admission invariant without false evictions (#1209).
+                continue;
+            }
+            if metadata.modified()? != before.modified {
+                return Ok(false);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if (metadata.ctime(), metadata.ctime_nsec()) != before.changed {
+                    return Ok(false);
+                }
+            }
         }
-        Ok(true)
+        Ok(present == self.0.len())
     }
     fn copy_to(&self, source: &Path, destination: &Path) -> Result<()> {
+        let mut buffer = [0u8; 64 * 1024];
         for (suffix, member) in &self.0 {
-            let mut input = member.file.try_clone()?;
-            input.seek(SeekFrom::Start(0))?;
             let mut output = wechat_platform::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .open(member_path(destination, suffix)?)?;
-            let copied = std::io::copy(
-                &mut input.take(member.length.saturating_add(1)),
-                &mut output,
-            )?;
+            let mut offset = 0u64;
+            while offset < member.length {
+                let wanted = (member.length - offset).min(buffer.len() as u64) as usize;
+                let read = match read_at(&member.file, &mut buffer[..wanted], offset) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                output.write_all(&buffer[..read])?;
+                offset += read as u64;
+            }
+            let mut extra = [0u8; 1];
+            let extra_read = loop {
+                match read_at(&member.file, &mut extra, member.length) {
+                    Ok(n) => break n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.into()),
+                }
+            };
             ensure!(
-                copied == member.length,
+                offset == member.length && extra_read == 0,
                 "database family changed during validation"
             );
             output.sync_all()?;
@@ -217,19 +497,17 @@ impl Family {
     }
     fn digest(&self, path: &Path) -> Result<String> {
         let mut hash = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
         for (suffix, member) in &self.0 {
             hash.update((suffix.len() as u64).to_be_bytes());
             hash.update(suffix.as_bytes());
             hash.update(member.length.to_be_bytes());
-            let mut input = member.file.try_clone()?;
-            input.seek(SeekFrom::Start(0))?;
-            let mut buffer = [0; 64 * 1024];
-            let mut remaining = member.length;
-            while remaining > 0 {
-                let wanted = remaining.min(buffer.len() as u64) as usize;
-                input.read_exact(&mut buffer[..wanted])?;
+            let mut offset = 0u64;
+            while offset < member.length {
+                let wanted = (member.length - offset).min(buffer.len() as u64) as usize;
+                read_exact_at(&member.file, &mut buffer[..wanted], offset)?;
                 hash.update(&buffer[..wanted]);
-                remaining -= wanted as u64;
+                offset += wanted as u64;
             }
         }
         ensure!(self.unchanged(path)?, "database recovery family changed");
@@ -314,8 +592,18 @@ fn connect(path: &Path, counted: &Counted) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    counted.attach(&db);
+    counted.for_path(path).attach(&db);
     Ok(db)
+}
+
+fn write_scratch_marker(path: &Path) -> std::io::Result<()> {
+    wechat_platform::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    Ok(())
 }
 fn check(db: &Connection) -> Result<()> {
     let mut query = db.prepare("PRAGMA quick_check")?;
@@ -366,22 +654,46 @@ pub(crate) fn reclaim_companions(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn open_prepared<T>(
+fn probe_writable(
     path: &Path,
-    counted: &Counted,
-    cache: Option<&AdmissionCache>,
-    current: i64,
-    prepare: impl Fn(&mut Connection) -> Result<T>,
-) -> Result<(Connection, T)> {
-    // Prevent elevated Windows runs from stamping newly created SQLite companions
-    // (`-wal`, `-shm`, `-journal`) with BUILTIN\Administrators as owner.
-    let default_owner_ok = wechat_platform::use_current_user_default_owner().is_ok();
+    counted: Option<&Counted>,
+    preserve_existing_locks: bool,
+) -> Result<()> {
+    #[cfg(unix)]
+    if preserve_existing_locks {
+        // Another SQLite connection in this process already holds POSIX fcntl
+        // locks on `path`; opening and closing a probe descriptor would drop
+        // them. Verify permissions and file type via metadata + faccessat.
+        let meta = fs::symlink_metadata(path)
+            .context("database must be readable and writable; existing files preserved")?;
+        ensure!(
+            meta.is_file()
+                && !wechat_platform::is_link(&meta)
+                && member_metadata_private(path, &meta)?,
+            "database must be private and stable"
+        );
+        let c_path = std::ffi::CString::new(wechat_platform::path_bytes(path))
+            .context("database path contains interior NUL byte")?;
+        let rc = unsafe {
+            libc::faccessat(
+                libc::AT_FDCWD,
+                c_path.as_ptr(),
+                libc::R_OK | libc::W_OK,
+                libc::AT_EACCESS,
+            )
+        };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("database must be readable and writable; existing files preserved");
+        }
+        return Ok(());
+    }
+    #[cfg(not(unix))]
+    let _ = preserve_existing_locks;
+
     // Permission failures should be rejected before SQLite can recover or clean
     // companions. This check opens a handle without writing any source bytes.
-    let permission_probe = wechat_platform::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
+    let permission_probe = open_live_probe(path, counted)
         .context("database must be readable and writable; existing files preserved")?;
     ensure!(
         wechat_platform::private_file(&permission_probe)?
@@ -389,23 +701,41 @@ pub(crate) fn open_prepared<T>(
         "database must be private and stable"
     );
     drop(permission_probe);
-    if cache
-        .and_then(|c| c.get(path))
-        .map(|known| known.unchanged(path))
-        .transpose()?
-        .unwrap_or(false)
-    {
-        let mut db = connect(path, counted)?;
-        let value = prepare(&mut db)?;
-        if !default_owner_ok {
-            let _ = reclaim_companions(path);
+    Ok(())
+}
+
+pub(crate) fn open_prepared<T>(
+    path: &Path,
+    counted: &Counted,
+    cache: Option<&AdmissionCache>,
+    pinned: Option<(&PinnedHandles, bool)>,
+    current: i64,
+    prepare: impl Fn(&mut Connection) -> Result<T>,
+) -> Result<(Connection, T)> {
+    // Prevent elevated Windows runs from stamping newly created SQLite companions
+    // (`-wal`, `-shm`, `-journal`) with BUILTIN\Administrators as owner.
+    let default_owner_ok = wechat_platform::use_current_user_default_owner().is_ok();
+    let pinned_handles = pinned.map(|(handles, _)| handles);
+    let preserve_existing_locks = pinned.is_some_and(|(_, active)| active);
+    probe_writable(path, Some(counted), preserve_existing_locks)?;
+    if let Some(known) = cache.and_then(|c| c.get(path)) {
+        if known.unchanged(path)? {
+            known.pin_into(pinned_handles);
+            let mut db = connect(path, counted)?;
+            let value = prepare(&mut db)?;
+            if !default_owner_ok {
+                let _ = reclaim_companions(path);
+            }
+            return Ok((db, value));
         }
-        return Ok((db, value));
     }
     reclaim_companions(path)?;
-    let family = Family::read(path)?;
+    let family = Family::read_with_handles(path, pinned_handles, None, Some(counted))?;
     let parent = path.parent().context("database needs a parent")?;
     if family.settled(current)? {
+        // Release unpinned handles before SQLite opens and locks the database
+        // so dropping `family` after `connect` cannot strip POSIX fcntl locks.
+        drop(family);
         let mut db = connect(path, counted)?;
         check(&db).map_err(|error| {
             anyhow::anyhow!(
@@ -420,6 +750,7 @@ pub(crate) fn open_prepared<T>(
         sweep_scratch(parent, false);
         return Ok((db, value));
     }
+    counted.record_validation_copy();
     // Free what interrupted admissions left before making new copies.
     sweep_scratch(parent, true);
     let needed = family
@@ -480,14 +811,12 @@ pub(crate) fn open_prepared<T>(
         family.unchanged(path)?,
         "database family changed before admission; existing files preserved"
     );
+    // Release unpinned handles before SQLite opens and locks the database; any
+    // pinned Unix `""`/`"-shm"` descriptors stay alive in `pinned_handles`.
+    drop(family);
     // From here the original can change. If this process stops, the copy above
     // is kept until an admission of this database succeeds.
-    wechat_platform::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(scratch.path().join(OPENING))?;
+    write_scratch_marker(&scratch.path().join(OPENING))?;
     wechat_platform::sync_dir(scratch.path())?;
     let opened = (|| -> Result<(Connection, T)> {
         let mut db = connect(path, counted)?;
@@ -513,12 +842,7 @@ pub(crate) fn open_prepared<T>(
                     Err(_) => {
                         // Best effort: without this marker, the opening marker
                         // still keeps the directory until an admission succeeds.
-                        let _ = wechat_platform::OpenOptions::new()
-                            .write(true)
-                            .create(true)
-                            .truncate(true)
-                            .mode(0o600)
-                            .open(scratch.path().join(RETAINED));
+                        let _ = write_scratch_marker(&scratch.path().join(RETAINED));
                         let recovery = scratch.keep();
                         return Err(error.context(format!("database admission failed; unpublished pre-open recovery family retained at {}",recovery.join("original").display())));
                     }
@@ -556,7 +880,12 @@ fn space_hint(path: &Path, needed: u64) -> impl Fn(anyhow::Error) -> anyhow::Err
     }
 }
 
-pub(crate) fn remember(cache: &mut AdmissionCache, path: &Path) -> Result<()> {
+pub(crate) fn remember(
+    cache: &mut AdmissionCache,
+    path: &Path,
+    pinned: Option<&PinnedHandles>,
+    counted: Option<&Counted>,
+) -> Result<()> {
     // Retained handles establish identity across platforms; bound their number
     // when a daemon serves a large account registry.
     if cache.len() >= 64 && !cache.contains_key(path) {
@@ -565,7 +894,8 @@ pub(crate) fn remember(cache: &mut AdmissionCache, path: &Path) -> Result<()> {
     if wechat_platform::use_current_user_default_owner().is_err() {
         reclaim_companions(path)?;
     }
-    cache.insert(path.to_owned(), Family::read_remembered(path)?);
+    let family = Family::read_with_handles(path, pinned, cache.get(path), counted)?;
+    cache.insert(path.to_owned(), family);
     Ok(())
 }
 
@@ -749,7 +1079,6 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                 } else {
                     None
                 };
-                let _ = file.seek(SeekFrom::Start(0));
                 let file_meta = file.metadata().ok();
                 let actual_len = file_meta.as_ref().map_or(length, fs::Metadata::len);
                 let modified = file_meta
@@ -757,9 +1086,9 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     .and_then(|m| m.modified().ok())
                     .unwrap_or(SystemTime::UNIX_EPOCH);
                 #[cfg(unix)]
-                let changed = file_meta.as_ref().map_or((0, 0), |m| {
+                let (dev, ino, changed) = file_meta.as_ref().map_or((0, 0, (0, 0)), |m| {
                     use std::os::unix::fs::MetadataExt;
-                    (m.ctime(), m.ctime_nsec())
+                    (m.dev(), m.ino(), (m.ctime(), m.ctime_nsec()))
                 });
                 let preview_len = buf.len().min(if suffix == "-shm" { 100 } else { 32 });
                 members.push(DatabaseMemberInspection {
@@ -779,12 +1108,15 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     family_map.insert(
                         suffix,
                         Member {
-                            file,
+                            file: Arc::new(LiveFile { file, track: None }),
+                            #[cfg(unix)]
+                            dev,
+                            #[cfg(unix)]
+                            ino,
                             length: actual_len,
                             modified,
                             #[cfg(unix)]
                             changed,
-                            shm_digest: None,
                             // Inspection never compares heads; `settled` reads
                             // the main header from it.
                             head: buf.clone(),
@@ -985,6 +1317,10 @@ pub fn read_accounts_immutable(registry_path: &Path) -> Result<Vec<crate::Accoun
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+
+#[cfg(test)]
+#[path = "admission_guard_tests.rs"]
+mod guard_tests;
 
 #[cfg(test)]
 #[path = "admission_tests.rs"]

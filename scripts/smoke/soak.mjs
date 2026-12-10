@@ -256,7 +256,15 @@ async function stopHub({ checkShutdown = false } = {}) {
   console.error(
     `shutdown: ${counted.total(shutdown.store.statements)} statements, ${counted.total(counted.writes(shutdown))} write transactions, ${counted.total(shutdown.store.opens)} opens, empty writes ${counted.describe(empty)}`,
   );
-  if (checkShutdown) assert.deepEqual(empty, [], "empty write transactions while shutting down");
+  if (checkShutdown) {
+    assert.deepEqual(empty, [], "empty write transactions while shutting down");
+    const admissionShutdown = counted.admissionFindings(
+      shutdown,
+      { maxRawFdClosesWhileOpen: 0, maxValidationCopies: 0, maxControlEvictions: 0, maxControlOwnOpens: 0 },
+      nativeRoot,
+    );
+    assert.deepEqual(admissionShutdown, [], "store admission invariant violated while shutting down");
+  }
   ledger.retire(final);
 }
 async function crashHub() {
@@ -402,8 +410,18 @@ async function round(index) {
       [steps[i], steps[j]] = [steps[j], steps[i]];
     }
   for (const step of steps) await step();
+  // Drive concurrent read_snapshot-backed reads alongside a write so -shm read
+  // marks update under active Store::control traffic (#1209).
+  await Promise.all([
+    a.sendText(account, peers[0], `Soak concurrent ${seed}.${index}`, `soak-concurrent-${seed}-${index}`).then(settleSend),
+    a.account(account),
+    a.thread(account, peers[0]),
+    a.thread(account, peers[1]),
+    a.messages(account, peers[0], { limit: 10 }),
+    a.group(account, room),
+  ]);
   // A Moments post and its deletion are one step but two operations.
-  totals.operations += steps.length + moments.takeExtraOperations();
+  totals.operations += steps.length + 1 + moments.takeExtraOperations();
   let last;
   if (index % 2 === 1) last = await racedGroupChange(index);
   else {
@@ -589,9 +607,91 @@ function checkCost(index, activity) {
     assert.deepEqual(grew, [], "store work per operation grew after the first checkpoint");
   }
 }
+// Store admission and WAL-lock invariants (#1209), kept separate from
+// LIMITS.idle and retention bounds. Every failure names the counter and caller.
+const TRACK_RAW_FD_OPENS = process.platform !== "win32";
+async function probeHubWalLocks() {
+  const hubDir = join(data, "hub");
+  const controlDb = join(hubDir, "accounts", account, "agent", "control.sqlite");
+  const registryDb = join(hubDir, "registry.sqlite");
+  const targets = [controlDb, registryDb];
+
+  const before = await hubCounts();
+  for (const database of targets) {
+    const { stdout } = await execute(binary, ["wal-probe", "--database", database, "--pid", String(hub.child.pid)], {
+      timeout: 30000,
+    });
+    const probe = JSON.parse(stdout);
+    assert.ok(probe.shmBytes >= 32768, `wal-probe on ${database} reported unexpected shmBytes=${probe.shmBytes}`);
+  }
+  // Confirm the hub keeps serving reads on its cached connection after the
+  // second process joined WAL mode and closed.
+  await a.account(account);
+  await a.thread(account, peers[0]);
+  const after = await hubCounts();
+  const delta = counted.since(after, before);
+  const findings = counted.admissionFindings(
+    delta,
+    {
+      maxRawFdClosesWhileOpen: 0,
+      maxValidationCopies: 0,
+      maxControlEvictions: 0,
+      maxControlOwnOpens: 0,
+      ...(TRACK_RAW_FD_OPENS ? { maxRawFdOpens: 0 } : {}),
+    },
+    nativeRoot,
+  );
+  assert.deepEqual(findings, [], "second-process WAL probe disrupted hub admission invariants");
+}
+function checkAdmissionWindow(phase, report, { maxRawFdOpens = 0 } = {}) {
+  const findings = counted.admissionFindings(
+    report,
+    {
+      maxRawFdClosesWhileOpen: 0,
+      maxValidationCopies: 0,
+      maxControlEvictions: 0,
+      maxControlOwnOpens: 0,
+      ...(TRACK_RAW_FD_OPENS ? { maxRawFdOpens } : {}),
+    },
+    nativeRoot,
+  );
+  assert.deepEqual(findings, [], `store admission invariant violated during ${phase}`);
+}
+function checkRunAdmissionInvariants(run) {
+  const admission = run.store.admission;
+  console.error(
+    `admission over the run (${totals.starts} hub starts, ${totals.crashes} crashes): rawFdOpens ${counted.total(admission.rawFdOpens)}, rawFdClosesWhileOpen ${counted.total(admission.rawFdClosesWhileOpen)}, validationCopies ${counted.total(admission.validationCopies)}, controlEvictions ${counted.total(admission.controlEvictions)}, controlOwnOpens ${counted.total(counted.ownControlOpens(run))}`,
+  );
+  const findings = counted.admissionFindings(
+    run,
+    {
+      maxRawFdClosesWhileOpen: 0,
+      // Initial schema migration (registry + control = 2) plus at most one
+      // copy-validation per database after each SIGKILL crash; clean restarts
+      // open in place with zero validation copies.
+      maxValidationCopies: 2 + totals.crashes * 2,
+      maxControlEvictions: 0,
+      // Initial register() open (1) + one open per hub start + one validation
+      // probe open on initial migration (1) and each crash restart.
+      maxControlOwnOpens: totals.starts + 2 + totals.crashes,
+      // On Unix, raw descriptor opens happen only at start-up (probe + family
+      // members for registry and control, plus first-WAL -wal/-shm pin), never
+      // per call. On Windows, handles are reopened per remember() to avoid
+      // DELETE_PENDING, so skip the raw-open cap there.
+      ...(TRACK_RAW_FD_OPENS ? { maxRawFdOpens: totals.starts * 6 + totals.crashes * 4 } : {}),
+    },
+    nativeRoot,
+  );
+  assert.deepEqual(findings, [], "store admission invariants violated over the run");
+}
 async function checkpoint(afterRound) {
   const idleMetrics = await idle();
   const activity = ledger.takeActivity();
+  // A clean restart settles WAL before stopping; its first read_snapshot in
+  // the next round creates and pins -wal and -shm once (at most 2 raw opens).
+  checkAdmissionWindow(`checkpoint ${checkpoints.length} activity`, activity, { maxRawFdOpens: 2 });
+  checkAdmissionWindow(`checkpoint ${checkpoints.length} idle`, idleMetrics.work, { maxRawFdOpens: 0 });
+  await probeHubWalLocks();
   await stopHub({ checkShutdown: true });
   totals.restarts += 1;
   const hubDir = join(data, "hub");
@@ -775,6 +875,7 @@ try {
   const units = { starts: totals.starts, pins: totals.pins, media: totals.media };
   const emptyFindings = counted.emptyWriteFindings(ledger.run, LIMITS.knownEmptyWrites, units, nativeRoot);
   assert.deepEqual(emptyFindings, [], "empty write transactions beyond LIMITS.knownEmptyWrites");
+  checkRunAdmissionInvariants(ledger.run);
   const counts = await requests();
   // Each change fetches the roster once, plus once per injected failure, and a
   // restart can interrupt a refresh after its roster lookup.

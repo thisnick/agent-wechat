@@ -552,34 +552,68 @@ pub async fn run(
             crate::service::install(config, overrides, env, yes, dry_run, output).await
         }
         DaemonCommand::Uninstall => crate::service::uninstall(&config, env, output),
-        DaemonCommand::Logs { follow } => {
-            let mut file = wechat_platform::OpenOptions::new()
-                .read(true)
-                .custom_flags(wechat_platform::NOFOLLOW)
-                .open(&log)?;
-            let metadata = file.metadata()?;
-            if !metadata.is_file() || !wechat_platform::private_file(&file)? {
-                bail!("daemon log must be a private owned regular file");
+        DaemonCommand::Logs { follow } => read_logs(&log, follow).await,
+    }
+}
+
+async fn read_logs(log: &Path, follow: bool) -> Result<()> {
+    let mut file = wechat_platform::OpenOptions::new()
+        .read(true)
+        .custom_flags(wechat_platform::NOFOLLOW)
+        .open(log)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || !wechat_platform::private_file(&file)? {
+        bail!("daemon log must be a private owned regular file");
+    }
+    let length = metadata.len();
+    if length > 4 * 1024 * 1024 {
+        file.seek(SeekFrom::Start(length - 4 * 1024 * 1024))?;
+    }
+    read_logs_with(
+        &mut file,
+        follow,
+        Duration::from_millis(250),
+        crate::ctrl_c::CtrlC::register,
+        |chunk| {
+            std::io::stdout().write_all(chunk)?;
+            std::io::stdout().flush()
+        },
+    )
+    .await
+}
+
+async fn read_logs_with<R: Read>(
+    reader: &mut R,
+    follow: bool,
+    poll_interval: Duration,
+    register_ctrl_c: impl FnOnce() -> std::io::Result<crate::ctrl_c::CtrlC>,
+    mut emit: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut ctrl_c = follow.then(register_ctrl_c).transpose()?;
+    let mut buffer = [0u8; 16384];
+    loop {
+        if let Some(ctrl_c) = ctrl_c.as_mut() {
+            if ctrl_c.check()? {
+                break;
             }
-            let length = metadata.len();
-            if length > 4 * 1024 * 1024 {
-                file.seek(SeekFrom::Start(length - 4 * 1024 * 1024))?;
-            }
-            let mut buffer = [0u8; 16384];
-            loop {
-                let n = file.read(&mut buffer)?;
-                if n > 0 {
-                    std::io::stdout().write_all(&buffer[..n])?;
-                    std::io::stdout().flush()?;
-                } else if !follow {
+        }
+        let n = reader.read(&mut buffer)?;
+        if n > 0 {
+            emit(&buffer[..n])?;
+        } else if let Some(ctrl_c) = ctrl_c.as_mut() {
+            tokio::select! {
+                biased;
+                result = ctrl_c => {
+                    result?;
                     break;
-                } else {
-                    tokio::select! {_=tokio::signal::ctrl_c()=>break,_=tokio::time::sleep(Duration::from_millis(250))=>{}}
                 }
+                _ = tokio::time::sleep(poll_interval) => {}
             }
-            Ok(())
+        } else {
+            break;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -699,5 +733,66 @@ mod tests {
         assert_eq!(outcome::classify(&err_load).0, 2);
         let err_auth = with_log_hint(outcome::failure(4, "unauthorized", "denied"), &log, None);
         assert_eq!(outcome::classify(&err_auth), (4, "unauthorized".into()));
+    }
+
+    #[tokio::test]
+    async fn follow_logs_sees_sigint_delivered_while_writing_chunk() {
+        let (tx, _) = tokio::sync::broadcast::channel(4);
+        let mut cursor = std::io::Cursor::new(b"first line\n".to_vec());
+        let mut written = Vec::new();
+        let tx_emit = tx.clone();
+
+        read_logs_with(
+            &mut cursor,
+            true,
+            Duration::from_secs(60),
+            || crate::ctrl_c::CtrlC::from_future(crate::ctrl_c::simulated_sigint(tx.clone())),
+            |chunk| {
+                written.extend_from_slice(chunk);
+                // Signal lands while writing output, outside any select!.
+                assert_eq!(tx_emit.receiver_count(), 1);
+                assert_eq!(tx_emit.send(()).unwrap(), 1);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(written, b"first line\n");
+
+        // Without --follow, no Ctrl-C handler is registered.
+        let mut cursor = std::io::Cursor::new(b"plain\n".to_vec());
+        let mut registered = false;
+        let mut out = Vec::new();
+        read_logs_with(
+            &mut cursor,
+            false,
+            Duration::from_secs(60),
+            || {
+                registered = true;
+                Err(std::io::Error::other("should not register"))
+            },
+            |chunk| {
+                out.extend_from_slice(chunk);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!registered);
+        assert_eq!(out, b"plain\n");
+
+        // A registration error when --follow is set is returned, not treated as Ctrl-C.
+        let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+        let err = read_logs_with(
+            &mut cursor,
+            true,
+            Duration::from_secs(60),
+            || Err(std::io::Error::other("handler failed")),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("handler failed"));
     }
 }

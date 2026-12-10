@@ -989,16 +989,7 @@ async fn ipc_follow_events(session_dir: &Path, after: u64) -> Result<()> {
         let (reader, mut writer) = stream.into_split();
         writer.write_all(payload.as_bytes()).await?;
         writer.flush().await?;
-        let mut lines = BufReader::new(reader).lines();
-        let res = loop {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => break Ok(()),
-                line = lines.next_line() => {
-                    let Some(line) = line? else { break Ok(()); };
-                    println!("{line}");
-                }
-            }
-        };
+        let res = ipc_server::follow_ipc_lines(reader).await;
         drop(writer);
         res
     }
@@ -1009,16 +1000,7 @@ async fn ipc_follow_events(session_dir: &Path, after: u64) -> Result<()> {
         let (reader, mut writer) = stream.into_split();
         writer.write_all(payload.as_bytes()).await?;
         writer.flush().await?;
-        let mut lines = BufReader::new(reader).lines();
-        let res = loop {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => break Ok(()),
-                line = lines.next_line() => {
-                    let Some(line) = line? else { break Ok(()); };
-                    println!("{line}");
-                }
-            }
-        };
+        let res = ipc_server::follow_ipc_lines(reader).await;
         drop(writer);
         res
     }

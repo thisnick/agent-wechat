@@ -151,7 +151,7 @@ pub(super) async fn run(remote: &Remote, command: CallsCommand, json: bool) -> R
     if !std::io::stdin().is_terminal() {
         bail!("interactive calls require a terminal; use calls monitor --json to observe without devices");
     }
-    let (cancellation, _signals) = listen_cancellation();
+    let (cancellation, _signals) = listen_cancellation()?;
     let (mut control, _) = tokio::select! {
         _=cancellation.wait()=>return Err(failure(130,"client_interrupted","call connection cancelled")),
         result=Control::connect(remote)=>result?,

@@ -326,13 +326,15 @@ impl Control {
     }
 }
 
-fn listen_cancellation() -> (Cancellation, SignalWatcher) {
+fn listen_cancellation() -> Result<(Cancellation, SignalWatcher)> {
+    let ctrl_c = crate::ctrl_c::CtrlC::register()?;
     let (sender, cancellation) = Cancellation::channel();
     let task = tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
-        let _ = sender.send(true);
+        if ctrl_c.await.is_ok() {
+            let _ = sender.send(true);
+        }
     });
-    (cancellation, SignalWatcher(task))
+    Ok((cancellation, SignalWatcher(task)))
 }
 
 struct SignalWatcher(tokio::task::JoinHandle<()>);
@@ -344,24 +346,35 @@ impl Drop for SignalWatcher {
 }
 
 async fn observe(remote: &Remote) -> Result<()> {
-    observe_until(remote, async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await
+    observe_with_stop(remote, crate::ctrl_c::CtrlC::register).await
 }
 
-async fn observe_until(remote: &Remote, stop: impl std::future::Future<Output = ()>) -> Result<()> {
+async fn observe_with_stop(
+    remote: &Remote,
+    register_stop: impl FnOnce() -> std::io::Result<crate::ctrl_c::CtrlC>,
+) -> Result<()> {
     let (mut control, hello) = Control::connect(remote).await?;
     println!("{}", event_json(&hello)?);
-    tokio::pin!(stop);
-    let result = loop {
-        tokio::select! {
-            _ = &mut stop => break Ok(()),
-            event = control.next_event() => match event {
-                Ok(event) => { println!("{}", event_json(&event)?); }
-                Err(error) => break Err(error),
-            }
+    let mut stop = match register_stop() {
+        Ok(stop) => stop,
+        Err(error) => {
+            control.close().await;
+            return Err(error.into());
         }
+    };
+    let result = match stop.check() {
+        Ok(true) => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(false) => loop {
+            tokio::select! {
+                biased;
+                result = &mut stop => break result.map_err(Into::into),
+                event = control.next_event() => match event {
+                    Ok(event) => { println!("{}", event_json(&event)?); }
+                    Err(error) => break Err(error),
+                }
+            }
+        },
     };
     control.close().await;
     result

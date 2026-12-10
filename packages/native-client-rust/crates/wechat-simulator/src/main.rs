@@ -100,6 +100,18 @@ enum Commands {
         #[arg(long, default_value_t = 20_000)]
         media_rows: usize,
     },
+    /// Probe a live WAL-mode SQLite database from a second process: verify its
+    /// POSIX WAL locks (UNIX_SHM_DMS + main SHARED_LOCK) are held by `pid`,
+    /// join with a normal non-immutable SQLite connection, read, and close
+    /// without truncating `-shm` (#1209).
+    WalProbe {
+        /// Path to the live SQLite database file (`control.sqlite` or `registry.sqlite`)
+        #[arg(long)]
+        database: PathBuf,
+        /// Expected PID of the running hub holding SQLite's WAL locks
+        #[arg(long)]
+        pid: Option<u32>,
+    },
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -129,7 +141,13 @@ async fn main() -> Result<()> {
             runtime_rows,
             media_rows,
         } => audit::seed_large(&data_dir, &account, runtime_rows, media_rows),
+        Commands::WalProbe { database, pid } => wal_probe(&database, pid),
     }
+}
+fn wal_probe(database: &Path, pid: Option<u32>) -> Result<()> {
+    let report = wechat_store::probe_wal_locks(database, pid)?;
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(())
 }
 fn loopback(address: SocketAddr) -> Result<()> {
     ensure!(address.ip().is_loopback(), "simulator_requires_loopback");

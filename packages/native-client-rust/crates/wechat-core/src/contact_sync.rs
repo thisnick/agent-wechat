@@ -23,6 +23,18 @@ impl Drop for Publication {
         self.cursor.zeroize();
     }
 }
+/// Which session fence guards an `rs_config` (`sync_11`) append.
+#[derive(Clone, Copy)]
+pub(super) enum ContactCheckpointGuard<'a> {
+    /// Active push loop (`drain_contact_sync`): checks `push_state`.
+    Push(&'a SessionFence),
+    /// Online recovery (`recover_projection_online` / startup retry): checks
+    /// `logged-out` and `session_state` without requiring `desired == "connected"`.
+    Session(&'a SessionFence),
+    /// Offline CLI recovery (`recover_projection`): no live session fence.
+    Offline,
+}
+
 impl Core {
     pub(super) fn contact_store(
         &self,
@@ -41,7 +53,7 @@ impl Core {
         let path = wechat_profile::account_contact_sync_store_path(&location, &identity)?;
         Ok((location, identity, path))
     }
-    fn profile_contact_cursor(&self, account: &str) -> Result<Vec<u8>> {
+    pub(super) fn profile_contact_cursor(&self, account: &str) -> Result<Vec<u8>> {
         let (location, identity, path) = self.contact_store(account)?;
         let data = checkpoint::read_cursor_file(&path, location.root(), 4 * 1024 * 1024)?;
         let metadata =
@@ -208,12 +220,86 @@ impl Core {
         account: &str,
         fence: &SessionFence,
     ) -> Result<()> {
+        self.publish_contact_checkpoint_inner(account, ContactCheckpointGuard::Push(fence))
+    }
+
+    #[cfg(test)]
+    pub(super) fn project_pending(&self, account: &str) -> Result<Value> {
+        self.project_pending_with_yield(account, false, None)
+    }
+
+    /// Keep online and offline recovery in the same order.
+    fn prepare_projection_recovery(&self, account: &str) -> Result<()> {
+        self.repair_group_mutations(account)?;
+        self.repair_contact_mutations(account)?;
+        self.repair_message_forwards(account)?;
+        self.refresh_incoming_groups(account, false)?;
+        self.refresh_big_xml(account, false)?;
+        self.settle_stale_streaming_voices(account, chrono::Utc::now().timestamp())?;
+        if self.store.pending_sync(account)?.is_empty() {
+            self.store.retry_blocked(account)?;
+        }
+        Ok(())
+    }
+
+    /// Run recovery, publishing the contact checkpoint before the message
+    /// checkpoint so both clear cleanly without duplicate MMKV appends.
+    pub(super) fn finish_projection_recovery(
+        &self,
+        account: &str,
+        guard: ContactCheckpointGuard<'_>,
+        yield_writer: Option<&mut dyn FnMut() -> Result<()>>,
+    ) -> Result<Value> {
+        self.prepare_projection_recovery(account)?;
+        self.project_pending_inner(account, false, Some(guard), yield_writer)
+    }
+
+    pub(super) fn publish_recovered_contact_checkpoint(
+        &self,
+        account: &str,
+        guard: ContactCheckpointGuard<'_>,
+    ) {
+        if self
+            .store
+            .pending_contact_sync_count(account)
+            .is_ok_and(|pending| pending == 0)
+        {
+            let _ = self.publish_contact_checkpoint_inner(account, guard);
+        }
+    }
+
+    pub(super) fn publish_contact_checkpoint_inner(
+        &self,
+        account: &str,
+        guard: ContactCheckpointGuard<'_>,
+    ) -> Result<()> {
         if self.store.pending_contact_sync_count(account)? != 0 {
             return Ok(());
         }
         let Some(received) = self.store.runtime(account, "contact-received-cursor")? else {
             return Ok(());
         };
+        let is_recovery = !matches!(guard, ContactCheckpointGuard::Push(_));
+        if is_recovery
+            && self
+                .store
+                .runtime(account, "contact-cursor-publication")?
+                .is_none()
+            && self
+                .store
+                .runtime(account, "contact-projected-cursor")?
+                .is_some_and(|bytes| !bytes.is_empty())
+            && self
+                .store
+                .runtime(account, "contact-projected-received-generation")?
+                .as_deref()
+                == Some(format!("{:x}", Sha256::digest(&received)).as_bytes())
+        {
+            return Ok(());
+        }
+        if is_recovery && self.identity_binding(account)?.is_none() {
+            return Ok(());
+        }
         // Both streams append to `rs_config`, and a journal binds the file as
         // it was. Never start a publication while the WeCom stream's journal
         // waits: that would make it stale. Its next pass finishes it first.
@@ -289,12 +375,27 @@ impl Core {
             &journal.username,
             &journal.cursor,
         )?;
-        wechat_profile::publish_mmkv_append_guarded(
-            &path,
-            &staged,
-            &self.write_options(account, purpose)?,
-            || self.push_state(account, fence).is_ok(),
-        )?;
+        let options = self.write_options(account, purpose)?;
+        match guard {
+            ContactCheckpointGuard::Push(fence) => {
+                wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
+                    self.push_state(account, fence).is_ok()
+                })?;
+            }
+            ContactCheckpointGuard::Session(fence) => {
+                wechat_profile::publish_mmkv_append_guarded(&path, &staged, &options, || {
+                    self.store
+                        .runtime(account, "logged-out")
+                        .ok()
+                        .flatten()
+                        .is_none()
+                        && self.session_state(account, fence).is_ok()
+                })?;
+            }
+            ContactCheckpointGuard::Offline => {
+                wechat_profile::publish_mmkv_append(&path, &staged, &options)?;
+            }
+        }
         self.store.finish_contact_cursor_projection(
             account,
             &received,

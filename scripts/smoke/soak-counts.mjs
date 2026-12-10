@@ -17,10 +17,15 @@ export const COUNTS_PATH = "/wx-dev/counts";
 
 const STORE_COUNTERS = ["opens", "snapshotOpens", "closes", "statements", "transactions", "rowsChanged", "emptyWrites", "rollbacks", "abandoned"];
 const QUERY_COUNTERS = ["fullscanSteps", "autoindexRows"];
+const ADMISSION_COUNTERS = ["rawFdOpens", "rawFdClosesWhileOpen", "validationCopies", "controlEvictions"];
 const LOOP_GAUGES = ["busy", "running"];
 
 function emptyQueries() {
   return { fullscanSteps: [], autoindexRows: [], executedSql: [] };
+}
+
+function emptyAdmission() {
+  return Object.fromEntries(ADMISSION_COUNTERS.map((name) => [name, []]));
 }
 
 /** A report with nothing counted. */
@@ -29,6 +34,7 @@ export function empty() {
     store: {
       ...Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
       queries: emptyQueries(),
+      admission: emptyAdmission(),
     },
     accountLocks: [],
     loopsBefore: { started: [], busy: [], running: [] },
@@ -70,6 +76,8 @@ function combine(left, right, sign) {
 function combineReports(left, right, sign) {
   const leftQueries = left.store.queries ?? emptyQueries();
   const rightQueries = right.store.queries ?? emptyQueries();
+  const leftAdmission = left.store.admission ?? emptyAdmission();
+  const rightAdmission = right.store.admission ?? emptyAdmission();
   return {
     store: {
       ...Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
@@ -77,6 +85,7 @@ function combineReports(left, right, sign) {
         ...Object.fromEntries(QUERY_COUNTERS.map((name) => [name, combine(leftQueries[name] ?? [], rightQueries[name] ?? [], sign)])),
         executedSql: combineSql(leftQueries.executedSql, rightQueries.executedSql, sign),
       },
+      admission: Object.fromEntries(ADMISSION_COUNTERS.map((name) => [name, combine(leftAdmission[name] ?? [], rightAdmission[name] ?? [], sign)])),
     },
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
     loopsBefore: { started: [], busy: [], running: [] },
@@ -93,6 +102,7 @@ export function since(after, before) {
   const fell = [
     ...STORE_COUNTERS.flatMap((name) => delta.store[name]),
     ...QUERY_COUNTERS.flatMap((name) => delta.store.queries[name]),
+    ...ADMISSION_COUNTERS.flatMap((name) => delta.store.admission[name]),
     ...delta.accountLocks,
     ...delta.loops.started,
   ].filter((entry) => entry.count < 0);
@@ -123,6 +133,11 @@ export function writes(report) {
 /** Connections the hub opened for itself: all opens but read snapshots'. */
 export function ownOpens(report) {
   return combine(report.store.opens, report.store.snapshotOpens, -1).filter((entry) => entry.count > 0);
+}
+
+/** Connections the hub opened for itself on `control.sqlite`. */
+export function ownControlOpens(report) {
+  return ownOpens(report).filter((entry) => entry.label.startsWith("control.sqlite"));
 }
 
 /** `label ×count` for the largest counts first, for a failure message. */
@@ -164,6 +179,8 @@ export function validate(report) {
       }
     }
   }
+  if (!report.store.admission) throw problem("store.admission", report.store.admission);
+  for (const name of ADMISSION_COUNTERS) entries(`store.admission.${name}`, report.store.admission[name]);
   entries("accountLocks", report.accountLocks);
   for (const loops of ["loopsBefore", "loops"]) for (const name of ["started", ...LOOP_GAUGES]) entries(`${loops}.${name}`, report[loops]?.[name]);
   return report;
@@ -366,4 +383,28 @@ export function emptyWriteFindings(run, known, units, nativeRoot) {
 export function perOperation(activity, operations) {
   const ops = Math.max(1, operations);
   return { opens: total(ownOpens(activity)) / ops, writes: total(writes(activity)) / ops };
+}
+
+/**
+ * Store admission invariant findings (#1209), naming both the counter and the
+ * labelled code path(s) when any count exceeds its cap.
+ */
+export function admissionFindings(
+  report,
+  { maxRawFdClosesWhileOpen = 0, maxValidationCopies = 0, maxControlEvictions = 0, maxControlOwnOpens, maxRawFdOpens } = {},
+  nativeRoot,
+) {
+  const findings = [];
+  const label = (entries) => describe(named(entries, nativeRoot));
+  const check = (name, entries, max) => {
+    if (max === undefined) return;
+    const count = total(entries);
+    if (count > max) findings.push(`${name}: ${count} (max ${max}): ${label(entries)}`);
+  };
+  check("store.admission.rawFdClosesWhileOpen", report.store.admission.rawFdClosesWhileOpen, maxRawFdClosesWhileOpen);
+  check("store.admission.validationCopies", report.store.admission.validationCopies, maxValidationCopies);
+  check("store.admission.controlEvictions", report.store.admission.controlEvictions, maxControlEvictions);
+  check("control.sqlite own opens", ownControlOpens(report), maxControlOwnOpens);
+  check("store.admission.rawFdOpens", report.store.admission.rawFdOpens, maxRawFdOpens);
+  return findings;
 }

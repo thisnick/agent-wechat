@@ -335,6 +335,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     retired_event("event:control-skipped:", 22 + RECEIPT),
     event("event:friend-attention:", 23 + RECEIPT + 72),
     event("event:friend-message-event:", 27 + RECEIPT),
+    event("event:group-delete:", 19 + RECEIPT),
     event("event:group-detail:", 19 + ID),
     event("event:group-fields:", 19 + RECEIPT),
     event("event:group-members:", 20 + ID),

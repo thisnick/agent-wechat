@@ -22,6 +22,7 @@ impl Counted {
         if self.snapshot {
             self.counters.snapshot_opens.record(self.label());
         }
+        self.counters.connection_opened(self.path.as_deref());
         // SAFETY: `db` is open for the whole call, so its handle is valid.
         unsafe {
             let handle = db.handle();
@@ -352,6 +353,9 @@ impl ConnectionTrace {
     /// the transaction still open, if any, and the close.
     fn closed(&self, now: Now) {
         let counters = &self.counted.counters;
+        // Decrement before settling so even an unexpected panic in `settle` or
+        // `ended` cannot leave `open_paths` stuck non-zero for the store's life.
+        counters.connection_closed(self.counted.path.as_deref());
         let mut state = self.state();
         if let Some(pending) = state.pending.take() {
             self.settle(&mut state, pending.label, &pending.sql, now);
