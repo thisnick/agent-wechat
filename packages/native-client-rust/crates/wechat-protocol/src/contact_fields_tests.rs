@@ -9,6 +9,9 @@ fn deleted_contact_reads_the_nested_username_and_checks_fields_two_and_three() {
     // {1: {1: "synthetic"}, 2: 1, 3: 1}
     let payload = b"\x0a\x0b\x0a\x09synthetic\x10\x01\x18\x01";
     assert_eq!(decode_deleted_contact(payload).unwrap(), "synthetic");
+    // {1: {1: "123456@chatroom"}, 2: 0, 3: 0}
+    let chatroom = b"\x0a\x11\x0a\x0f123456@chatroom\x10\x00\x18\x00";
+    assert_eq!(decode_deleted_contact(chatroom).unwrap(), "123456@chatroom");
     // Field 1 not a nested message.
     assert!(decode_deleted_contact(b"\x0a\x0anot nested").is_err());
     // Field 2 as bytes instead of a varint.

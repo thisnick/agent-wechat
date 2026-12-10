@@ -610,6 +610,7 @@ impl Core {
         if let Some(row) = old {
             let flag = match row.raw_fields.get("flag") {
                 Some(wechat_profile::SqlValue::Integer(n)) => n.parse::<u32>()?,
+                Some(wechat_profile::SqlValue::Null) => 0,
                 _ => bail!(codes::CONTACT_FLAGS_UNRESOLVED),
             };
             let mut fields = wechat_profile::RawFields::new();

@@ -2212,8 +2212,11 @@ impl Core {
         Ok(done)
     }
     pub fn recover_projection(&self, account: &str) -> Result<Value> {
-        self.prepare_projection_recovery(account)?;
-        self.project_pending(account)
+        self.finish_projection_recovery(
+            account,
+            contact_sync::ContactCheckpointGuard::Offline,
+            None,
+        )
     }
 
     /// Serialize online recovery with sync and allow queued reads between chunks.
@@ -2230,10 +2233,9 @@ impl Core {
             };
             let fence = core.session_fence(&account)?;
             let desired = core.store.runtime(&account, "desired")?;
-            core.prepare_projection_recovery(&account)?;
-            core.project_pending_with_yield(
+            core.finish_projection_recovery(
                 &account,
-                false,
+                contact_sync::ContactCheckpointGuard::Session(&fence),
                 Some(&mut || {
                     core.yield_sync_writer(&account, &mut permit, &fence, desired.as_deref())
                 }),
@@ -2242,28 +2244,21 @@ impl Core {
         .await
     }
 
-    /// Keep online and offline recovery in the same order.
-    fn prepare_projection_recovery(&self, account: &str) -> Result<()> {
-        self.repair_group_mutations(account)?;
-        self.repair_contact_mutations(account)?;
-        self.repair_message_forwards(account)?;
-        self.refresh_incoming_groups(account, false)?;
-        self.refresh_big_xml(account, false)?;
-        self.settle_stale_streaming_voices(account, chrono::Utc::now().timestamp())?;
-        if self.store.pending_sync(account)?.is_empty() {
-            self.store.retry_blocked(account)?;
-        }
-        Ok(())
-    }
-    fn project_pending(&self, account: &str) -> Result<Value> {
-        self.project_pending_with_yield(account, false, None)
-    }
-
     /// Finish each command and its receipt within one chunk so recovery can skip it.
     pub(super) fn project_pending_with_yield(
         &self,
         account: &str,
         download_voice: bool,
+        yield_writer: Option<&mut dyn FnMut() -> Result<()>>,
+    ) -> Result<Value> {
+        self.project_pending_inner(account, download_voice, None, yield_writer)
+    }
+
+    fn project_pending_inner(
+        &self,
+        account: &str,
+        download_voice: bool,
+        contact_checkpoint: Option<contact_sync::ContactCheckpointGuard<'_>>,
         mut yield_writer: Option<&mut dyn FnMut() -> Result<()>>,
     ) -> Result<Value> {
         let mut projected = 0;
@@ -2346,6 +2341,9 @@ impl Core {
                     held.push(json!({"batchId":batch_id,"stream":"message","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
                 }
             }
+        }
+        if let Some(guard) = contact_checkpoint {
+            self.publish_recovered_contact_checkpoint(account, guard);
         }
         if self.store.pending_sync_count(account)? == 0 {
             let _ = self.publish_profile_checkpoint(account);
