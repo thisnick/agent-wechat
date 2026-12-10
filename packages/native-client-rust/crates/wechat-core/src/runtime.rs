@@ -566,10 +566,6 @@ impl Core {
         }
         Ok(core)
     }
-    /// Current time in Unix seconds from this core's clock.
-    pub(crate) fn now_unix(&self) -> i64 {
-        (self.clock)()
-    }
     pub fn create_account(&self, id: &str) -> Result<wechat_store::Account> {
         self.create_account_with_alias(id, None)
     }

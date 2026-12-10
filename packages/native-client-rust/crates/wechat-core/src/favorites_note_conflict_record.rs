@@ -80,6 +80,14 @@ pub(in super::super) struct FavoriteNoteConflictRecord {
     pub(in super::super) expires_at: i64,
 }
 
+impl crate::Core {
+    /// Current time in Unix seconds from this core's clock, which tests inject
+    /// to move these records' lifetimes without sleeping.
+    pub(crate) fn now_unix(&self) -> i64 {
+        (self.clock)()
+    }
+}
+
 impl FavoriteNoteConflictRecord {
     /// Build a new pending conflict-copy dedup record created at `now` (Unix
     /// seconds), expiring at `now + 24h`.
