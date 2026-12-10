@@ -37,6 +37,9 @@ mod media_files;
 mod media_files_tests;
 #[path = "sns_model.rs"]
 mod model;
+#[cfg(test)]
+#[path = "sns_notices_tests.rs"]
+mod notice_tests;
 #[path = "sns_notices.rs"]
 mod notices;
 #[path = "sns_post.rs"]

@@ -636,6 +636,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Tell other devices of this account that Moments notices were read
+    /// (`statusnotify`, CGI 251, opcode 7).
+    fn notify_moment_notices_read(
+        &self,
+        _state: &mut AccountState,
+        _notification: &wechat_protocol::MomentNoticesReadNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn lookup_contacts_raw(&self, _state: &mut AccountState, _ids: &[String]) -> Result<Vec<u8>> {
         bail!(
             "{}",

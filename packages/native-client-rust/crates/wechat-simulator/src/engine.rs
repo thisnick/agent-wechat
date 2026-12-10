@@ -248,6 +248,10 @@ impl Engine {
                 )?;
                 Ok(json!({"accepted":true}))
             }
+            Request::MomentNoticesRead {
+                session,
+                notification,
+            } => moments::read_notices(&db, &session, &notification),
             Request::Contacts { session, ids } => {
                 check_session(&db, &session)?;
                 ensure!(!ids.is_empty() && ids.len() <= 200, "invalid_contact_batch");
@@ -716,6 +720,11 @@ impl Engine {
                 };
                 return moments::act(&mut db, &account, action, notify);
             }
+            Control::MomentNoticesRead {
+                account,
+                up_to,
+                notify,
+            } => return moments::remote_notices_read(&mut db, &account, up_to, notify),
             Control::GroupFault { account, fault } => {
                 seed(&mut db, &account)?;
                 db.execute(

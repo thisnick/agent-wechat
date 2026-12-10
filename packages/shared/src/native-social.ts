@@ -7,6 +7,7 @@ import type {
   MomentMediaQuery,
   MomentNoticePage,
   MomentNoticesQuery,
+  MomentNoticesRead,
   MomentPage,
   MomentPostJob,
   MomentPostRequest,
@@ -101,6 +102,13 @@ export class NativeSocialMethods extends NativeImageMethods {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return this.request(`v1/accounts/${id(accountId)}/moment-notices${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /**
+   * Mark all unread Moments notices read in the profile and notify other devices when the profile holds at least one
+   * notice. Repeating it is safe.
+   */
+  markMomentNoticesRead(accountId: string, signal?: AbortSignal): Promise<MomentNoticesRead> {
+    return this.request(`v1/accounts/${id(accountId)}/moment-notices/read`, { method: "POST", signal });
   }
   /** Like a post and return it. Repeating it is safe. */
   likeMoment(accountId: string, postId: string): Promise<Moment> {

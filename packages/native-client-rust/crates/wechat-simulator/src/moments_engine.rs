@@ -44,7 +44,9 @@ pub(super) fn create(db: &Connection) -> Result<()> {
             UNIQUE(account,client_id));
         CREATE TABLE IF NOT EXISTS moment_streams(account TEXT PRIMARY KEY,
             waiting INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 0,
-            returned INTEGER NOT NULL DEFAULT 0, repeats INTEGER NOT NULL DEFAULT 0);",
+            returned INTEGER NOT NULL DEFAULT 0, repeats INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS moment_notice_reads(account TEXT PRIMARY KEY,
+            last_cutoff INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 0);",
     )?;
     Ok(())
 }
@@ -330,7 +332,8 @@ pub(super) fn take_notice(db: &Connection, account: &str) -> Result<bool> {
 }
 
 /// The account's Moments counts for the state report: the stream's head, the
-/// notices raised, and the syncs whose key was behind one already returned.
+/// notices raised, the syncs whose key was behind one already returned, and
+/// outbound Moments notice read notifications recorded for this account.
 pub(super) fn snapshot(db: &Connection, account: &str) -> Result<Value> {
     let (notices, repeats): (u64, u64) = db
         .query_row(
@@ -340,7 +343,79 @@ pub(super) fn snapshot(db: &Connection, account: &str) -> Result<Value> {
         )
         .optional()?
         .unwrap_or_default();
-    Ok(json!({"head":head(db, account)?,"notices":notices,"repeats":repeats}))
+    let (last_read_cutoff, read_notifications): (u32, u64) = db
+        .query_row(
+            "SELECT last_cutoff,count FROM moment_notice_reads WHERE account=?1",
+            [account],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default();
+    Ok(json!({
+        "head": head(db, account)?,
+        "notices": notices,
+        "repeats": repeats,
+        "lastReadCutoff": last_read_cutoff,
+        "readNotifications": read_notifications,
+    }))
+}
+
+/// Answer [`Request::MomentNoticesRead`]: record the outbound `StatusNotify`
+/// opcode 7 (`MomentsUnreadMsgStatus`) notification for this session.
+pub(super) fn read_notices(
+    db: &Connection,
+    session: &Session,
+    notification: &wechat_protocol::MomentNoticesReadNotification,
+) -> Result<Value> {
+    check_session(db, session)?;
+    ensure!(
+        notification.max_create_time > 0
+            && !notification.client_message_id.is_empty()
+            && notification.client_message_id.len() <= 256
+            && !notification.client_message_id.chars().any(char::is_control),
+        "invalid_moment_notices_read_notification"
+    );
+    db.execute(
+        "INSERT INTO moment_notice_reads(account,last_cutoff,count) VALUES(?1,?2,1)
+         ON CONFLICT(account) DO UPDATE SET
+           last_cutoff = MAX(last_cutoff, excluded.last_cutoff),
+           count = count + 1",
+        params![session.account, notification.max_create_time],
+    )?;
+    Ok(json!({"accepted": true}))
+}
+
+/// Answer [`Control::MomentNoticesRead`]: queue an incoming `AddMsg` type 51
+/// (`StatusNotify` opcode 7, `MomentsUnreadMsgStatus`) on the account's main
+/// sync stream so another device's mark-read syncs into `sns/sns.db`.
+pub(super) fn remote_notices_read(
+    db: &mut Connection,
+    account: &str,
+    up_to: Option<u32>,
+    notify_now: bool,
+) -> Result<Value> {
+    validate_account(account)?;
+    seed(db, account)?;
+    let tx = db.transaction()?;
+    let self_user = own(account);
+    let arg = up_to.map_or_else(String::new, |cutoff| cutoff.to_string());
+    let xml =
+        format!("<msg><op id=\"7\"><name>MomentsUnreadMsgStatus</name><arg>{arg}</arg></op></msg>");
+    let (_, command) = store_message(
+        &tx,
+        account,
+        51,
+        &self_user,
+        &self_user,
+        (xml.as_bytes(), "<msgsource/>"),
+        clock(&tx)?,
+    )?;
+    super::append(&tx, account, &command)?;
+    if notify_now {
+        super::notify(&tx, account, 1)?;
+    }
+    tx.commit()?;
+    Ok(json!({"ok": true, "clock": clock(db)?}))
 }
 
 fn post_author(db: &Connection, account: &str, id: u64) -> Result<String> {

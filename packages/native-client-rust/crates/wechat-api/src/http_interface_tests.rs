@@ -74,6 +74,7 @@ payloads! {
     "Moment" => wechat_core::Moment,
     "MomentNoticesQuery" => crate::moments::MomentNoticesQuery,
     "MomentNoticePage" => wechat_core::MomentNoticePage,
+    "MomentNoticesRead" => wechat_core::MomentNoticesRead,
     "MomentCommentBody" => crate::moments::MomentCommentBody,
     "MomentCommentOperation" => crate::moments::MomentCommentOperation,
     "MomentPostRequest" => wechat_core::MomentPostRequest,

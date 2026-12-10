@@ -248,21 +248,41 @@ pub(crate) fn check_notice_schema(db: &Connection, relative: &str) -> Result<()>
     check_tables(db, relative, NOTICE_COLUMNS)
 }
 
+/// Check `SnsMessage_tmp3` when present in `sns.db`. Returns `Ok(false)` when
+/// the table does not exist yet, `Ok(true)` when it matches the inspected
+/// official layout, and `UnsupportedSchema` when its columns or triggers differ.
+pub(crate) fn check_notice_message_table_if_present(
+    db: &Connection,
+    relative: &str,
+) -> Result<bool> {
+    let (name, expected) = NOTICE_COLUMNS[0];
+    let Some(table) = crate::schema::inspect_named_table(db, name)? else {
+        return Ok(false);
+    };
+    if !table_matches(&table, expected) {
+        return Err(ProfileError::UnsupportedSchema(relative.into()));
+    }
+    Ok(true)
+}
+
+fn table_matches(table: &crate::schema::TableSchema, expected: &[Column]) -> bool {
+    table.columns.len() == expected.len()
+        && table.triggers.is_empty()
+        && table.columns.iter().zip(expected.iter()).all(|(c, e)| {
+            c.name == e.0
+                && c.declared_type.eq_ignore_ascii_case(e.1)
+                && c.primary_key_position == e.2
+                && !c.not_null
+                && c.hidden == 0
+                && c.default_sql.is_none()
+        })
+}
+
 fn check_tables(db: &Connection, relative: &str, tables: &[(&str, &[Column])]) -> Result<()> {
     for (name, expected) in tables {
         let table = crate::schema::inspect_named_table(db, name)?
             .ok_or_else(|| ProfileError::UnsupportedSchema(relative.into()))?;
-        let same = table.columns.len() == expected.len()
-            && table.triggers.is_empty()
-            && table.columns.iter().zip(expected.iter()).all(|(c, e)| {
-                c.name == e.0
-                    && c.declared_type.eq_ignore_ascii_case(e.1)
-                    && c.primary_key_position == e.2
-                    && !c.not_null
-                    && c.hidden == 0
-                    && c.default_sql.is_none()
-            });
-        if !same {
+        if !table_matches(&table, expected) {
             return Err(ProfileError::UnsupportedSchema(relative.into()));
         }
     }

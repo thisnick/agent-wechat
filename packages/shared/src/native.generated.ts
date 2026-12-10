@@ -5107,6 +5107,26 @@ momentId: string,
  * The deleted comment's ID, written in decimal, when the notice names it.
  */
 commentId: string | null, };
+export type MomentNoticeReadSyncState = "not_needed" | "accepted" | "rejected" | "failed";
+export type MomentNoticesRead = {
+/**
+ * How many stored unread notices were marked read in the profile.
+ */
+updated: number,
+/**
+ * Highest notice creation time in the profile, in Unix seconds, or null
+ * when no notice with a positive timestamp is stored.
+ */
+upTo: number | null,
+/**
+ * Whether other devices were notified via `MomentsUnreadMsgStatus`.
+ */
+remoteSync: MomentNoticeReadSyncState,
+/**
+ * WeChat's `BaseResponse` status code when the notification received a
+ * service reply, or null otherwise.
+ */
+serviceCode: number | null, };
 export type MomentCommentResult = {
 /**
  * The post's ID, written in decimal.
@@ -5220,7 +5240,7 @@ publishedAt?: string,
  * players are left out.
  */
 markdown: string, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "projection.blocked" | "group.refresh_blocked";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
 export type ContactChangeSource = "remote_sync" | "openim";
@@ -5320,6 +5340,7 @@ usageError: string | null,
 detailsError: string | null, };
 export type StickerCollectionId = "saved" | "packs";
 export type MetadataKind = "contacts" | "group_catalog" | "contact_catalog" | "members" | "group_detail" | "avatar";
+export type MomentNoticeReadOrigin = "local" | "remote";
 export type MessageCommittedEvent = {
 /**
  * Whether the message was received or sent.
@@ -5761,6 +5782,20 @@ receiptId: string,
  * How many records were saved.
  */
 recordCount: number, };
+export type MomentNoticeReadEvent = {
+/**
+ * Where the read came from: `local` or `remote`.
+ */
+origin: MomentNoticeReadOrigin,
+/**
+ * Highest notice creation time marked read, in Unix seconds, or null when
+ * every unread notice was marked read without a time cutoff.
+ */
+upTo: number | null,
+/**
+ * How many stored unread notices were marked read.
+ */
+updated: number, };
 /** The data of each documented event kind. */
 export type NativeEventDataMap = {
   "message.committed": MessageCommittedEvent;
@@ -5784,6 +5819,7 @@ export type NativeEventDataMap = {
   "metadata.changed": MetadataChangedEvent;
   "moment_notice.committed": MomentNotice;
   "moment_notice.removed": MomentNoticeRemoved;
+  "moment_notice.read": MomentNoticeReadEvent;
 };
 /** An event kind documented for consumers, with a typed payload. */
 export type NativeConsumerEventKind = keyof NativeEventDataMap;
@@ -5794,6 +5830,6 @@ export type NativeEventOf<K extends NativeConsumerEventKind> = Omit<NativeEvent,
 /** A `NativeEvent` of a kind this SDK knows, which narrows on `kind`. */
 export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K> }[NativeConsumerEventKind] | (Omit<NativeEvent, "kind"> & { kind: NativeDiagnosticEventKind });
 /** Every consumer event kind. */
-export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
+export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed", "moment_notice.read"] as const;
 /** Every diagnostic event kind. */
 export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "group.refresh_blocked"] as const;

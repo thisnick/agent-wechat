@@ -6,12 +6,16 @@ const event = (kind, data = {}) => ({ cursor: "1", kind, data, createdAt: "2026-
 
 test("known kinds narrow and unknown kinds are left to the caller", () => {
   assert.ok(NATIVE_CONSUMER_EVENT_KINDS.includes("message.committed"));
+  assert.ok(NATIVE_CONSUMER_EVENT_KINDS.includes("moment_notice.read"));
   assert.ok(NATIVE_DIAGNOSTIC_EVENT_KINDS.includes("account.push"));
   assert.ok(!NATIVE_CONSUMER_EVENT_KINDS.some((kind) => NATIVE_DIAGNOSTIC_EVENT_KINDS.includes(kind)));
   const committed = event("message.committed", { messageId: "m", threadId: "t", origin: "live", direction: "incoming" });
+  const noticeRead = event("moment_notice.read", { origin: "local", upTo: 1_700_000_050, updated: 2 });
   assert.equal(knownEvent(committed), committed);
+  assert.equal(knownEvent(noticeRead), noticeRead);
   assert.equal(knownEvent(event("account.push")).kind, "account.push");
   assert.equal(knownEvent(event("a.kind.from.a.newer.daemon")), undefined);
   assert.ok(isEventKind(committed, "message.committed"));
+  assert.ok(isEventKind(noticeRead, "moment_notice.read"));
   assert.ok(!isEventKind(committed, "message.updated"));
 });

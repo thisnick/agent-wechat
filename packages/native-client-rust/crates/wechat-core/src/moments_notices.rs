@@ -10,9 +10,11 @@
 //! digest of the notice's content (`notice_identity`), never by its row
 //! ID, so applying a staged reply again after a restart appends only what is
 //! missing.
+use crate::account_network::AccountNetworkPermit;
 use crate::moments::coded;
 use crate::moments_types::{
-    MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeRemoved, MomentNoticeReplyTo,
+    MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeReadSyncState,
+    MomentNoticeRemoved, MomentNoticeReplyTo, MomentNoticesRead,
 };
 use crate::Core;
 use anyhow::{ensure, Context, Result};
@@ -23,6 +25,9 @@ use wechat_profile::{
     MomentNoticeRecord, MomentSyncWrite, MOMENT_ACTION_COMMENT, MOMENT_ACTION_LIKE,
     MOMENT_ACTION_MENTION,
 };
+
+/// Durable intent name for marking Moments notices read locally.
+const NOTICES_READ_INTENT: &str = "moments-notices-read";
 
 /// Whether a Moments sync write names notices: a notice row, or a deleted
 /// comment's notices.
@@ -220,7 +225,123 @@ impl Core {
         .await
         .map_err(coded)
     }
+
+    /// Mark all stored Moments notices read in `sns/sns.db`, emit
+    /// `moment_notice.read` when unread notices were updated, and when any
+    /// notice with a positive `create_time` exists send cross-device
+    /// `statusnotify` opcode 7 (`MomentsUnreadMsgStatus`).
+    ///
+    /// Matches the official Linux 4.1.13.26 client by sending the opcode-7
+    /// notification whenever `MAX(create_time) > 0`, even when `updated == 0`:
+    /// it reuses the deterministic `ClientMsgId` (`MomentsUnreadMsgStatus:<max>`)
+    /// and lets callers retry remote sync after a prior `failed` or `rejected`
+    /// delivery once local rows are already marked read.
+    pub async fn mark_moment_notices_read(
+        self: &Arc<Self>,
+        account: &str,
+    ) -> Result<MomentNoticesRead> {
+        let store = self.store.clone();
+        let account_check = account.to_owned();
+        tokio::task::spawn_blocking(move || store.account(&account_check).map(|_| ()))
+            .await
+            .context("account worker stopped")??;
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account = account.to_owned();
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || -> Result<MomentNoticesRead> {
+            let mut permit = AccountNetworkPermit {
+                guard: Some(guard),
+                runtime,
+            };
+            let fence = core.session_fence(&account)?;
+            let options = core.write_options(&account, NOTICES_READ_INTENT)?;
+            let (location, keys) = core.profile_location_keys(&account)?;
+            let applied =
+                wechat_profile::apply_moment_notices_read(&location, &keys, None, &options)?;
+            let up_to = (applied.max_create_time > 0).then_some(applied.max_create_time);
+            if applied.updated > 0 {
+                core.store.append_event(
+                    &account,
+                    &crate::MomentNoticeReadEvent {
+                        origin: crate::MomentNoticeReadOrigin::Local,
+                        up_to,
+                        updated: applied.updated,
+                    },
+                )?;
+            }
+            let Some(max_create_time) = up_to else {
+                return Ok(MomentNoticesRead {
+                    updated: applied.updated,
+                    up_to: None,
+                    remote_sync: MomentNoticeReadSyncState::NotNeeded,
+                    service_code: None,
+                });
+            };
+            let notification = wechat_protocol::MomentNoticesReadNotification {
+                max_create_time,
+                client_message_id: format!("MomentsUnreadMsgStatus:{max_create_time}"),
+            };
+            let mut state = core.session_state(&account, &fence)?;
+            let expected = core
+                .store
+                .runtime(&account, "account-state")?
+                .context(codes::AUTH_REQUIRED)?;
+            let desired = core.store.runtime(&account, "desired")?;
+            let outcome = match core.account_upstream(&account) {
+                Ok(native) => permit.transfer(&core, &account, || {
+                    native.notify_moment_notices_read(&mut state, &notification)
+                }),
+                Err(error) => Err(error),
+            };
+            let (remote_sync, service_code) = match outcome {
+                Ok(reply) => {
+                    if reply.accepted {
+                        let _ = core.save_network_state(
+                            &account,
+                            &state,
+                            &expected,
+                            &fence,
+                            desired.as_deref(),
+                        );
+                        (MomentNoticeReadSyncState::Accepted, Some(reply.service_code))
+                    } else {
+                        (MomentNoticeReadSyncState::Rejected, Some(reply.service_code))
+                    }
+                }
+                Err(error) => {
+                    if let Some(rejected) = wechat_protocol::ServiceRejected::find(&error) {
+                        eprintln!(
+                            "[wechat-moments] notices read notification rejected with service code {}",
+                            rejected.code
+                        );
+                        (MomentNoticeReadSyncState::Rejected, Some(rejected.code))
+                    } else {
+                        let code = wechat_error::ErrorCode::of(&error)
+                            .map_or(codes::MOMENTS_REQUEST_FAILED.as_str(), |c| c.as_str());
+                        eprintln!(
+                            "[wechat-moments] notices read notification failed with {code}"
+                        );
+                        (MomentNoticeReadSyncState::Failed, None)
+                    }
+                }
+            };
+            Ok(MomentNoticesRead {
+                updated: applied.updated,
+                up_to,
+                remote_sync,
+                service_code,
+            })
+        })
+        .await
+        .context("account worker stopped")?
+        .map_err(coded)
+    }
 }
+
+#[cfg(test)]
+#[path = "moments_notices_tests.rs"]
+mod read_tests;
 
 #[cfg(test)]
 mod tests {

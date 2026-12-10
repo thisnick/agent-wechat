@@ -14,6 +14,7 @@ pub(super) fn routes() -> Router<App> {
             get(content),
         )
         .api_route("/v1/accounts/{a}/moment-notices", get(notices))
+        .api_route("/v1/accounts/{a}/moment-notices/read", post(read_notices))
         .api_route(
             "/v1/accounts/{a}/moments/{id}/like",
             put(like).delete(unlike),
@@ -27,7 +28,7 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 35] {
+pub(crate) fn declarations() -> [String; 37] {
     use ts_rs::TS;
     [
         wechat_core::MomentPostRequest::decl(),
@@ -60,6 +61,8 @@ pub(crate) fn declarations() -> [String; 35] {
         wechat_core::MomentNoticeReplyTo::decl(),
         wechat_core::MomentNoticePage::decl(),
         wechat_core::MomentNoticeRemoved::decl(),
+        wechat_core::MomentNoticeReadSyncState::decl(),
+        wechat_core::MomentNoticesRead::decl(),
         wechat_core::MomentCommentResult::decl(),
         wechat_core::MomentCommentOutcome::decl(),
         MomentNoticesQuery::decl(),
@@ -296,6 +299,20 @@ async fn notices(
             .moment_notices(&a, query)
             .await
             .map_err(logged("notices"))?,
+    ))
+}
+
+async fn read_notices(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+) -> ApiResult<Json<wechat_core::MomentNoticesRead>> {
+    c.require(Some(&a), "read-state")?;
+    Ok(Json(
+        app.core
+            .mark_moment_notices_read(&a)
+            .await
+            .map_err(logged("notices read"))?,
     ))
 }
 

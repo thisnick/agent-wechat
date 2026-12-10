@@ -83,7 +83,7 @@ A new message arrives as a `message.committed` event whose `data` holds `message
 
 Other events report changes to saved data. For example, `group.updated` fires when a saved group's name, notification setting, announcement or members change. Re-read the group when it arrives.
 
-A Moments notice (a like, comment, reply or mention on your posts or comments) arrives as `moment_notice.committed` once it is saved. Its `data` is the notice as `GET /moment-notices` returns it, with the same `id`, so you don't need to fetch it. `moment_notice.removed` carries the `id`, `momentId` and `commentId` of a notice that a deleted comment took off the list; ignore an `id` you haven't seen.
+A Moments notice (a like, comment, reply or mention on your posts or comments) arrives as `moment_notice.committed` once it is saved. Its `data` is the notice as `GET /moment-notices` returns it, with the same `id`, so you don't need to fetch it. `moment_notice.removed` carries the `id`, `momentId` and `commentId` of a notice that a deleted comment took off the list; ignore an `id` you haven't seen. `moment_notice.read` fires when Moments notices are marked read locally (with unread notices updated) or from another device, carrying `origin`, `upTo` and `updated`.
 
 ### Event kinds
 
@@ -97,7 +97,7 @@ A Moments notice (a like, comment, reply or mention on your posts or comments) a
 | `account.updated`, `account.connection`, `account.settings_updated` | Sign-in, connection or daemon settings changed | Re-read the account |
 | `operation.updated`, `send.updated`, `job.updated`, `media.ready` | An operation, send or media job moved on, or an attachment became readable (a contact, avatar, label or group refresh or sync announces only its final state) | Read it by `id` or `assetId` |
 | `favorites.sync`, `sticker-collections.changed`, `metadata.changed` | Favorites, stickers or fetched contact and group details were saved | Re-read what changed |
-| `moment_notice.committed`, `moment_notice.removed` | A Moments notice was saved or removed | Use the notice in `data` |
+| `moment_notice.committed`, `moment_notice.removed`, `moment_notice.read` | A Moments notice was saved or removed, or notices were marked read | Use the notice or read cutoff in `data` |
 
 [`interfaces/http/events.txt`](https://github.com/thisnick/agent-wechat/blob/main/interfaces/http/events.txt) lists every field of each kind's `data`, generated from the code. The TypeScript SDK types them too: `knownEvent(event)` returns an event that narrows on `kind`. Kinds marked `diagnostic` there report what the daemon did; their data may change without notice, so don't build on them. Ignore any kind or field you don't know: newer daemons add them.
 
