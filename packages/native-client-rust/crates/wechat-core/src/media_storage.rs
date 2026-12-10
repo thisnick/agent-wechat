@@ -347,6 +347,58 @@ impl Core {
         let _ = self.run_plan_compaction(account)?;
         self.run_retention_at(account, now)
     }
+    /// Run full offline store trim (`wx daemon doctor --fix`) for one stopped
+    /// account using the exact same retention, upload-release, plan-compaction,
+    /// and recreatable-asset pruning code as the daemon, with no hourly step
+    /// budget, followed by a full `VACUUM`.
+    pub fn trim_account_store(
+        &self,
+        account: &str,
+        now: i64,
+    ) -> Result<wechat_store::AccountTrimReport> {
+        let before = self.store.all_storage_usage(account)?;
+        let swept = self.store.sweep_media_files(account)?;
+        // Expire old sticker previews and release finished uploads first so
+        // retention can compact finished sends and drop orphaned media rows.
+        self.store
+            .expire_sticker_preparation_assets(account, now, 1000)?;
+        let _ = self.release_finished_uploads(account)?;
+        let _ = self.run_plan_compaction(account)?;
+
+        let mut total_steps = 0usize;
+        let mut evicted_files = 0usize;
+        for _ in 0..4 {
+            let (_, steps, evicted) = self.store.trim_account_retention(account, now)?;
+            total_steps += steps;
+            evicted_files += evicted;
+            let plan_pruned = self.run_recreatable_plan_pruning(account, now)?;
+            if plan_pruned == 0 {
+                break;
+            }
+        }
+
+        let (vacuumed, vacuum_skipped_reason) = match self.store.vacuum_control(account) {
+            Ok(done) => (done, None),
+            Err(err) if codes::CONTROL_COMPACTION_NEEDS_SPACE.is_in(&err) => (
+                false,
+                Some(
+                    "insufficient free disk space for VACUUM (needs about 2x the account store size)"
+                        .into(),
+                ),
+            ),
+            Err(err) => return Err(err),
+        };
+        let after = self.store.all_storage_usage(account)?;
+        Ok(wechat_store::AccountTrimReport::from_diff(
+            account,
+            &before,
+            &after,
+            total_steps,
+            vacuumed,
+            vacuum_skipped_reason,
+            evicted_files + swept,
+        ))
+    }
     /// Run sidecar retention, verified recreatable media-asset pruning, and
     /// incremental compaction at timestamp `now`.
     fn run_retention_at(

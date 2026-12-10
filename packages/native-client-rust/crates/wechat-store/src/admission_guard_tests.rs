@@ -391,9 +391,11 @@ fn scan_external_file(crate_name: &str, rel: &str, source: &str) -> Vec<String> 
         }
         let allowed_reference = match (crate_name, rel) {
             // `wx daemon doctor` runs in a separate CLI process and delegates
-            // all DB reads to `wechat_store::inspect_database_readonly` and
-            // `read_accounts_immutable`.
-            ("wx", "doctor.rs" | "doctor_discovery.rs" | "doctor_storage.rs") => true,
+            // all DB reads/writes to `wechat_store` and `wechat_core`.
+            (
+                "wx",
+                "doctor.rs" | "doctor_discovery.rs" | "doctor_storage.rs" | "doctor_trim.rs",
+            ) => true,
             ("wx", "service.rs") => code.contains(".is_file()"),
             _ => false,
         };
@@ -411,7 +413,7 @@ fn scan_external_file(crate_name: &str, rel: &str, source: &str) -> Vec<String> 
     if crate_name == "wx"
         && matches!(
             rel,
-            "doctor.rs" | "doctor_discovery.rs" | "doctor_storage.rs"
+            "doctor.rs" | "doctor_discovery.rs" | "doctor_storage.rs" | "doctor_trim.rs"
         )
     {
         for (line_no, code, enclosing_fn) in &parsed {

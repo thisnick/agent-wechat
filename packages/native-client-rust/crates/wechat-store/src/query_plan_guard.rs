@@ -226,6 +226,11 @@ fn is_tiny_table(database: &str, table: &str) -> bool {
 }
 
 fn is_allowlisted(database: &str, function: &str, issue: &str, table: &str, sql: &str) -> bool {
+    let function = if function == "retention_step_with_budget" {
+        "retention_step"
+    } else {
+        function
+    };
     if database == "control.sqlite"
         && function == "retention_step"
         && issue == "SCAN"

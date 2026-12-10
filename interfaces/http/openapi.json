@@ -11495,7 +11495,7 @@
             "type": "array"
           },
           "skippedControls": {
-            "description": "Commands this build couldn't apply and skipped as handled, by form.\nThe labels are kept for good, like the commands' raw bytes, so a later\nversion can find and apply them.",
+            "description": "Commands this build couldn't apply and skipped as handled, by form.\nRetained samples are capped at the 32 newest per command form, 512 total,\nand 30 days (owner decision 2026-12-10).",
             "items": {
               "$ref": "#/components/schemas/SkippedControlCount"
             },

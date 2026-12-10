@@ -186,7 +186,7 @@ fn job_changed(old: &MediaJobRecord, new: &MediaJobRecord) -> bool {
 /// Copy a WAL sidecar's log back into the database and truncate it, so a
 /// rewrite does not leave a log as large as the database. An open read
 /// snapshot can keep the log in use; the next pass tries again.
-fn checkpoint(db: &Connection) -> Result<()> {
+pub(crate) fn checkpoint(db: &Connection) -> Result<()> {
     let mode: String = db.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
     if mode.eq_ignore_ascii_case("wal") {
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;

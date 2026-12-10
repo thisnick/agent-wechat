@@ -936,3 +936,50 @@ fn retryable_failed_download_jobs_age_out_after_thirty_days_with_their_assets() 
         .unwrap();
     assert_eq!(job_event, 0);
 }
+
+#[test]
+fn preview_account_trim_readonly_matches_store_trim_without_touching_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let now = unix_seconds();
+    let _files = seed_high_count_workload(&hub, now);
+    let db_path = hub.join("accounts/a/agent/control.sqlite");
+    // Simulate a pre-4.4.1 store with auto_vacuum=NONE so trim proves it
+    // upgrades the store to INCREMENTAL during VACUUM.
+    {
+        let db = Connection::open(&db_path).unwrap();
+        db.execute_batch("PRAGMA auto_vacuum=NONE; VACUUM;")
+            .unwrap();
+    }
+
+    let before_bytes = std::fs::read(&db_path).unwrap();
+    let preview = wechat_store::preview_account_trim_readonly(&db_path, "a", now + 35 * DAY)
+        .unwrap()
+        .expect("seeded store must produce a trim preview");
+    assert_eq!(
+        before_bytes,
+        std::fs::read(&db_path).unwrap(),
+        "preview_account_trim_readonly must not modify control.sqlite"
+    );
+    assert!(!preview.vacuumed);
+    assert!(preview.total_rows_removed > 0);
+    assert!(preview.reclaimed_bytes > 0);
+
+    let applied = {
+        let store = Store::open_existing(&hub).unwrap();
+        let report = store.trim_account_store("a", now + 35 * DAY).unwrap();
+        store.close().unwrap();
+        report
+    };
+    assert!(applied.vacuumed);
+    assert_eq!(applied.free_bytes_after, 0);
+    assert_eq!(applied.total_rows_removed, preview.total_rows_removed);
+    assert_eq!(applied.media_files_removed, preview.media_files_removed);
+    assert_eq!(applied.tables, preview.tables);
+    assert_eq!(applied.runtime_families, preview.runtime_families);
+    let db = Connection::open(&db_path).unwrap();
+    let auto_vacuum: i64 = db
+        .pragma_query_value(None, "auto_vacuum", |r| r.get(0))
+        .unwrap();
+    assert_eq!(auto_vacuum, 2, "VACUUM should upgrade store to INCREMENTAL");
+}
