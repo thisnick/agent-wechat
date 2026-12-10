@@ -495,15 +495,15 @@ pub trait HttpTransport: MaybeSend + MaybeSync {
     /// The default implementation buffers the response with [`Self::send`]
     /// and delivers the body in one piece, capping an unbounded
     /// `max_response_bytes == usize::MAX` request at
-    /// [`crate::MAX_VIDEO_DOWNLOAD_BYTES`]; transports that can stream should
-    /// override it.
+    /// [`crate::media::MAX_VIDEO_DOWNLOAD_BYTES`]; transports that can stream
+    /// should override it.
     fn send_streaming<'a>(
         &'a self,
         mut request: HttpRequest,
         sink: &'a mut dyn HttpBodySink,
     ) -> TransportFuture<'a, Result<HttpResponseHead>> {
         if request.max_response_bytes == usize::MAX {
-            request.max_response_bytes = crate::MAX_VIDEO_DOWNLOAD_BYTES;
+            request.max_response_bytes = crate::media::MAX_VIDEO_DOWNLOAD_BYTES;
         }
         Box::pin(async move {
             let response = self.send(request).await?;
@@ -524,7 +524,7 @@ pub trait HttpTransport: MaybeSend + MaybeSync {
     /// The default implementation buffers the response with [`Self::send`] and
     /// delivers the body in one piece, capping an unbounded
     /// `max_response_bytes == usize::MAX` request at
-    /// [`crate::MAX_VIDEO_DOWNLOAD_BYTES`]; transports that can stream
+    /// [`crate::media::MAX_VIDEO_DOWNLOAD_BYTES`]; transports that can stream
     /// asynchronously should override it.
     fn send_streaming_async<'a>(
         &'a self,
@@ -532,7 +532,7 @@ pub trait HttpTransport: MaybeSend + MaybeSync {
         sink: &'a mut dyn AsyncHttpBodySink,
     ) -> TransportFuture<'a, Result<HttpResponseHead>> {
         if request.max_response_bytes == usize::MAX {
-            request.max_response_bytes = crate::MAX_VIDEO_DOWNLOAD_BYTES;
+            request.max_response_bytes = crate::media::MAX_VIDEO_DOWNLOAD_BYTES;
         }
         Box::pin(async move {
             let response = self.send(request).await?;

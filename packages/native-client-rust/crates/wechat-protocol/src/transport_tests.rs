@@ -521,6 +521,9 @@ async fn default_send_streaming_async_caps_unbounded_max_response_bytes() {
     )
     .await
     .unwrap();
-    assert_eq!(*http.0.lock().unwrap(), Some(crate::MAX_VIDEO_DOWNLOAD_BYTES));
+    assert_eq!(
+        *http.0.lock().unwrap(),
+        Some(crate::media::MAX_VIDEO_DOWNLOAD_BYTES)
+    );
     assert_eq!(sink.0, b"ok");
 }
