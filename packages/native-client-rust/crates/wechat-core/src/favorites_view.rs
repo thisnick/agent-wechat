@@ -7,20 +7,20 @@ use ts_rs::TS;
 
 /// `MM_FAV_ITEM_TYPE`: the item type numbers the official client stores in
 /// `fav_db_item.type` and `<favitem type>`.
-mod item_type {
-    pub(super) const TEXT: i32 = 1;
-    pub(super) const IMAGE: i32 = 2;
-    pub(super) const VOICE: i32 = 3;
-    pub(super) const VIDEO: i32 = 4;
-    pub(super) const LINK: i32 = 5;
-    pub(super) const LOCATION: i32 = 6;
-    pub(super) const MUSIC: i32 = 7;
-    pub(super) const FILE: i32 = 8;
-    pub(super) const CHAT_HISTORY: i32 = 14;
-    pub(super) const SIGHT: i32 = 16;
-    pub(super) const NOTE: i32 = 18;
-    pub(super) const MINI_PROGRAM: i32 = 19;
-    pub(super) const CHANNELS: i32 = 20;
+pub(super) mod item_type {
+    pub(crate) const TEXT: i32 = 1;
+    pub(crate) const IMAGE: i32 = 2;
+    pub(crate) const VOICE: i32 = 3;
+    pub(crate) const VIDEO: i32 = 4;
+    pub(crate) const LINK: i32 = 5;
+    pub(crate) const LOCATION: i32 = 6;
+    pub(crate) const MUSIC: i32 = 7;
+    pub(crate) const FILE: i32 = 8;
+    pub(crate) const CHAT_HISTORY: i32 = 14;
+    pub(crate) const SIGHT: i32 = 16;
+    pub(crate) const NOTE: i32 = 18;
+    pub(crate) const MINI_PROGRAM: i32 = 19;
+    pub(crate) const CHANNELS: i32 = 20;
 }
 
 /// `MM_FAV_DATA_TYPE`: the `datatype` numbers of a `<dataitem>`, which differ

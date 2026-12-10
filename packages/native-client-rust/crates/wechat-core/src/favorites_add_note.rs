@@ -36,7 +36,7 @@ fn random() -> u32 {
 /// text (empty, or only line breaks), a NUL character, over
 /// [`NOTE_TEXT_LIMIT`] characters, or a line over [`NOTE_LINE_LIMIT`]
 /// characters.
-fn check_note_text(text: &str) -> Result<()> {
+pub(crate) fn check_note_text(text: &str) -> Result<()> {
     let line_fits = |line: &str| line.chars().count() <= NOTE_LINE_LIMIT;
     ensure!(
         text.split(['\r', '\n']).any(|line| !line.is_empty())
@@ -99,7 +99,7 @@ impl Core {
     /// Put a note's body file on the Favorites CDN and name it in the note,
     /// within the add's step: look it up first, then upload it when it is not
     /// found.
-    pub(super) fn attach_favorite_note_body(
+    pub(in crate::runtime::favorites) fn attach_favorite_note_body(
         &self,
         account: &str,
         call: &mut FavoritesCall,

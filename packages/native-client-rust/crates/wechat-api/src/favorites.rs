@@ -1,15 +1,15 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
-//! official profile, and adding chat messages, text or notes, deleting
-//! favorites and changing tags on WeChat.
+//! official profile, and adding chat messages, text or notes, editing a
+//! note's text, deleting favorites and changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
 //! and never retried; see `wechat_core`'s `favorites_writes.rs` and
 //! `favorites_add.rs`.
 use super::*;
-use axum::routing::patch;
+use axum::routing::{patch, put};
 use wechat_core::{
-    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
-    FavoriteTagsChange, FavoriteType,
+    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteNoteChange, FavoriteTagName,
+    FavoriteTags, FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
@@ -20,6 +20,7 @@ pub(super) fn routes() -> Router<App> {
             "/v1/accounts/{a}/favorites/{id}",
             get(item).patch(update_tags).delete(delete),
         )
+        .api_route("/v1/accounts/{a}/favorites/{id}/note", put(set_note))
         .api_route("/v1/accounts/{a}/favorite-tags", get(tags))
         .api_route(
             "/v1/accounts/{a}/favorite-tags/{id}",
@@ -48,7 +49,7 @@ pub(crate) struct FavoriteAddInput {
     note: Option<FavoriteNoteInput>,
 }
 
-/// A note to make in Favorites.
+/// A note's text, to make a note in Favorites or to replace a note's text.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FavoriteNoteInput {
@@ -177,6 +178,19 @@ async fn update_tags(
         app.core
             .update_favorite_tags(&a, id, input.add_tags, input.remove_tags)
             .await?,
+    ))
+}
+
+async fn set_note(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(input): Json<FavoriteNoteInput>,
+) -> ApiResult<Json<FavoriteNoteChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    Ok(Json(
+        app.core.edit_favorite_note(&a, id, &input.text).await?,
     ))
 }
 

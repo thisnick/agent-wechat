@@ -190,6 +190,27 @@ impl NativeClient {
         .await
     }
 
+    /// Replace one Favorites item's XML with `xml`, as the official client
+    /// saves an edited note (CGI 426 with the replace-object index). Build
+    /// the XML with [`fav::FavoriteStoredNote::edit`]. A non-zero result,
+    /// such as [`fav::EDIT_VERSION_CONFLICT`], comes back in
+    /// [`fav::FavoriteEditReply::ret`]. Sent once: when the reply is lost,
+    /// sync and read the item before editing it again.
+    pub async fn favorites_edit(&self, id: u32, xml: &str) -> Result<fav::FavoriteEditReply> {
+        let xml = xml.to_owned();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::MODIFY_CGI,
+                    Cow::Borrowed(fav::MODIFY_PATH),
+                    fav::edit_request(state, id, &xml)?,
+                ))
+            },
+            |_, raw| fav::decode_edit(&raw),
+        )
+        .await
+    }
+
     /// Ask whether up to [`fav::CHECK_LIMIT`] files are already on the
     /// Favorites CDN (CGI 8756), as the official client does before it
     /// uploads a picture's or video's files. A found file comes back with its

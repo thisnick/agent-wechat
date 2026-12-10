@@ -388,6 +388,16 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteTouchReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Replace a Favorites item's whole XML (CGI 426, replace-object index),
+    /// as an edited note is saved. Sent once.
+    fn favorites_edit(
+        &self,
+        _state: &mut AccountState,
+        _id: u32,
+        _xml: &str,
+    ) -> Result<wechat_protocol::favorites::FavoriteEditReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
         bail!(unavailable(self.kind()))
     }

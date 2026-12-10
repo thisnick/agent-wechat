@@ -203,6 +203,18 @@ impl FavoriteNoteItem {
     /// file's data item and, when the text has a line with text, one text
     /// data item. There is no `<title>` or `<desc>`.
     pub fn xml(&self) -> Result<String> {
+        self.xml_with_title_and_tags("", &[], &[])
+    }
+
+    /// The `<favitem>` XML the official client writes, with an optional
+    /// `<title>` right after `<version>` and optional tag lists after
+    /// `</datalist>`.
+    pub(super) fn xml_with_title_and_tags(
+        &self,
+        title: &str,
+        tags: &[String],
+        tag_ids: &[u32],
+    ) -> Result<String> {
         for (value, what) in [
             (&self.own_username, "source user"),
             (&self.source_id, "source ID"),
@@ -235,6 +247,7 @@ impl FavoriteNoteItem {
         xml.open("favitem", &[("type", &NOTE_TYPE.to_string())])?;
         xml.leaf("ctrlflag", NOTE_CONTROL_FLAGS)?;
         xml.leaf("version", &self.version.to_string())?;
+        xml.optional("title", title)?;
         xml.optional("deviceid", &self.device_id)?;
         xml.open(
             "source",
@@ -284,11 +297,31 @@ impl FavoriteNoteItem {
             xml.close("dataitem");
         }
         xml.close("datalist");
+        // The official client writes the tag lists after the data items, and
+        // leaves each out when it is empty.
+        if !tags.is_empty() {
+            xml.open("taglist", &[])?;
+            for tag in tags {
+                xml.leaf("tag", tag)?;
+            }
+            xml.close("taglist");
+        }
+        if !tag_ids.is_empty() {
+            xml.open("tagidlist", &[])?;
+            for tag in tag_ids {
+                xml.leaf("tagid", &tag.to_string())?;
+            }
+            xml.close("tagidlist");
+        }
         xml.close("favitem");
         ensure!(xml.0.len() <= MAX_XML, "Favorite XML exceeds limit");
         Ok(xml.0)
     }
 }
+
+#[path = "favorites_note_edit.rs"]
+mod edit;
+pub use edit::*;
 
 #[cfg(test)]
 #[path = "favorites_note_tests.rs"]

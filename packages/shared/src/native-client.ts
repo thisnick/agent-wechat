@@ -323,6 +323,14 @@ export class NativeWeChatClient extends NativeSocialMethods {
   ): Promise<import("./native.generated.js").FavoriteTagsChange> {
     return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "PATCH", change);
   }
+  /**
+   * Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit.
+   * Sent once; if the note changed elsewhere (-435), saves the edit as a conflict-copy note
+   * (`outcome: "conflict_copy"`, `conflictCopyId`) and leaves the original untouched.
+   */
+  editFavoriteNote(accountId: string, favoriteId: number, text: string): Promise<import("./native.generated.js").FavoriteNoteChange> {
+    return this.favoriteChange(`favorites/${id(String(favoriteId))}/note`, accountId, "PUT", { text });
+  }
   /** Rename a Favorites tag on WeChat. */
   renameFavoriteTag(accountId: string, tagId: number, name: string): Promise<import("./native.generated.js").FavoriteChange> {
     return this.favoriteChange(`favorite-tags/${id(String(tagId))}`, accountId, "PATCH", { name });

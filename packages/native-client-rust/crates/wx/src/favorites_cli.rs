@@ -1,5 +1,5 @@
-//! Read saved Favorites and their tags; add chat messages, text or notes, remove
-//! favorites and change tags.
+//! Read saved Favorites and their tags; add chat messages, text or notes, edit
+//! a note's text, remove favorites and change tags.
 use super::*;
 
 #[derive(Subcommand)]
@@ -36,10 +36,13 @@ pub enum FavoriteCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Add tags to a favorite and remove tags from it on WeChat, in one request.
+    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or replace a note's text with --note.
     Set {
         /// Favorite ID from favorites list.
         id: u32,
+        /// Replace the note's text with this, as WeChat's note editor saves an edit: each line is a paragraph. Only a note of text can be edited, and not together with tags. Exit 0 also covers outcome conflict_copy, where the note changed elsewhere and the text was saved as a new note instead: check outcome.
+        #[arg(long, conflicts_with_all = ["add_tags", "remove_tags"])]
+        note: Option<String>,
         /// Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more.
         #[arg(long = "add-tag", value_name = "NAME_OR_ID")]
         add_tags: Vec<String>,
@@ -122,11 +125,30 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         }
         FavoriteCommand::Set {
             id,
+            note: Some(note),
+            ..
+        } => {
+            let body = json!({ "text": note });
+            let value = change(
+                remote,
+                reqwest::Method::PUT,
+                &format!("favorites/{id}/note"),
+                Some(body),
+            )
+            .await?;
+            if let Some(exit) = note_exit(&value)? {
+                outcome::set_exit(exit);
+            }
+            Ok(value)
+        }
+        FavoriteCommand::Set {
+            id,
+            note: None,
             add_tags,
             remove_tags,
         } => {
             if add_tags.is_empty() && remove_tags.is_empty() {
-                bail!("invalid input: give --add-tag or --remove-tag");
+                bail!("invalid input: give --add-tag, --remove-tag or --note");
             }
             let body = json!({
                 "addTags": tag_names(remote, &add_tags).await?,
@@ -234,6 +256,18 @@ async fn remove(remote: &Remote, ids: &[u32]) -> Result<Value> {
 fn removal_exit(value: &Value) -> Result<Option<i32>> {
     let change: wechat_core::FavoriteChange = serde_json::from_value(value.clone())?;
     Ok(outcome_exit(change.outcome))
+}
+
+/// The exit status for a note edit: 9 when WeChat refused, 8 when it did not
+/// say; none when it applied the edit or saved a conflict copy.
+fn note_exit(value: &Value) -> Result<Option<i32>> {
+    let change: wechat_core::FavoriteNoteChange = serde_json::from_value(value.clone())?;
+    Ok(match change.outcome {
+        wechat_core::FavoriteNoteChangeOutcome::Applied
+        | wechat_core::FavoriteNoteChangeOutcome::ConflictCopy => None,
+        wechat_core::FavoriteNoteChangeOutcome::Refused => Some(9),
+        wechat_core::FavoriteNoteChangeOutcome::Unconfirmed => Some(8),
+    })
 }
 
 /// The exit status for an add: 9 when WeChat refused, 8 when it did not say.
@@ -366,5 +400,156 @@ mod tests {
             &[result("applied")],
         );
         assert!(format!("{later:#}").starts_with("favorites before 6 were handled: [{"));
+    }
+
+    #[test]
+    fn set_note_parses_and_conflicts_with_tag_flags() {
+        let cli = Cli::try_parse_from(["wx", "favorites", "set", "7", "--note", "line 1\nline 2"])
+            .unwrap();
+        match cli.command {
+            Command::Favorites {
+                command:
+                    FavoriteCommand::Set {
+                        id,
+                        note,
+                        add_tags,
+                        remove_tags,
+                    },
+            } => {
+                assert_eq!(id, 7);
+                assert_eq!(note.as_deref(), Some("line 1\nline 2"));
+                assert!(add_tags.is_empty());
+                assert!(remove_tags.is_empty());
+            }
+            _ => panic!("expected favorites set"),
+        }
+
+        for argv in [
+            [
+                "wx",
+                "favorites",
+                "set",
+                "7",
+                "--note",
+                "x",
+                "--add-tag",
+                "Work",
+            ]
+            .as_slice(),
+            [
+                "wx",
+                "favorites",
+                "set",
+                "7",
+                "--note",
+                "x",
+                "--remove-tag",
+                "Work",
+            ]
+            .as_slice(),
+            [
+                "wx",
+                "favorites",
+                "set",
+                "7",
+                "--note",
+                "x",
+                "--add-tag",
+                "A",
+                "--remove-tag",
+                "B",
+            ]
+            .as_slice(),
+        ] {
+            assert!(
+                Cli::try_parse_from(argv).is_err(),
+                "expected conflict for {argv:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn set_note_calls_put_note_route_and_sets_outcome_exit_codes() {
+        use axum::{extract::State, routing::put, Json, Router};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone)]
+        struct MockState {
+            seen: Arc<Mutex<Vec<Value>>>,
+            outcome: Arc<Mutex<&'static str>>,
+        }
+
+        let state = MockState {
+            seen: Arc::new(Mutex::new(vec![])),
+            outcome: Arc::new(Mutex::new("applied")),
+        };
+        let app = Router::new()
+            .route(
+                "/v1/accounts/one/favorites/7/note",
+                put(
+                    |State(state): State<MockState>, Json(body): Json<Value>| async move {
+                        state.seen.lock().unwrap().push(body);
+                        let status = *state.outcome.lock().unwrap();
+                        let copy_id = (status == "conflict_copy").then_some(42);
+                        Json(json!({
+                            "id": 7,
+                            "outcome": status,
+                            "conflictCopyId": copy_id,
+                            "serviceCode": null,
+                            "profileError": null
+                        }))
+                    },
+                ),
+            )
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "test-token",
+            Some("one".into()),
+        );
+
+        for (status, expected_exit) in [
+            ("applied", 0),
+            ("conflict_copy", 0),
+            ("refused", 9),
+            ("unconfirmed", 8),
+        ] {
+            *state.outcome.lock().unwrap() = status;
+            outcome::set_exit(0);
+            let value = run(
+                &remote,
+                FavoriteCommand::Set {
+                    id: 7,
+                    note: Some(format!("body-{status}")),
+                    add_tags: vec![],
+                    remove_tags: vec![],
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(value["outcome"], status);
+            assert_eq!(outcome::exit(), expected_exit);
+            if status == "conflict_copy" {
+                assert_eq!(value["conflictCopyId"], 42);
+            }
+        }
+        outcome::set_exit(0);
+        assert_eq!(
+            *state.seen.lock().unwrap(),
+            vec![
+                json!({ "text": "body-applied" }),
+                json!({ "text": "body-conflict_copy" }),
+                json!({ "text": "body-refused" }),
+                json!({ "text": "body-unconfirmed" }),
+            ]
+        );
+        server.abort();
     }
 }

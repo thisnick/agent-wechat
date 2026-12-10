@@ -268,7 +268,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "favorite_change_uncertain",
     ),
-    (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_DETAILS_FAILED,
+        502,
+        "favorite_details_failed",
+    ),
+    (
+        codes::FAVORITE_DETAILS_INCOMPLETE,
+        409,
+        "favorite_details_incomplete",
+    ),
     (
         codes::FAVORITE_MEDIA_UNAVAILABLE,
         409,
@@ -279,7 +288,13 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "favorite_media_upload_failed",
     ),
+    (codes::FAVORITE_NOT_A_NOTE, 400, "favorite_not_a_note"),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
+    (
+        codes::FAVORITE_NOTE_CONFLICT_UNSAVED,
+        409,
+        "favorite_note_conflict_unsaved",
+    ),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
         500,
@@ -288,8 +303,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::FAVORITE_TAG_NOT_FOUND, 404, "favorite_tag_not_found"),
     (
         codes::FAVORITES_SECURITY_CHECK_REQUIRED,
-        500,
-        "operation_failed",
+        409,
+        "favorites_security_check_required",
     ),
     (
         codes::FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS,
@@ -1259,6 +1274,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
         400,
         "unsupported_favorite_message_type",
+    ),
+    (
+        codes::UNSUPPORTED_FAVORITE_NOTE,
+        400,
+        "unsupported_favorite_note",
     ),
     (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,

@@ -76,6 +76,7 @@ const CALLS = {
   addFavorite: (c) => [c.addFavorite(A, { messageId: "m" }), c.addFavorite(A, { text: "t" }), c.addFavorite(A, { note: { text: "n" } })],
   deleteFavorite: (c) => c.deleteFavorite(A, 1),
   updateFavoriteTags: (c) => c.updateFavoriteTags(A, 1, { addTags: [] }),
+  editFavoriteNote: (c) => c.editFavoriteNote(A, 1, "n"),
   renameFavoriteTag: (c) => c.renameFavoriteTag(A, 1, "n"),
   deleteFavoriteTag: (c) => c.deleteFavoriteTag(A, 1),
   contactRequest: (c) => c.contactRequest(A, "r"),

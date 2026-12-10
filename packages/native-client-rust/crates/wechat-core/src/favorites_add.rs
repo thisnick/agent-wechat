@@ -60,6 +60,7 @@ use media::FavoriteMediaBytes;
 
 #[path = "favorites_add_note.rs"]
 mod note;
+pub(super) use note::check_note_text;
 
 /// Durable intent of the profile writes an add makes.
 const ADD_INTENT: &str = "favorites-add";

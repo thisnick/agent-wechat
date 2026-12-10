@@ -13,11 +13,13 @@ use std::collections::BTreeSet;
 
 mod adds;
 mod changes;
+mod edits;
 mod read;
 mod search;
 mod xml;
 pub use adds::*;
 pub use changes::*;
+pub use edits::*;
 pub use read::*;
 pub use search::*;
 

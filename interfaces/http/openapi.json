@@ -2576,9 +2576,81 @@
         ],
         "type": "object"
       },
+      "FavoriteNoteChange": {
+        "description": "The outcome of editing a favorite note's text.",
+        "properties": {
+          "conflictCopyId": {
+            "description": "Server ID of the conflict-copy note when `outcome` is `conflict_copy`;\nnull otherwise.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "ID of the edited note.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteNoteChangeOutcome",
+            "description": "What happened."
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat answered; null when\nit was, or when nothing needed storing. The next sync updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused the edit or the conflict copy;\nnull otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "conflictCopyId",
+          "serviceCode",
+          "profileError"
+        ],
+        "type": "object"
+      },
+      "FavoriteNoteChangeOutcome": {
+        "description": "What happened to a favorite note edit.",
+        "oneOf": [
+          {
+            "const": "applied",
+            "description": "WeChat replaced the note's text.",
+            "type": "string"
+          },
+          {
+            "const": "conflict_copy",
+            "description": "The note changed elsewhere (service code -435): the edit was saved as a\nnew conflict-copy note (`conflictCopyId`) and the original note was left\nuntouched.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "WeChat refused the edit or the conflict copy; `serviceCode` gives its\nresult.",
+            "type": "string"
+          },
+          {
+            "const": "unconfirmed",
+            "description": "WeChat's answer was lost and the sync that followed did not show the\nchange or conflict copy. Repeating the edit after a pending conflict\ncopy resends the copy with the same client ID instead of creating a\nsecond one.",
+            "type": "string"
+          }
+        ]
+      },
       "FavoriteNoteInput": {
         "additionalProperties": false,
-        "description": "A note to make in Favorites.",
+        "description": "A note's text, to make a note in Favorites or to replace a note's text.",
         "properties": {
           "text": {
             "description": "The note's text. Each line becomes a paragraph; empty lines are kept.\nAt most 100,000 characters, and 10,000 in one line.",
@@ -15072,6 +15144,75 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteTagsChange"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/note": {
+      "put": {
+        "operationId": "setFavoriteNote",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteNoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteNoteChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit. If the note changed elsewhere (-435), saves the edit as a conflict-copy note and leaves the original untouched.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteNoteChange"
           }
         ]
       }

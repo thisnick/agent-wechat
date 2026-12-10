@@ -6,9 +6,23 @@ use quick_xml::{events::Event, Reader};
 const MAX_ELEMENTS: usize = 100_000;
 const MAX_DEPTH: usize = 64;
 
+/// The `<version>` element of a `<favitem>` document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum XmlVersion {
+    /// No `<version>` element was present.
+    #[default]
+    Absent,
+    /// A `<version>` element with this unsigned 32-bit value.
+    Valid(u32),
+    /// A `<version>` element whose text is not a `u32`.
+    Invalid,
+}
+
 /// Fields read from one `<favitem>` document.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct FavoriteFields {
+    /// `<favitem><version>`, as parsed for edit gating.
+    pub version: XmlVersion,
     /// The `sourceid` attribute of `<source>`, as the official client writes
     /// it, else a `<source><sourceid>` element, else empty.
     pub source_id: String,
@@ -84,6 +98,12 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
             Event::End(_) => {
                 let leaf = std::mem::take(&mut text);
                 match stack.join("/").as_str() {
+                    "favitem/version" => {
+                        out.version = match leaf.trim().parse::<u32>() {
+                            Ok(version) => XmlVersion::Valid(version),
+                            Err(_) => XmlVersion::Invalid,
+                        };
+                    }
                     "favitem/source/sourceid" => out.source_id = leaf,
                     "favitem/source/fromusr" => out.from_user = leaf,
                     "favitem/source/realchatname" => out.real_chat_name = leaf,
@@ -126,11 +146,38 @@ mod tests {
         assert_eq!(
             fields,
             FavoriteFields {
+                version: XmlVersion::Absent,
                 source_id: "1234".into(),
                 from_user: "wxid_synthetic".into(),
                 real_chat_name: String::new(),
                 tag_ids: vec![7, u32::MAX],
             }
+        );
+    }
+
+    #[test]
+    fn reads_xml_version_values() {
+        assert_eq!(
+            parse("<favitem type=\"18\"><version>3</version></favitem>")
+                .unwrap()
+                .version,
+            XmlVersion::Valid(3)
+        );
+        assert_eq!(
+            parse("<favitem type=\"18\"><version> 0 </version></favitem>")
+                .unwrap()
+                .version,
+            XmlVersion::Valid(0)
+        );
+        assert_eq!(
+            parse("<favitem type=\"18\"/>").unwrap().version,
+            XmlVersion::Absent
+        );
+        assert_eq!(
+            parse("<favitem type=\"18\"><version>bad</version></favitem>")
+                .unwrap()
+                .version,
+            XmlVersion::Invalid
         );
     }
 

@@ -28,9 +28,10 @@ mod favorites;
 pub use favorites::{
     Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage,
     FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
-    FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
-    FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
-    FavoriteTagsChange, FavoriteType, FavoriteUsage, FavoritesReport,
+    FavoriteLocation, FavoriteNoteChange, FavoriteNoteChangeOutcome, FavoriteSource,
+    FavoriteStatus, FavoriteSummary, FavoriteTag, FavoriteTagAction, FavoriteTagEdit,
+    FavoriteTagName, FavoriteTagRef, FavoriteTags, FavoriteTagsChange, FavoriteType, FavoriteUsage,
+    FavoritesReport,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;
@@ -238,6 +239,9 @@ pub struct CoreShared {
     pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
     /// Favorites sync runs and the latest usage, in memory only.
     pub(crate) favorite_runs: Mutex<favorites::FavoritesMemory>,
+    /// Wall clock (Unix seconds) for temporary operational record lifetimes,
+    /// injectable in tests without sleeping.
+    pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -436,6 +440,21 @@ impl Core {
         storage_key: Option<&std::path::Path>,
         upstream: Arc<dyn crate::upstream::Upstream>,
     ) -> Result<Arc<Self>> {
+        Self::with_upstream_and_clock(
+            store,
+            storage_key,
+            upstream,
+            Arc::new(|| chrono::Utc::now().timestamp()),
+        )
+    }
+    /// Same as [`Self::with_upstream`], using `clock` (Unix seconds) for
+    /// temporary operational record lifetimes and sweeps.
+    pub(crate) fn with_upstream_and_clock(
+        store: Arc<Store>,
+        storage_key: Option<&std::path::Path>,
+        upstream: Arc<dyn crate::upstream::Upstream>,
+        clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    ) -> Result<Arc<Self>> {
         crate::upstream::validate_store(&store, upstream.kind())?;
         let default = store.root.join("storage-key");
         let path = storage_key.unwrap_or(&default);
@@ -512,6 +531,7 @@ impl Core {
                 upload_notices: Mutex::new(Default::default()),
                 moments: Mutex::new(Default::default()),
                 favorite_runs: Mutex::new(Default::default()),
+                clock,
             }),
         });
         for account in core.store.accounts()? {
@@ -529,6 +549,7 @@ impl Core {
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;
+            core.sweep_expired_favorite_note_conflicts(&account.id)?;
             if let Some(call_id) = core.store.unresolved_call(&account.id)? {
                 core.call_service(&account.id)?
                     .recover_unknown(&account.id, &call_id)?;
@@ -541,7 +562,7 @@ impl Core {
             let _ = core.repair_message_forwards(&account.id);
             let _ = core.refresh_incoming_groups(&account.id, false);
             let _ = core.refresh_big_xml(&account.id, false);
-            let _ = core.settle_stale_streaming_voices(&account.id, chrono::Utc::now().timestamp());
+            let _ = core.settle_stale_streaming_voices(&account.id, core.now_unix());
         }
         Ok(core)
     }
