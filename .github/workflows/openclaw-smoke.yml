@@ -1,0 +1,54 @@
+name: OpenClaw smoke
+on:
+  pull_request:
+    paths:
+      - 'packages/openclaw-extension/**'
+      - 'packages/shared/**'
+      - '.github/workflows/openclaw-smoke.yml'
+      - 'package.json'
+      - '.node-version'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+permissions:
+  contents: read
+concurrency:
+  group: openclaw-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  openclaw-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [model, media-model, tools, voice-current]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @agent-wechat/agent-wechat... build
+      - name: Install current Gateway for voice boundary regression
+        if: matrix.suite == 'voice-current'
+        run: npm install --prefix "$RUNNER_TEMP/openclaw-voice-current" --ignore-scripts --no-audit --no-fund openclaw@2026.11.1
+      - name: Validate pinned Gateway and model integration
+        env:
+          SMOKE_SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SMOKE_SUITE" in
+            model|media-model) node "packages/openclaw-extension/test/smoke/${SMOKE_SUITE}.mjs" ;;
+            voice-current)
+              OPENCLAW_TEST_SDK_ROOT="$RUNNER_TEMP/openclaw-voice-current/node_modules/openclaw" node packages/openclaw-extension/test/smoke/conference-model.mjs
+              ;;
+            tools)
+              node packages/openclaw-extension/test/smoke/gateway.mjs
+              node packages/openclaw-extension/test/smoke/conference-model.mjs
+              node packages/openclaw-extension/test/smoke/history-model.mjs
+              node packages/openclaw-extension/test/smoke/recall-model.mjs
+              node packages/openclaw-extension/test/smoke/archive-tools.mjs
+              ;;
+            *) echo "Unknown smoke suite: $SMOKE_SUITE" >&2; exit 1 ;;
+          esac

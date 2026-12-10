@@ -7,6 +7,11 @@ import runpy
 import tempfile
 import unittest
 
+try:
+    import yaml
+except ImportError:  # pragma: no cover - optional outside Ubuntu CI runners
+    yaml = None
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 cache_digest = runpy.run_path(str(Path(__file__).with_name("cache-key.py")))["cache_digest"]
 
@@ -148,13 +153,17 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         ):
             self.assertIn(setting, native)
         blocks = self.rust_cache_blocks(native)
-        self.assertEqual(len(blocks), 1)
+        self.assertEqual(len(blocks), 2)
         self.assertIn(f"key-prefix: {self.PRODUCER_PREFIX}", blocks[0])
         self.assertIn("shared-key: true", blocks[0])
         self.assertIn(
             "save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test' }}",
             blocks[0],
         )
+        # ts-smoke fast path reuses the shared native test cache read-only.
+        self.assertIn(f"key-prefix: {self.SHARED_PREFIX}", blocks[1])
+        self.assertIn("shared-key: true", blocks[1])
+        self.assertIn("save-if: false", blocks[1])
 
         for name, expected_uses in [
             ("soak.yml", 1),
@@ -194,6 +203,245 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         saves = re.findall(r"if:\s*([^\n]+)\n\s+uses:\s*actions/cache/save@v6", ui)
         self.assertEqual(len(saves), 1)
         self.assertIn("github.event_name != 'pull_request'", saves[0])
+
+    def test_distribution_split_workflows_and_yaml_validity(self):
+        workflows = REPO_ROOT / ".github/workflows"
+        self.assertFalse((workflows / "native-distribution.yml").exists())
+        expected = [
+            "openclaw-smoke.yml",
+            "native-dist-linux.yml",
+            "native-dist-windows.yml",
+            "native-dist-macos.yml",
+        ]
+        for name in expected:
+            self.assertTrue((workflows / name).is_file(), f"missing {name}")
+
+        ci = self.read_workflow("ci.yml")
+        self.assertNotIn("native-distribution.yml", ci)
+        for name in expected:
+            self.assertIn(f".github/workflows/{name}", ci)
+
+        if yaml is not None:
+            for path in sorted(workflows.glob("*.yml")):
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
+                self.assertIsInstance(data, dict, str(path))
+                self.assertIn("jobs", data, str(path))
+            for path in sorted((REPO_ROOT / ".github/actions").glob("*/action.yml")):
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
+                self.assertIsInstance(data, dict, str(path))
+
+    def test_distribution_workflows_narrow_ci_scripts_and_negate_tests_safely(self):
+        for name in (
+            "native-dist-linux.yml",
+            "native-dist-windows.yml",
+            "native-dist-macos.yml",
+            "openclaw-smoke.yml",
+        ):
+            text = self.read_workflow(name)
+            self.assertNotIn("scripts/ci/**", text, name)
+
+        for name in ("native-dist-linux.yml", "native-dist-windows.yml", "native-dist-macos.yml"):
+            text = self.read_workflow(name)
+            # dorny/paths-filter@v4 requires some-with-excludes for '!' negations.
+            self.assertIn("predicate-quantifier: 'some-with-excludes'", text, name)
+            self.assertIn("'!packages/native-client-rust/**/tests/**'", text, name)
+            self.assertIn("'!packages/native-client-rust/**/*_tests.rs'", text, name)
+            self.assertIn("'!packages/native-client-rust/**/tests.rs'", text, name)
+            self.assertIn("'!packages/client-ui/scenes/**'", text, name)
+            self.assertIn("'!packages/client-ui/scripts/**'", text, name)
+            self.assertIn("'!packages/client-ui/journeys/**'", text, name)
+            if yaml is not None:
+                data = yaml.safe_load(text)
+                on_block = data.get("on") or data.get(True)
+                pr_paths = on_block["pull_request"]["paths"]
+                if name == "native-dist-linux.yml":
+                    self.assertIn("!packages/native-client-rust/**/tests/**", pr_paths)
+                else:
+                    # Windows and macOS still trigger on test-only PRs to run unit tests.
+                    self.assertIn("packages/native-client-rust/**", pr_paths)
+                    self.assertNotIn("!packages/native-client-rust/**/tests/**", pr_paths)
+
+    def test_macos_folded_platform_tests_and_windows_parallel_tests(self):
+        portable = self.read_workflow("native-portable.yml")
+        windows_dist = self.read_workflow("native-dist-windows.yml")
+        macos_dist = self.read_workflow("native-dist-macos.yml")
+
+        # macOS platform-tests are folded into build (not in standalone platform-tests).
+        if yaml is not None:
+            data = yaml.safe_load(portable)
+            pt_matrix = str(data["jobs"]["platform-tests"]["strategy"]["matrix"])
+            self.assertNotIn("macos-latest", pt_matrix)
+            build_steps = data["jobs"]["build"]["steps"]
+            self.assertTrue(
+                any(
+                    step.get("uses") == "dtolnay/rust-toolchain@stable"
+                    and "clippy" in str(step.get("with", {}).get("components", ""))
+                    for step in build_steps
+                )
+            )
+            self.assertTrue(
+                any(
+                    step.get("if") == "runner.os == 'macOS'"
+                    and "-p wechat-platform -p wechat-media -p wechat-calls -p wechat-audio"
+                    in str(step.get("run", ""))
+                    for step in build_steps
+                )
+            )
+            self.assertTrue(
+                any(
+                    step.get("if") == "runner.os == 'macOS'"
+                    and "cargo clippy" in str(step.get("run", ""))
+                    and "-p wechat-calls -p wechat-audio" in str(step.get("run", ""))
+                    for step in build_steps
+                )
+            )
+            wt = data["jobs"]["windows-tests"]
+            self.assertEqual(wt["permissions"]["actions"], "read")
+            wt_runs = "\n".join(str(s.get("run", "")) for s in wt["steps"])
+            self.assertIn("cargo test --locked", wt_runs)
+            self.assertNotIn("cargo nextest run", wt_runs)
+            for skipped in (
+                "--skip retention::tests::",
+                "--skip retention::comment_tests::",
+                "--skip outgoing_recall::tests::",
+                "--skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races",
+            ):
+                self.assertIn(skipped, wt_runs)
+            self.assertIn("scripts/ci/wait-artifact.mjs", wt_runs)
+            self.assertIn("scripts/ci/artifact.mjs restore", wt_runs)
+            self.assertIn("scripts/smoke/simulator.mjs", wt_runs)
+
+            # Windows release cache renews on weekly schedule without saving empty target/.
+            rust_cache_step = next(
+                s for s in build_steps if s.get("uses") == "./.github/actions/rust-cache"
+            )
+            self.assertIn("github.event_name == 'schedule'", str(rust_cache_step.get("if", "")))
+            self.assertIn(
+                "inputs.windows_mode == 'release' && steps.native-executable.outputs.cache-hit != 'true'",
+                str(rust_cache_step.get("with", {}).get("save-if", "")),
+            )
+            exe_step = next(s for s in build_steps if s.get("id") == "native-executable")
+            self.assertIn("scripts/ci/cache-key.py", str(exe_step.get("with", {}).get("key", "")))
+            self.assertIn(
+                ".github/actions/rust-cache/**", str(exe_step.get("with", {}).get("key", ""))
+            )
+
+            wd = yaml.safe_load(windows_dist)
+            self.assertEqual(wd["jobs"]["portable-release"]["with"]["windows_mode"], "release")
+            self.assertEqual(wd["jobs"]["portable-tests"]["with"]["windows_mode"], "tests")
+            self.assertEqual(wd["jobs"]["portable-tests"]["permissions"]["actions"], "read")
+            self.assertEqual(wd["jobs"]["desktop"]["needs"], ["changes", "portable-release"])
+
+            md = yaml.safe_load(macos_dist)
+            self.assertEqual(md["jobs"]["portable"]["with"]["platforms"], "macos")
+            self.assertEqual(md["jobs"]["desktop"]["with"]["platforms"], "macos-arm64")
+        else:
+            self.assertIn("--skip retention::tests::", portable)
+            self.assertIn("windows_mode: release", windows_dist)
+            self.assertIn("windows_mode: tests", windows_dist)
+
+    def test_desktop_platforms_concurrency_and_release_macos_sequencing(self):
+        desktop = self.read_workflow("desktop.yml")
+        release = self.read_workflow("native-release.yml")
+        self.assertIn("${{ inputs.platforms || 'all' }}", desktop)
+        self.assertIn("toJSON(inputs.run_format) != 'false'", desktop)
+        if yaml is not None:
+            dd = yaml.safe_load(desktop)
+            self.assertIn("inputs.platforms", dd["concurrency"]["group"])
+            for job_id in (
+                "build-macos-arm64",
+                "build-windows-x64",
+                "build-linux-x64",
+                "build-windows-arm64",
+                "build-linux-arm64",
+            ):
+                self.assertIn("inputs.platforms", str(dd["jobs"][job_id].get("if", "")))
+
+            rd = yaml.safe_load(release)
+            self.assertEqual(rd["jobs"]["portable-macos"]["with"]["platforms"], "macos")
+            self.assertEqual(rd["jobs"]["portable-windows"]["with"]["platforms"], "windows")
+            self.assertEqual(rd["jobs"]["desktop"]["with"]["platforms"], "non-macos")
+            self.assertEqual(rd["jobs"]["desktop"]["with"]["run_format"], True)
+            self.assertEqual(
+                rd["jobs"]["desktop"]["with"]["native_artifact_jobs"],
+                "build, portable-windows / build",
+            )
+            self.assertEqual(
+                rd["jobs"]["desktop-macos"]["needs"],
+                ["plan", "reserve-tag", "portable-macos"],
+            )
+            self.assertEqual(rd["jobs"]["desktop-macos"]["with"]["platforms"], "macos-arm64")
+            self.assertEqual(rd["jobs"]["desktop-macos"]["with"]["run_format"], False)
+            self.assertEqual(
+                rd["jobs"]["desktop-macos"]["with"]["native_artifact_jobs"],
+                "portable-macos / build",
+            )
+            self.assertIn("portable-macos", rd["jobs"]["prepare"]["needs"])
+            self.assertIn("portable-windows", rd["jobs"]["prepare"]["needs"])
+            self.assertIn("desktop-macos", rd["jobs"]["prepare"]["needs"])
+
+    def test_native_client_ts_smoke_fast_path(self):
+        native = self.read_workflow("native-client.yml")
+        self.assertIn("ts-smoke:", native)
+        self.assertIn("needs.changes.outputs.rust != 'true'", native)
+        self.assertIn("needs.changes.outputs.ts_smoke == 'true'", native)
+        if yaml is not None:
+            nd = yaml.safe_load(native)
+            ts_smoke = nd["jobs"]["ts-smoke"]
+            runs = "\n".join(str(s.get("run", "")) for s in ts_smoke["steps"])
+            self.assertIn("--profile test --locked", runs)
+            self.assertIn("scripts/smoke/simulator.mjs", runs)
+            self.assertIn("scripts/generate-types.sh --check", runs)
+            self.assertIn("pnpm client:smoke", runs)
+            self.assertIn("scripts/smoke/calls-api.mjs", runs)
+
+    def test_reusable_workflow_caller_permissions_cover_callees(self):
+        if yaml is None:
+            self.skipTest("PyYAML not available")
+        rank = {"none": 0, "read": 1, "write": 2}
+        workflows = {}
+        for path in sorted((REPO_ROOT / ".github/workflows").glob("*.yml")):
+            workflows[path.name] = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+        def normalize_perms(perms):
+            if isinstance(perms, dict):
+                return {k: rank[str(v)] for k, v in perms.items()}
+            return {}
+
+        def required_perms(wf_name, seen=()):
+            if wf_name in seen:
+                return {}
+            wf = workflows[wf_name]
+            wf_perms = normalize_perms(wf.get("permissions"))
+            needed = dict(wf_perms)
+            for job in (wf.get("jobs") or {}).values():
+                job_perms = normalize_perms(job.get("permissions")) or wf_perms
+                for scope, level in job_perms.items():
+                    needed[scope] = max(needed.get(scope, 0), level)
+                uses = str(job.get("uses", ""))
+                if uses.startswith("./.github/workflows/"):
+                    sub = uses.split("/")[-1]
+                    for scope, level in required_perms(sub, seen + (wf_name,)).items():
+                        needed[scope] = max(needed.get(scope, 0), level)
+            return needed
+
+        for caller_name, wf in workflows.items():
+            wf_perms = normalize_perms(wf.get("permissions"))
+            for job_id, job in (wf.get("jobs") or {}).items():
+                uses = str(job.get("uses", ""))
+                if not uses.startswith("./.github/workflows/"):
+                    continue
+                callee_name = uses.split("/")[-1]
+                granted = normalize_perms(job.get("permissions")) or wf_perms
+                needed = required_perms(callee_name)
+                for scope, req_level in needed.items():
+                    if req_level == 0:
+                        continue
+                    self.assertGreaterEqual(
+                        granted.get(scope, 0),
+                        req_level,
+                        f"{caller_name}:{job_id} calling {callee_name} missing permission {scope}",
+                    )
 
 
 if __name__ == "__main__":

@@ -6,6 +6,14 @@ on:
       release:
         type: boolean
         default: false
+      platforms:
+        description: Which desktop platforms to build (all, linux-x64, windows-x64, macos-arm64, non-macos)
+        type: string
+        default: all
+      run_format:
+        description: Run cargo fmt --check on the desktop Tauri crate
+        type: boolean
+        default: true
       native_artifact_prefix:
         type: string
         default: ''
@@ -20,10 +28,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release && 'release' || 'validation' }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release && 'release' || 'validation' }}-${{ inputs.platforms || 'all' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   format:
+    if: toJSON(inputs.run_format) != 'false'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -40,10 +49,13 @@ jobs:
   #
   # When the caller builds the CLI in this run (native_artifact_prefix), these
   # jobs compile and test everything that doesn't run the CLI, then wait for
-  # their own platform's CLI job. A release starts them alongside its CLI
-  # builds; PR validation starts them after, so the wait finds the job done.
+  # their own platform's CLI job. A release starts Linux and Windows desktop
+  # builds alongside their CLI builds and starts macOS desktop after portable
+  # finishes to stay within macOS runner concurrency; PR validation starts each
+  # OS's desktop build after its CLI job, so the wait finds the job done.
   build-macos-arm64:
     name: build
+    if: inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'macos-arm64'
     strategy:
       matrix:
         include:
@@ -282,6 +294,7 @@ jobs:
 
   build-windows-x64:
     name: build
+    if: inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'windows-x64' || inputs.platforms == 'non-macos'
     strategy:
       matrix:
         include:
@@ -295,6 +308,7 @@ jobs:
 
   build-linux-x64:
     name: build
+    if: inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'linux-x64' || inputs.platforms == 'non-macos'
     strategy:
       matrix:
         include:
@@ -311,7 +325,7 @@ jobs:
   # CLI artifacts for the three platforms above.
   build-windows-arm64:
     name: build
-    if: inputs.release || github.event_name == 'workflow_dispatch'
+    if: (inputs.release || github.event_name == 'workflow_dispatch') && (inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'non-macos')
     strategy:
       matrix:
         include:
@@ -325,7 +339,7 @@ jobs:
 
   build-linux-arm64:
     name: build
-    if: inputs.release || github.event_name == 'workflow_dispatch'
+    if: (inputs.release || github.event_name == 'workflow_dispatch') && (inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'non-macos')
     strategy:
       matrix:
         include:
