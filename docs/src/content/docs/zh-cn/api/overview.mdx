@@ -1,7 +1,7 @@
 ---
 title: HTTP API
 description: 发出第一个请求，然后了解 Daemon 的 /v1 API 如何组织、如何接收事件，以及如何安全地发送消息。
-sourceHash: "3153f0bef193"
+sourceHash: "83643a77d666"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -96,7 +96,7 @@ curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?n
 | `contact.updated`、`contacts.labels.updated` | 联系人或标签列表发生变化 | 设置了 `contactId` 时，按它重新读取该联系人；否则重新读取标签 |
 | `friend_request.updated` | 收到了好友申请或好友申请发生变化 | 重新读取好友申请 |
 | `account.updated`、`account.connection`、`account.settings_updated` | 登录、连接或 Daemon 设置发生变化 | 重新读取该账号 |
-| `operation.updated`、`send.updated`、`job.updated`、`media.ready` | 操作、发送或媒体任务有了进展，或附件可以读取了 | 按 `id` 或 `assetId` 读取 |
+| `operation.updated`、`send.updated`、`job.updated`、`media.ready` | 操作、发送或媒体任务有了进展，或附件可以读取了（联系人、头像、标签或群聊的刷新与同步只通知最终状态） | 按 `id` 或 `assetId` 读取 |
 | `favorites.sync`、`sticker-collections.changed`、`metadata.changed` | 收藏、表情，或获取到的联系人和群聊详情已保存 | 重新读取发生变化的内容 |
 | `moment_notice.committed`、`moment_notice.removed` | 朋友圈通知已保存或已被移除 | 使用 `data` 中的通知 |
 
