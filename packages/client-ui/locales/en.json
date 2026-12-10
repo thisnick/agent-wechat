@@ -1726,6 +1726,7 @@
     "mediaFailed": "Couldn’t load this attachment.",
     "mediaKeyMissing": "This attachment is missing its decryption key and can’t be downloaded.",
     "mediaNotFound": "This attachment wasn’t found in Favorites.",
+    "mediaPhotoTooLarge": "Photos larger than 25 MB can’t be downloaded.",
     "mediaQueueFull": "Too many downloads are running right now. Try again shortly.",
     "mediaSourceChanged": "This favorite changed on WeChat. Reload and try again.",
     "mediaUnsupported": "This attachment format isn’t supported for download.",

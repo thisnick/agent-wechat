@@ -452,7 +452,16 @@ test("cancelled downloads stay retryable pending views instead of permanent expi
   assert.equal(expiredErr.kind, "expired");
   assert.equal(expiredErr.retryable, false);
 
+  const photoTooLarge = classifyFavoriteMediaCode("image_size_limit", "unsupported", false);
+  assert.equal(photoTooLarge.kind, "unsupported");
+  assert.equal(photoTooLarge.retryable, false);
+  assert.match(photoTooLarge.message, /25 MB/i);
+
   const baseState = { assets: [], jobs: {}, starting: [], assetErrors: {}, loaded: true, loading: false, error: null };
+  const oversizedPhotoView = resolveFavoriteAssetView(makeAsset({ state: "unsupported", reason: "image_size_limit", retryable: false }), baseState);
+  assert.equal(oversizedPhotoView.kind, "unsupported");
+  assert.equal(oversizedPhotoView.retryable, false);
+  assert.match(oversizedPhotoView.error?.message ?? "", /25 MB/i);
   const cancelledAssetView = resolveFavoriteAssetView(makeAsset({ state: "cancelled", reason: "media_cancelled", retryable: true }), baseState);
   assert.equal(cancelledAssetView.kind, "pending");
   assert.equal(cancelledAssetView.retryable, true);

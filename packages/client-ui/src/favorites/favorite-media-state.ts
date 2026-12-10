@@ -86,6 +86,9 @@ export function classifyFavoriteMediaCode(
   if (code === "media_key_missing") {
     return { kind: "unsupported", code, message: t("favorites.mediaKeyMissing"), retryable: false };
   }
+  if (code === "image_size_limit") {
+    return { kind: "unsupported", code, message: t("favorites.mediaPhotoTooLarge"), retryable: false };
+  }
   if (code === "media_metadata_invalid" || code === "media_metadata_unavailable" || code === "unsupported_media" || code === "unsupported_media_variant") {
     return { kind: "unsupported", code, message: t("favorites.mediaUnsupported"), retryable: false };
   }
