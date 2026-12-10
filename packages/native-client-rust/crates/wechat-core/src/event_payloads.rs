@@ -426,6 +426,33 @@ impl EventPayload for MomentNoticeRemoved {
     const KIND: EventKind = EventKind::MomentNoticeRemoved;
 }
 
+/// Where a `moment_notice.read` change came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentNoticeReadOrigin {
+    /// Marked read locally through this daemon.
+    Local,
+    /// Marked read on another device of this account.
+    Remote,
+}
+
+/// Data of `moment_notice.read`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticeReadEvent {
+    /// Where the read came from: `local` or `remote`.
+    pub origin: MomentNoticeReadOrigin,
+    /// Highest notice creation time marked read, in Unix seconds, or null when
+    /// every unread notice was marked read without a time cutoff.
+    pub up_to: Option<u32>,
+    /// How many stored unread notices were marked read.
+    #[ts(type = "number")]
+    pub updated: usize,
+}
+impl EventPayload for MomentNoticeReadEvent {
+    const KIND: EventKind = EventKind::MomentNoticeRead;
+}
+
 /// What marking a chat read changed, as `thread.read-state` reports it.
 pub(crate) fn read_effect(
     projection: &wechat_profile::ThreadReadProjection,

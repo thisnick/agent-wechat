@@ -6519,6 +6519,31 @@
         ],
         "type": "object"
       },
+      "MomentNoticeReadSyncState": {
+        "description": "Outcome of the cross-device `MomentsUnreadMsgStatus` notification after\nmarking local Moments notices read.",
+        "oneOf": [
+          {
+            "const": "not_needed",
+            "description": "No notification was needed because no notice with a positive creation\ntime is stored in the profile.",
+            "type": "string"
+          },
+          {
+            "const": "accepted",
+            "description": "WeChat accepted the `statusnotify` (opcode 7) notification.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "WeChat rejected the `statusnotify` notification with a nonzero service\ncode (see `serviceCode`).",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "Sending the `statusnotify` notification failed in transport or the\nupstream could not be reached. The local profile update still\nsucceeded; repeating the request will try notifying again.",
+            "type": "string"
+          }
+        ]
+      },
       "MomentNoticeReplyTo": {
         "description": "The comment a reply notice answers, as far as the notice names it.",
         "properties": {
@@ -6571,6 +6596,45 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "MomentNoticesRead": {
+        "description": "Result of marking stored Moments notices read (`POST /v1/accounts/{a}/moment-notices/read`).",
+        "properties": {
+          "remoteSync": {
+            "$ref": "#/components/schemas/MomentNoticeReadSyncState",
+            "description": "Whether other devices were notified via `MomentsUnreadMsgStatus`."
+          },
+          "serviceCode": {
+            "description": "WeChat's `BaseResponse` status code when the notification received a\nservice reply, or null otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "upTo": {
+            "description": "Highest notice creation time in the profile, in Unix seconds, or null\nwhen no notice with a positive timestamp is stored.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "updated": {
+            "description": "How many stored unread notices were marked read in the profile.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updated",
+          "upTo",
+          "remoteSync",
+          "serviceCode"
+        ],
         "type": "object"
       },
       "MomentPage": {
@@ -18070,6 +18134,56 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/MomentNoticePage"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moment-notices/read": {
+      "post": {
+        "operationId": "markMomentNoticesRead",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentNoticesRead"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read-state"
+            ]
+          }
+        ],
+        "summary": "Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentNoticesRead"
           }
         ]
       }

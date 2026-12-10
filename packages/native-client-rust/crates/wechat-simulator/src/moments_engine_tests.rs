@@ -380,3 +380,438 @@ fn a_post_must_name_this_account_and_a_contacts_post_cannot_be_deleted() {
         .unwrap_err();
     assert_eq!(error.to_string(), "auth_required");
 }
+
+#[test]
+fn moment_notices_read_notifications_and_remote_controls_are_handled() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-read-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+
+    let initial = engine.snapshot().unwrap();
+    assert_eq!(initial["accounts"][0]["moments"]["lastReadCutoff"], 0);
+    assert_eq!(initial["accounts"][0]["moments"]["readNotifications"], 0);
+
+    let reply = engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_050,
+                client_message_id: "moment-notices-read:1700000050:1".into(),
+            },
+        })
+        .unwrap();
+    assert_eq!(reply["accepted"], true);
+
+    // A lower cutoff keeps the higher monotonic watermark while counting the call.
+    engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_010,
+                client_message_id: "moment-notices-read:1700000010:2".into(),
+            },
+        })
+        .unwrap();
+    let after = engine.snapshot().unwrap();
+    assert_eq!(
+        after["accounts"][0]["moments"]["lastReadCutoff"],
+        1_700_000_050
+    );
+    assert_eq!(after["accounts"][0]["moments"]["readNotifications"], 2);
+    assert_eq!(after["requests"]["moment_notices_read"], 2);
+
+    // Invalid payloads and stale sessions are rejected.
+    let zero_cutoff = engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 0,
+                client_message_id: "moment-notices-read:0:1".into(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(
+        zero_cutoff.to_string(),
+        "invalid_moment_notices_read_notification"
+    );
+    let control_char = engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_050,
+                client_message_id: "bad\nid".into(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(
+        control_char.to_string(),
+        "invalid_moment_notices_read_notification"
+    );
+    let stale = Session {
+        account: "personal".into(),
+        generation: session.generation + 1,
+    };
+    let stale_err = engine
+        .request(Request::MomentNoticesRead {
+            session: stale,
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_050,
+                client_message_id: "stale".into(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(stale_err.to_string(), "auth_required");
+
+    // Remote device read controls queue AddMsg type 51 opcode 7 packets.
+    engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: Some(1_700_000_050),
+            notify: true,
+        })
+        .unwrap();
+    engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: None,
+            notify: true,
+        })
+        .unwrap();
+    let batch: SyncBatch = serde_json::from_value(
+        engine
+            .request(Request::Sync {
+                session: session.clone(),
+                cursor: vec![],
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let parsed: Vec<_> = batch
+        .commands
+        .iter()
+        .filter(|cmd| cmd.id == 5)
+        .map(|cmd| wechat_protocol::wire::decode_add_message(&cmd.payload, "sim_personal").unwrap())
+        .filter_map(|msg| {
+            wechat_protocol::read_control::parse_remote_moment_notices_read(&msg, "sim_personal")
+        })
+        .collect();
+    assert_eq!(
+        parsed,
+        vec![
+            wechat_protocol::read_control::RemoteMomentNoticesRead {
+                up_to: Some(1_700_000_050),
+            },
+            wechat_protocol::read_control::RemoteMomentNoticesRead { up_to: None },
+        ]
+    );
+}
+
+fn seed_profile_notices(
+    location: &wechat_profile::ProfileLocation,
+    keys: &wechat_profile::KeyFile,
+    timestamps: &[u32],
+) {
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "sim-moment-notices-seed".into(),
+    };
+    let writes: Vec<_> = timestamps
+        .iter()
+        .enumerate()
+        .map(|(idx, &create_time)| {
+            let mut staged = wechat_profile::stage_moment_notice(
+                &wechat_profile::MomentActionGroupInput {
+                    id: 9_000_000_000_000_000_001 + idx as u64,
+                    client_id: format!("sim-notice-{create_time}-{idx}"),
+                    current: wechat_profile::MomentActionInput {
+                        from_username: "sim_mei".into(),
+                        to_username: "sim_personal".into(),
+                        from_nickname: "Mei".into(),
+                        to_nickname: "Personal".into(),
+                        kind: wechat_profile::MOMENT_ACTION_LIKE,
+                        create_time,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                "sim_personal",
+            );
+            staged.create_time = create_time;
+            wechat_profile::MomentSyncWrite::Notice(staged)
+        })
+        .collect();
+    wechat_profile::apply_moments_sync(location, keys, &writes, &options).unwrap();
+}
+
+struct E2eHub {
+    _scratch: wechat_platform::PrivateTempDir,
+    engine: std::sync::Arc<Engine>,
+    core: std::sync::Arc<wechat_core::Core>,
+    location: wechat_profile::ProfileLocation,
+    keys: wechat_profile::KeyFile,
+    base: String,
+    token: &'static str,
+    client: reqwest::Client,
+}
+
+async fn setup_e2e_hub() -> E2eHub {
+    use std::sync::Arc;
+    const SIM_TOKEN: &str = "synthetic-sim-token-01234567890123456789";
+    const HUB_TOKEN: &str = "synthetic-hub-token-01234567890123456789";
+
+    let scratch = wechat_platform::private_tempdir("simulator-moments-read-e2e-").unwrap();
+    let root = crate::workspace::prepare(&scratch.path().join("sim")).unwrap();
+    let hub_dir = crate::workspace::hub_directory(&root).unwrap();
+    let engine = Arc::new(Engine::open(&root.join("remote.sqlite")).unwrap());
+    let (sim_router, _stopping) = crate::service::router(engine.clone(), SIM_TOKEN).unwrap();
+    let sim_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sim_addr = sim_listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(sim_listener, sim_router).await });
+
+    let store = Arc::new(wechat_store::Store::open(&hub_dir).unwrap());
+    let upstream =
+        Arc::new(crate::adapter::SimulatorUpstream::new(sim_addr, SIM_TOKEN.into()).unwrap());
+    let core = wechat_core::Core::with_upstream(store.clone(), None, upstream).unwrap();
+    core.configure_profile_format_key(&[9; 16]).unwrap();
+
+    let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub_addr = hub_listener.local_addr().unwrap();
+    let hub_router = wechat_api::router(core.clone(), HUB_TOKEN);
+    tokio::spawn(async move { axum::serve(hub_listener, hub_router).await });
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let api = format!("http://{hub_addr}/v1");
+    let created = client
+        .post(format!("{api}/accounts"))
+        .bearer_auth(HUB_TOKEN)
+        .json(&json!({"id": "personal"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+
+    let login_op: Value = client
+        .post(format!("{api}/accounts/personal/auth/login"))
+        .bearer_auth(HUB_TOKEN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let op_id = login_op["id"].as_str().unwrap().to_owned();
+    let mut approved = false;
+    let mut succeeded = false;
+    for _ in 0..200 {
+        let op: Value = client
+            .get(format!(
+                "{api}/accounts/personal/account-operations/{op_id}"
+            ))
+            .bearer_auth(HUB_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let state = op["state"].as_str().unwrap();
+        if state == "awaiting_scan" && !approved {
+            engine
+                .control(Control::Login {
+                    account: "personal".into(),
+                    status: LoginStatus::Approved,
+                })
+                .unwrap();
+            approved = true;
+        } else if state == "succeeded" {
+            succeeded = true;
+            break;
+        }
+        assert_ne!(state, "failed", "login failed: {op}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(succeeded, "simulator login did not settle");
+
+    let account = store.account("personal").unwrap();
+    let keys =
+        wechat_profile::KeyFile::load(store.root.join("accounts/personal/agent/profile-keys.json"))
+            .unwrap();
+    let location = wechat_profile::ProfileLocation::new(
+        account
+            .profile_path
+            .join("xwechat_files")
+            .join(&keys.account_binding),
+    )
+    .unwrap();
+
+    E2eHub {
+        _scratch: scratch,
+        engine,
+        core,
+        location,
+        keys,
+        base: format!("{api}/accounts/personal"),
+        token: HUB_TOKEN,
+        client,
+    }
+}
+
+impl E2eHub {
+    async fn sync(&self) {
+        let op: Value = self
+            .client
+            .post(format!("{}/sync", self.base))
+            .bearer_auth(self.token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let Some(id) = op["id"].as_str() else {
+            return;
+        };
+        for _ in 0..200 {
+            let status: Value = self
+                .client
+                .get(format!("{}/account-operations/{id}", self.base))
+                .bearer_auth(self.token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let state = status["state"].as_str().unwrap_or_default();
+            if state == "succeeded" {
+                return;
+            }
+            assert_ne!(state, "failed", "sync failed: {status}");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("sync operation {id} did not settle");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mark_moment_notices_read_syncs_through_http_api_and_simulator() {
+    let hub = setup_e2e_hub().await;
+
+    // Local mark-read: clears sns.db, emits moment_notice.read, and delivers opcode 7 to simulator.
+    seed_profile_notices(&hub.location, &hub.keys, &[1_700_000_010, 1_700_000_050]);
+    let resp = hub
+        .client
+        .post(format!("{}/moment-notices/read", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["updated"], 2);
+    assert_eq!(body["upTo"], 1_700_000_050);
+    assert_eq!(body["remoteSync"], "accepted");
+    assert_eq!(body["serviceCode"], 0);
+
+    let snap = hub.engine.snapshot().unwrap();
+    assert_eq!(
+        snap["accounts"][0]["moments"]["lastReadCutoff"],
+        1_700_000_050
+    );
+    assert_eq!(snap["accounts"][0]["moments"]["readNotifications"], 1);
+
+    let unread: Value = hub
+        .client
+        .get(format!("{}/moment-notices?unread=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unread["items"].as_array().unwrap().len(), 0);
+
+    // Remote mark-read with a partial cutoff followed by clear-all via NewSync.
+    seed_profile_notices(&hub.location, &hub.keys, &[1_700_000_100, 1_700_000_200]);
+    hub.engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: Some(1_700_000_100),
+            notify: false,
+        })
+        .unwrap();
+    hub.sync().await;
+
+    let unread_after_partial: Value = hub
+        .client
+        .get(format!("{}/moment-notices?unread=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unread_after_partial["items"].as_array().unwrap().len(), 1);
+    assert_eq!(unread_after_partial["items"][0]["at"], 1_700_000_200);
+
+    hub.engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: None,
+            notify: false,
+        })
+        .unwrap();
+    hub.sync().await;
+
+    let unread_after_clear: Value = hub
+        .client
+        .get(format!("{}/moment-notices?unread=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unread_after_clear["items"].as_array().unwrap().len(), 0);
+
+    let events: Value = hub
+        .client
+        .get(format!("{}/events", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let read_events: Vec<&Value> = events["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "moment_notice.read")
+        .collect();
+    assert_eq!(read_events.len(), 3);
+    assert_eq!(read_events[0]["data"]["origin"], "local");
+    assert_eq!(read_events[0]["data"]["upTo"], 1_700_000_050);
+    assert_eq!(read_events[0]["data"]["updated"], 2);
+    assert_eq!(read_events[1]["data"]["origin"], "remote");
+    assert_eq!(read_events[1]["data"]["upTo"], 1_700_000_100);
+    assert_eq!(read_events[1]["data"]["updated"], 1);
+    assert_eq!(read_events[2]["data"]["origin"], "remote");
+    assert!(read_events[2]["data"]["upTo"].is_null());
+    assert_eq!(read_events[2]["data"]["updated"], 1);
+    hub.core.shutdown();
+}

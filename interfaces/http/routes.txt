@@ -897,6 +897,11 @@ response MomentNoticePage.items[].replyTo.user | string, required, nullable | It
 response MomentNoticePage.items[].text | string, required | Comment text; empty for a like.
 response MomentNoticePage.items[].unread | boolean, required | Whether it is unread. Notices of a muted post arrive read.
 response MomentNoticePage.next | string, required, nullable | The `before` value for the next page, or null at the end.
+response MomentNoticesRead | object | Result of marking stored Moments notices read (`POST /v1/accounts/{a}/moment-notices/read`).
+response MomentNoticesRead.remoteSync | string, required, values not_needed|accepted|rejected|failed | Whether other devices were notified via `MomentsUnreadMsgStatus`.
+response MomentNoticesRead.serviceCode | integer, required, nullable, format int32 | WeChat's `BaseResponse` status code when the notification received a service reply, or null otherwise.
+response MomentNoticesRead.upTo | integer, required, nullable, min 0, format uint32 | Highest notice creation time in the profile, in Unix seconds, or null when no notice with a positive timestamp is stored.
+response MomentNoticesRead.updated | integer, required, min 0, format uint | How many stored unread notices were marked read in the profile.
 response MomentPage | object | A page of the feed or an album, newest first.
 response MomentPage.items | array of object, required | Posts, newest first.
 response MomentPage.items[] | object | A Moments post.
@@ -2901,6 +2906,7 @@ route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
+route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.

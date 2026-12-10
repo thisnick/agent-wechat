@@ -1,7 +1,8 @@
 //! Strict parsers for the read notices another device of the same account
-//! sends as AddMsg type 51 (`statusnotify` XML). Only the observed own-account
-//! to peer `lastMessage` form is recognized; every other control returns
-//! `None` so the caller can keep it opaque.
+//! sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes
+//! 1, 2 and 5, `lastMessage`) and Moments notice reads (opcode 7,
+//! `MomentsUnreadMsgStatus`). Every other control returns `None` so the caller
+//! can keep it opaque.
 use crate::wire::AddMessage;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -17,6 +18,15 @@ pub struct RemoteThreadRead {
     /// AddMsg notification time as its local clear cutoff; the JSON
     /// last-message time is not that cutoff.
     pub through_time: i64,
+}
+
+/// Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7,
+/// function `MomentsUnreadMsgStatus`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteMomentNoticesRead {
+    /// Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>`
+    /// is empty or `0` (meaning mark all unread notices read).
+    pub up_to: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -59,80 +69,175 @@ pub fn parse_remote_thread_exit_read(
     parse_thread_control(message, own_username, "5")
 }
 
+/// Return the Moments notice read cutoff from a self-to-self AddMsg type 51
+/// opcode 7 control whose function name is `MomentsUnreadMsgStatus`.
+///
+/// An empty `<arg>` or `<arg>0</arg>` yields `up_to: None` (mark all unread
+/// notices read); a positive canonical decimal `u32` timestamp yields
+/// `up_to: Some(cutoff)`. Other opcode 7 functions, foreign-account controls
+/// and malformed arguments return `None`.
+pub fn parse_remote_moment_notices_read(
+    message: &AddMessage,
+    own_username: &str,
+) -> Option<RemoteMomentNoticesRead> {
+    let parse = || -> Result<RemoteMomentNoticesRead> {
+        ensure!(
+            message.message_type == 51
+                && valid_identity(own_username)
+                && message.from == own_username
+                && message.to == own_username
+                && message.peer == own_username
+                && message.outgoing
+                && message.created_at != 0,
+            UNSUPPORTED
+        );
+        let document = parse_status_document(&message.content)?;
+        let op = parse_status_op(&document, "7")?;
+        let children: Vec<_> = op.children().filter(|node| node.is_element()).collect();
+        ensure!(matches!(children.len(), 2 | 3), UNSUPPORTED);
+        if children.len() == 3 {
+            ensure!(
+                text_field(&children, "username")? == own_username,
+                UNSUPPORTED
+            );
+        }
+        ensure!(
+            text_field(&children, "name")? == "MomentsUnreadMsgStatus",
+            UNSUPPORTED
+        );
+        let arg = single_child(&children, "arg")?;
+        let up_to = if arg
+            .children()
+            .all(|child| child.is_text() && child.text().is_some_and(str::is_empty))
+        {
+            None
+        } else {
+            ensure!(
+                arg.children().count() == 1 && arg.children().all(|child| child.is_text()),
+                UNSUPPORTED
+            );
+            let raw = arg.text().context(UNSUPPORTED)?;
+            ensure!(
+                !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()),
+                UNSUPPORTED
+            );
+            let value = raw
+                .parse::<u32>()
+                .ok()
+                .filter(|value| value.to_string() == raw)
+                .context(UNSUPPORTED)?;
+            (value != 0).then_some(value)
+        };
+        Ok(RemoteMomentNoticesRead { up_to })
+    };
+    parse().ok()
+}
+
+fn valid_identity(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+}
+
+fn ordinary(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
+    node.tag_name().namespace().is_none()
+        && node.tag_name().name() == name
+        && node.namespaces().len() == 0
+}
+
+fn only_elements_and_spacing(node: roxmltree::Node<'_, '_>) -> bool {
+    node.children().all(|child| {
+        child.is_element()
+            || (child.is_text() && child.text().is_some_and(|text| text.trim().is_empty()))
+    })
+}
+
+fn parse_status_document(content: &[u8]) -> Result<roxmltree::Document<'_>> {
+    let xml = std::str::from_utf8(content)?;
+    ensure!(
+        xml.len() <= 1024 * 1024
+            && !xml.to_ascii_uppercase().contains("<!DOCTYPE")
+            && !xml.to_ascii_uppercase().contains("<!ENTITY"),
+        UNSUPPORTED
+    );
+    let document = roxmltree::Document::parse(xml)?;
+    ensure!(document.descendants().count() <= 4096, UNSUPPORTED);
+    Ok(document)
+}
+
+fn parse_status_op<'a, 'input>(
+    document: &'a roxmltree::Document<'input>,
+    operation: &str,
+) -> Result<roxmltree::Node<'a, 'input>> {
+    let root = document.root_element();
+    ensure!(
+        ordinary(root, "msg") && root.attributes().len() == 0 && only_elements_and_spacing(root),
+        UNSUPPORTED
+    );
+    let ops: Vec<_> = root.children().filter(|node| node.is_element()).collect();
+    ensure!(ops.len() == 1, UNSUPPORTED);
+    let op = ops[0];
+    ensure!(
+        ordinary(op, "op")
+            && op.attributes().len() == 1
+            && op.attributes().all(|attr| attr.namespace().is_none())
+            && op.attribute("id") == Some(operation)
+            && only_elements_and_spacing(op),
+        UNSUPPORTED
+    );
+    Ok(op)
+}
+
+fn single_child<'a, 'input>(
+    children: &[roxmltree::Node<'a, 'input>],
+    name: &str,
+) -> Result<roxmltree::Node<'a, 'input>> {
+    let nodes: Vec<_> = children
+        .iter()
+        .copied()
+        .filter(|node| ordinary(*node, name))
+        .collect();
+    ensure!(
+        nodes.len() == 1 && nodes[0].attributes().len() == 0,
+        UNSUPPORTED
+    );
+    Ok(nodes[0])
+}
+
+fn text_field<'a, 'input>(children: &[roxmltree::Node<'a, 'input>], name: &str) -> Result<&'a str> {
+    let node = single_child(children, name)?;
+    ensure!(
+        node.children().count() == 1 && node.children().all(|child| child.is_text()),
+        UNSUPPORTED
+    );
+    node.text().context(UNSUPPORTED)
+}
+
 fn parse_thread_control(
     message: &AddMessage,
     own_username: &str,
     operation: &str,
 ) -> Option<RemoteThreadRead> {
     let parse = || -> Result<RemoteThreadRead> {
-        let identity = |value: &str| {
-            !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
-        };
         ensure!(
             message.message_type == 51
-                && identity(own_username)
+                && valid_identity(own_username)
                 && message.from == own_username
                 && message.to != own_username
                 && message.peer == message.to
                 && message.outgoing
-                && identity(&message.to)
+                && valid_identity(&message.to)
                 && message.created_at != 0,
             UNSUPPORTED
         );
-        let xml = std::str::from_utf8(&message.content)?;
-        ensure!(
-            xml.len() <= 1024 * 1024
-                && !xml.to_ascii_uppercase().contains("<!DOCTYPE")
-                && !xml.to_ascii_uppercase().contains("<!ENTITY"),
-            UNSUPPORTED
-        );
-        let document = roxmltree::Document::parse(xml)?;
-        ensure!(document.descendants().count() <= 4096, UNSUPPORTED);
-        let root = document.root_element();
-        let ordinary = |node: roxmltree::Node<'_, '_>, name: &str| {
-            node.tag_name().namespace().is_none() && node.tag_name().name() == name
-        };
-        let no_mixed_text = |node: roxmltree::Node<'_, '_>| {
-            node.children()
-                .filter(|child| child.is_text())
-                .all(|child| child.text().is_some_and(|text| text.trim().is_empty()))
-        };
-        ensure!(
-            ordinary(root, "msg") && root.attributes().len() == 0 && no_mixed_text(root),
-            UNSUPPORTED
-        );
-        let ops: Vec<_> = root.children().filter(|node| node.is_element()).collect();
-        ensure!(ops.len() == 1, UNSUPPORTED);
-        let op = ops[0];
-        ensure!(
-            ordinary(op, "op")
-                && op.attributes().len() == 1
-                && op.attribute("id") == Some(operation)
-                && no_mixed_text(op),
-            UNSUPPORTED
-        );
+        let document = parse_status_document(&message.content)?;
+        let op = parse_status_op(&document, operation)?;
         let children: Vec<_> = op.children().filter(|node| node.is_element()).collect();
         ensure!(children.len() == 3, UNSUPPORTED);
-        let field = |name: &str| -> Result<&str> {
-            let nodes: Vec<_> = children
-                .iter()
-                .copied()
-                .filter(|node| ordinary(*node, name))
-                .collect();
-            ensure!(
-                nodes.len() == 1
-                    && nodes[0].attributes().len() == 0
-                    && nodes[0].children().count() == 1
-                    && nodes[0].children().all(|node| node.is_text()),
-                UNSUPPORTED
-            );
-            nodes[0].text().context(UNSUPPORTED)
-        };
         ensure!(
-            field("username")? == message.to && field("name")? == "lastMessage",
+            text_field(&children, "username")? == message.to
+                && text_field(&children, "name")? == "lastMessage",
             UNSUPPORTED
         );
-        let last: LastMessage = serde_json::from_str(field("arg")?)?;
+        let last: LastMessage = serde_json::from_str(text_field(&children, "arg")?)?;
         ensure!(
             last.server_id
                 .parse::<u64>()
@@ -272,6 +377,148 @@ mod tests {
                 _ => value.message_type = 1,
             };
             assert!(parse_remote_thread_read(&value, "self").is_none());
+        }
+    }
+
+    fn moment_read_message(xml: &str) -> AddMessage {
+        AddMessage {
+            from: "self".into(),
+            to: "self".into(),
+            peer: "self".into(),
+            sender_id: Some("self".into()),
+            outgoing: true,
+            server_message_id: Some("99".into()),
+            numbered1: 1,
+            message_type: 51,
+            content: xml.as_bytes().to_vec(),
+            content_text: Some(xml.to_owned()),
+            numbered6: 3,
+            numbered7: 1,
+            inline_data: vec![],
+            created_at: 100,
+            msgsource: None,
+            opaque11: None,
+            numbered13: None,
+            server_sequence: None,
+            raw: vec![],
+        }
+    }
+
+    #[test]
+    fn remote_moment_notices_read_decodes_independent_wire_fixture_and_all_valid_forms() {
+        // Independently hand-encoded AddMsg protobuf wire bytes (not produced
+        // by our encoder) carrying type 51 / opcode 7 / MomentsUnreadMsgStatus.
+        let xml = br#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg>1790000500</arg></op></msg>"#;
+        assert_eq!(xml.len(), 0x53);
+        let mut wire = vec![
+            0x08, 0x01, // 1: MsgId = 1
+            0x12, 0x06, 0x0a, 0x04, b's', b'e', b'l', b'f', // 2: FromUserName = "self"
+            0x1a, 0x06, 0x0a, 0x04, b's', b'e', b'l', b'f', // 3: ToUserName = "self"
+            0x20, 0x33, // 4: MsgType = 51
+            0x2a, 0x55, 0x0a, 0x53, // 5: Content (SKBuiltinString_t { 1: xml })
+        ];
+        wire.extend_from_slice(xml);
+        wire.extend_from_slice(&[
+            0x30, 0x03, // 6: Status = 3
+            0x38, 0x01, // 7: ImgStatus = 1
+            0x42, 0x04, 0x08, 0x00, 0x12, 0x00, // 8: ImgBuf = empty SKBuiltinBuffer_t
+            0x48, 0x64, // 9: CreateTime = 100
+            0x60, 0x63, // 12: NewMsgId = 99
+        ]);
+        let decoded = crate::wire::decode_add_message(&wire, "self").unwrap();
+        assert_eq!(
+            parse_remote_moment_notices_read(&decoded, "self"),
+            Some(RemoteMomentNoticesRead {
+                up_to: Some(1_790_000_500),
+            })
+        );
+        // Valid alternate XML forms: CDATA, explicit matching <username>, empty/0 arg.
+        for (xml, expected) in [
+            (
+                r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg><![CDATA[1790000500]]></arg></op></msg>"#,
+                Some(1_790_000_500),
+            ),
+            (
+                r#"<msg><op id="7"><username>self</username><name>MomentsUnreadMsgStatus</name><arg>4294967295</arg></op></msg>"#,
+                Some(u32::MAX),
+            ),
+            (
+                r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg/></op></msg>"#,
+                None,
+            ),
+            (
+                r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg></arg></op></msg>"#,
+                None,
+            ),
+            (
+                r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg><![CDATA[]]></arg></op></msg>"#,
+                None,
+            ),
+            (
+                r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg>0</arg></op></msg>"#,
+                None,
+            ),
+            (
+                "<msg>\n  <op id=\"7\">\n    <name>MomentsUnreadMsgStatus</name>\n    <arg>1</arg>\n  </op>\n</msg>",
+                Some(1),
+            ),
+        ] {
+            assert_eq!(
+                parse_remote_moment_notices_read(&moment_read_message(xml), "self"),
+                Some(RemoteMomentNoticesRead { up_to: expected }),
+                "{xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_moment_notices_read_rejects_other_functions_malformed_args_and_foreign_envelopes() {
+        let base = r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg>1790000500</arg></op></msg>"#;
+        for xml in [
+            base.replace("id=\"7\"", "id=\"1\""),
+            base.replace("id=\"7\"", "id=\"9\""),
+            base.replace("id=\"7\"", "id=\"11\""),
+            base.replace("MomentsUnreadMsgStatus", "MomentsTimelineStatus"),
+            base.replace("MomentsUnreadMsgStatus", "momentsunreadmsgstatus"),
+            base.replace("<name>", "<username>other</username><name>"),
+            base.replace("<name>", "<extra>self</extra><name>"),
+            base.replace("</op>", "<extra/></op>"),
+            base.replace("</msg>", "<op id=\"7\"/></msg>"),
+            base.replace("1790000500", "01"),
+            base.replace("1790000500", "00"),
+            base.replace("1790000500", "-1"),
+            base.replace("1790000500", "+1"),
+            base.replace("1790000500", " 10"),
+            base.replace("1790000500", "10 "),
+            base.replace("1790000500", " "),
+            base.replace("1790000500", "4294967296"),
+            base.replace("1790000500", "abc"),
+            base.replace("1790000500", "<nested/>"),
+            base.replace("1790000500", "1<!-- gap -->2"),
+            base.replace("<arg>1790000500</arg>", "<arg><!-- comment --></arg>"),
+            base.replace("<arg>1790000500</arg>", ""),
+            base.replace("<msg>", "<msg xmlns=\"urn:unknown\">"),
+            base.replace("<msg>", "<msg xmlns:x=\"urn:unknown\">"),
+            base.replace("<msg>", "<msg extra=\"1\">"),
+            base.replace("<arg>", "<arg extra=\"1\">"),
+            format!("<!DOCTYPE msg [<!ENTITY e SYSTEM 'file:///private'>]>{base}"),
+        ] {
+            assert!(
+                parse_remote_moment_notices_read(&moment_read_message(&xml), "self").is_none(),
+                "{xml}"
+            );
+        }
+        for mutation in 0..6 {
+            let mut value = moment_read_message(base);
+            match mutation {
+                0 => value.from = "foreign".into(),
+                1 => value.to = "peer".into(),
+                2 => value.peer = "peer".into(),
+                3 => value.outgoing = false,
+                4 => value.created_at = 0,
+                _ => value.message_type = 1,
+            }
+            assert!(parse_remote_moment_notices_read(&value, "self").is_none());
         }
     }
 }

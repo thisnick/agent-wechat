@@ -155,4 +155,24 @@ impl NativeClient {
         )
         .await
     }
+
+    /// Tell other devices of this account that Moments notices up to
+    /// `notification.max_create_time` were read (`statusnotify`, opcode 7).
+    pub async fn notify_moment_notices_read(
+        &self,
+        notification: &crate::MomentNoticesReadNotification,
+    ) -> Result<crate::SessionReadReply> {
+        let notification = notification.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    super::super::status_notify::CGI,
+                    Cow::Borrowed(super::super::status_notify::PATH),
+                    super::super::status_notify::moment_notices_read_request(state, &notification)?,
+                ))
+            },
+            |_, raw| super::super::status_notify::response(&raw),
+        )
+        .await
+    }
 }

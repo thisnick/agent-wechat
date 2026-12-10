@@ -1,9 +1,11 @@
-//! Reading Moments interaction notices (`SnsMessage_tmp3`).
-use super::sync::{notice_condition, retract_condition, MAX_WRITES};
+//! Reading and marking read Moments interaction notices (`SnsMessage_tmp3`).
+use super::sync::{
+    check_notice_message_table_if_present, notice_condition, retract_condition, MAX_WRITES,
+};
 use super::MomentSyncWrite;
-use crate::{ProfileError, ProfileReader, Result};
+use crate::{KeyFile, ProfileError, ProfileLocation, ProfileReader, Result, WriteOptions};
 use rusqlite::types::Value;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params_from_iter, Connection, TransactionBehavior};
 
 /// Most notices one read returns.
 pub const MAX_MOMENT_NOTICES: usize = 200;
@@ -301,4 +303,70 @@ impl ProfileReader {
         }
         Ok(found)
     }
+}
+
+/// What [`apply_moment_notices_read`] changed in `sns/sns.db`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MomentNoticesRead {
+    /// Number of `SnsMessage_tmp3` rows whose `is_unread` changed from nonzero
+    /// to `0`.
+    pub updated: usize,
+    /// Highest `create_time` across `SnsMessage_tmp3`, in Unix seconds, or `0`
+    /// when `sns/sns.db` or `SnsMessage_tmp3` is absent, empty, or holds no
+    /// positive `create_time`.
+    pub max_create_time: u32,
+}
+
+/// Mark unread Moments notices in `sns/sns.db` (`SnsMessage_tmp3`) as read and
+/// read `MAX(create_time)` in one SQLite transaction.
+///
+/// When `up_to` is `None` or `Some(0)`, every unread row (`is_unread != 0`) is
+/// marked read, matching the official Linux 4.1.13.26 client's local mark-read
+/// and incoming `MomentsUnreadMsgStatus` with an empty or `0` cutoff. When
+/// `up_to` is `Some(cutoff)` with `cutoff > 0`, only unread rows with
+/// `create_time <= cutoff` are marked read (newer rows and rows with `NULL`
+/// `create_time` stay unchanged).
+///
+/// Writes only `sns/sns.db` in one immediate transaction and is safe to repeat.
+/// When `sns/sns.db` or `SnsMessage_tmp3` is absent, does not create it and
+/// returns [`MomentNoticesRead::default()`]. Requires exclusive ownership and a
+/// durable intent.
+pub fn apply_moment_notices_read(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    up_to: Option<u32>,
+    options: &WriteOptions,
+) -> Result<MomentNoticesRead> {
+    crate::projection::ownership(location, keys, options)?;
+    let Some(relative) = crate::writer::find_database_if_present(location, "sns.db")? else {
+        return Ok(MomentNoticesRead::default());
+    };
+    let mut db = crate::writer::open_write(location, &relative, keys, options.allow_plaintext)?;
+    if !check_notice_message_table_if_present(&db, &relative)? {
+        return Ok(MomentNoticesRead::default());
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let updated = match up_to.filter(|&cutoff| cutoff > 0) {
+        Some(cutoff) => tx.execute(
+            "UPDATE SnsMessage_tmp3 SET is_unread=0 WHERE is_unread!=0 AND create_time<=?1",
+            [i64::from(cutoff)],
+        )?,
+        None => tx.execute(
+            "UPDATE SnsMessage_tmp3 SET is_unread=0 WHERE is_unread!=0",
+            [],
+        )?,
+    };
+    let max_raw: Option<i64> =
+        tx.query_row("SELECT MAX(create_time) FROM SnsMessage_tmp3", [], |r| {
+            r.get(0)
+        })?;
+    tx.commit()?;
+    let max_create_time = match max_raw {
+        Some(value) if value > 0 => u32::try_from(value).unwrap_or(u32::MAX),
+        _ => 0,
+    };
+    Ok(MomentNoticesRead {
+        updated,
+        max_create_time,
+    })
 }

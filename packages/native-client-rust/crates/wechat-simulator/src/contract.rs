@@ -108,6 +108,11 @@ pub enum Request {
         session: Session,
         notification: wechat_protocol::SessionReadNotification,
     },
+    /// Cross-device Moments notice read notification (`statusnotify`, opcode 7).
+    MomentNoticesRead {
+        session: Session,
+        notification: wechat_protocol::MomentNoticesReadNotification,
+    },
     Contacts {
         session: Session,
         ids: Vec<String>,
@@ -164,6 +169,7 @@ impl Request {
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
+            Self::MomentNoticesRead { .. } => "moment_notices_read",
             Self::Contacts { .. } => "contacts",
             Self::Avatar { .. } => "avatar",
             Self::GroupMutation { .. } => "group_mutation",
@@ -486,6 +492,17 @@ pub enum Control {
         /// The comment to delete, as `commentId` named it.
         #[serde(default)]
         comment: Option<i32>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Another device of this account marked Moments notices read. Delivered
+    /// as incoming `AddMsg` type 51 (`StatusNotify` opcode 7,
+    /// `MomentsUnreadMsgStatus`).
+    MomentNoticesRead {
+        account: String,
+        /// Cutoff in Unix seconds (`<arg>`), or omitted/0 to clear all unread notices.
+        #[serde(default)]
+        up_to: Option<u32>,
         #[serde(default = "yes")]
         notify: bool,
     },

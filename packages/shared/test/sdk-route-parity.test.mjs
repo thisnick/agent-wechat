@@ -181,6 +181,7 @@ const CALLS = {
   moment: (c) => c.moment(A, "123", { refresh: true }),
   momentMediaContent: (c) => c.momentMediaContent(A, "123", 0, { variant: "thumb" }),
   momentNotices: (c) => c.momentNotices(A, { unread: true, limit: 5 }),
+  markMomentNoticesRead: (c) => c.markMomentNoticesRead(A),
   likeMoment: (c) => c.likeMoment(A, "123"),
   unlikeMoment: (c) => c.unlikeMoment(A, "123"),
   commentMoment: (c) => c.commentMoment(A, "123", { text: "Nice", replyTo: "9" }, KEY),

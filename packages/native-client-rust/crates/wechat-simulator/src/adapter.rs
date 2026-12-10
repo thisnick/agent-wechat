@@ -181,6 +181,20 @@ impl Upstream for SimulatorUpstream {
             service_code: 0,
         })
     }
+    fn notify_moment_notices_read(
+        &self,
+        state: &mut AccountState,
+        notification: &wechat_protocol::MomentNoticesReadNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        let _: serde_json::Value = self.rpc(&Request::MomentNoticesRead {
+            session: self.session(state)?,
+            notification: notification.clone(),
+        })?;
+        Ok(wechat_protocol::SessionReadReply {
+            accepted: true,
+            service_code: 0,
+        })
+    }
     fn lookup_contacts_raw(&self, state: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
         self.rpc(&Request::Contacts {
             session: self.session(state)?,

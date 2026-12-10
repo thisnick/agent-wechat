@@ -347,6 +347,42 @@ pub struct MomentNoticeRemoved {
     pub comment_id: Option<String>,
 }
 
+/// Outcome of the cross-device `MomentsUnreadMsgStatus` notification after
+/// marking local Moments notices read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentNoticeReadSyncState {
+    /// No notification was needed because no notice with a positive creation
+    /// time is stored in the profile.
+    NotNeeded,
+    /// WeChat accepted the `statusnotify` (opcode 7) notification.
+    Accepted,
+    /// WeChat rejected the `statusnotify` notification with a nonzero service
+    /// code (see `serviceCode`).
+    Rejected,
+    /// Sending the `statusnotify` notification failed in transport or the
+    /// upstream could not be reached. The local profile update still
+    /// succeeded; repeating the request will try notifying again.
+    Failed,
+}
+
+/// Result of marking stored Moments notices read (`POST /v1/accounts/{a}/moment-notices/read`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticesRead {
+    /// How many stored unread notices were marked read in the profile.
+    #[ts(type = "number")]
+    pub updated: usize,
+    /// Highest notice creation time in the profile, in Unix seconds, or null
+    /// when no notice with a positive timestamp is stored.
+    pub up_to: Option<u32>,
+    /// Whether other devices were notified via `MomentsUnreadMsgStatus`.
+    pub remote_sync: MomentNoticeReadSyncState,
+    /// WeChat's `BaseResponse` status code when the notification received a
+    /// service reply, or null otherwise.
+    pub service_code: Option<i32>,
+}
+
 /// The `result` of a `moment_comment` operation.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
