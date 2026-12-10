@@ -246,4 +246,77 @@ export const momentsScenes = [
       await expect(page.getByPlaceholder(/Add a comment/)).toBeVisible();
     },
   },
+  {
+    name: "moments-composer",
+    route: "moments",
+    description: "The expanded Moments composer dialog with prefilled article fields, caption, visibility, and mentions over the Moments feed.",
+    viewports: ["desktop", "narrow"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "New post" })).toBeVisible();
+      await expect(page.getByText("Early coffee before heading out to the studio.")).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      // Verify own post menu offers Delete and opens the confirmation dialog (then cancel cleanly).
+      const ownCard = page.locator(`[data-moment-id="${world.ownPost}"]`);
+      await ownCard.getByRole("button", { name: "Post actions" }).click();
+      await expect(ownCard.getByRole("menuitem", { name: "View post" })).toBeVisible();
+      await ownCard.getByRole("menuitem", { name: "Delete" }).click();
+      const deleteDialog = page.getByRole("dialog", { name: "Delete this moment?" });
+      await expect(deleteDialog).toBeVisible();
+      await expect(deleteDialog.getByText("It will be removed from your album and everyone’s feed.")).toBeVisible();
+      await deleteDialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(deleteDialog).toBeHidden();
+
+      // Verify a friend's post menu does not expose Delete.
+      const friendCard = page.locator(`[data-moment-id="${world.heroPost}"]`);
+      await friendCard.getByRole("button", { name: "Post actions" }).click();
+      await expect(friendCard.getByRole("menuitem", { name: "View post" })).toBeVisible();
+      await expect(friendCard.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      // Scroll feed back to the top so the backdrop behind the modal is deterministic.
+      await page.locator(".moments-scroll").evaluate((el) => el.scrollTo(0, 0));
+
+      // Open the expanded composer in Article mode from the inline prompt card.
+      await page.locator(".moments-prompt-card").getByRole("button", { name: "Article" }).click();
+      const composer = page.getByRole("dialog", { name: "New moment" });
+      await expect(composer).toBeVisible();
+      await composer.getByPlaceholder("Say something about this…").fill("Worth sharing with the weekend hiking crew.");
+      await composer.getByLabel("Title").fill("Designing calm software for everyday communication");
+      await composer.getByLabel("Link URL").fill("https://mp.weixin.qq.com/s/calm-software");
+      await composer.getByLabel("Official Account (optional)").fill("Field Notes");
+
+      // Select one friend mention to display the active mention pill & chip.
+      await composer.getByRole("button", { name: "Mention" }).click();
+      await composer.getByRole("button", { name: /Mei Chen/ }).click();
+      await composer.getByRole("button", { name: "Done" }).click();
+      await expect(composer.getByRole("button", { name: "Mention (1/10)" })).toBeVisible();
+      await expect(composer.getByRole("button", { name: "Post", exact: true })).toBeEnabled();
+    },
+  },
+  {
+    name: "moments-delete-own-post",
+    route: "moments",
+    coveredBy: "moments-feed",
+    description: "Own-post deletion confirms via modal dialog, calls the simulator delete route, and removes the post from the feed.",
+    viewports: ["desktop"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("Early coffee before heading out to the studio.")).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const ownCard = page.locator(`[data-moment-id="${world.ownPost}"]`);
+      await ownCard.getByRole("button", { name: "Post actions" }).click();
+      await ownCard.getByRole("menuitem", { name: "Delete" }).click();
+      const deleteDialog = page.getByRole("dialog", { name: "Delete this moment?" });
+      await expect(deleteDialog).toBeVisible();
+      await deleteDialog.getByRole("button", { name: "Delete" }).click();
+      await expect(deleteDialog).toBeHidden();
+      await expect(page.locator(`[data-moment-id="${world.ownPost}"]`)).toHaveCount(0);
+    },
+  },
 ];

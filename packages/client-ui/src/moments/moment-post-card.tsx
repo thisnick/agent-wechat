@@ -1,5 +1,5 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Heart, MapPin, MessageCircle, MoreHorizontal } from "lucide-react";
+import { AlertCircle, Heart, MapPin, MessageCircle, MoreHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
@@ -8,6 +8,7 @@ import { t } from "../i18n.ts";
 import type { Account } from "../session.ts";
 import type { MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { MomentCommentBar, MomentCommentPreview, MomentCommentThread } from "./moment-comments.tsx";
+import { MomentDeleteDialog } from "./moment-delete-dialog.tsx";
 import { momentErrorMessage } from "./moment-errors.ts";
 import {
   formatLikesSummary,
@@ -35,6 +36,7 @@ export function MomentPostCard({
   onOpenDetail,
   onPostUpdated,
   onReloadPost,
+  onPostDeleted,
 }: {
   connection: Connection;
   accountId: string;
@@ -46,15 +48,18 @@ export function MomentPostCard({
   onOpenDetail: (postId: string) => void;
   onPostUpdated: (updated: Moment) => void;
   onReloadPost: () => void;
+  onPostDeleted?: (postId: string, profileError: string | null) => void;
 }) {
   const [expandedCopy, setExpandedCopy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [likePending, setLikePending] = useState<boolean | null>(null);
   const [likeError, setLikeError] = useState("");
   const [replyTarget, setReplyTarget] = useState<MomentCommentReplyTarget | null>(null);
   const replyInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const isOwnPost = Boolean(account?.ownUsername) && post.author === account?.ownUsername;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -139,7 +144,7 @@ export function MomentPostCard({
             )}
           </div>
         </div>
-        {mode === "feed" && (
+        {(mode === "feed" || isOwnPost) && (
           <div ref={menuRef} className="moments-card-menu-wrap">
             <button
               type="button"
@@ -153,16 +158,32 @@ export function MomentPostCard({
             </button>
             {menuOpen && (
               <div className="moments-card-menu" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenDetail(post.id);
-                  }}
-                >
-                  {t("moments.viewPost")}
-                </button>
+                {mode === "feed" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenDetail(post.id);
+                    }}
+                  >
+                    {t("moments.viewPost")}
+                  </button>
+                )}
+                {isOwnPost && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="is-danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmDelete(true);
+                    }}
+                  >
+                    <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{t("moments.delete")}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -305,6 +326,16 @@ export function MomentPostCard({
         onSelect={setLightboxIndex}
         onClose={() => setLightboxIndex(null)}
       />
+
+      {confirmDelete && isOwnPost && (
+        <MomentDeleteDialog
+          connection={connection}
+          accountId={accountId}
+          postId={post.id}
+          onDeleted={(outcome) => onPostDeleted?.(outcome.id, outcome.profileError)}
+          onClose={() => setConfirmDelete(false)}
+        />
+      )}
     </article>
   );
 }

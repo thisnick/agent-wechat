@@ -1,11 +1,12 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
 import { AlertCircle, Camera, Images, MessageSquare, Play } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import type { Account } from "../session.ts";
+import { useMomentComposer } from "./moment-composer-context.tsx";
 import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
 import { MomentMediaTile } from "./moment-media.tsx";
 import { MomentPostCard } from "./moment-post-card.tsx";
@@ -45,6 +46,25 @@ export function MomentsAlbum({
   const isOwnAlbum = Boolean(account?.ownUsername) && username === account?.ownUsername;
   const [viewMode, setViewMode] = useState<"grid" | "feed">("grid");
   const list = useMomentsList(connection, accountId, username);
+  const composer = useMomentComposer();
+  const refreshRef = useRef(list.refresh);
+  refreshRef.current = list.refresh;
+  const removeRef = useRef(list.removePost);
+  removeRef.current = list.removePost;
+
+  useEffect(() => {
+    if (!composer) return;
+    const stopPublished = composer.onPublished(() => {
+      if (isOwnAlbum) refreshRef.current();
+    });
+    const stopDeleted = composer.onDeleted((postId) => {
+      removeRef.current(postId);
+    });
+    return () => {
+      stopPublished();
+      stopDeleted();
+    };
+  }, [composer, isOwnAlbum]);
 
   const contact = contacts.find((item) => item.id === username || item.username === username);
   const authorName = resolveMomentAuthor(username, list.items[0]?.authorName, contacts, account);
@@ -80,6 +100,7 @@ export function MomentsAlbum({
         }
         refreshing={list.refreshing}
         onRefresh={list.refresh}
+        onNewPost={isOwnAlbum && composer ? () => composer.openComposer() : undefined}
       />
 
       <div className="moments-scroll">
@@ -181,6 +202,10 @@ export function MomentsAlbum({
                   onOpenDetail={onOpenDetail}
                   onPostUpdated={list.updatePost}
                   onReloadPost={() => void list.refreshPost(post.id)}
+                  onPostDeleted={(postId, profileError) => {
+                    list.removePost(postId);
+                    composer?.notifyDeleted(postId, profileError);
+                  }}
                 />
               ))}
             </div>

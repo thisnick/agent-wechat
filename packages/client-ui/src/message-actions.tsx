@@ -11,6 +11,8 @@ import { useReply } from "./reply-context.ts";
 import { canReply } from "./reply.ts";
 import { useForward } from "./forward-context.ts";
 import { canForwardMessage } from "./forward-helpers.ts";
+import { useMomentComposer } from "./moments/moment-composer-context.tsx";
+import { prefillFromMessage } from "./moments/moment-composer-state.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
@@ -20,6 +22,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const gallery = useMediaViewer();
   const composer = useReply();
   const forward = useForward();
+  const momentComposer = useMomentComposer();
   const presentation = messagePresentation(message);
   const copyable = ["text", "reply", "forwarded", "link", "summary", "group_note"].includes(presentation) && !!message.body;
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
@@ -27,6 +30,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const forwardable = !!forward?.enabled && canForwardMessage(message);
   const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
   const favoritable = isFavoritableMessage(message);
+  const momentShare = momentComposer ? prefillFromMessage(message) : null;
   const saveKey = useRef(crypto.randomUUID()),
     saveBusy = useRef(false),
     favoriteBusy = useRef(false);
@@ -55,7 +59,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
         )}
         {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
-        {(copyable || photo || sticker || selectable || favoritable) && (
+        {(copyable || photo || sticker || selectable || favoritable || Boolean(momentShare)) && (
           <details
             key="more"
             className="message-menu"
@@ -73,6 +77,18 @@ export function MessageActions({ message, connection }: { message: NativeMessage
               <Icon name="more" />
             </summary>
             <div className="message-menu-items">
+              {momentShare && momentComposer && (
+                <button
+                  key="share-to-moments"
+                  type="button"
+                  onClick={() => {
+                    if (menu.current) menu.current.open = false;
+                    momentComposer.openComposer(momentShare);
+                  }}
+                >
+                  {t("moments.shareToMoments")}
+                </button>
+              )}
               {favoritable && (
                 <button
                   key="favorite-message"

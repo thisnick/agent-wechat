@@ -1,11 +1,15 @@
 import { AlertCircle, Camera } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
 import type { ViewRoute } from "../routes.ts";
 import type { Account, SessionState } from "../session.ts";
+import { useMomentComposer } from "./moment-composer-context.tsx";
+import { MomentPostRecoveryBanner } from "./moment-composer-pickers.tsx";
+import { MomentComposerPrompt } from "./moment-composer-prompt.tsx";
 import { MomentPostCard } from "./moment-post-card.tsx";
+import type { MomentPostControllerSnapshot } from "./moment-post-store.ts";
 import { MomentsAlbum } from "./moments-album.tsx";
 import { MomentsDetail } from "./moments-detail.tsx";
 import { MomentsNotices } from "./moments-notices.tsx";
@@ -17,6 +21,9 @@ import "./moments-card.css";
 import "./moments-engagement.css";
 import "./moments-layout.css";
 import "./moments-notices.css";
+
+const NOOP_SUBSCRIBE = () => () => {};
+const NULL_POST_SNAPSHOT = (): MomentPostControllerSnapshot | null => null;
 
 type MomentsRoute = Extract<ViewRoute, { name: "moments" | "moment-album" | "moment-notices" | "moment-detail" }>;
 
@@ -149,8 +156,35 @@ function MomentsFeed({
   onOpenDetail: (postId: string) => void;
 }) {
   const feed = useMomentsList(connection, accountId);
+  const composer = useMomentComposer();
+  const postState = useSyncExternalStore(
+    composer ? composer.postController.subscribe : NOOP_SUBSCRIBE,
+    composer ? composer.postController.snapshot : NULL_POST_SNAPSHOT,
+  );
+  const [asideRefreshKey, setAsideRefreshKey] = useState(0);
+  const refreshRef = useRef(feed.refresh);
+  refreshRef.current = feed.refresh;
+  const removeRef = useRef(feed.removePost);
+  removeRef.current = feed.removePost;
   const wide = useWideViewport();
   const ownUsername = account?.ownUsername ?? "";
+  const showRecovery = postState?.receipt?.state === "needs_review" || postState?.receipt?.state === "uncertain";
+
+  useEffect(() => {
+    if (!composer) return;
+    const stopPublished = composer.onPublished(() => {
+      refreshRef.current();
+      setAsideRefreshKey((count) => count + 1);
+    });
+    const stopDeleted = composer.onDeleted((postId) => {
+      removeRef.current(postId);
+      setAsideRefreshKey((count) => count + 1);
+    });
+    return () => {
+      stopPublished();
+      stopDeleted();
+    };
+  }, [composer]);
 
   return (
     <div className="moments-view">
@@ -167,11 +201,32 @@ function MomentsFeed({
         }}
         refreshing={feed.refreshing}
         onRefresh={feed.refresh}
+        onNewPost={composer ? () => composer.openComposer() : undefined}
       />
 
       <div className="moments-scroll">
         <div className="moments-feed-layout">
           <section className="moments-column" aria-label={t("moments.feedTab")}>
+            {showRecovery && postState?.receipt && composer && (
+              <MomentPostRecoveryBanner
+                receipt={postState.receipt}
+                busy={postState.busy}
+                canOpenAlbum={Boolean(ownUsername)}
+                onOpenAlbum={onOpenOwnAlbum}
+                onCheckStatus={() => void composer.postController.checkStatus()}
+                onDismiss={() => composer.postController.dismiss()}
+              />
+            )}
+
+            {composer && (
+              <MomentComposerPrompt
+                connection={connection}
+                accountId={accountId}
+                account={account}
+                onOpen={(kind) => composer.openComposer(kind ? { kind } : undefined)}
+              />
+            )}
+
             {feed.error && feed.items.length > 0 && (
               <div className="moments-banner-error" role="alert">
                 <AlertCircle size={15} aria-hidden="true" />
@@ -220,6 +275,10 @@ function MomentsFeed({
                     onOpenDetail={onOpenDetail}
                     onPostUpdated={feed.updatePost}
                     onReloadPost={() => void feed.refreshPost(post.id)}
+                    onPostDeleted={(postId, profileError) => {
+                      feed.removePost(postId);
+                      composer?.notifyDeleted(postId, profileError);
+                    }}
                   />
                 ))}
               </div>
@@ -242,6 +301,7 @@ function MomentsFeed({
               contacts={contacts}
               account={account}
               notices={notices}
+              refreshKey={asideRefreshKey}
               onOpenNotices={onOpenNotices}
               onOpenOwnAlbum={onOpenOwnAlbum}
               onOpenDetail={onOpenDetail}

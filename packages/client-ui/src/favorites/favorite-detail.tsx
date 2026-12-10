@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, Trash2, X } from "lucide-react";
+import { Check, Copy, Pencil, Share2, Trash2, X } from "lucide-react";
 import { t } from "../i18n.ts";
 import { InfoPopover } from "../info-popover.tsx";
+import { useMomentComposer } from "../moments/moment-composer-context.tsx";
+import { prefillFromFavorite } from "../moments/moment-composer-state.ts";
 import { router } from "../router.ts";
 import { readableError } from "../session.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
@@ -24,6 +26,7 @@ import "./favorite-detail.css";
 export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server: string; account: string }; favoriteId: number; favorites: FavoritesState }) {
   const detail = favorites.activeDetail;
   const summary = favorites.items.find((item) => item.id === favoriteId);
+  const momentComposer = useMomentComposer();
   const [copied, setCopied] = useState(false);
   const [tagBusy, setTagBusy] = useState(false);
   const [actionStatus, setActionStatus] = useState("");
@@ -55,6 +58,7 @@ export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server
   const savedDate = formatFavoriteFullDate(detail?.createdAt ?? detail?.updatedAt ?? summary?.createdAt ?? summary?.updatedAt ?? null);
   const canEditNote = detail != null && isPlainTextNote(detail);
   const readOnlyNote = detail?.type === "note" && detail.status === "complete" && !canEditNote;
+  const momentPrefill = detail && momentComposer ? prefillFromFavorite(detail) : null;
 
   async function removeTag(tagId: number) {
     if (!detail || tagBusy) return;
@@ -102,6 +106,12 @@ export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server
         </div>
         {detail && (
           <div className="fav-detail-actions">
+            {momentPrefill && momentComposer && (
+              <button type="button" className="fav-action-btn" onClick={() => momentComposer.openComposer(momentPrefill)}>
+                <Share2 size={14} aria-hidden="true" />
+                <span>{t("moments.shareToMoments")}</span>
+              </button>
+            )}
             {canEditNote && (
               <button
                 type="button"

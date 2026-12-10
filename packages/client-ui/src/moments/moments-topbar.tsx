@@ -1,4 +1,4 @@
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw } from "lucide-react";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { formatNoticeBadgeCount } from "./moment-notices-store.ts";
@@ -21,7 +21,17 @@ export type MomentsTopbarMode =
     };
 
 /** Sticky header shared across the Moments feed, albums, notifications, and post detail views. */
-export function MomentsTopbar({ mode, refreshing, onRefresh }: { mode: MomentsTopbarMode; refreshing: boolean; onRefresh: () => void }) {
+export function MomentsTopbar({
+  mode,
+  refreshing,
+  onRefresh,
+  onNewPost,
+}: {
+  mode: MomentsTopbarMode;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onNewPost?: () => void;
+}) {
   return (
     <header className={`moments-topbar${mode.kind === "tabs" ? " has-tabs" : ""}`}>
       <div className="moments-topbar-left">
@@ -72,6 +82,12 @@ export function MomentsTopbar({ mode, refreshing, onRefresh }: { mode: MomentsTo
         )}
       </div>
       <div className="moments-topbar-right">
+        {onNewPost && (
+          <button type="button" className="moments-new-post-btn" aria-label={t("moments.newPost")} onClick={onNewPost}>
+            <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
+            <span className="moments-new-post-label">{t("moments.newPost")}</span>
+          </button>
+        )}
         <button
           type="button"
           className={`moments-icon-btn${refreshing ? " is-spinning" : ""}`}

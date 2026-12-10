@@ -8,6 +8,7 @@ import { t } from "../i18n.ts";
 import { InfoPopover } from "../info-popover.tsx";
 import type { Account } from "../session.ts";
 import { useVisible } from "../visible.tsx";
+import { useMomentComposer } from "./moment-composer-context.tsx";
 import { formatMomentTime, resolveMomentAuthor } from "./moment-helpers.ts";
 import { useMomentMedia } from "./moment-media.tsx";
 import { NoticeKindIcon, renderNoticeCopy } from "./moment-notice-copy.tsx";
@@ -116,6 +117,7 @@ export function MomentsNotices({
   onOpenDetail: (postId: string) => void;
 }) {
   const ownUsername = account?.ownUsername ?? "";
+  const composer = useMomentComposer();
   const loadList = notices.loadList;
   const initialFilter = useRef(notices.filter);
 
@@ -141,6 +143,7 @@ export function MomentsNotices({
         }}
         refreshing={notices.refreshing}
         onRefresh={notices.refresh}
+        onNewPost={composer ? () => composer.openComposer() : undefined}
       />
 
       <div className="moments-scroll">

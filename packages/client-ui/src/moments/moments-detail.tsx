@@ -3,6 +3,7 @@ import { AlertCircle, FileX } from "lucide-react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import type { Account } from "../session.ts";
+import { useMomentComposer } from "./moment-composer-context.tsx";
 import { MomentPostCard } from "./moment-post-card.tsx";
 import { MomentsTopbar } from "./moments-topbar.tsx";
 import { useMomentDetail } from "./use-moments-data.ts";
@@ -28,6 +29,7 @@ export function MomentsDetail({
   onOpenDetail: (id: string) => void;
 }) {
   const detail = useMomentDetail(connection, accountId, postId);
+  const composer = useMomentComposer();
 
   return (
     <div className="moments-view">
@@ -74,6 +76,11 @@ export function MomentsDetail({
               onOpenDetail={onOpenDetail}
               onPostUpdated={detail.setPost}
               onReloadPost={detail.reloadSilent}
+              onPostDeleted={(deletedId, profileError) => {
+                detail.markDeleted();
+                composer?.notifyDeleted(deletedId, profileError);
+                onBack();
+              }}
             />
           ) : null}
         </div>

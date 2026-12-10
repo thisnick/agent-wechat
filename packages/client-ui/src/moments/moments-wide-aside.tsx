@@ -22,6 +22,7 @@ export function MomentsWideAside({
   contacts,
   account,
   notices,
+  refreshKey = 0,
   onOpenNotices,
   onOpenOwnAlbum,
   onOpenDetail,
@@ -32,6 +33,7 @@ export function MomentsWideAside({
   contacts: readonly NativeContact[];
   account: Account | undefined;
   notices: MomentNoticesHandle;
+  refreshKey?: number;
   onOpenNotices: () => void;
   onOpenOwnAlbum: () => void;
   onOpenDetail: (postId: string) => void;
@@ -50,7 +52,7 @@ export function MomentsWideAside({
     }
     const abort = new AbortController();
     void connection.session.client
-      .moments(accountId, { author: ownUsername, limit: 6 }, abort.signal)
+      .moments(accountId, { author: ownUsername, limit: 6, ...(refreshKey > 0 ? { refresh: true } : {}) }, abort.signal)
       .then((page) => {
         if (!abort.signal.aborted) setOwnPosts(page.items.slice(0, 6));
       })
@@ -58,7 +60,7 @@ export function MomentsWideAside({
         if (!abort.signal.aborted) setOwnPosts([]);
       });
     return () => abort.abort();
-  }, [connection, accountId, ownUsername]);
+  }, [connection, accountId, ownUsername, refreshKey]);
 
   const recentItems = notices.recent.slice(0, RECENT_NOTICES_LIMIT);
 

@@ -130,6 +130,17 @@ export function useMomentsList(connection: Connection, account: string, author?:
     }));
   }, []);
 
+  const removePost = useCallback(
+    (postId: string) => {
+      connection.momentMedia.evictPost(account, postId);
+      setState((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== postId),
+      }));
+    },
+    [connection, account],
+  );
+
   const refreshPost = useCallback(
     async (postId: string) => {
       const gen = generation.current;
@@ -178,6 +189,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
     refresh: () => void loadFirst(true),
     loadMore: () => void loadMore(),
     updatePost,
+    removePost,
     refreshPost,
   };
 }
@@ -275,10 +287,16 @@ export function useMomentDetail(connection: Connection, account: string, postId:
     setState((prev) => ({ ...prev, post: updated, deleted: updated.deleted, error: "" }));
   }, []);
 
+  const markDeleted = useCallback(() => {
+    connection.momentMedia.evictPost(account, postId);
+    setState({ post: null, loading: false, refreshing: false, deleted: true, error: "" });
+  }, [connection, account, postId]);
+
   return {
     ...state,
     refresh: () => void load(true),
     reloadSilent: () => void load(false, true),
     setPost,
+    markDeleted,
   };
 }
