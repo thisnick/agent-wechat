@@ -262,21 +262,37 @@ test("DesktopCallTransport scopes preview stop by generation so a stale start ca
 
 test("CallController suppresses Web Audio ringtone on Desktop only while Rust confirms a sounding OS alert", async () => {
   let playing = false;
+  let cue = "none";
+  let muted = false;
   let ringStarts = 0;
   let ringStops = 0;
   let callbacks = null;
 
   const fakeRingtone = {
+    getCue: () => cue,
+    isPlaying: () => playing,
+    isMuted: () => muted,
+    isAutoplayBlocked: () => false,
+    setCue(nextCue, nextMuted) {
+      if (nextCue !== cue) {
+        if (nextCue === "none") ringStops += 1;
+        else ringStarts += 1;
+      }
+      cue = nextCue;
+      playing = nextCue !== "none";
+      muted = nextMuted;
+    },
     start() {
-      if (!playing) ringStarts += 1;
-      playing = true;
+      this.setCue("incoming", muted);
     },
     stop() {
-      if (playing) ringStops += 1;
-      playing = false;
+      this.setCue("none", muted);
     },
-    setMuted() {},
+    setMuted(v) {
+      muted = v;
+    },
     dispose() {
+      cue = "none";
       playing = false;
     },
   };

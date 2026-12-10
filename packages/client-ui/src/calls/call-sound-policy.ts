@@ -1,6 +1,6 @@
 import type { CallParticipant, CallParticipantStatusKind } from "@agent-wechat/shared";
 import type { CallView } from "./call-controller.ts";
-import type { CallSoundController, CallSoundCue } from "./ringtone.ts";
+import type { CallSoundCue } from "./ringtone.ts";
 
 const TERMINAL_NON_JOINED_STATUSES: ReadonlySet<CallParticipantStatusKind> = new Set(["left", "cancelled", "busy", "rejected", "no_response"]);
 
@@ -142,20 +142,6 @@ export function resolveCallSoundCue(input: CallSoundPolicyInput): ResolvedCallSo
     return { cue: "dialing", muted: input.speakerMuted };
   }
   return { cue: "none", muted: false };
-}
-
-/** Applies a resolved cue to either a full `CallSoundPlayer` or a legacy incoming-only test spy. */
-export function applySoundCue(player: CallSoundController, cue: CallSoundCue, muted: boolean): void {
-  if (typeof player.setCue === "function") {
-    player.setCue(cue, muted);
-    return;
-  }
-  if (cue === "incoming") {
-    player.setMuted(muted);
-    player.start();
-  } else {
-    player.stop();
-  }
 }
 
 /**

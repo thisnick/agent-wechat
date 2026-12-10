@@ -4,8 +4,9 @@ import { renderSoftRippleDialSamples } from "./dialing-tone.ts";
  * Synthesized looping in-app call audio player:
  * - `"incoming"`: matches `AgentWechatSoftRing.wav` (MarimbaDouble motif: E5-A5,
  *   pause, E5-A5-C#6, wooden marimba harmonics, 3.0 s seamless loop, peak -12.5 dBFS).
- * - `"dialing"`: matches `AgentWechatSoftDial.wav` (Soft Ripple motif: G4 lifting
- *   into quiet D5 bell echo, 4.0 s seamless loop, -22.0 dBFS 300 ms RMS).
+ * - `"dialing"`: Soft Ripple motif (G4 lifting into quiet D5 bell echo, 4.0 s
+ *   seamless loop, -22.0 dBFS 300 ms RMS; matches the reference rendering in
+ *   `packages/desktop/src-tauri/sounds/AgentWechatSoftDial.wav`).
  *
  * Only one `AudioBufferSourceNode` is ever active at a time so incoming ringtone
  * and outgoing dialing tone can never overlap.
@@ -17,8 +18,8 @@ const TARGET_PEAK = Math.pow(10, -12.5 / 20); // ~0.2371 linear (-12.5 dBFS)
 export type CallSoundCue = "none" | "incoming" | "dialing";
 
 export interface CallSoundController {
-  getCue?(): CallSoundCue;
-  setCue?(cue: CallSoundCue, muted: boolean): void;
+  getCue(): CallSoundCue;
+  setCue(cue: CallSoundCue, muted: boolean): void;
   isPlaying(): boolean;
   isMuted(): boolean;
   isAutoplayBlocked(): boolean;
@@ -284,6 +285,3 @@ export class CallSoundPlayer implements CallSoundController {
     }
   }
 }
-
-/** Backward-compatible alias for `CallSoundPlayer`. */
-export class CallRingtone extends CallSoundPlayer {}

@@ -1,9 +1,12 @@
 /**
- * Synthesized looping outgoing dialing / ringback tone matching the canonical
- * Desktop asset (`AgentWechatSoftDial.wav` — Soft Ripple motif: gentle G4
- * droplet lifting into a quiet D5 bell echo, 4.0 s seamless loop, loudness
- * calibrated to -22.0 dBFS 300 ms momentary RMS so it sits softly beneath the
- * -12.5 dBFS incoming MarimbaDouble ringtone).
+ * Synthesized looping outgoing dialing / ringback tone (Soft Ripple motif:
+ * gentle G4 droplet lifting into a quiet D5 bell echo, 4.0 s seamless loop,
+ * loudness calibrated to -22.0 dBFS 300 ms momentary RMS so it sits softly
+ * beneath the -12.5 dBFS incoming MarimbaDouble ringtone).
+ *
+ * Outgoing calls play this waveform directly through WebAudio; the generator
+ * script (`packages/desktop/scripts/generate-dial-tone.mjs`) uses the same
+ * functions to render the reference WAV (`AgentWechatSoftDial.wav`).
  */
 
 export const DIALING_TONE_LOOP_SECONDS = 4.0;

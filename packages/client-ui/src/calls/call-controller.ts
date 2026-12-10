@@ -30,7 +30,7 @@ import {
   normalizeCapabilities,
   offerKey,
 } from "./call-helpers.ts";
-import { CallSoundSessionTracker, applySoundCue, resolveCallSoundCue } from "./call-sound-policy.ts";
+import { CallSoundSessionTracker, resolveCallSoundCue } from "./call-sound-policy.ts";
 import {
   EMPTY_CALL_DEVICES,
   EMPTY_CALL_LEVELS,
@@ -738,7 +738,6 @@ export class CallController {
 
   setRingtoneMuted(muted: boolean): void {
     this.update({ ringtoneMuted: muted });
-    if (typeof this.ringtone.setCue !== "function") this.ringtone.setMuted(muted);
     this.syncRingtone();
   }
 
@@ -1169,7 +1168,6 @@ export class CallController {
           ...(resetDismiss ? { dismissedOfferKey: null, ringtoneMuted: false } : {}),
           ...(!this.state.currentCall ? { activePeerId: event.offer.callerId } : {}),
         });
-        if (resetDismiss && typeof this.ringtone.setCue !== "function") this.ringtone.setMuted(false);
         this.syncRingtone();
         break;
       }
@@ -1395,7 +1393,7 @@ export class CallController {
       ringtoneMuted: this.state.ringtoneMuted,
       speakerMuted: this.state.speakerMuted,
     });
-    applySoundCue(this.ringtone, resolved.cue, resolved.muted);
+    this.ringtone.setCue(resolved.cue, resolved.muted);
   }
 
   private syncDurationTimer(call: CallView | null): void {
