@@ -1706,7 +1706,9 @@ impl Core {
             && row.phase != "rejected"
             && row.attempts < 3
             && if favorite_download {
-                code == "media_cancelled" || favorites::favorite_failure_retryable(Some(code))
+                matches!(row.state.as_str(), "failed" | "cancelled")
+                    && (code == "media_cancelled"
+                        || favorites::favorite_failure_retryable(Some(code)))
             } else {
                 matches!(
                     code,

@@ -33,6 +33,7 @@ pub(super) enum ScriptedReply {
     },
     CdnCode(i32),
     HttpStatus(u16),
+    ProcessingError,
     NetworkError,
 }
 
@@ -141,6 +142,10 @@ impl ScriptedFavTransport {
                     status,
                 }))
             }
+            ScriptedReply::ProcessingError => Err(anyhow::Error::new(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "No space left on device",
+            ))),
             ScriptedReply::NetworkError => Err(anyhow::Error::new(TransportError::Disconnected)),
             ScriptedReply::Bytes(bytes) => {
                 progress(bytes.len() as u64, Some(bytes.len() as u64))?;

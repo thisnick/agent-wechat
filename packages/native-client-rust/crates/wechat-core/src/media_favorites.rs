@@ -35,17 +35,40 @@ pub(crate) const MAX_NOTE_BODY_PREFETCH_PER_SYNC: usize = 10;
 
 /// Single renewability rule for failed Favorites media downloads, shared by
 /// `fail_media_job`, `report_renewal` and `start_favorite_media_transfer`.
+///
+/// Explicit requests may renew any failed Favorites download except permanent
+/// expiry, unsupported/invalid metadata, or content/size-limit verdicts that
+/// cannot change for the same bytes.
 pub(super) fn favorite_failure_retryable(reason: Option<&str>) -> bool {
-    matches!(
-        reason,
-        Some(
-            "media_integrity_failed"
-                | "transport_unavailable"
-                | "media_worker_stopping"
-                | "worker_interrupted"
-                | "media_disconnected"
-                | "auth_required"
-        )
+    let Some(code) = reason else {
+        return true;
+    };
+    if code.starts_with("unsupported") || code.ends_with("_unsupported") {
+        return false;
+    }
+    !matches!(
+        code,
+        "media_expired"
+            | "media_metadata_invalid"
+            | "media_metadata_unavailable"
+            | "media_key_missing"
+            | "media_source_changed"
+            | "media_identity_unavailable"
+            | "source_size_limit"
+            | "image_size_limit"
+            | "image_decode_failed"
+            | "image_decode_limit"
+            | "image_no_frames"
+            | "jpeg_trailer_missing"
+            | "png_trailer_missing"
+            | "gif_trailer_missing"
+            | "webp_length_invalid"
+            | "wxgf_invalid"
+            | "wxgf_partition_missing"
+            | "wxgf_partition_limit"
+            | "wxgf_key_picture_missing"
+            | "wxgf_decode_failed"
+            | "wxgf_preview_limit"
     )
 }
 
@@ -380,31 +403,46 @@ impl Core {
         if asset.state == "unsupported" {
             bail!(unsupported_code_for_reason(asset.reason.as_deref()));
         }
-        let failed_renewable =
-            asset.state == "failed" && favorite_failure_retryable(asset.reason.as_deref());
+        // Always walk the full chain to the last existing job, then decide from
+        // that job's own state and error_code rather than the asset's current
+        // state (which tracks the newest link and would stall on earlier links).
         let mut key = format!("download:{}", asset.id);
-        while let Ok(previous) = self.store.media_job_by_key(account, &key) {
-            let advance = match previous.state.as_str() {
-                "available" | "queued" | "running" => false,
-                "cancelled" => true,
-                "expired" => asset.state == "available",
-                "failed" => asset.state == "available" || failed_renewable,
-                _ => false,
-            };
-            if !advance {
-                break;
-            }
-            key = format!("download:{}:after:{}", asset.id, previous.id);
+        let mut tail: Option<MediaJobRecord> = None;
+        while let Ok(job) = self.store.media_job_by_key(account, &key) {
+            key = format!("download:{}:after:{}", asset.id, job.id);
+            tail = Some(job);
         }
-        // Honor `retryable: false`: never start a new job for a non-retryable failure.
-        if asset.state == "failed" && !failed_renewable {
-            if let Ok(existing) = self.store.media_job_by_key(account, &key).or_else(|_| {
-                asset
-                    .job_id
-                    .as_deref()
-                    .ok_or_else(|| anyhow::anyhow!(codes::MEDIA_JOB_NOT_RETRYABLE))
-                    .and_then(|jid| self.store.media_job(account, jid))
-            }) {
+        if let Some(last) = tail {
+            match last.state.as_str() {
+                "queued" | "running" => {
+                    if last.state == "queued" {
+                        self.spawn_media_worker(account, &last.id);
+                    }
+                    return Ok(public_job(account, &last));
+                }
+                "available" if asset.state == "available" => {
+                    return Ok(public_job(account, &last));
+                }
+                "cancelled" | "available" => {}
+                "failed" => {
+                    if asset.state != "available"
+                        && !favorite_failure_retryable(last.error_code.as_deref())
+                    {
+                        return Ok(public_job(account, &last));
+                    }
+                }
+                _ => {
+                    if asset.state != "available" {
+                        return Ok(public_job(account, &last));
+                    }
+                }
+            }
+        } else if asset.state == "failed" && !favorite_failure_retryable(asset.reason.as_deref()) {
+            if let Some(existing) = asset
+                .job_id
+                .as_deref()
+                .and_then(|jid| self.store.media_job(account, jid).ok())
+            {
                 return Ok(public_job(account, &existing));
             }
             bail!(codes::MEDIA_JOB_NOT_RETRYABLE);

@@ -380,8 +380,10 @@ async fn memory_bounds_refuse_oversized_pictures_and_stream_unknown_size_note_bo
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn non_retryable_failures_403_404_and_corrupt_image_stay_non_retryable() {
+async fn http_403_404_are_renewable_while_image_decode_failure_stays_final() {
     let (_tmp, core, cdn) = fixture();
+    let good_png = synthetic_png();
+    let good_md5 = hex_string(&wechat_protocol::crypto::md5(&good_png));
     // Corrupt PNG (keeps chunk framing + IEND trailer, corrupts CRC/data) ->
     // `image_decode_failed` (`failed`, `retryable: false`).
     let mut bad_img = synthetic_png();
@@ -392,60 +394,58 @@ async fn non_retryable_failures_403_404_and_corrupt_image_stay_non_retryable() {
         "<favitem type=\"18\"><version>1</version><datalist>\
          <dataitem datatype=\"2\" dataid=\"d_403\">\
            <datafmt>png</datafmt><cdn_dataurl>cid-403</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
-           <fullsize>128</fullsize></dataitem>\
+           <fullmd5>{good_md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
          <dataitem datatype=\"2\" dataid=\"d_404\">\
            <datafmt>png</datafmt><cdn_dataurl>cid-404</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
-           <fullsize>128</fullsize></dataitem>\
+           <fullmd5>{good_md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
          <dataitem datatype=\"2\" dataid=\"d_bad_img\">\
            <datafmt>png</datafmt><cdn_dataurl>cid-bad-img</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
            <fullmd5>{bad_img_md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
          </datalist></favitem>",
+        good_png.len(),
+        good_png.len(),
         bad_img.len(),
     );
     seed_favorite(&core, 54, 18, &xml);
 
-    // 1. CDN 403 and 404 on Favorite images -> `failed` (NOT `expired`), `retryable: false`,
-    //    and a repeat transfer does NOT start a new job or call the CDN again.
-    for (data_id, cid, status) in [("d_403", "cid-403", 403u16), ("d_404", "cid-404", 404u16)] {
-        let before = cdn.call_count();
-        cdn.push(cid, ScriptedReply::HttpStatus(status));
-        let j1 = core
-            .start_favorite_media_transfer(
-                "one",
-                54,
-                data_id,
-                transfer_request(MediaVariant::Original),
-            )
-            .unwrap();
-        assert_eq!(wait_for_job(&core, &j1.id).await, "failed");
-        assert_eq!(cdn.call_count() - before, 1);
-        let asset = core
-            .media_asset("one", j1.asset_id.as_deref().unwrap())
-            .unwrap();
-        assert_eq!(asset.state, "failed");
-        assert_eq!(asset.reason.as_deref(), Some("media_service_rejected"));
-        assert!(
-            !asset.retryable,
-            "HTTP {status} must keep retryable=false on Favorite Image"
-        );
-        let listed = core.favorite_item_assets("one", 54, data_id).unwrap();
-        assert!(!listed[0].retryable);
+    // 1. CDN 403 -> `failed` (`media_service_rejected`, NOT `expired`), `retryable: true`;
+    //    an explicit transfer starts a new job and succeeds.
+    cdn.push("cid-403", ScriptedReply::HttpStatus(403));
+    let j403 = core
+        .start_favorite_media_transfer("one", 54, "d_403", transfer_request(MediaVariant::Original))
+        .unwrap();
+    assert_eq!(wait_for_job(&core, &j403.id).await, "failed");
+    let a403 = core
+        .media_asset("one", j403.asset_id.as_deref().unwrap())
+        .unwrap();
+    assert_eq!(
+        (a403.state.as_str(), a403.reason.as_deref(), a403.retryable),
+        ("failed", Some("media_service_rejected"), true)
+    );
+    assert!(core.favorite_item_assets("one", 54, "d_403").unwrap()[0].retryable);
+    assert!(core.store.media_job("one", &j403.id).unwrap().retryable);
+    cdn.push("cid-403", ScriptedReply::Bytes(good_png.clone()));
+    let j403_retry = core
+        .start_favorite_media_transfer("one", 54, "d_403", transfer_request(MediaVariant::Original))
+        .unwrap();
+    assert_ne!(j403_retry.id, j403.id);
+    assert_eq!(wait_for_job(&core, &j403_retry.id).await, "available");
 
-        let j2 = core
-            .start_favorite_media_transfer(
-                "one",
-                54,
-                data_id,
-                transfer_request(MediaVariant::Original),
-            )
-            .unwrap();
-        assert_eq!(j2.id, j1.id);
-        assert_eq!(j2.state, "failed");
-        assert!(!j2.retryable);
-        assert_eq!(cdn.call_count() - before, 1);
-    }
+    // 2. CDN 404 -> `failed` (`media_service_rejected`), `retryable: true`;
+    //    explicit `/media-jobs/{id}/retry` renews the same job and succeeds.
+    cdn.push("cid-404", ScriptedReply::HttpStatus(404));
+    let j404 = core
+        .start_favorite_media_transfer("one", 54, "d_404", transfer_request(MediaVariant::Original))
+        .unwrap();
+    assert_eq!(wait_for_job(&core, &j404.id).await, "failed");
+    assert!(core.store.media_job("one", &j404.id).unwrap().retryable);
+    cdn.push("cid-404", ScriptedReply::Bytes(good_png));
+    let retried = core.retry_media_job("one", &j404.id).unwrap();
+    assert_eq!(retried.id, j404.id);
+    assert_eq!(wait_for_job(&core, &j404.id).await, "available");
 
-    // 2. Undecodable image bytes -> `failed`, `retryable: false`, repeat does not restart.
+    // 3. Undecodable image bytes -> `failed` (`image_decode_failed`), `retryable: false`;
+    //    neither a repeat transfer nor `/retry` starts a new attempt.
     let before = cdn.call_count();
     cdn.push("cid-bad-img", ScriptedReply::Bytes(bad_img));
     let j_bad = core
@@ -460,9 +460,15 @@ async fn non_retryable_failures_403_404_and_corrupt_image_stay_non_retryable() {
     let asset = core
         .media_asset("one", j_bad.asset_id.as_deref().unwrap())
         .unwrap();
-    assert_eq!(asset.state, "failed");
-    assert_eq!(asset.reason.as_deref(), Some("image_decode_failed"));
-    assert!(!asset.retryable);
+    assert_eq!(
+        (
+            asset.state.as_str(),
+            asset.reason.as_deref(),
+            asset.retryable
+        ),
+        ("failed", Some("image_decode_failed"), false)
+    );
+    assert!(!core.favorite_item_assets("one", 54, "d_bad_img").unwrap()[0].retryable);
     let j_bad2 = core
         .start_favorite_media_transfer(
             "one",
@@ -471,8 +477,98 @@ async fn non_retryable_failures_403_404_and_corrupt_image_stay_non_retryable() {
             transfer_request(MediaVariant::Original),
         )
         .unwrap();
-    assert_eq!(j_bad2.id, j_bad.id);
+    assert_eq!((j_bad2.id, j_bad2.retryable), (j_bad.id.clone(), false));
+    assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&core.retry_media_job("one", &j_bad.id).unwrap_err()));
     assert_eq!(cdn.call_count() - before, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn processing_and_authorization_changed_failures_are_renewable() {
+    let (_tmp, core, cdn) = fixture();
+    let payload = b"recoverable favorite attachment payload".to_vec();
+    let md5 = hex_string(&wechat_protocol::crypto::md5(&payload));
+    let xml = format!(
+        "<favitem type=\"18\"><version>1</version><datalist>\
+         <dataitem datatype=\"8\" dataid=\"d_enospc\"><datatitle>disk.bin</datatitle>\
+           <cdn_dataurl>cid-enospc</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
+           <fullmd5>{md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
+         <dataitem datatype=\"8\" dataid=\"d_auth\"><datatitle>auth.bin</datatitle>\
+           <cdn_dataurl>cid-auth</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
+           <fullmd5>{md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
+         </datalist></favitem>",
+        payload.len(),
+        payload.len(),
+    );
+    seed_favorite(&core, 59, 18, &xml);
+
+    // 1. ENOSPC-style `media_processing_failed` reports `retryable: true` and renews.
+    cdn.push("cid-enospc", ScriptedReply::ProcessingError);
+    let j1 = core
+        .start_favorite_media_transfer(
+            "one",
+            59,
+            "d_enospc",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_eq!(wait_for_job(&core, &j1.id).await, "failed");
+    let a1 = core
+        .media_asset("one", j1.asset_id.as_deref().unwrap())
+        .unwrap();
+    assert_eq!(
+        (a1.reason.as_deref(), a1.retryable),
+        (Some("media_processing_failed"), true)
+    );
+    assert!(core.store.media_job("one", &j1.id).unwrap().retryable);
+    cdn.push("cid-enospc", ScriptedReply::Bytes(payload.clone()));
+    let j2 = core
+        .start_favorite_media_transfer(
+            "one",
+            59,
+            "d_enospc",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_ne!(j2.id, j1.id);
+    assert_eq!(wait_for_job(&core, &j2.id).await, "available");
+
+    // 2. `media_authorization_changed` (logout epoch rotated during transfer) is renewable.
+    cdn.push("cid-auth", ScriptedReply::Bytes(payload.clone()));
+    let started = cdn.hold();
+    let ja1 = core
+        .start_favorite_media_transfer(
+            "one",
+            59,
+            "d_auth",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_eq!(started.recv().unwrap(), "cid-auth");
+    core.store
+        .put_runtime("one", "logout-epoch", b"epoch-rotated")
+        .unwrap();
+    cdn.release();
+    assert_eq!(wait_for_job(&core, &ja1.id).await, "failed");
+    let aa = core
+        .media_asset("one", ja1.asset_id.as_deref().unwrap())
+        .unwrap();
+    assert_eq!(
+        (aa.reason.as_deref(), aa.retryable),
+        (Some("media_authorization_changed"), true)
+    );
+    assert!(core.store.media_job("one", &ja1.id).unwrap().retryable);
+    cdn.push("cid-auth", ScriptedReply::Bytes(payload.clone()));
+    let ja2 = core
+        .start_favorite_media_transfer(
+            "one",
+            59,
+            "d_auth",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_ne!(ja2.id, ja1.id);
+    assert_eq!(wait_for_job(&core, &ja2.id).await, "available");
+    assert_eq!(core.media_content("one", &aa.id).unwrap().bytes, payload);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -811,4 +907,151 @@ async fn missing_or_zero_datatype_with_cdn_fields_lists_unsupported_instead_of_e
         .favorite_item_assets("one", 58, "d_text")
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfer_job_chain_joins_active_advances_after_cancel_and_walks_long_chains() {
+    let (_tmp, core, cdn) = fixture();
+    let payload = b"chained favorite transfer bytes!".to_vec();
+    let md5 = hex_string(&wechat_protocol::crypto::md5(&payload));
+    let xml = format!(
+        "<favitem type=\"18\"><version>1</version><datalist>\
+         <dataitem datatype=\"8\" dataid=\"d_chain\"><datatitle>chain.bin</datatitle>\
+           <cdn_dataurl>cid-chain</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
+           <fullmd5>{md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
+         <dataitem datatype=\"8\" dataid=\"d_long\"><datatitle>long.bin</datatitle>\
+           <cdn_dataurl>cid-long</cdn_dataurl><cdn_datakey>{KEY}</cdn_datakey>\
+           <fullmd5>{md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
+         </datalist></favitem>",
+        payload.len(),
+        payload.len(),
+    );
+    seed_favorite(&core, 60, 18, &xml);
+
+    // 1. Failed -> running: repeat POST joins job2 instead of returning stale job1.
+    cdn.push("cid-chain", ScriptedReply::NetworkError);
+    let j1 = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_chain",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_eq!(wait_for_job(&core, &j1.id).await, "failed");
+
+    cdn.push("cid-chain", ScriptedReply::Bytes(payload.clone()));
+    let started = cdn.hold();
+    let j2 = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_chain",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_ne!(j2.id, j1.id);
+    assert_eq!(started.recv().unwrap(), "cid-chain");
+    let joined = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_chain",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_eq!(
+        joined.id, j2.id,
+        "repeat while job2 runs must join job2, not stale job1"
+    );
+
+    // 2. Failed -> cancelled: cancelling job2 allows a repeat POST to start job3 and succeed.
+    core.cancel_media_job("one", &j2.id).unwrap();
+    cdn.release();
+    assert_eq!(wait_for_job(&core, &j2.id).await, "cancelled");
+    cdn.push("cid-chain", ScriptedReply::Bytes(payload.clone()));
+    let j3 = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_chain",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_ne!(j3.id, j1.id);
+    assert_ne!(j3.id, j2.id);
+    assert_eq!(wait_for_job(&core, &j3.id).await, "available");
+
+    // 3. Long chain across multiple failures + cancel + running join + available repeat.
+    let mut seen_ids = std::collections::BTreeSet::new();
+    for reply in [
+        ScriptedReply::NetworkError,
+        ScriptedReply::ProcessingError,
+        ScriptedReply::HttpStatus(403),
+    ] {
+        cdn.push("cid-long", reply);
+        let job = core
+            .start_favorite_media_transfer(
+                "one",
+                60,
+                "d_long",
+                transfer_request(MediaVariant::Original),
+            )
+            .unwrap();
+        assert!(seen_ids.insert(job.id.clone()));
+        assert_eq!(wait_for_job(&core, &job.id).await, "failed");
+    }
+    cdn.push("cid-long", ScriptedReply::Bytes(payload.clone()));
+    let started = cdn.hold();
+    let j_cancel = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_long",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert!(seen_ids.insert(j_cancel.id.clone()));
+    assert_eq!(started.recv().unwrap(), "cid-long");
+    core.cancel_media_job("one", &j_cancel.id).unwrap();
+    cdn.release();
+    assert_eq!(wait_for_job(&core, &j_cancel.id).await, "cancelled");
+
+    cdn.push("cid-long", ScriptedReply::Bytes(payload.clone()));
+    let started = cdn.hold();
+    let j_final = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_long",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert!(seen_ids.insert(j_final.id.clone()));
+    assert_eq!(started.recv().unwrap(), "cid-long");
+    let j_join = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_long",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_eq!(j_join.id, j_final.id);
+    cdn.release();
+    assert_eq!(wait_for_job(&core, &j_final.id).await, "available");
+    let before = cdn.call_count();
+    let j_done = core
+        .start_favorite_media_transfer(
+            "one",
+            60,
+            "d_long",
+            transfer_request(MediaVariant::Original),
+        )
+        .unwrap();
+    assert_eq!(
+        (j_done.id, j_done.state.as_str()),
+        (j_final.id, "available")
+    );
+    assert_eq!(cdn.call_count(), before);
 }
