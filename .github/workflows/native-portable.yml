@@ -309,8 +309,8 @@ jobs:
           if-no-files-found: error
 
   # Parallel Windows test & simulator runner: runs alongside the Windows release
-  # build from minute 0 using its own cache and cargo-nextest, then downloads
-  # portable-release's wx.exe for simulator.mjs when windows_simulator is true.
+  # build from minute 0 using its own cache, then downloads portable-release's
+  # wx.exe for simulator.mjs when windows_simulator is true.
   windows-tests:
     if: (inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'windows') && inputs.windows_mode == 'tests'
     runs-on: windows-latest
@@ -322,8 +322,6 @@ jobs:
     env:
       RUSTFLAGS: -C target-feature=+crt-static
       TARGET: x86_64-pc-windows-msvc
-      NEXTEST_VERSION: 0.9.152
-      NEXTEST_SHA256: cc6bf4b6a7ac18e462cd6c9bae67e26921b888249c2988c6acabf3df387ed9d6
     steps:
       - uses: actions/checkout@v7
       - name: Identify native build dependencies
@@ -351,25 +349,6 @@ jobs:
           cache-on-failure: true
           # PRs read what main saved instead of each saving their own copy.
           save-if: ${{ github.event_name != 'pull_request' }}
-      - name: Install verified cargo-nextest
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'cargo-nextest.zip'
-          $url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$($env:NEXTEST_VERSION)/cargo-nextest-$($env:NEXTEST_VERSION)-x86_64-pc-windows-msvc.zip"
-          curl.exe --fail --location --retry 3 --connect-timeout 20 --max-time 120 $url --output $archive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $env:NEXTEST_SHA256) {
-            throw "cargo-nextest SHA-256 mismatch: expected $($env:NEXTEST_SHA256), got $actual"
-          }
-          # Outside ~/.cargo/bin, which the Rust cache saves.
-          $dest = Join-Path $env:RUNNER_TEMP 'nextest\bin'
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          Expand-Archive -Path $archive -DestinationPath $dest -Force
-          & (Join-Path $dest 'cargo-nextest.exe') nextest --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $dest | Out-File $env:GITHUB_PATH -Append
       - name: Test platform primitives, media, Opus and audio adapters without opening devices
         shell: pwsh
         run: |
@@ -388,9 +367,11 @@ jobs:
           # Skip heavy pure-SQLite retention/recall/CAS unit tests on Windows NTFS
           # (already run on Linux and macOS) while keeping every admission, WAL,
           # ownership, preservation, storage, simulator, protocol, and profile test active.
-          cargo nextest run --locked --profile ci --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -E 'not (test(/retention::tests::/) | test(/retention::comment_tests::/) | test(/outgoing_recall::tests::/) | test(/media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races/))'
+          # Use cargo test rather than cargo nextest on Windows: measured 88s faster
+          # on the same 376+669 tests (641s vs 729s) by avoiding per-test process startup.
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo nextest run --locked --profile ci --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target $env:TARGET
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target $env:TARGET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Setup Node.js for simulator verification
         if: inputs.simulator_checks && inputs.windows_simulator

@@ -261,7 +261,7 @@ class WorkflowCacheSharingTest(unittest.TestCase):
                     self.assertIn("packages/native-client-rust/**", pr_paths)
                     self.assertNotIn("!packages/native-client-rust/**/tests/**", pr_paths)
 
-    def test_macos_folded_platform_tests_and_windows_parallel_nextest(self):
+    def test_macos_folded_platform_tests_and_windows_parallel_tests(self):
         portable = self.read_workflow("native-portable.yml")
         windows_dist = self.read_workflow("native-dist-windows.yml")
         macos_dist = self.read_workflow("native-dist-macos.yml")
@@ -296,21 +296,15 @@ class WorkflowCacheSharingTest(unittest.TestCase):
                 )
             )
             wt = data["jobs"]["windows-tests"]
-            self.assertEqual(wt["env"]["NEXTEST_VERSION"], "0.9.152")
-            self.assertEqual(
-                wt["env"]["NEXTEST_SHA256"],
-                "cc6bf4b6a7ac18e462cd6c9bae67e26921b888249c2988c6acabf3df387ed9d6",
-            )
             self.assertEqual(wt["permissions"]["actions"], "read")
             wt_runs = "\n".join(str(s.get("run", "")) for s in wt["steps"])
-            self.assertIn("curl.exe --fail --location --retry 3", wt_runs)
-            self.assertIn("Get-FileHash", wt_runs)
-            self.assertIn("cargo nextest run --locked --profile ci", wt_runs)
+            self.assertIn("cargo test --locked", wt_runs)
+            self.assertNotIn("cargo nextest run", wt_runs)
             for skipped in (
-                "retention::tests::",
-                "retention::comment_tests::",
-                "outgoing_recall::tests::",
-                "media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races",
+                "--skip retention::tests::",
+                "--skip retention::comment_tests::",
+                "--skip outgoing_recall::tests::",
+                "--skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races",
             ):
                 self.assertIn(skipped, wt_runs)
             self.assertIn("scripts/ci/wait-artifact.mjs", wt_runs)
@@ -342,10 +336,7 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             self.assertEqual(md["jobs"]["portable"]["with"]["platforms"], "macos")
             self.assertEqual(md["jobs"]["desktop"]["with"]["platforms"], "macos-arm64")
         else:
-            self.assertIn(
-                "cc6bf4b6a7ac18e462cd6c9bae67e26921b888249c2988c6acabf3df387ed9d6",
-                portable,
-            )
+            self.assertIn("--skip retention::tests::", portable)
             self.assertIn("windows_mode: release", windows_dist)
             self.assertIn("windows_mode: tests", windows_dist)
 
