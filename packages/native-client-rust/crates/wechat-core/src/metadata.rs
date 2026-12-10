@@ -1,6 +1,7 @@
 //! Durable remote metadata refresh with sparse official-file projection.
 use super::contact_hydration::{
-    contact_hydration, AppliedReceipt, CatalogRejection, ContactHydration,
+    catalog_hydration, contact_catalog_result, contact_hydration, unreadable_catalog_result,
+    unresolved_catalog_result, AppliedReceipt, CatalogRejection, ContactHydration,
 };
 use super::contact_record::RecordPath;
 use super::*;
@@ -84,64 +85,11 @@ struct ContactWireReceipt {
 struct PinInvalidation {
     previous_revision: Option<Vec<u8>>,
 }
-#[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CatalogHydration {
-    schema: u32,
-    settled: Vec<String>,
-    rejections: Vec<CatalogRejection>,
-}
-fn catalog_hydration(bytes: Option<&[u8]>, catalog: &[String]) -> Result<CatalogHydration> {
-    let mut out = match bytes {
-        Some(bytes) => match serde_json::from_slice::<Vec<String>>(bytes) {
-            Ok(settled) => CatalogHydration {
-                schema: 1,
-                settled,
-                rejections: vec![],
-            },
-            Err(_) => serde_json::from_slice(bytes)?,
-        },
-        None => CatalogHydration {
-            schema: 1,
-            ..Default::default()
-        },
-    };
-    ensure!(
-        out.schema == 1 && out.settled.len() <= catalog.len(),
-        codes::INVALID_METADATA_HYDRATION_CHECKPOINT
-    );
-    let mut settled = std::collections::HashSet::new();
-    ensure!(
-        out.settled
-            .iter()
-            .all(|name| catalog.contains(name) && settled.insert(name.clone())),
-        codes::INVALID_METADATA_HYDRATION_CHECKPOINT
-    );
-    let mut rejected = std::collections::HashSet::new();
-    ensure!(
-        out.rejections.iter().all(|r| r.service_code == 1
-            && settled.contains(&r.username)
-            && rejected.insert(r.username.clone())),
-        codes::INVALID_METADATA_HYDRATION_CHECKPOINT
-    );
-    // Keep stable serialization and the existing catalog order on replay.
-    out.settled
-        .sort_by_key(|name| catalog.iter().position(|candidate| candidate == name));
-    Ok(out)
-}
 fn valid_name(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 256 || value.chars().any(char::is_control) {
         bail!(codes::INVALID_METADATA_IDENTITY)
     };
     Ok(())
-}
-fn contact_catalog_result(
-    count: usize,
-    pages: u32,
-    catalog_complete: bool,
-    unavailable: usize,
-) -> Value {
-    json!({"recordCount":count,"failedItems":unavailable,"pages":pages,"complete":catalog_complete&&unavailable==0,"catalogComplete":catalog_complete,"unavailableCount":unavailable,"reason":if !catalog_complete{json!("page_bound")}else if unavailable>0{json!("contact_lookup_unavailable")}else{Value::Null},"resumeAvailable":!catalog_complete||unavailable>0,"coverage":"contact_inventory","profileProjection":if unavailable==0{"complete"}else{"partial"}})
 }
 fn bounded_catalog_result(count: usize, pages: u32, coverage: &str) -> Value {
     json!({"recordCount":count,"pages":pages,"complete":false,"reason":"time_bound","coverage":coverage,"resumeAvailable":true,"profileProjection":"pending"})
@@ -720,8 +668,13 @@ impl Core {
         const KEY: &str = "metadata-contacts-unavailable";
         let mut ledger = self.contact_unavailable(account)?;
         // A successful explicit refresh clears an earlier rejection. Still
-        // unavailable entries rotate behind other entries for the next pass.
+        // unavailable entries, and those whose answer couldn't be read, rotate
+        // behind other entries for the next pass.
         ledger.retain(|r| !outcome.settled.contains(&r.username));
+        let (unreadable, mut ledger): (Vec<_>, Vec<_>) = ledger
+            .into_iter()
+            .partition(|r| outcome.unreadable.contains(&r.username));
+        ledger.extend(unreadable);
         ledger.extend(outcome.rejections.clone());
         ensure!(
             ledger.len() <= 10000,
@@ -748,7 +701,7 @@ impl Core {
         )?;
         let applied = self.apply_metadata_receipt(account, &id, false)?;
         hydration.applied = applied.count;
-        hydration.unreadable = applied.unreadable;
+        hydration.take_unreadable(applied.unreadable);
         self.record_contact_hydration(account, &hydration)?;
         Ok(hydration)
     }
@@ -915,11 +868,13 @@ impl Core {
             }
         }
         let mut rejected_count = self.contact_unavailable(account)?.len();
+        let mut unreadable = 0;
         for page_index in 0..max_pages {
             if Instant::now() >= deadline {
                 let mut result = bounded_catalog_result(count, page_index, "contact_inventory");
-                result["failedItems"] = rejected_count.into();
+                result["failedItems"] = (rejected_count + unreadable).into();
                 result["unavailableCount"] = rejected_count.into();
+                result["unreadableCount"] = unreadable.into();
                 result["catalogComplete"] = false.into();
                 return Ok(result);
             }
@@ -968,8 +923,9 @@ impl Core {
                 if Instant::now() >= deadline {
                     let mut result =
                         bounded_catalog_result(count, page_index + 1, "contact_inventory");
-                    result["failedItems"] = rejected_count.into();
+                    result["failedItems"] = (rejected_count + unreadable).into();
                     result["unavailableCount"] = rejected_count.into();
+                    result["unreadableCount"] = unreadable.into();
                     result["catalogComplete"] = false.into();
                     return Ok(result);
                 }
@@ -977,8 +933,8 @@ impl Core {
                 let outcome = self.metadata_contact_lookup(account, names)?;
                 count += outcome.applied;
                 rejected_count = self.contact_unavailable(account)?.len();
-                progress.settled.extend(outcome.settled);
-                progress.rejections.extend(outcome.rejections);
+                let page = (id.as_str(), reply.value.usernames.as_slice());
+                unreadable += self.record_catalog_lookup(account, page, &mut progress, &outcome)?;
                 self.store.put_runtime(
                     account,
                     &checkpoint_key,
@@ -987,10 +943,25 @@ impl Core {
                         .seal(account, &checkpoint_key, &serde_json::to_vec(&progress)?)?,
                 )?;
                 if outcome.unresolved > 0 {
-                    return Ok(
-                        json!({"recordCount":count,"failedItems":rejected_count+outcome.unresolved,"pages":page_index+1,"complete":false,"reason":"unresolved_contact_results","catalogComplete":false,"unavailableCount":rejected_count,"resumeAvailable":true,"profileProjection":"partial"}),
-                    );
+                    return Ok(unresolved_catalog_result(
+                        count,
+                        page_index + 1,
+                        rejected_count,
+                        (outcome.unresolved, unreadable),
+                    ));
                 }
+            }
+            // A record that couldn't be read is asked again on the next pass,
+            // up to the bound, before the page is finished.
+            let page = (id.as_str(), reply.value.usernames.as_slice());
+            let waiting = self.catalog_unreadable_waiting(account, page, &progress)?;
+            if waiting > 0 {
+                return Ok(unreadable_catalog_result(
+                    count,
+                    page_index + 1,
+                    rejected_count,
+                    (waiting, unreadable),
+                ));
             }
             self.apply_metadata_receipt(account, &id, true)?;
             self.store.clear_runtime(account, &checkpoint_key)?;
@@ -1001,6 +972,7 @@ impl Core {
                     page_index + 1,
                     true,
                     rejected_count,
+                    unreadable,
                 ));
             }
         }
@@ -1009,6 +981,7 @@ impl Core {
             max_pages,
             false,
             rejected_count,
+            unreadable,
         ))
     }
     fn sync_metadata_groups(

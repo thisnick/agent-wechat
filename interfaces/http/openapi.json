@@ -2170,7 +2170,7 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/FavoriteChangeOutcome",
-            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again sends the same\nrequest with the same client ID, unless the favorite has arrived by\nthen."
+            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again sends the same\nrequest with the same client ID, unless the favorite has arrived by\nthen. A note is different: adding the same text again makes another\nnote."
           },
           "profileError": {
             "description": "Why the profile could not be updated after WeChat answered; null when\nit was. The next sync updates it.",
@@ -2199,7 +2199,7 @@
       },
       "FavoriteAddInput": {
         "additionalProperties": false,
-        "description": "What to add to Favorites: a chat message, or a piece of text on its own.\nGive exactly one of the two.",
+        "description": "What to add to Favorites: a chat message, a piece of text on its own, or a\nnote. Give exactly one of the three.",
         "properties": {
           "messageId": {
             "default": null,
@@ -2208,6 +2208,17 @@
               "string",
               "null"
             ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteNoteInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A note to make, as WeChat's note editor makes one. Each add makes a new\nnote, even with the same text."
           },
           "text": {
             "default": null,
@@ -2562,6 +2573,20 @@
           "poiName",
           "latitude",
           "longitude"
+        ],
+        "type": "object"
+      },
+      "FavoriteNoteInput": {
+        "additionalProperties": false,
+        "description": "A note to make in Favorites.",
+        "properties": {
+          "text": {
+            "description": "The note's text. Each line becomes a paragraph; empty lines are kept.\nAt most 100,000 characters, and 10,000 in one line.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -14857,7 +14882,7 @@
             ]
           }
         ],
-        "summary": "Add a chat message (a text, link, location, picture or video), or a piece of text, to Favorites on WeChat. Adding the same again moves its favorite to the top.",
+        "summary": "Add a chat message (a text, link, location, picture or video) or a piece of text to Favorites on WeChat, or make a note. Adding the same message or text again moves its favorite to the top; each note is new.",
         "tags": [
           "favorites"
         ],

@@ -499,9 +499,10 @@ wx events watch | - | Stream new events, optionally saving a resume cursor
 wx events watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx events watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
 wx favorites | - | Read saved Favorites and their tags; add chat messages, remove favorites and change tags
-wx favorites add | - | Add a chat message (a text, link, location, picture or video), or a piece of text with --text, to Favorites on WeChat. Adding the same again moves its favorite to the top
+wx favorites add | - | Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note. Adding the same message or text again moves its favorite to the top; each note is new
+wx favorites add --note | takes <NOTE> | Make a note of this text, as WeChat's note editor does: each line is a paragraph. Each add makes a new note
 wx favorites add --text | takes <TEXT> | Save this text as a favorite of its own, from no chat
-wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text
+wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text or --note
 wx favorites get | - | Get one favorite with the fields of its type
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
 wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
