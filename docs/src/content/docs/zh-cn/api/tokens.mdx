@@ -1,7 +1,7 @@
 ---
 title: API 令牌
 description: 为每个客户端创建只包含其所需权限范围的令牌，并在不再需要时撤销。
-sourceHash: "6f021f03f385"
+sourceHash: "ae42e22331a3"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -36,7 +36,7 @@ Daemon 首次启动时，会在 `dataDir/api-token` 中创建一个所有者令�
 | `read` | 读取聊天、消息、联系人、群聊和事件 |
 | `media` | 下载附件 |
 | `send` | 发送和撤回消息 |
-| `read-state` | 将聊天标记为已读 |
+| `read-state` | 将聊天和朋友圈通知标记为已读 |
 | `login` | 登录、连接和断开连接 |
 | `admin` | 修改事项：添加、重命名或移除账号，编辑群聊（创建、重命名、成员、退出），修改联系人、好友请求，以及置顶或静音聊天。读取使用 `read`。不包括管理令牌：只有所有者令牌可以执行此操作。 |
 | `calls` | 读取[通话状态与事件](/use/calls/)、登记接听就绪、控制通话，以及交换所有者的通话音频 |
