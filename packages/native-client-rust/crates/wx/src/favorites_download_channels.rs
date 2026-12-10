@@ -4,7 +4,9 @@ use super::super::media::{
     channels_item_filename, fetch_favorite_channels_media_to_tempfile, FavoriteDownloadItemKind,
     FavoriteDownloadItemState,
 };
-use super::{mark_item_error, EarlyStop, PlannedFavoriteGroup, PlannedFavoriteItem, PlannedItemSource};
+use super::{
+    mark_item_error, EarlyStop, PlannedFavoriteGroup, PlannedFavoriteItem, PlannedItemSource,
+};
 use std::{collections::BTreeSet, path::Path, time::Instant};
 use wechat_core::{DownloadQuality, Favorite, MediaVariant};
 

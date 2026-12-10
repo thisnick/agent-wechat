@@ -145,7 +145,8 @@ test("mergeRefreshedPage prepends new items, removes head deletions, preserves p
   );
   assert.equal(merged.next, "c2");
 
-  // Completely disjoint fresh page 1 prepends before existing pages and keeps existingNext.
+  // Completely disjoint fresh page 1 (>1 page of new items arrived) replaces the list
+  // and keeps incomingNext so intermediate items between incoming and old head stay reachable.
   const disjoint = mergeRefreshedPage(
     existing,
     [
@@ -158,9 +159,9 @@ test("mergeRefreshedPage prepends new items, removes head deletions, preserves p
   );
   assert.deepEqual(
     disjoint.items.map((x) => x.id),
-    ["X", "Y", "A", "B", "C", "D", "E"],
+    ["X", "Y"],
   );
-  assert.equal(disjoint.next, "c2");
+  assert.equal(disjoint.next, "c1");
 
   // When incomingNext is null, server confirmed the entire list fits on page 1.
   const shrunk = mergeRefreshedPage(existing, [{ id: "A", v: 2 }], id, "c2", null);

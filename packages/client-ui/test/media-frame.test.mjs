@@ -847,16 +847,21 @@ test("StreamingVideo auto-recovers once on ticketed playback error restoring cur
     assert.equal(recoveredVideo.playbackRate, 1.25);
     assert.equal(playCalls, 1);
 
-    // If the restored seek itself fails before `onSeeked` completes (e.g. mid-stream 502 / corrupt segment),
-    // do NOT auto-recover infinitely: surface the Retry button directly.
+    // Even after `onSeeked`, `onLoadedData`, and `onPlaying` complete, a follow-up error within the
+    // recovery cooldown (e.g. decode error or Channels range past real EOF) must NOT loop infinitely:
+    // surface the Retry button directly instead of minting another ticket.
     await view.flush(async () => {
+      fireReactProp(recoveredVideo, "onSeeked");
+      fireReactProp(recoveredVideo, "onLoadedData");
+      fireReactProp(recoveredVideo, "onPlaying");
       fireReactProp(recoveredVideo, "onError");
     });
     assert.equal(ticketNum, 2);
     assert.equal(findByTag(view.container, "video").length, 0);
     assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
 
-    // Manual Retry clears the counter and mints tk_3; once `onSeeked` succeeds, a future expiry can auto-recover again.
+    // Manual Retry clears the cooldown and mints tk_3; a subsequent error can auto-recover once to tk_4,
+    // and another error right after `onSeeked` stops cleanly at Retry instead of looping.
     const retryBtn = findByClass(view.container, "media-frame-retry")[0];
     await view.flush(async () => {
       fireReactProp(retryBtn, "onClick");
@@ -874,7 +879,11 @@ test("StreamingVideo auto-recovers once on ticketed playback error restoring cur
     });
     assert.equal(ticketNum, 4);
     const fourthVideo = findByTag(view.container, "video")[0];
+    fourthVideo.duration = 120;
+    fourthVideo.play = async () => {};
     await view.flush(async () => {
+      fireReactProp(fourthVideo, "onLoadedMetadata");
+      fireReactProp(fourthVideo, "onSeeked");
       fireReactProp(fourthVideo, "onError");
     });
     assert.equal(ticketNum, 4);

@@ -18,6 +18,9 @@ type PlaybackSnapshot = {
   rate: number;
 };
 
+/** Minimum interval between automatic ticket-expiry recoveries so post-seek decode/EOF errors cannot loop. */
+export const DEFAULT_AUTO_RECOVERY_COOLDOWN_MS = 60_000;
+
 /** Request native full-screen playback on a `<video>` element (standard Fullscreen API + WebKit/iOS fallback). */
 export function requestVideoFullscreen(video: HTMLVideoElement | null): void {
   if (!video) return;
@@ -56,6 +59,8 @@ export type StreamingVideoProps = {
   isWindows?: boolean;
   /** Lead time before `expiresAt` to proactively renew idle media tickets (defaults to 2 minutes). */
   ticketRenewLeadMs?: number;
+  /** Minimum interval between automatic ticketed playback error recoveries (defaults to 60 seconds). */
+  autoRecoveryCooldownMs?: number;
 };
 
 function aspectRatioStyle(aspectRatio?: number): CSSProperties | undefined {
@@ -91,6 +96,7 @@ export function StreamingVideo({
   isDesktop,
   isWindows,
   ticketRenewLeadMs = DEFAULT_TICKET_RENEW_LEAD_MS,
+  autoRecoveryCooldownMs = DEFAULT_AUTO_RECOVERY_COOLDOWN_MS,
 }: StreamingVideoProps) {
   const stream = useMediaStreamUrl(connection, accountId, target, {
     enabled: enabled && !unavailableError,
@@ -110,8 +116,7 @@ export function StreamingVideo({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const playbackRef = useRef<PlaybackSnapshot>({ time: 0, shouldPlay: autoPlay, rate: 1 });
   const pendingRestoreRef = useRef<PlaybackSnapshot | null>(null);
-  const awaitingRestoreSeekRef = useRef(false);
-  const autoRecoveryCountRef = useRef(0);
+  const lastAutoRecoveryAtRef = useRef<number | null>(null);
   const needsRenewalOnPauseRef = useRef(false);
   const lastTargetKeyRef = useRef(targetKey);
 
@@ -119,8 +124,7 @@ export function StreamingVideo({
     lastTargetKeyRef.current = targetKey;
     playbackRef.current = { time: 0, shouldPlay: autoPlay, rate: 1 };
     pendingRestoreRef.current = null;
-    awaitingRestoreSeekRef.current = false;
-    autoRecoveryCountRef.current = 0;
+    lastAutoRecoveryAtRef.current = null;
     needsRenewalOnPauseRef.current = false;
   }
 
@@ -189,8 +193,7 @@ export function StreamingVideo({
     if (snap.time > 0 || snap.shouldPlay || snap.rate !== 1) {
       pendingRestoreRef.current = snap;
     }
-    awaitingRestoreSeekRef.current = false;
-    autoRecoveryCountRef.current = 0;
+    lastAutoRecoveryAtRef.current = null;
     needsRenewalOnPauseRef.current = false;
     setErrorKey("");
     setBufferingKey("");
@@ -251,8 +254,6 @@ export function StreamingVideo({
           setBufferingKey("");
           const restore = pendingRestoreRef.current;
           if (!restore) {
-            awaitingRestoreSeekRef.current = false;
-            autoRecoveryCountRef.current = 0;
             return;
           }
           pendingRestoreRef.current = null;
@@ -261,12 +262,8 @@ export function StreamingVideo({
             video.playbackRate = restore.rate;
           }
           if (restore.time > 0 && Number.isFinite(restore.time)) {
-            awaitingRestoreSeekRef.current = true;
             const clamped = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(restore.time, video.duration) : restore.time;
             video.currentTime = clamped;
-          } else {
-            awaitingRestoreSeekRef.current = false;
-            autoRecoveryCountRef.current = 0;
           }
           if (restore.shouldPlay && typeof video.play === "function") {
             void Promise.resolve(video.play()).catch(() => {});
@@ -274,9 +271,6 @@ export function StreamingVideo({
         }}
         onLoadedData={() => {
           setBufferingKey("");
-          if (!pendingRestoreRef.current && !awaitingRestoreSeekRef.current) {
-            autoRecoveryCountRef.current = 0;
-          }
         }}
         onCanPlay={() => setBufferingKey("")}
         onPlay={() => {
@@ -284,9 +278,6 @@ export function StreamingVideo({
         }}
         onPlaying={() => {
           setBufferingKey("");
-          if (!pendingRestoreRef.current && !awaitingRestoreSeekRef.current) {
-            autoRecoveryCountRef.current = 0;
-          }
           playbackRef.current.shouldPlay = true;
         }}
         onTimeUpdate={(event) => {
@@ -294,8 +285,6 @@ export function StreamingVideo({
           if (Number.isFinite(time) && time > 0) playbackRef.current.time = time;
         }}
         onSeeked={(event) => {
-          awaitingRestoreSeekRef.current = false;
-          autoRecoveryCountRef.current = 0;
           const time = event.currentTarget.currentTime;
           if (Number.isFinite(time)) playbackRef.current.time = time;
         }}
@@ -317,8 +306,10 @@ export function StreamingVideo({
         }}
         onError={() => {
           setBufferingKey("");
-          if (stream.isTicketed && autoRecoveryCountRef.current < 1) {
-            autoRecoveryCountRef.current += 1;
+          const now = Date.now();
+          const lastAttempt = lastAutoRecoveryAtRef.current;
+          if (stream.isTicketed && (lastAttempt === null || now - lastAttempt >= autoRecoveryCooldownMs)) {
+            lastAutoRecoveryAtRef.current = now;
             renewWithRestore(captureSnapshot());
             return;
           }

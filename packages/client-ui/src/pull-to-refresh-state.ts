@@ -126,6 +126,8 @@ export function finishPullGesture(current: PullGestureState, cancelled = false):
  * Merge a freshly fetched first page into an already-loaded multi-page list:
  * - Replaces the refreshed head up to the last overlapping item (picking up new items, edits, and head deletions).
  * - Preserves already-loaded older pages below the refreshed window without losing their `next` cursor.
+ * - When the refreshed page shares no IDs with `existing` (more than one page of new items arrived),
+ *   replaces the list with `incoming` and `incomingNext` so intermediate items stay reachable by scrolling.
  * - When the server reports `incomingNext === null`, the full list fits on page 1 so stale tail entries are dropped.
  */
 export function mergeRefreshedPage<T>(
@@ -149,7 +151,11 @@ export function mergeRefreshedPage<T>(
     }
   }
 
-  const tail = (lastOverlapIndex >= 0 ? existing.slice(lastOverlapIndex + 1) : existing).filter((item) => !incomingIds.has(getId(item)));
+  if (lastOverlapIndex < 0) {
+    return { items: [...incoming], next: incomingNext };
+  }
+
+  const tail = existing.slice(lastOverlapIndex + 1).filter((item) => !incomingIds.has(getId(item)));
   if (tail.length === 0) {
     return { items: [...incoming], next: incomingNext };
   }
