@@ -135,6 +135,12 @@ export type SuggestMediaFilenameInput =
       /** Total items in `post.media`; values > 1 produce `-1` .. `-N` suffixes. */
       total?: number;
       contentType?: string | null;
+    }
+  | {
+      kind: "favorite_channels";
+      favoriteId: number;
+      fallbackName?: string | null;
+      contentType?: string | null;
     };
 
 /**
@@ -154,6 +160,15 @@ export function suggestMediaFilename(input: SuggestMediaFilenameInput): string {
     }
     const number = Math.max(1, (input.position ?? 0) + 1);
     return `moment-${safePostId}-${number}${ext}`;
+  }
+
+  if (input.kind === "favorite_channels") {
+    const ext = extFromType || ".mp4";
+    const fallback = sanitizeFilename(input.fallbackName ?? "");
+    if (fallback) {
+      return hasFileExtension(fallback) ? fallback : `${fallback}${ext}`;
+    }
+    return `favorite-channels-${input.favoriteId}${ext}`;
   }
 
   const candidate = sanitizeFilename(input.filename ?? "");
@@ -282,11 +297,13 @@ export async function saveMediaToDisk(options: SaveMediaToDiskOptions): Promise<
             maxBytes: NATIVE_MAX_SOURCE_BYTES,
             signal,
           })
-        : await client.momentMediaContent?.(accountId, target.postId, target.index, {
-            variant: target.variant,
-            maxBytes: NATIVE_MAX_SOURCE_BYTES,
-            signal,
-          });
+        : target.kind === "favorite_channels"
+          ? await client.favoriteChannelsMediaContent?.(accountId, target.favoriteId, target.variant, signal)
+          : await client.momentMediaContent?.(accountId, target.postId, target.index, {
+              variant: target.variant,
+              maxBytes: NATIVE_MAX_SOURCE_BYTES,
+              signal,
+            });
     if (!content) {
       throw new Error("Media download is not supported by this client");
     }

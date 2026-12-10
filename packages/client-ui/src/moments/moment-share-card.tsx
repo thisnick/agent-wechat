@@ -1,6 +1,8 @@
 import type { Moment, MomentKind, MomentShare } from "@agent-wechat/shared";
-import { ArrowUpRight, ChevronRight, FileText, Layers, Link2, Music, Newspaper, Play, Radio } from "lucide-react";
+import { ArrowUpRight, BookOpen, FileText, Layers, Link2, Music, Newspaper, Radio } from "lucide-react";
 import { useState } from "react";
+import { isArticleUrl } from "../article-reader.ts";
+import { ArticleReaderDialog } from "../article-reader.tsx";
 import { ChannelsLiveCard, ChannelsVideoCard } from "../channels-card.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
@@ -97,7 +99,9 @@ function MomentChannelsVideoCard({
 }
 
 function EditorialArticleCard({ connection, account, post, share }: { connection: Connection; account: string; post: Moment; share: MomentShare }) {
+  const [reading, setReading] = useState(false);
   const target = safeMomentShareTarget(share.url);
+  const readableArticle = Boolean(target && isArticleUrl(share.url));
   const coverMedia = post.media[0];
   const sourceLine = [share.source, t("moments.kindArticle")].filter(Boolean).join(" · ");
   const title = share.title.trim() || target?.host || t("moments.kindArticle");
@@ -113,16 +117,54 @@ function EditorialArticleCard({ connection, account, post, share }: { connection
         <span className="moments-editorial-source">
           <Newspaper size={13} strokeWidth={1.7} aria-hidden="true" />
           <span>{emojiText(sourceLine)}</span>
-          {target && <ArrowUpRight size={14} strokeWidth={1.7} className="moments-share-arrow" aria-hidden="true" />}
+          {target && !readableArticle && <ArrowUpRight size={14} strokeWidth={1.7} className="moments-share-arrow" aria-hidden="true" />}
         </span>
         <strong className="moments-editorial-title">{emojiText(title)}</strong>
       </div>
     </>
   );
 
+  if (target && readableArticle) {
+    return (
+      <>
+        <div className="moments-editorial-card is-article">
+          <button type="button" className="moments-editorial-main" aria-haspopup="dialog" aria-label={title} onClick={() => setReading(true)}>
+            {body}
+          </button>
+          <div className="moments-article-actions">
+            <button
+              type="button"
+              className="shared-link-read"
+              aria-haspopup="dialog"
+              aria-label={t("articleReader.readTitle", { title })}
+              onClick={() => setReading(true)}
+            >
+              <BookOpen aria-hidden="true" size={14} />
+              {t("articleReader.read")}
+            </button>
+            <a className="moments-article-original" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+              <span>{t("articleReader.openOriginal")}</span>
+              <ArrowUpRight aria-hidden="true" size={14} />
+            </a>
+          </div>
+        </div>
+        {reading && (
+          <ArticleReaderDialog
+            source={{ kind: "moment", accountId: account, momentId: post.id }}
+            fallbackTitle={title}
+            fallbackSource={share.source}
+            fallbackUrl={target.href}
+            connection={connection}
+            close={() => setReading(false)}
+          />
+        )}
+      </>
+    );
+  }
+
   if (target) {
     return (
-      <a className="moments-editorial-card is-link" href={target.href} target="_blank" rel="noopener noreferrer">
+      <a className="moments-editorial-card is-link" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
         {body}
       </a>
     );
@@ -143,7 +185,9 @@ function CompactShareCard({
   share: MomentShare;
   kind: "link" | "lite_app" | "mini_program" | "note" | "music" | "ting_listen" | "ting_category";
 }) {
+  const [reading, setReading] = useState(false);
   const target = safeMomentShareTarget(share.url);
+  const readableArticle = Boolean(kind === "link" && target && isArticleUrl(share.url));
   const coverMedia = post.media[0];
   const title = share.title.trim() || target?.host || compactKindLabel(kind);
   const metaLine = compactMetaLine(kind, share, target?.host);
@@ -162,15 +206,55 @@ function CompactShareCard({
         <strong>{emojiText(title)}</strong>
         {metaLine && <span className="moments-compact-meta">{emojiText(metaLine)}</span>}
       </div>
-      <span className="moments-compact-trail" aria-hidden="true">
-        {target ? <ArrowUpRight size={15} strokeWidth={1.7} /> : isAudio ? <Play size={14} strokeWidth={1.8} /> : <ChevronRight size={15} strokeWidth={1.7} />}
-      </span>
+      {target && !readableArticle && (
+        <span className="moments-compact-trail" aria-hidden="true">
+          <ArrowUpRight size={15} strokeWidth={1.7} />
+        </span>
+      )}
     </>
   );
 
+  if (target && readableArticle) {
+    return (
+      <>
+        <div className="moments-editorial-card is-article">
+          <button type="button" className="moments-compact-card is-link moments-compact-trigger" aria-haspopup="dialog" aria-label={title} onClick={() => setReading(true)}>
+            {content}
+          </button>
+          <div className="moments-article-actions">
+            <button
+              type="button"
+              className="shared-link-read"
+              aria-haspopup="dialog"
+              aria-label={t("articleReader.readTitle", { title })}
+              onClick={() => setReading(true)}
+            >
+              <BookOpen aria-hidden="true" size={14} />
+              {t("articleReader.read")}
+            </button>
+            <a className="moments-article-original" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+              <span>{t("articleReader.openOriginal")}</span>
+              <ArrowUpRight aria-hidden="true" size={14} />
+            </a>
+          </div>
+        </div>
+        {reading && (
+          <ArticleReaderDialog
+            source={{ kind: "moment", accountId: account, momentId: post.id }}
+            fallbackTitle={title}
+            fallbackSource={share.source}
+            fallbackUrl={target.href}
+            connection={connection}
+            close={() => setReading(false)}
+          />
+        )}
+      </>
+    );
+  }
+
   if (target) {
     return (
-      <a className="moments-compact-card is-link" href={target.href} target="_blank" rel="noopener noreferrer">
+      <a className="moments-compact-card is-link" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
         {content}
       </a>
     );

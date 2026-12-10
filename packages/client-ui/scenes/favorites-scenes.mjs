@@ -1,4 +1,5 @@
 import { ACCOUNT } from "./accounts.mjs";
+import { ARTICLE_TITLE, serveArticlePictures } from "./article-scenes.mjs";
 import { standardWorld } from "./shared.mjs";
 
 async function favoritesWorld(sim) {
@@ -21,16 +22,28 @@ async function favoritesMediaWorld(sim) {
     const video = items.find((item) => item.type === "video");
     const file = items.find((item) => item.type === "file");
     const richNote = items.find((item) => item.type === "note" && item.source?.sourceId === "sim_seed_rich_note_1");
+    const article = items.find((item) => item.type === "link" && item.source?.sourceId === "sim_seed_article_1");
+    const channelsVideo = items.find((item) => item.type === "channels" && item.source?.sourceId === "sim_seed_channels_video_1");
+    const channelsLive = items.find((item) => item.type === "channels" && item.source?.sourceId === "sim_seed_channels_live_1");
+    const miniProgram = items.find((item) => item.type === "mini_program" && item.source?.sourceId === "sim_seed_miniprogram_1");
     if (!photo) throw new Error("Seeded media favorites did not include an image item");
     if (!video) throw new Error("Seeded media favorites did not include a video item");
     if (!file) throw new Error("Seeded media favorites did not include a file item");
     if (!richNote) throw new Error("Seeded media favorites did not include the rich note item");
+    if (!article) throw new Error("Seeded media favorites did not include the Official Account article item");
+    if (!channelsVideo) throw new Error("Seeded media favorites did not include the Channels video item");
+    if (!channelsLive) throw new Error("Seeded media favorites did not include the Channels live item");
+    if (!miniProgram) throw new Error("Seeded media favorites did not include the Mini Program item");
     return {
       ...base,
       photoFavoriteId: String(photo.id),
       videoFavoriteId: String(video.id),
       fileFavoriteId: String(file.id),
       richNoteFavoriteId: String(richNote.id),
+      articleFavoriteId: String(article.id),
+      channelsVideoFavoriteId: String(channelsVideo.id),
+      channelsLiveFavoriteId: String(channelsLive.id),
+      miniProgramFavoriteId: String(miniProgram.id),
     };
   });
 }
@@ -47,7 +60,7 @@ async function waitForDesktopSidebarThumbs(page, expect) {
   const viewport = page.viewportSize();
   if (!viewport || viewport.width > 720) {
     await expect(page.getByText("128 MB of 2 GB")).toBeVisible();
-    await waitForLoadedImages(page, ".fav-row-thumb img", 3, expect);
+    await waitForLoadedImages(page, ".fav-row-thumb img", 4, expect);
   }
 }
 
@@ -295,6 +308,132 @@ export const favoritesScenes = [
       await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Download" })).toBeVisible();
       await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Save" })).toHaveCount(0);
       await waitForDesktopSidebarThumbs(page, expect);
+    },
+  },
+  {
+    name: "favorites-video-touch-tap",
+    route: "favorite",
+    description: "Phone-width touch scene tapping a Favorites video poster anywhere to trigger download and start inline video playback.",
+    viewports: ["compact"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.videoFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Harbor Ferry Dusk" })).toBeVisible();
+      await waitForLoadedImages(page, ".fav-detail-card img.fav-video-poster-img", 1, expect);
+      await expect(detail.locator("button.fav-video-poster-overlay.is-playable")).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      const playOverlay = detail.locator("button.fav-video-poster-overlay.is-playable");
+      const hitResult = await playOverlay.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const centerHit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const cornerHit = document.elementFromPoint(rect.left + rect.width * 0.22, rect.top + rect.height * 0.3);
+        return {
+          centerInButton: Boolean(centerHit && button.contains(centerHit)),
+          cornerInButton: Boolean(cornerHit && button.contains(cornerHit)),
+        };
+      });
+      expect(hitResult).toEqual({ centerInButton: true, cornerInButton: true });
+
+      await playOverlay.tap();
+      const videoEl = detail.locator("video.fav-video-player");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Full screen" })).toBeVisible();
+      await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Download" })).toBeVisible();
+    },
+  },
+  {
+    name: "favorites-channels",
+    route: "favorite",
+    description:
+      "Saved WeChat Channels video favorite rendered with the shared ChannelsVideoCard (cover, duration, play overlay, Download and Full screen) and lightbox playback.",
+    viewports: ["desktop", "narrow"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.channelsVideoFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      const card = detail.locator("button.channels-video-card");
+      await expect(card).toBeVisible();
+      await expect(card.locator(".shared-link-play")).toBeVisible();
+      await expect(card.locator(".shared-link-duration")).toBeVisible();
+      await waitForLoadedImages(page, ".fav-detail-card .shared-link-art img", 1, expect);
+      await expect(detail.locator(".fav-photo-bar").getByRole("button", { name: "Full screen" })).toBeVisible();
+      await expect(detail.locator(".fav-photo-bar").getByRole("button", { name: "Download" })).toBeVisible();
+      await waitForDesktopSidebarThumbs(page, expect);
+    },
+    actions: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await detail.locator("button.channels-video-card").click();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Full screen" })).toBeVisible();
+      await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
+      await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
+      const videoEl = lightbox.locator("video.moments-lightbox-video");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await page.keyboard.press("Escape");
+      await expect(lightbox).toBeHidden();
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+    },
+  },
+  {
+    name: "favorites-readonly-types",
+    route: "favorite",
+    coveredBy: "favorites-channels",
+    description: "Ended Channels live favorites and Mini Program favorites render clean non-interactive summary cards with View in WeChat.",
+    viewports: ["desktop"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.channelsLiveFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      const liveCard = detail.locator(".summary-channels-live");
+      await expect(liveCard).toBeVisible();
+      await expect(liveCard.locator(".summary-live-dot")).toHaveCount(0);
+      await expect(liveCard.getByText("Channels Live")).toBeVisible();
+      await expect(liveCard.getByText("View in WeChat")).toBeVisible();
+      await expect(detail.locator("button.channels-video-card")).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await page.locator(".fav-row").filter({ hasText: "Trail Pass" }).first().click();
+      const miniCard = detail.locator(".summary-miniprogram");
+      await expect(miniCard).toBeVisible();
+      await expect(miniCard.getByText("View in WeChat")).toBeVisible();
+      await expect(miniCard.locator("button, a")).toHaveCount(0);
+    },
+  },
+  {
+    name: "favorites-article-reader",
+    route: "favorite",
+    description: "Official Account article saved in Favorites opens in the shared Article Reader dialog with images, Copy link, and Open original.",
+    viewports: ["desktop", "narrow"],
+    setup: favoritesMediaWorld,
+    prepare: ({ page }) => serveArticlePictures(page),
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.articleFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("button", { name: `Read ${ARTICLE_TITLE} here` })).toBeVisible();
+      await expect(detail.getByRole("link", { name: "Open original" })).toBeVisible();
+      await waitForDesktopSidebarThumbs(page, expect);
+    },
+    actions: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await detail.getByRole("button", { name: `Read ${ARTICLE_TITLE} here` }).click();
+      const reader = page.getByRole("dialog", { name: ARTICLE_TITLE });
+      await expect(reader).toBeVisible();
+      await expect(reader.getByRole("heading", { name: ARTICLE_TITLE })).toBeVisible();
+      await expect(reader.getByText("Harbour Hiking Club").first()).toBeVisible();
+      await expect(reader.getByText("Lin Wei", { exact: true })).toBeVisible();
+      await expect(reader.getByRole("img", { name: "Morning light on the ridge path" })).toHaveJSProperty("complete", true);
+      await expect(reader.getByRole("button", { name: "Copy link" })).toBeVisible();
+      await expect(reader.getByRole("link", { name: "Open original" })).toHaveAttribute("href", "http://mp.weixin.qq.com/s/simulator-article");
     },
   },
 ];

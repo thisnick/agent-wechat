@@ -20,10 +20,12 @@ import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
 import { useFavoriteAssetBlob, useFavoriteItemMedia } from "./use-favorite-media.ts";
 import "./favorite-media.css";
 
-/** Compact metadata row fallback for non-downloadable or non-media attachments. */
-export function FavoriteAttachmentFallbackRow({ item }: { item: FavoriteDataItem }) {
+/** Compact non-interactive metadata fallback for non-downloadable attachments inside notes. */
+function FavoriteAttachmentFallbackRow({ item }: { item: FavoriteDataItem }) {
   const label = item.title?.trim() || item.description?.trim() || favoriteTypeLabel(item.type);
-  const meta = [item.format?.replace(/^\./, "").toUpperCase(), item.size != null && item.size > 0 ? fileSize(item.size) : null].filter(Boolean).join(" · ");
+  const meta = [item.format?.replace(/^\./, "").toUpperCase(), item.size != null && item.size > 0 ? fileSize(item.size) : null, t("messageSummary.viewInWechat")]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="fav-meta-row">
       <span className="fav-meta-icon">
@@ -362,7 +364,7 @@ function FavoriteVideoPosterStage({
         className="fav-video-poster-frame"
         imgClassName="fav-video-poster-img"
       />
-      {(downloading || errorMessage || !posterLoading) && (
+      {downloading || errorMessage ? (
         <div className="fav-video-poster-overlay">
           {downloading ? (
             <div className="fav-video-loading" role="status" aria-label={t("favorites.loadingVideo")}>
@@ -380,7 +382,7 @@ function FavoriteVideoPosterStage({
                 </button>
               )}
             </div>
-          ) : errorMessage ? (
+          ) : (
             <div className="fav-video-error" role="status">
               <AlertCircle size={20} aria-hidden="true" />
               <span>{errorMessage}</span>
@@ -391,13 +393,15 @@ function FavoriteVideoPosterStage({
                 </button>
               )}
             </div>
-          ) : (
-            <button type="button" className="fav-video-play-btn" aria-label={t("favorites.playVideo")} disabled={playDisabled} onClick={onPlay}>
-              <Play size={22} fill="currentColor" strokeWidth={1.5} aria-hidden="true" />
-            </button>
           )}
         </div>
-      )}
+      ) : !posterLoading ? (
+        <button type="button" className="fav-video-poster-overlay is-playable" aria-label={t("favorites.playVideo")} disabled={playDisabled} onClick={onPlay}>
+          <span className="fav-video-play-btn" aria-hidden="true">
+            <Play size={22} fill="currentColor" strokeWidth={1.5} />
+          </span>
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -431,12 +435,19 @@ export function FavoriteVideoCard({
     !posterBlob.url &&
     (media.thumbnailView.kind === "loading" || media.thumbnailView.kind === "downloading" || (isFavoriteAssetCached(media.thumbnail) && posterBlob.loading));
 
+  useEffect(() => {
+    if (!wantsPlay || !originalAsset || videoReady) return;
+    if (media.originalView.kind === "pending" || (media.originalView.kind === "failed" && media.originalView.retryable)) {
+      void media.download(originalAsset);
+    }
+  }, [wantsPlay, originalAsset, videoReady, media.originalView.kind, media.originalView.retryable, media.download]);
+
   function handlePlayClick() {
+    setWantsPlay(true);
     if (!originalAsset) {
       if (media.state.error?.retryable) void media.refresh();
       return;
     }
-    setWantsPlay(true);
     if (!videoReady && (media.originalView.kind === "pending" || (media.originalView.kind === "failed" && media.originalView.retryable))) {
       void media.download(originalAsset);
     }

@@ -1,6 +1,7 @@
 /* Shared progressive image, loading skeleton, failed state, and streaming video surfaces. */
 .media-frame {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
   display: grid;
   place-items: center;

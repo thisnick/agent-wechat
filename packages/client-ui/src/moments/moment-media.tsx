@@ -275,8 +275,10 @@ export function MomentVideoPlayer({
             imgClassName="moments-media-img"
           />
           {!thumb.error && (
-            <button type="button" className="moments-video-play" aria-label={t("moments.playVideo")} onClick={() => setPlaying(true)}>
-              <Play size={22} fill="currentColor" strokeWidth={1.5} />
+            <button type="button" className="moments-video-poster-hit" aria-label={t("moments.playVideo")} onClick={() => setPlaying(true)}>
+              <span className="moments-video-play" aria-hidden="true">
+                <Play size={22} fill="currentColor" strokeWidth={1.5} />
+              </span>
             </button>
           )}
           <div className="moments-video-hud">

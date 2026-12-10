@@ -22,6 +22,7 @@ export function ChannelsVideoCard({
   playable = false,
   onPlay,
   compact = false,
+  unavailableLabel,
 }: {
   title?: string | null;
   sourceName?: string | null;
@@ -32,6 +33,8 @@ export function ChannelsVideoCard({
   playable?: boolean;
   onPlay?: () => void;
   compact?: boolean;
+  /** Optional muted right-aligned status text shown when the card is non-playable (e.g. `"View in WeChat"`). */
+  unavailableLabel?: string;
 }) {
   const resolvedTitle = channelsVideoTitle(title, sourceName, t("sharedLink.wechatChannels"));
   const duration = formatChannelsDuration(durationSeconds);
@@ -55,6 +58,7 @@ export function ChannelsVideoCard({
         <strong>{emojiText(resolvedTitle)}</strong>
         <span className="shared-link-source">
           <span>{emojiText(sourceLine)}</span>
+          {!canPlay && unavailableLabel && <span className="shared-link-unavailable">{unavailableLabel}</span>}
         </span>
       </span>
     </>

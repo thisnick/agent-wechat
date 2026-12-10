@@ -37,6 +37,7 @@
 .article-bar button:hover {
   background: var(--canvas);
 }
+.article-copy,
 .article-original {
   display: inline-flex;
   flex: none;
@@ -49,6 +50,7 @@
   font-size: 13px;
   text-decoration: none;
 }
+.article-copy:hover,
 .article-original:hover {
   background: var(--canvas);
   text-decoration: underline;

@@ -157,6 +157,9 @@ button.channels-video-card {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.shared-link-source > .shared-link-unavailable {
+  flex: none;
+}
 .shared-link-source > svg {
   flex: none;
 }

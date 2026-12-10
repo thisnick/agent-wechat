@@ -6,6 +6,7 @@ import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
 import { useVisible } from "../visible.tsx";
 import { useMomentComposer } from "./moment-composer-context.tsx";
@@ -119,6 +120,13 @@ export function MomentsNotices({
 }) {
   const ownUsername = account?.ownUsername ?? "";
   const composer = useMomentComposer();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pull = usePullToRefresh({
+    containerRef: scrollRef,
+    refreshing: notices.refreshing,
+    disabled: notices.loading && notices.items.length === 0,
+    onRefresh: notices.refresh,
+  });
   const loadList = notices.loadList;
   const initialFilter = useRef(notices.filter);
 
@@ -128,6 +136,9 @@ export function MomentsNotices({
 
   const postsById = useNoticePosts(connection, accountId, notices.items);
   const canMarkRead = !notices.markingRead && (notices.unreadCount > 0 || Boolean(notices.markReadError) || Boolean(notices.remoteSyncWarning));
+  const handleRefreshClick = () => {
+    void notices.refresh();
+  };
 
   return (
     <div className="moments-view">
@@ -143,11 +154,12 @@ export function MomentsNotices({
           onOpenNotices,
         }}
         refreshing={notices.refreshing}
-        onRefresh={notices.refresh}
+        onRefresh={handleRefreshClick}
         onNewPost={composer ? () => composer.openComposer() : undefined}
       />
 
-      <div className="moments-scroll">
+      <div ref={scrollRef} className="moments-scroll pull-to-refresh-container">
+        <PullToRefreshIndicator pullDistance={pull.pullDistance} phase={pull.phase} refreshing={pull.refreshing} />
         <div className="moments-column">
           <section className="moments-notices-toolbar" aria-label={t("moments.notificationsTab")}>
             <div className="moments-notices-heading">
@@ -215,7 +227,7 @@ export function MomentsNotices({
             <div className="moments-banner-error" role="alert">
               <AlertCircle size={15} aria-hidden="true" />
               <span>{notices.error}</span>
-              <button type="button" className="moments-retry-btn" onClick={notices.refresh}>
+              <button type="button" className="moments-retry-btn" onClick={handleRefreshClick}>
                 {t("moments.retry")}
               </button>
             </div>
@@ -239,7 +251,7 @@ export function MomentsNotices({
               <AlertCircle size={24} strokeWidth={1.6} aria-hidden="true" />
               <h2>{t("moments.noticesLoadErrorTitle")}</h2>
               <p>{notices.error}</p>
-              <button type="button" className="moments-btn-primary" onClick={notices.refresh}>
+              <button type="button" className="moments-btn-primary" onClick={handleRefreshClick}>
                 {t("moments.retry")}
               </button>
             </div>

@@ -6,6 +6,7 @@ import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
 import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
@@ -47,6 +48,13 @@ export function MomentsAlbum({
   const isOwnAlbum = Boolean(account?.ownUsername) && username === account?.ownUsername;
   const [viewMode, setViewMode] = useState<"grid" | "feed">("grid");
   const list = useMomentsList(connection, accountId, username);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pull = usePullToRefresh({
+    containerRef: scrollRef,
+    refreshing: list.refreshing,
+    disabled: list.loading && list.items.length === 0,
+    onRefresh: list.refresh,
+  });
   const composer = useMomentComposer();
   const refreshRef = useRef(list.refresh);
   refreshRef.current = list.refresh;
@@ -56,7 +64,7 @@ export function MomentsAlbum({
   useEffect(() => {
     if (!composer) return;
     const stopPublished = composer.onPublished(() => {
-      if (isOwnAlbum) refreshRef.current();
+      if (isOwnAlbum) void refreshRef.current();
     });
     const stopDeleted = composer.onDeleted((postId) => {
       removeRef.current(postId);
@@ -66,6 +74,10 @@ export function MomentsAlbum({
       stopDeleted();
     };
   }, [composer, isOwnAlbum]);
+
+  const handleRefreshClick = () => {
+    void list.refresh();
+  };
 
   const contact = contacts.find((item) => item.id === username || item.username === username);
   const authorName = resolveMomentAuthor(username, list.items[0]?.authorName, contacts, account);
@@ -100,11 +112,12 @@ export function MomentsAlbum({
               }
         }
         refreshing={list.refreshing}
-        onRefresh={list.refresh}
+        onRefresh={handleRefreshClick}
         onNewPost={isOwnAlbum && composer ? () => composer.openComposer() : undefined}
       />
 
-      <div className="moments-scroll">
+      <div ref={scrollRef} className="moments-scroll pull-to-refresh-container">
+        <PullToRefreshIndicator pullDistance={pull.pullDistance} phase={pull.phase} refreshing={pull.refreshing} />
         <div className="moments-column">
           <section className="moments-album-banner" aria-label={authorName}>
             <div className="moments-album-identity">
@@ -149,7 +162,7 @@ export function MomentsAlbum({
             <div className="moments-banner-error" role="alert">
               <AlertCircle size={15} aria-hidden="true" />
               <span>{list.error}</span>
-              <button type="button" className="moments-retry-btn" onClick={list.refresh}>
+              <button type="button" className="moments-retry-btn" onClick={handleRefreshClick}>
                 {t("moments.retry")}
               </button>
             </div>
@@ -165,7 +178,7 @@ export function MomentsAlbum({
               <AlertCircle size={24} strokeWidth={1.6} aria-hidden="true" />
               <h2>{t("moments.loadErrorTitle")}</h2>
               <p>{list.error}</p>
-              <button type="button" className="moments-btn-primary" onClick={list.refresh}>
+              <button type="button" className="moments-btn-primary" onClick={handleRefreshClick}>
                 {t("moments.retry")}
               </button>
             </div>

@@ -2,6 +2,7 @@ import { isEventKind, type Moment } from "@agent-wechat/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
+import { mergeRefreshedPage } from "../pull-to-refresh-state.ts";
 import { isMomentNotFoundError, momentErrorMessage } from "./moment-errors.ts";
 
 export type MomentsListState = {
@@ -43,16 +44,19 @@ export function useMomentsList(connection: Connection, account: string, author?:
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const moreController = useRef<AbortController | null>(null);
+  const refreshingRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const itemsRef = useRef<Moment[]>([]);
   itemsRef.current = state.items;
 
   const loadFirst = useCallback(
     async (refresh: boolean) => {
+      if (refresh && refreshingRef.current) return;
       const gen = ++generation.current;
       controller.current?.abort();
       moreController.current?.abort();
       loadingMoreRef.current = false;
+      refreshingRef.current = refresh;
       const abort = new AbortController();
       controller.current = abort;
       setState((prev) => ({
@@ -73,15 +77,21 @@ export function useMomentsList(connection: Connection, account: string, author?:
           abort.signal,
         );
         if (gen !== generation.current || abort.signal.aborted) return;
-        setState({
-          items: page.items,
-          next: page.next,
-          notice: page.notice,
-          loading: false,
-          refreshing: false,
-          loadingMore: false,
-          error: "",
-          loadMoreError: "",
+        setState((prev) => {
+          const merged =
+            refresh && prev.items.length > 0
+              ? mergeRefreshedPage(prev.items, page.items, (post) => post.id, prev.next, page.next)
+              : { items: page.items, next: page.next };
+          return {
+            items: merged.items,
+            next: merged.next,
+            notice: page.notice,
+            loading: false,
+            refreshing: false,
+            loadingMore: false,
+            error: "",
+            loadMoreError: "",
+          };
         });
       } catch (error) {
         if (gen !== generation.current || abort.signal.aborted) return;
@@ -91,6 +101,8 @@ export function useMomentsList(connection: Connection, account: string, author?:
           refreshing: false,
           error: momentErrorMessage(error),
         }));
+      } finally {
+        if (gen === generation.current) refreshingRef.current = false;
       }
     },
     [connection, account, author],
@@ -103,6 +115,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
       generation.current += 1;
       controller.current?.abort();
       moreController.current?.abort();
+      refreshingRef.current = false;
       loadingMoreRef.current = false;
     };
   }, [loadFirst]);
@@ -207,9 +220,11 @@ export function useMomentsList(connection: Connection, account: string, author?:
     };
   }, [connection, account, refreshPost, loadFirst]);
 
+  const refresh = useCallback(() => loadFirst(true), [loadFirst]);
+
   return {
     ...state,
-    refresh: () => void loadFirst(true),
+    refresh,
     loadMore,
     updatePost,
     removePost,

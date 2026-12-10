@@ -24,7 +24,7 @@ const EMPTY_SNAPSHOT = (): MomentNoticesState => EMPTY_MOMENT_NOTICES_STATE;
 export type MomentNoticesHandle = MomentNoticesState & {
   loadList: (filter?: MomentNoticesFilter, options?: { refresh?: boolean }) => Promise<void>;
   setFilter: (filter: MomentNoticesFilter) => void;
-  refresh: () => void;
+  refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   loadRecent: (force?: boolean) => Promise<void>;
   markAllRead: () => Promise<MomentNoticesRead | null>;
@@ -70,9 +70,7 @@ export function useMomentNotices(connection: Connection, account: string | null)
     },
     [controller],
   );
-  const refresh = useCallback(() => {
-    controller?.refresh();
-  }, [controller]);
+  const refresh = useCallback(() => (controller ? controller.refresh() : Promise.resolve()), [controller]);
   const loadMore = useCallback(() => (controller ? controller.loadMore() : Promise.resolve()), [controller]);
   const loadRecent = useCallback((force?: boolean) => (controller ? controller.loadRecent(force) : Promise.resolve()), [controller]);
   const markAllRead = useCallback(() => (controller ? controller.markAllRead() : Promise.resolve(null)), [controller]);

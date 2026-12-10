@@ -1,14 +1,21 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, Check, Copy, MapPin, Paperclip } from "lucide-react";
-import type { Favorite, FavoriteDataItem } from "@agent-wechat/shared";
+import { ArrowUpRight, BookOpen, Check, Copy, Grid2x2, MapPin, Music, Paperclip } from "lucide-react";
+import type { Favorite, FavoriteDataItem, FavoriteDataType, FavoriteType } from "@agent-wechat/shared";
+import { isArticleUrl } from "../article-reader.ts";
+import { ArticleReaderDialog } from "../article-reader.tsx";
 import type { Connection } from "../connection.ts";
+import { emojiText } from "../emoji-text.ts";
+import { fileSize } from "../file-size.ts";
 import { t } from "../i18n.ts";
 import { googleMapsCoordinateTarget, googleMapsLocationTarget } from "../location-target.ts";
 import { sharedLinkTarget } from "../shared-link-target.ts";
+import { FavoriteChannelsView } from "./favorite-channels-view.tsx";
 import { FavoriteMediaLightbox, type FavoritePhotoItem } from "./favorite-media-lightbox.tsx";
-import { FavoriteAttachmentFallbackRow, FavoriteDataItemView } from "./favorite-media-views.tsx";
+import { FavoriteDataItemView } from "./favorite-media-views.tsx";
 import { FavoriteNoteBody } from "./favorite-note-body.tsx";
+import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
 import { favoriteDisplayTitle, favoriteTypeLabel, groupChatHistoryMessages, isNoteBodyDataItem } from "./favorites-helpers.ts";
+import "../message-summary.css";
 
 function FavoriteLocationBody({ favorite }: { favorite: Favorite }) {
   const loc = favorite.location;
@@ -81,9 +88,54 @@ function keyDataItems(items: readonly FavoriteDataItem[]): { key: string; item: 
   });
 }
 
-/** Type-specific read-only body renderer for a favorite item, with interactive media & lightbox. */
+function FavoriteReadOnlyCard({
+  type,
+  title,
+  description,
+  meta,
+}: {
+  type: FavoriteType | FavoriteDataType;
+  title?: string | null;
+  description?: string | null;
+  meta?: string | null;
+}) {
+  const kindLabel = favoriteTypeLabel(type);
+  const heading = title?.trim() || description?.trim() || kindLabel;
+  const subline = description?.trim() && description.trim() !== heading ? description.trim() : meta?.trim() || "";
+  return (
+    <div className={`bubble summary-card fav-summary-card${type === "mini_program" ? " summary-miniprogram" : ""}`}>
+      {type === "mini_program" ? (
+        <div className="summary-card-stack">
+          <div className="summary-card-head">
+            <Grid2x2 size={13} aria-hidden="true" />
+            <span>{kindLabel}</span>
+          </div>
+          <span className="summary-card-title">{emojiText(heading)}</span>
+          {subline && <span className="summary-card-sub">{emojiText(subline)}</span>}
+        </div>
+      ) : (
+        <div className="summary-card-body">
+          <span className="summary-card-icon" aria-hidden="true">
+            <FavoriteTypeIcon type={type} size={17} />
+          </span>
+          <div className="summary-card-copy">
+            <span className="summary-card-title">{emojiText(heading)}</span>
+            {subline && <span className="summary-card-sub">{emojiText(subline)}</span>}
+          </div>
+        </div>
+      )}
+      <div className="summary-card-foot">
+        <span>{kindLabel}</span>
+        <span>{t("messageSummary.viewInWechat")}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Type-specific read-only body renderer for a favorite item, with interactive media, Channels, and Article Reader. */
 export function FavoriteDetailBody({ connection, account, favorite }: { connection: Connection; account: string; favorite: Favorite }) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [readingArticle, setReadingArticle] = useState(false);
 
   const photos = useMemo<FavoritePhotoItem[]>(
     () => favorite.dataItems.filter((item): item is FavoritePhotoItem => item.type === "image" && Boolean(item.dataId) && !isNoteBodyDataItem(item)),
@@ -133,31 +185,105 @@ export function FavoriteDetailBody({ connection, account, favorite }: { connecti
     return <div className="fav-prose">{favorite.description ?? favorite.title ?? ""}</div>;
   }
 
+  if (favorite.type === "channels") {
+    return <FavoriteChannelsView connection={connection} account={account} favorite={favorite} />;
+  }
+
   if (favorite.type === "link") {
     const target = sharedLinkTarget(favorite.link?.url ?? null);
     const linkTitle = favorite.link?.title?.trim() || favorite.title?.trim() || target?.host || t("favorites.typeLink");
     const linkDesc = favorite.link?.description?.trim() || favorite.description?.trim();
+    const isArticle = Boolean(target && isArticleUrl(favorite.link?.url));
+
+    if (target && isArticle) {
+      return (
+        <>
+          <div className="fav-link-card is-article">
+            <button type="button" className="fav-link-anchor fav-link-read-trigger" aria-haspopup="dialog" aria-label={linkTitle} onClick={() => setReadingArticle(true)}>
+              <span className="fav-link-host">
+                <span>{target.host}</span>
+              </span>
+              <strong className="fav-link-title">{emojiText(linkTitle)}</strong>
+              {linkDesc && <p className="fav-link-desc">{emojiText(linkDesc)}</p>}
+              <span className="fav-link-url">{target.href}</span>
+            </button>
+            <div className="fav-article-actions">
+              <button
+                type="button"
+                className="shared-link-read"
+                aria-haspopup="dialog"
+                aria-label={t("articleReader.readTitle", { title: linkTitle })}
+                onClick={() => setReadingArticle(true)}
+              >
+                <BookOpen aria-hidden="true" size={14} />
+                {t("articleReader.read")}
+              </button>
+              <a className="fav-article-original" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                <span>{t("articleReader.openOriginal")}</span>
+                <ArrowUpRight aria-hidden="true" size={14} />
+              </a>
+            </div>
+          </div>
+          {readingArticle && (
+            <ArticleReaderDialog
+              source={{ kind: "favorite", accountId: account, favoriteId: favorite.id }}
+              fallbackTitle={linkTitle}
+              fallbackUrl={target.href}
+              connection={connection}
+              close={() => setReadingArticle(false)}
+            />
+          )}
+        </>
+      );
+    }
+
     return (
-      <div className="fav-link-card">
+      <div className={`fav-link-card${target ? "" : " is-static"}`}>
         {target ? (
           <a className="fav-link-anchor" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
             <span className="fav-link-host">
               <span>{target.host}</span>
               <ArrowUpRight size={14} aria-hidden="true" />
             </span>
-            <strong className="fav-link-title">{linkTitle}</strong>
-            {linkDesc && <p className="fav-link-desc">{linkDesc}</p>}
+            <strong className="fav-link-title">{emojiText(linkTitle)}</strong>
+            {linkDesc && <p className="fav-link-desc">{emojiText(linkDesc)}</p>}
             <span className="fav-link-url">{target.href}</span>
           </a>
         ) : (
-          <div className="fav-link-anchor">
-            <strong className="fav-link-title">{linkTitle}</strong>
-            {linkDesc && <p className="fav-link-desc">{linkDesc}</p>}
-            {favorite.link?.url && <span className="fav-link-url">{favorite.link.url}</span>}
+          <div className="fav-link-static">
+            <strong className="fav-link-title">{emojiText(linkTitle)}</strong>
+            {linkDesc && <p className="fav-link-desc">{emojiText(linkDesc)}</p>}
+            <span className="fav-link-static-foot">{t("messageSummary.viewInWechat")}</span>
           </div>
         )}
       </div>
     );
+  }
+
+  if (favorite.type === "music") {
+    const target = sharedLinkTarget(favorite.link?.url ?? null);
+    const title = favorite.title?.trim() || favorite.dataItems[0]?.title?.trim() || t("favorites.typeMusic");
+    const desc = favorite.description?.trim() || favorite.dataItems[0]?.description?.trim();
+    if (target) {
+      return (
+        <div className="fav-link-card">
+          <a className="fav-link-anchor" href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+            <span className="fav-link-host">
+              <Music size={13} aria-hidden="true" />
+              <span>{target.host}</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </span>
+            <strong className="fav-link-title">{emojiText(title)}</strong>
+            {desc && <p className="fav-link-desc">{emojiText(desc)}</p>}
+          </a>
+        </div>
+      );
+    }
+    return <FavoriteReadOnlyCard type="music" title={title} description={desc} />;
+  }
+
+  if (favorite.type === "mini_program" || favorite.type === "voice" || favorite.type === "other") {
+    return <FavoriteReadOnlyCard type={favorite.type} title={favorite.title} description={favorite.description} />;
   }
 
   if (favorite.type === "location") {
@@ -201,14 +327,10 @@ export function FavoriteDetailBody({ connection, account, favorite }: { connecti
                     {row.time && <time>{row.time}</time>}
                   </div>
                 )}
-                <div className="fav-meta-row compact">
-                  <span className="fav-meta-icon">
-                    <Paperclip size={14} aria-hidden="true" />
-                  </span>
-                  <span className="fav-meta-copy">
-                    <span className="fav-meta-name">{summary}</span>
-                  </span>
-                </div>
+                <p className="fav-transcript-attachment-note">
+                  <Paperclip size={13} aria-hidden="true" />
+                  <span>{summary}</span>
+                </p>
               </div>
             );
           })
@@ -239,13 +361,15 @@ export function FavoriteDetailBody({ connection, account, favorite }: { connecti
     <div className="fav-prose-section">
       {favorite.description && favorite.description !== favorite.title && <p className="fav-prose">{favorite.description}</p>}
       <div className="fav-attachments">
-        {rows.map(({ key, item }) =>
-          item.dataId ? (
-            <FavoriteDataItemView key={key} connection={connection} account={account} favoriteId={favorite.id} item={item} onOpenPhoto={openPhoto} />
-          ) : (
-            <FavoriteAttachmentFallbackRow key={key} item={item} />
-          ),
-        )}
+        {rows.map(({ key, item }) => {
+          if (item.dataId) {
+            return <FavoriteDataItemView key={key} connection={connection} account={account} favoriteId={favorite.id} item={item} onOpenPhoto={openPhoto} />;
+          }
+          const meta = [item.format?.replace(/^\./, "").toUpperCase(), item.size != null && item.size > 0 ? fileSize(item.size) : null]
+            .filter(Boolean)
+            .join(" · ");
+          return <FavoriteReadOnlyCard key={key} type={item.type} title={item.title} description={item.description} meta={meta} />;
+        })}
       </div>
       {lightbox}
     </div>

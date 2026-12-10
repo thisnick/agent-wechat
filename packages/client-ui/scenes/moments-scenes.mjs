@@ -638,6 +638,168 @@ export const momentsScenes = [
       expect(Math.abs(scrollAfterAppend - scrollBeforeAppend)).toBeLessThanOrEqual(4);
     },
   },
+  {
+    name: "moments-video-touch-tap",
+    route: "moments",
+    description:
+      "Phone-width touch scene tapping a Moments Channels card to open the viewer and tapping an inline Moments video poster anywhere to start playback.",
+    viewports: ["compact"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      const videoPost = page.locator(`[data-moment-id="${world.videoPost}"]`);
+      await expect(videoPost).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      // 1. Tapping a Channels video card on touch opens the shared full-screen lightbox and resolves video playback.
+      const channelsPost = page.locator(`[data-moment-id="${world.channelsVideoPost}"]`);
+      await channelsPost.scrollIntoViewIfNeeded();
+      const channelsCard = channelsPost.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" });
+      await expect(channelsCard).toBeVisible();
+      await channelsCard.tap();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      const channelsVideo = lightbox.locator("video.moments-lightbox-video");
+      await expect(channelsVideo).toBeVisible();
+      await expect(channelsVideo).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await page.keyboard.press("Escape");
+      await expect(lightbox).toBeHidden();
+
+      // 2. Tapping an inline Moments video poster (even off-center, outside the play badge) starts playback inline.
+      const videoPost = page.locator(`[data-moment-id="${world.videoPost}"]`);
+      await videoPost.scrollIntoViewIfNeeded();
+      const posterImg = videoPost.locator(".moments-video-poster img.moments-media-img");
+      await expect(posterImg).toBeVisible();
+      await expect(posterImg).toHaveJSProperty("complete", true);
+      const posterHit = videoPost.locator("button.moments-video-poster-hit");
+      await expect(posterHit).toBeVisible();
+
+      const hitResult = await posterHit.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const centerHit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const cornerHit = document.elementFromPoint(rect.left + rect.width * 0.22, rect.top + rect.height * 0.3);
+        return {
+          centerInButton: Boolean(centerHit && button.contains(centerHit)),
+          cornerInButton: Boolean(cornerHit && button.contains(cornerHit)),
+        };
+      });
+      expect(hitResult).toEqual({ centerInButton: true, cornerInButton: true });
+
+      await posterHit.tap();
+      const videoEl = videoPost.locator("video.moments-video-el");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expect(videoPost.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(videoPost.getByRole("button", { name: "Open video in lightbox" })).toBeVisible();
+    },
+  },
+  {
+    name: "moments-pull-to-refresh",
+    route: "moments",
+    preservePointer: true,
+    description:
+      "Phone-width touch pull-to-refresh gesture refreshes page 1 via refresh=true, merges new posts without losing existing items, and displays the pull indicator.",
+    viewports: ["compact"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    prepare: async ({ page }) => {
+      let refreshCount = 0;
+      let releaseRefresh = null;
+      const refreshStarted = new Promise((resolve) => {
+        page._ptrRefreshStarted = resolve;
+      });
+      page._ptrWaitRefreshStarted = refreshStarted;
+      page._ptrReleaseRefresh = () => releaseRefresh?.();
+      page._ptrGetRefreshCount = () => refreshCount;
+
+      await page.route("**/v1/accounts/*/moments*", async (route) => {
+        const url = new URL(route.request().url());
+        if (!url.pathname.endsWith("/moments") || url.searchParams.has("author") || url.searchParams.get("refresh") !== "true") {
+          await route.continue();
+          return;
+        }
+        refreshCount += 1;
+        const response = await route.fetch();
+        const json = await response.json();
+        page._ptrRefreshStarted?.();
+        await new Promise((resolve) => {
+          releaseRefresh = resolve;
+        });
+        const freshPost = {
+          id: "sim-ptr-fresh-post",
+          accountId: ACCOUNT.id,
+          author: "sim_mei",
+          authorName: "Mei Chen",
+          createdAt: "1700000900",
+          kind: "text",
+          text: "Fresh sunrise coffee from pull-to-refresh.",
+          media: [],
+          likes: [],
+          comments: [],
+          likedBySelf: false,
+          deleted: false,
+          location: null,
+          share: null,
+        };
+        await route.fulfill({
+          response,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...json,
+            items: [freshPost, ...(json.items ?? [])],
+          }),
+        });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const scroller = page.locator(".moments-scroll");
+      expect(await scroller.evaluate((el) => getComputedStyle(el).overscrollBehaviorY)).toBe("contain");
+
+      // Dispatch a touch pull-down gesture from scrollTop === 0 past the threshold, then release.
+      await scroller.evaluate((el) => {
+        el.scrollTop = 0;
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const startY = rect.top + 80;
+        const makeTouch = (y) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+        el.dispatchEvent(new TouchEvent("touchstart", { touches: [makeTouch(startY)], changedTouches: [makeTouch(startY)], cancelable: true, bubbles: true }));
+        for (const dy of [30, 80, 140, 190]) {
+          const t = makeTouch(startY + dy);
+          el.dispatchEvent(new TouchEvent("touchmove", { touches: [t], changedTouches: [t], cancelable: true, bubbles: true }));
+        }
+        el.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [makeTouch(startY + 190)], cancelable: true, bubbles: true }));
+      });
+
+      await page._ptrWaitRefreshStarted;
+      await expect(page.locator(".pull-to-refresh-slot.is-refreshing")).toBeVisible();
+      expect(page._ptrGetRefreshCount()).toBe(1);
+
+      page._ptrReleaseRefresh();
+      await expect(page.getByText("Fresh sunrise coffee from pull-to-refresh.")).toBeVisible();
+      await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
+      await expect(page.locator(".pull-to-refresh-slot.is-refreshing")).toHaveCount(0);
+
+      // Hold a pull-ready gesture with no open request so the visual snapshot captures the pull indicator cleanly.
+      await scroller.evaluate((el) => {
+        el.scrollTop = 0;
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const startY = rect.top + 80;
+        const makeTouch = (y) => new Touch({ identifier: 2, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+        el.dispatchEvent(new TouchEvent("touchstart", { touches: [makeTouch(startY)], changedTouches: [makeTouch(startY)], cancelable: true, bubbles: true }));
+        for (const dy of [36, 96, 160]) {
+          const t = makeTouch(startY + dy);
+          el.dispatchEvent(new TouchEvent("touchmove", { touches: [t], changedTouches: [t], cancelable: true, bubbles: true }));
+        }
+      });
+      await expect(page.locator(".pull-to-refresh-slot.is-ready")).toBeVisible();
+    },
+  },
 ];
 
 async function assertCenteredBelowHeader(lightbox, media, expect) {

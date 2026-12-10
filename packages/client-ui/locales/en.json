@@ -503,6 +503,7 @@
     "reconnecting": "Reconnecting…",
     "reconnectingLiveUpdates": "Reconnecting live updates…",
     "refresh": "Refresh",
+    "refreshing": "Refreshing",
     "refreshingCode": "Refreshing code…",
     "rejectNextSend": "Reject next send",
     "removeEveryone": "Remove Everyone",
@@ -1616,6 +1617,7 @@
     "viewContactDetails": "View contact details"
   },
   "articleReader": {
+    "copyLink": "Copy link",
     "failed": "The article couldn’t be loaded.",
     "imageNotShown": "Image not shown",
     "label": "Article",

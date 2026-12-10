@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import { router } from "../router.ts";
 import type { ViewRoute } from "../routes.ts";
 import type { Account, SessionState } from "../session.ts";
@@ -157,6 +158,13 @@ function MomentsFeed({
   onOpenDetail: (postId: string) => void;
 }) {
   const feed = useMomentsList(connection, accountId);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pull = usePullToRefresh({
+    containerRef: scrollRef,
+    refreshing: feed.refreshing,
+    disabled: feed.loading && feed.items.length === 0,
+    onRefresh: feed.refresh,
+  });
   const composer = useMomentComposer();
   const postState = useSyncExternalStore(
     composer ? composer.postController.subscribe : NOOP_SUBSCRIBE,
@@ -174,7 +182,7 @@ function MomentsFeed({
   useEffect(() => {
     if (!composer) return;
     const stopPublished = composer.onPublished(() => {
-      refreshRef.current();
+      void refreshRef.current();
       setAsideRefreshKey((count) => count + 1);
     });
     const stopDeleted = composer.onDeleted((postId) => {
@@ -186,6 +194,10 @@ function MomentsFeed({
       stopDeleted();
     };
   }, [composer]);
+
+  const handleRefreshClick = () => {
+    void feed.refresh();
+  };
 
   return (
     <div className="moments-view">
@@ -201,11 +213,12 @@ function MomentsFeed({
           onOpenNotices,
         }}
         refreshing={feed.refreshing}
-        onRefresh={feed.refresh}
+        onRefresh={handleRefreshClick}
         onNewPost={composer ? () => composer.openComposer() : undefined}
       />
 
-      <div className="moments-scroll">
+      <div ref={scrollRef} className="moments-scroll pull-to-refresh-container">
+        <PullToRefreshIndicator pullDistance={pull.pullDistance} phase={pull.phase} refreshing={pull.refreshing} />
         <div className="moments-feed-layout">
           <section className="moments-column" aria-label={t("moments.feedTab")}>
             {showRecovery && postState?.receipt && composer && (
@@ -232,7 +245,7 @@ function MomentsFeed({
               <div className="moments-banner-error" role="alert">
                 <AlertCircle size={15} aria-hidden="true" />
                 <span>{feed.error}</span>
-                <button type="button" className="moments-retry-btn" onClick={feed.refresh}>
+                <button type="button" className="moments-retry-btn" onClick={handleRefreshClick}>
                   {t("moments.retry")}
                 </button>
               </div>
@@ -248,7 +261,7 @@ function MomentsFeed({
                 <AlertCircle size={24} strokeWidth={1.6} aria-hidden="true" />
                 <h2>{t("moments.loadErrorTitle")}</h2>
                 <p>{feed.error}</p>
-                <button type="button" className="moments-btn-primary" onClick={feed.refresh}>
+                <button type="button" className="moments-btn-primary" onClick={handleRefreshClick}>
                   {t("moments.retry")}
                 </button>
               </div>
@@ -257,7 +270,7 @@ function MomentsFeed({
                 <Camera size={26} strokeWidth={1.5} aria-hidden="true" />
                 <h2>{t("moments.emptyTitle")}</h2>
                 <p>{t("moments.emptyFeed")}</p>
-                <button type="button" className="moments-btn-secondary" onClick={feed.refresh}>
+                <button type="button" className="moments-btn-secondary" onClick={handleRefreshClick}>
                   {t("moments.refresh")}
                 </button>
               </div>

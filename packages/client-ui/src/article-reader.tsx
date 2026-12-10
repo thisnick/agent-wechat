@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { MessageArticle, NativeMessage } from "@agent-wechat/shared";
 import { webAddress } from "./article-markdown.ts";
 import { ArticleMarkdown } from "./article-markdown-view.tsx";
-import { type ArticleProblem, ArticleReader } from "./article-reader.ts";
+import { type ArticleProblem, ArticleReader, type ArticleSource } from "./article-reader.ts";
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { formatLocale, t } from "./i18n.ts";
@@ -37,19 +37,48 @@ function publishedOn(value: string | undefined): string | null {
   return time.toLocaleString(formatLocale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
+export type ArticleReaderDialogProps =
+  | { message: NativeMessage; connection: Connection; close: () => void }
+  | {
+      source: ArticleSource;
+      fallbackTitle?: string | null;
+      fallbackSource?: string | null;
+      fallbackUrl?: string | null;
+      connection: Connection;
+      close: () => void;
+    };
+
+function sourceKey(source: ArticleSource): string {
+  if (source.kind === "favorite") return `favorite:${source.accountId}:${source.favoriteId}`;
+  if (source.kind === "moment") return `moment:${source.accountId}:${source.momentId}`;
+  return `message:${source.accountId}:${source.messageId}`;
+}
+
 /**
- * An Official Account article shown in the app. The daemon reads the page and returns
- * Markdown; this view never loads the page itself. Closing it stops a read in flight.
+ * An Official Account article shown in the app (from a chat message, Favorite, or Moments post).
+ * The daemon reads the page and returns Markdown; this view never loads the page itself.
+ * Closing it stops a read in flight.
  */
-export function ArticleReaderDialog({ message, connection, close }: { message: NativeMessage; connection: Connection; close: () => void }) {
+export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
+  const { connection, close } = props;
+  const source: ArticleSource = "message" in props ? { kind: "message", accountId: props.message.accountId, messageId: props.message.id } : props.source;
+  const fallbackTitle = "message" in props ? props.message.link?.title : props.fallbackTitle;
+  const fallbackSource = "message" in props ? props.message.link?.sourceName : props.fallbackSource;
+  const fallbackUrl = "message" in props ? props.message.link?.url : props.fallbackUrl;
+
   const dialog = useRef<HTMLDialogElement>(null);
   const backdropDown = useRef(false);
+  const [copied, setCopied] = useState(false);
   const [reader] = useState(() => new ArticleReader(connection.session.client));
   const view = useSyncExternalStore(reader.subscribe, reader.snapshot);
+  const activeKey = sourceKey(source);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+
   useEffect(() => {
-    reader.open({ accountId: message.accountId, messageId: message.id });
+    reader.open(sourceRef.current);
     return () => reader.close();
-  }, [reader, message.accountId, message.id]);
+  }, [reader, activeKey]);
   useEffect(() => {
     const target = dialog.current;
     const focused = document.activeElement;
@@ -60,9 +89,9 @@ export function ArticleReaderDialog({ message, connection, close }: { message: N
     };
   }, []);
   const article = view.status === "ready" ? view.article : null;
-  const cardTitle = message.link?.title?.trim() || t("articleReader.label");
+  const cardTitle = fallbackTitle?.trim() || t("articleReader.label");
   const title = article?.title.trim() || cardTitle;
-  const original = webAddress(article?.url ?? message.link?.url ?? "");
+  const original = webAddress(article?.url ?? fallbackUrl ?? "");
   return createPortal(
     <dialog
       ref={dialog}
@@ -92,12 +121,31 @@ export function ArticleReaderDialog({ message, connection, close }: { message: N
       onTouchEnd={(event) => event.stopPropagation()}
     >
       <div className="contact-request-heading article-bar">
-        <h2>{emojiText(article?.accountName?.trim() || message.link?.sourceName?.trim() || t("articleReader.label"))}</h2>
+        <h2>{emojiText(article?.accountName?.trim() || fallbackSource?.trim() || t("articleReader.label"))}</h2>
         {original && (
-          <a className="article-original" href={original} target="_blank" rel="noopener noreferrer">
-            {t("articleReader.openOriginal")}
-            <ArrowUpRight aria-hidden="true" size={14} />
-          </a>
+          <>
+            <button
+              type="button"
+              className="article-copy"
+              aria-label={copied ? t("messageActions.copied") : t("articleReader.copyLink")}
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(original)
+                  .then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1800);
+                  })
+                  .catch(() => {});
+              }}
+            >
+              {copied ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
+              <span>{copied ? t("messageActions.copied") : t("articleReader.copyLink")}</span>
+            </button>
+            <a className="article-original" href={original} target="_blank" rel="noopener noreferrer">
+              {t("articleReader.openOriginal")}
+              <ArrowUpRight aria-hidden="true" size={14} />
+            </a>
+          </>
         )}
         <button type="button" aria-label={t("contactsUi.close")} onClick={close}>
           <Icon name="close" />

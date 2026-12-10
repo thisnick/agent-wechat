@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeApiError, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
-import { ArticleReader, articleProblem, isArticleLink } from "../src/article-reader.ts";
+import { ArticleReader, articleProblem, isArticleLink, isArticleUrl } from "../src/article-reader.ts";
 
 const link = (url, extra = {}) => ({
   type: WECHAT_MESSAGE_TYPE.APP,
@@ -147,4 +147,41 @@ test("a failed read shows its reason and can be read again", async () => {
     reader.retry();
     assert.equal(fake.calls.length, 2);
   }
+});
+
+test("isArticleUrl and ArticleReader support favorite and moment article sources", async () => {
+  assert.equal(isArticleUrl("https://mp.weixin.qq.com/s/fav-post"), true);
+  assert.equal(isArticleUrl("http://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=b"), true);
+  assert.equal(isArticleUrl("https://example.invalid/post"), false);
+  assert.equal(isArticleUrl(null), false);
+
+  const calls = [];
+  const fake = {
+    messageArticle() {
+      throw new Error("should not call messageArticle");
+    },
+    favoriteArticle(accountId, favoriteId, signal) {
+      return new Promise((resolve, reject) => calls.push({ kind: "favorite", accountId, favoriteId, signal, resolve, reject }));
+    },
+    momentArticle(accountId, momentId, signal) {
+      return new Promise((resolve, reject) => calls.push({ kind: "moment", accountId, momentId, signal, resolve, reject }));
+    },
+  };
+
+  const reader = new ArticleReader(fake);
+  reader.open({ kind: "favorite", accountId: "acc1", favoriteId: 42 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0].kind, calls[0].accountId, calls[0].favoriteId], ["favorite", "acc1", 42]);
+  calls[0].resolve(article("From Favorite"));
+  await settle();
+  assert.equal(reader.snapshot().status, "ready");
+  assert.equal(reader.snapshot().article.title, "From Favorite");
+
+  reader.open({ kind: "moment", accountId: "acc1", momentId: "123456789" });
+  assert.equal(calls.length, 2);
+  assert.deepEqual([calls[1].kind, calls[1].accountId, calls[1].momentId], ["moment", "acc1", "123456789"]);
+  calls[1].resolve(article("From Moment"));
+  await settle();
+  assert.equal(reader.snapshot().status, "ready");
+  assert.equal(reader.snapshot().article.title, "From Moment");
 });

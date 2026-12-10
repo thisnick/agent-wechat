@@ -700,7 +700,7 @@
   }
 
   .moments-photo-tile:hover .moments-media-img,
-  .moments-video-play:hover:not(:disabled) {
+  .moments-video-poster-hit:hover:not(:disabled) .moments-video-play {
     transform: none;
   }
 }

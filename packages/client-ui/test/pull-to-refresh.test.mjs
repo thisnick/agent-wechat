@@ -1,0 +1,309 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { act, createElement, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import ts from "typescript";
+import { MomentNoticesController } from "../src/moments/moment-notices-store.ts";
+import {
+  IDLE_PULL_GESTURE,
+  PULL_MAX_PX,
+  PULL_THRESHOLD_PX,
+  dampedPullDistance,
+  finishPullGesture,
+  mergeRefreshedPage,
+  movePullGesture,
+  pullProgress,
+  startPullGesture,
+} from "../src/pull-to-refresh-state.ts";
+import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith(".css")) {
+      return { format: "module", shortCircuit: true, source: "export {};" };
+    }
+    if (url.endsWith(".tsx")) {
+      const sourceText = readFileSync(fileURLToPath(url), "utf8");
+      const transpiled = ts.transpileModule(sourceText, {
+        fileName: fileURLToPath(url),
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", shortCircuit: true, source: transpiled.outputText };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+function walkNodes(node, predicate, out = []) {
+  if (!node) return out;
+  if (predicate(node)) out.push(node);
+  for (const child of node.childNodes ?? []) walkNodes(child, predicate, out);
+  return out;
+}
+
+function findByClass(root, className) {
+  return walkNodes(root, (node) => {
+    const cls = node.getAttribute?.("class") ?? node.className ?? "";
+    return cls.split(/\s+/).includes(className);
+  });
+}
+
+test("dampedPullDistance and pullProgress enforce deadzone, threshold, and cap", () => {
+  assert.equal(dampedPullDistance(-10), 0);
+  assert.equal(dampedPullDistance(8), 0);
+  assert.ok(dampedPullDistance(40) > 0 && dampedPullDistance(40) < PULL_THRESHOLD_PX);
+  assert.ok(dampedPullDistance(130) >= PULL_THRESHOLD_PX);
+  assert.ok(dampedPullDistance(5000) <= PULL_MAX_PX);
+  assert.equal(pullProgress(0), 0);
+  assert.equal(pullProgress(PULL_THRESHOLD_PX), 1);
+  assert.equal(pullProgress(PULL_MAX_PX), 1);
+});
+
+test("pull gesture state machine requires scrollTop <= 0, rejects horizontal swipes, and triggers only past threshold", () => {
+  // Refuses to start when scrolled down, already refreshing, or disabled.
+  assert.deepEqual(
+    startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 5, refreshing: false, disabled: false }),
+    IDLE_PULL_GESTURE,
+  );
+  assert.deepEqual(
+    startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: true, disabled: false }),
+    IDLE_PULL_GESTURE,
+  );
+  assert.deepEqual(
+    startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: false, disabled: true }),
+    IDLE_PULL_GESTURE,
+  );
+
+  // Horizontal swipe cancels gesture without preventing default.
+  const started = startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: false, disabled: false });
+  assert.equal(started.phase, "tracking");
+  const horiz = movePullGesture(started, { touchId: 1, clientX: 90, clientY: 112, scrollTop: 0 });
+  assert.equal(horiz.next.phase, "idle");
+  assert.equal(horiz.shouldPreventDefault, false);
+
+  // Partial downward pull does not trigger refresh on release.
+  const partial = movePullGesture(started, { touchId: 1, clientX: 52, clientY: 150, scrollTop: 0 });
+  assert.equal(partial.next.phase, "pulling");
+  assert.equal(partial.shouldPreventDefault, true);
+  assert.deepEqual(finishPullGesture(partial.next), { next: IDLE_PULL_GESTURE, shouldRefresh: false });
+
+  // Pull past threshold enters ready and triggers refresh on release (unless cancelled).
+  const ready = movePullGesture(partial.next, { touchId: 1, clientX: 52, clientY: 240, scrollTop: 0 });
+  assert.equal(ready.next.phase, "ready");
+  assert.equal(ready.shouldPreventDefault, true);
+  assert.deepEqual(finishPullGesture(ready.next, true), { next: IDLE_PULL_GESTURE, shouldRefresh: false });
+  assert.deepEqual(finishPullGesture(ready.next, false), { next: IDLE_PULL_GESTURE, shouldRefresh: true });
+});
+
+test("mergeRefreshedPage prepends new items, removes head deletions, preserves pages 2+, and respects incomingNext === null", () => {
+  const id = (x) => x.id;
+  // Two pages already loaded: [A, B, C] (page 1) + [D, E] (page 2), next = "c2".
+  const existing = [{ id: "A", v: 1 }, { id: "B", v: 1 }, { id: "C", v: 1 }, { id: "D", v: 1 }, { id: "E", v: 1 }];
+  // Refresh returns Z (new), A (updated), C (B deleted on page 1), with incomingNext = "c1".
+  const incoming = [{ id: "Z", v: 2 }, { id: "A", v: 2 }, { id: "C", v: 2 }];
+  const merged = mergeRefreshedPage(existing, incoming, id, "c2", "c1");
+  assert.deepEqual(
+    merged.items.map((x) => `${x.id}:${x.v}`),
+    ["Z:2", "A:2", "C:2", "D:1", "E:1"],
+  );
+  assert.equal(merged.next, "c2");
+
+  // Completely disjoint fresh page 1 prepends before existing pages and keeps existingNext.
+  const disjoint = mergeRefreshedPage(existing, [{ id: "X", v: 3 }, { id: "Y", v: 3 }], id, "c2", "c1");
+  assert.deepEqual(
+    disjoint.items.map((x) => x.id),
+    ["X", "Y", "A", "B", "C", "D", "E"],
+  );
+  assert.equal(disjoint.next, "c2");
+
+  // When incomingNext is null, server confirmed the entire list fits on page 1.
+  const shrunk = mergeRefreshedPage(existing, [{ id: "A", v: 2 }], id, "c2", null);
+  assert.deepEqual(
+    shrunk.items.map((x) => x.id),
+    ["A"],
+  );
+  assert.equal(shrunk.next, null);
+});
+
+test("MomentNoticesController refresh preserves already-loaded older pages and enforces single-flight", async () => {
+  let firstPageFetches = 0;
+  let releaseSecondRefresh;
+  const controller = new MomentNoticesController({
+    account: "acc1",
+    autoStart: false,
+    onEvent: () => () => {},
+    onEventGap: () => () => {},
+    client: {
+      async momentNotices(_account, params) {
+        if (params?.unread) return { items: [], next: null };
+        if (params?.before === "n2") {
+          return {
+            items: [{ id: "n1", momentId: "m1", kind: "like", from: "u1", fromName: "A", text: "", at: 100, unread: false }],
+            next: "n1",
+          };
+        }
+        firstPageFetches += 1;
+        if (firstPageFetches === 1) {
+          return {
+            items: [
+              { id: "n3", momentId: "m3", kind: "like", from: "u3", fromName: "C", text: "", at: 300, unread: false },
+              { id: "n2", momentId: "m2", kind: "like", from: "u2", fromName: "B", text: "", at: 200, unread: false },
+            ],
+            next: "n2",
+          };
+        }
+        await new Promise((resolve) => {
+          releaseSecondRefresh = resolve;
+        });
+        return {
+          items: [
+            { id: "n4", momentId: "m4", kind: "comment", from: "u4", fromName: "D", text: "New!", at: 400, unread: true },
+            { id: "n3", momentId: "m3", kind: "like", from: "u3", fromName: "C", text: "", at: 300, unread: false },
+          ],
+          next: "n3",
+        };
+      },
+      async markMomentNoticesRead() {
+        return { markedRead: 0, remoteSynced: true, upTo: null };
+      },
+    },
+  });
+
+  await controller.loadList("all");
+  await controller.loadMore();
+  assert.deepEqual(
+    controller.snapshot().items.map((x) => x.id),
+    ["n3", "n2", "n1"],
+  );
+  assert.equal(controller.snapshot().next, "n1");
+
+  // Trigger two refreshes concurrently: only one list fetch runs (single-flight).
+  const firstRefresh = controller.refresh();
+  const secondRefresh = controller.refresh();
+  assert.equal(firstPageFetches, 2);
+  releaseSecondRefresh();
+  await Promise.all([firstRefresh, secondRefresh]);
+
+  // New notice n4 prepended; page 2 notice n1 and its next cursor are preserved!
+  assert.deepEqual(
+    controller.snapshot().items.map((x) => x.id),
+    ["n4", "n3", "n2", "n1"],
+  );
+  assert.equal(controller.snapshot().next, "n1");
+  controller.close();
+});
+
+test("usePullToRefresh fires once on touch pull past threshold and PullToRefreshIndicator renders retry on error", async () => {
+  const doc = ensureFakeDom();
+  const { PullToRefreshIndicator, usePullToRefresh } = await import("../src/pull-to-refresh.tsx");
+
+  const listeners = new Map();
+  let scrollTop = 0;
+  let refreshCount = 0;
+  let releaseRefresh = null;
+
+  function Harness({ error = null, refreshing = false }) {
+    const ref = useRef(null);
+    const pull = usePullToRefresh({
+      containerRef: ref,
+      refreshing,
+      onRefresh: () => {
+        refreshCount += 1;
+        return new Promise((resolve) => {
+          releaseRefresh = resolve;
+        });
+      },
+    });
+    return createElement(
+      "div",
+      {
+        ref(node) {
+          if (node) {
+            Object.defineProperty(node, "scrollTop", {
+              configurable: true,
+              get: () => scrollTop,
+              set: (value) => {
+                scrollTop = value;
+              },
+            });
+            node.addEventListener = (type, fn) => listeners.set(type, fn);
+            node.removeEventListener = (type) => listeners.delete(type);
+          }
+          ref.current = node;
+        },
+        className: "pull-to-refresh-container",
+      },
+      createElement(PullToRefreshIndicator, {
+        pullDistance: pull.pullDistance,
+        phase: pull.phase,
+        refreshing: pull.refreshing,
+        error,
+        onRetry: () => {
+          refreshCount += 1;
+        },
+        retryLabel: "Retry",
+      }),
+    );
+  }
+
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host);
+
+  await act(async () => {
+    root.render(createElement(Harness));
+  });
+
+  // Pull past threshold from scrollTop === 0 triggers one refresh.
+  let prevented = false;
+  await act(async () => {
+    listeners.get("touchstart")({ touches: [{ identifier: 7, clientX: 40, clientY: 100 }], target: host });
+    listeners.get("touchmove")({
+      touches: [{ identifier: 7, clientX: 40, clientY: 250 }],
+      cancelable: true,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+  });
+  assert.equal(prevented, true);
+  assert.equal(findByClass(host, "is-ready").length, 1);
+
+  await act(async () => {
+    listeners.get("touchend")({});
+  });
+  assert.equal(refreshCount, 1);
+  assert.equal(findByClass(host, "is-refreshing").length, 1);
+
+  // Second pull while refresh is still in flight is ignored.
+  await act(async () => {
+    listeners.get("touchstart")({ touches: [{ identifier: 8, clientX: 40, clientY: 100 }], target: host });
+    listeners.get("touchmove")({ touches: [{ identifier: 8, clientX: 40, clientY: 260 }], cancelable: true, preventDefault() {} });
+    listeners.get("touchend")({});
+  });
+  assert.equal(refreshCount, 1);
+
+  await act(async () => {
+    releaseRefresh();
+    await Promise.resolve();
+  });
+
+  // Render error state with Retry button.
+  await act(async () => {
+    root.render(createElement(Harness, { error: "Refresh failed" }));
+  });
+  assert.equal(findByClass(host, "pull-to-refresh-error").length, 1);
+  assert.equal(findByClass(host, "infinite-scroll-retry").length, 1);
+
+  await act(async () => {
+    root.unmount();
+  });
+  doc.body.removeChild(host);
+});

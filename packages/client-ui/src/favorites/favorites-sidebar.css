@@ -10,6 +10,36 @@
   margin: 7px 0 16px;
 }
 
+.fav-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fav-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.fav-refresh-btn:hover:not(:disabled) {
+  background: #efeff0;
+  color: var(--ink);
+}
+
+.fav-refresh-btn.is-spinning svg {
+  animation: fav-rotate 0.9s linear infinite;
+}
+
+.dark .fav-refresh-btn:hover:not(:disabled) {
+  background: #353537;
+  color: #f0f0f2;
+}
+
 .fav-search {
   padding: 8px 10px;
 }

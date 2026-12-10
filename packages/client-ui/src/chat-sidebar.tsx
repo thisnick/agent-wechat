@@ -1,3 +1,4 @@
+import { useCallback, useRef, useState } from "react";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { RequestSelection, useContactRequests } from "./contact-requests.tsx";
 import { ContactsSidebarList } from "./contacts-sidebar-list.tsx";
@@ -9,7 +10,8 @@ import type { LocalHubStatus } from "./desktop.ts";
 import type { Connection } from "./connection.ts";
 import { buildChatSidebarItems } from "./minimized-groups.ts";
 import { MinimizedGroupsEmpty, MinimizedGroupsHeader, MinimizedGroupsRow } from "./minimized-groups.tsx";
-import type { Account, SessionState } from "./session.ts";
+import { PullToRefreshIndicator, usePullToRefresh } from "./pull-to-refresh.tsx";
+import { readableError, type Account, type SessionState } from "./session.ts";
 import { Button, Icon, Logo } from "./ui.tsx";
 import { HubAvatar } from "./avatars.tsx";
 import { router } from "./router.ts";
@@ -178,6 +180,33 @@ export function ChatsSidebar({
   localHubStatus: LocalHubStatus | null;
   setFocusTroubleshoot: (focus: boolean) => void;
 }) {
+  const chatListRef = useRef<HTMLDivElement | null>(null);
+  const [refreshingChats, setRefreshingChats] = useState(false);
+  const [chatRefreshError, setChatRefreshError] = useState<string | null>(null);
+  const refreshingChatsRef = useRef(false);
+
+  const handleRefreshChats = useCallback(async () => {
+    if (!state.account || refreshingChatsRef.current) return;
+    refreshingChatsRef.current = true;
+    setRefreshingChats(true);
+    setChatRefreshError(null);
+    try {
+      await connection.session.refreshConversations(state.account);
+    } catch (error) {
+      setChatRefreshError(readableError(error));
+    } finally {
+      refreshingChatsRef.current = false;
+      setRefreshingChats(false);
+    }
+  }, [connection.session, state.account]);
+
+  const chatPull = usePullToRefresh({
+    containerRef: chatListRef,
+    refreshing: refreshingChats,
+    disabled: section !== "chats" || !state.account,
+    onRefresh: handleRefreshChats,
+  });
+
   const sidebarItems = section === "chats" && !minimized ? buildChatSidebarItems(threads) : [];
   const firstPinned = sidebarItems.find((item) => item.kind === "thread" && item.thread.pinned === true);
   const firstPinnedId = firstPinned?.kind === "thread" ? firstPinned.thread.id : undefined;
@@ -231,7 +260,15 @@ export function ChatsSidebar({
           setRequestSelection={setRequestSelection}
         />
       ) : (
-        <div className="chat-list">
+        <div ref={chatListRef} className="chat-list pull-to-refresh-container">
+          <PullToRefreshIndicator
+            pullDistance={chatPull.pullDistance}
+            phase={chatPull.phase}
+            refreshing={chatPull.refreshing}
+            error={chatRefreshError}
+            onRetry={() => void handleRefreshChats()}
+            compact
+          />
           {minimized
             ? foldedThreads.length > 0
               ? foldedThreads.map((thread) => (

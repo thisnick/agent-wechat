@@ -4,18 +4,20 @@ import type { Favorite, FavoriteDataItem, FavoriteSummary } from "@agent-wechat/
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { MediaFrame } from "../media-frame.tsx";
+import { useMediaStreamUrl } from "../use-media-stream.ts";
 import { useVisible } from "../visible.tsx";
+import { favoriteChannelsOf } from "./favorite-channels-view.tsx";
 import { isFavoriteAssetCached } from "./favorite-media-store.ts";
 import { findSidebarThumbnailItem } from "./favorites-helpers.ts";
 import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
 import { useFavoriteAssetBlob, useFavoriteItemMedia } from "./use-favorite-media.ts";
 
-const THUMB_ELIGIBLE_TYPES = new Set(["image", "video", "sight", "note"]);
+const THUMB_ELIGIBLE_TYPES = new Set(["image", "video", "sight", "note", "channels"]);
 
 /**
  * Lazily loaded rounded square thumbnail for a Favorites sidebar row (`image`, `video`,
- * `sight`, or `note` carrying a picture/video attachment), showing a shimmer/spinner while
- * loading and falling back to `FavoriteTypeIcon`.
+ * `sight`, `channels`, or `note` carrying a picture/video attachment), showing a shimmer/spinner
+ * while loading and falling back to `FavoriteTypeIcon`.
  */
 export function FavoriteSidebarThumb({
   connection,
@@ -38,6 +40,12 @@ export function FavoriteSidebarThumb({
     if (needsDetail) ensureDetail(item.id);
   }, [needsDetail, ensureDetail, item.id]);
 
+  const channels = item.type === "channels" ? favoriteChannelsOf(detail) : null;
+  const hasChannelsCover = Boolean(channels && channels.kind === "video" && channels.hasCover);
+  const channelsCover = useMediaStreamUrl(connection, account, hasChannelsCover ? { kind: "favorite_channels", favoriteId: item.id, variant: "thumb" } : null, {
+    enabled: visible && hasChannelsCover,
+  });
+
   const thumbItem = findSidebarThumbnailItem(item, detail);
   const media = useFavoriteItemMedia(connection.favoriteMedia, account, item.id, thumbItem?.dataId, {
     enabled: visible && Boolean(thumbItem?.dataId),
@@ -50,23 +58,25 @@ export function FavoriteSidebarThumb({
       ? media.original
       : undefined;
   const blob = useFavoriteAssetBlob(connection.favoriteMedia, displayAsset, visible);
-  const broken = Boolean(blob.url && brokenUrl === blob.url);
-  const isVideo = thumbItem?.type === "video" || thumbItem?.type === "sight";
+  const imageUrl = hasChannelsCover ? channelsCover.url : blob.url;
+  const broken = Boolean(imageUrl && brokenUrl === imageUrl);
+  const isVideo = thumbItem?.type === "video" || thumbItem?.type === "sight" || Boolean(hasChannelsCover && channels?.playable);
   const thumbLoading =
     visible &&
     !broken &&
-    !blob.url &&
+    !imageUrl &&
     (needsDetail ||
+      (hasChannelsCover && channelsCover.loading) ||
       (Boolean(thumbItem?.dataId) &&
         (!media.state.loaded ||
           media.thumbnailView.kind === "loading" ||
           media.thumbnailView.kind === "downloading" ||
           (Boolean(displayAsset) && blob.loading))));
 
-  if (blob.url && !broken) {
+  if (imageUrl && !broken) {
     return (
       <span ref={element} className="fav-row-thumb">
-        <img src={blob.url} alt="" loading="lazy" onError={() => setBrokenUrl(blob.url)} />
+        <img src={imageUrl} alt="" loading="lazy" onError={() => setBrokenUrl(imageUrl)} />
         {isVideo && (
           <span className="fav-row-thumb-play" aria-hidden="true">
             <Play size={10} fill="currentColor" strokeWidth={1.5} />

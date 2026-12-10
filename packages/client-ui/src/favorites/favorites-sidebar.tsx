@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   StickyNote,
   Tag,
@@ -26,6 +27,7 @@ import type { Connection } from "../connection.ts";
 import type { LocalHubStatus } from "../desktop.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import { router } from "../router.ts";
 import type { Account, SessionState } from "../session.ts";
 import { Icon } from "../ui.tsx";
@@ -179,6 +181,13 @@ export function FavoritesSidebar({
   const [creatingTag, setCreatingTag] = useState(false);
   const [renamingTag, setRenamingTag] = useState<FavoriteTag | null>(null);
   const [deletingTag, setDeletingTag] = useState<FavoriteTag | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pull = usePullToRefresh({
+    containerRef: scrollRef,
+    refreshing: favorites.refreshing,
+    disabled: favorites.loading && favorites.items.length === 0,
+    onRefresh: favorites.refresh,
+  });
 
   const visibleItems = useMemo(
     () =>
@@ -198,10 +207,22 @@ export function FavoritesSidebar({
         <div className="eyebrow">{account?.alias || "AgentWechat"}</div>
         <div className="title-row fav-title-row">
           <h1>{t("favorites.title")}</h1>
-          <button type="button" className="fav-new-btn" onClick={() => router.push({ name: "favorite-new", ...here })}>
-            <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
-            <span>{t("favorites.newNoteShort")}</span>
-          </button>
+          <div className="fav-title-actions">
+            <button
+              type="button"
+              className={`fav-refresh-btn${favorites.refreshing ? " is-spinning" : ""}`}
+              aria-label={t("main.refresh")}
+              title={t("main.refresh")}
+              disabled={favorites.refreshing}
+              onClick={() => void favorites.refresh()}
+            >
+              <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <button type="button" className="fav-new-btn" onClick={() => router.push({ name: "favorite-new", ...here })}>
+              <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
+              <span>{t("favorites.newNoteShort")}</span>
+            </button>
+          </div>
         </div>
         <div className="search fav-search">
           <Search size={15} strokeWidth={1.8} aria-hidden="true" />
@@ -221,7 +242,16 @@ export function FavoritesSidebar({
         <FavoritesFilterStrip selected={favorites.filter} onChange={favorites.setFilter} />
       </div>
 
-      <div className="fav-sidebar-scroll">
+      <div ref={scrollRef} className="fav-sidebar-scroll pull-to-refresh-container">
+        <PullToRefreshIndicator
+          pullDistance={pull.pullDistance}
+          phase={pull.phase}
+          refreshing={pull.refreshing}
+          error={favorites.refreshError}
+          onRetry={() => void favorites.refresh()}
+          retryLabel={t("favorites.retry")}
+          compact
+        />
         <section className="fav-tags-section" aria-label={t("favorites.tagsHeading")}>
           <div className="fav-section-bar">
             <button type="button" className="fav-section-toggle" aria-expanded={tagsOpen} onClick={() => setTagsOpen((current) => !current)}>

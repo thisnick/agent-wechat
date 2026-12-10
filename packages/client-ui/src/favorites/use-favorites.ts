@@ -54,8 +54,10 @@ export type FavoritesState = {
   usage: FavoriteUsage | null;
   tags: FavoriteTag[];
   loading: boolean;
+  refreshing: boolean;
   loadingMore: boolean;
   error: string | null;
+  refreshError: string | null;
   loadMoreError: string | null;
   securityCheckRequired: boolean;
   filter: FavoriteFilterId;
@@ -70,6 +72,7 @@ export type FavoritesState = {
   setFilter: (filter: FavoriteFilterId) => void;
   setSelectedTagId: (tagId: number | null) => void;
   setSearchQuery: (query: string) => void;
+  refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   retry: () => void;
   ensureDetail: (favoriteId: number) => void;
@@ -99,8 +102,10 @@ export function useFavorites({
   const [usage, setUsage] = useState<FavoriteUsage | null>(null);
   const [tags, setTags] = useState<FavoriteTag[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [securityCheckRequired, setSecurityCheckRequired] = useState(false);
   const [filter, setFilter] = useState<FavoriteFilterId>("all");
@@ -113,6 +118,7 @@ export function useFavorites({
 
   const generationRef = useRef(0);
   const listRequestRef = useRef(0);
+  const refreshingRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const loadedPagesRef = useRef(1);
   const tagsRequestRef = useRef(0);
@@ -145,6 +151,7 @@ export function useFavorites({
   const resetAll = useCallback(() => {
     generationRef.current += 1;
     listRequestRef.current += 1;
+    refreshingRef.current = false;
     loadingMoreRef.current = false;
     loadedPagesRef.current = 1;
     tagsRequestRef.current += 1;
@@ -156,8 +163,10 @@ export function useFavorites({
     setUsage(null);
     setTags([]);
     setLoading(false);
+    setRefreshing(false);
     setLoadingMore(false);
     setError(null);
+    setRefreshError(null);
     setLoadMoreError(null);
     setSecurityCheckRequired(false);
     setFilter("all");
@@ -195,7 +204,14 @@ export function useFavorites({
   );
 
   const fetchList = useCallback(
-    async (targetAccount: string, generation: number, targetFilter: FavoriteFilterId, targetTagId: number | null, silent = false) => {
+    async (
+      targetAccount: string,
+      generation: number,
+      targetFilter: FavoriteFilterId,
+      targetTagId: number | null,
+      silent = false,
+      userRefresh = false,
+    ) => {
       const request = ++listRequestRef.current;
       loadingMoreRef.current = false;
       const pagesToFetch = silent ? loadedPagesRef.current : 1;
@@ -204,7 +220,10 @@ export function useFavorites({
         setLoading(true);
         setLoadingMore(false);
         setError(null);
+        setRefreshError(null);
         setLoadMoreError(null);
+      } else if (userRefresh) {
+        setRefreshError(null);
       }
       try {
         const result = await fetchFavoritePages(session.client, targetAccount, {
@@ -220,6 +239,7 @@ export function useFavorites({
         setNextCursor(result.nextCursor);
         if (result.usage) setUsage(result.usage);
         setError(null);
+        setRefreshError(null);
         setLoading(false);
         void prefetchUntitledNotes(
           session.client,
@@ -234,7 +254,12 @@ export function useFavorites({
         if (err instanceof NativeApiError && err.code === "favorites_security_check_required") {
           setSecurityCheckRequired(true);
         }
-        setError(readableError(err));
+        const message = readableError(err);
+        if (userRefresh) {
+          setRefreshError(message);
+        } else {
+          setError(message);
+        }
         setLoading(false);
       }
     },
@@ -373,11 +398,32 @@ export function useFavorites({
     }
   }, [account, nextCursor, loadingMore, loading, filter, selectedTagId, session.client, mergePrefetchedDetails]);
 
+  const refresh = useCallback(async () => {
+    if (!account || refreshingRef.current) return;
+    const generation = generationRef.current;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      await Promise.all([
+        fetchList(account, generation, filterRef.current, tagRef.current, true, true),
+        fetchTags(account, generation),
+        selectedIdRef.current != null ? fetchDetail(account, generation, selectedIdRef.current, true) : Promise.resolve(),
+      ]);
+    } finally {
+      if (generation === generationRef.current) {
+        refreshingRef.current = false;
+        setRefreshing(false);
+      }
+    }
+  }, [account, fetchList, fetchTags, fetchDetail]);
+
   const retry = useCallback(() => {
     if (!account) return;
     usageRetriedRef.current = false;
     setSecurityCheckRequired(false);
     setError(null);
+    setRefreshError(null);
     setLoadMoreError(null);
     setDetailError(null);
     setNotice(null);
@@ -573,8 +619,10 @@ export function useFavorites({
     usage,
     tags,
     loading,
+    refreshing,
     loadingMore,
     error,
+    refreshError,
     loadMoreError,
     securityCheckRequired,
     filter,
@@ -589,6 +637,7 @@ export function useFavorites({
     setFilter,
     setSelectedTagId,
     setSearchQuery,
+    refresh,
     loadMore,
     retry,
     ensureDetail,

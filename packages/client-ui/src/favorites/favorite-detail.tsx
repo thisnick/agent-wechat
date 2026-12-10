@@ -235,7 +235,7 @@ export function FavoriteDetail({
               </p>
             )}
 
-            <FavoriteDetailBody connection={connection} account={here.account} favorite={detail} />
+            <FavoriteDetailBody key={detail.id} connection={connection} account={here.account} favorite={detail} />
           </article>
         ) : null}
       </div>

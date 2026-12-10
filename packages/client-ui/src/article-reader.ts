@@ -13,6 +13,17 @@ import {
 /** The only host the daemon reads articles from. */
 const ARTICLE_HOST = "mp.weixin.qq.com";
 
+/** Whether an http(s) URL points at an Official Account article the daemon can read. */
+export function isArticleUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    return ["http:", "https:"].includes(url.protocol) && url.hostname === ARTICLE_HOST && !url.port && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether a saved message's own link card points at an article the daemon can read. A
  * Channels card and a recalled message have none.
@@ -20,12 +31,7 @@ const ARTICLE_HOST = "mp.weixin.qq.com";
 export function isArticleLink(message: Pick<NativeMessage, "type" | "appMessageType" | "link" | "recall">): boolean {
   if (message.type !== WECHAT_MESSAGE_TYPE.APP || message.recall || !message.link?.url) return false;
   if (message.appMessageType === WECHAT_APP_SUBTYPE.CHANNELS_CARD || message.appMessageType === WECHAT_APP_SUBTYPE.CHANNELS_VIDEO) return false;
-  try {
-    const url = new URL(message.link.url);
-    return ["http:", "https:"].includes(url.protocol) && url.hostname === ARTICLE_HOST && !url.port && !url.username && !url.password;
-  } catch {
-    return false;
-  }
+  return isArticleUrl(message.link.url);
 }
 
 /** Why an article could not be shown. */
@@ -59,8 +65,17 @@ export function articleProblem(error: unknown): ArticleProblem {
   }
 }
 
-/** The saved message whose article is read. */
-export type ArticleSource = { accountId: string; messageId: string };
+/** The saved message, favorite, or Moments post whose article is read. */
+export type ArticleSource =
+  | { kind?: "message"; accountId: string; messageId: string }
+  | { kind: "favorite"; accountId: string; favoriteId: number }
+  | { kind: "moment"; accountId: string; momentId: string };
+
+export type ArticleReaderClient = Pick<NativeWeChatClient, "messageArticle"> & {
+  favoriteArticle?: (accountId: string, favoriteId: number, signal?: AbortSignal) => Promise<MessageArticle>;
+  momentArticle?: (accountId: string, momentId: string, signal?: AbortSignal) => Promise<MessageArticle>;
+  request?: <T>(path: string, init?: RequestInit, timeoutMs?: number) => Promise<T>;
+};
 
 export type ArticleView =
   | { status: "closed" }
@@ -68,13 +83,15 @@ export type ArticleView =
   | { status: "ready"; source: ArticleSource; article: MessageArticle }
   | { status: "failed"; source: ArticleSource; problem: ArticleProblem };
 
+const ARTICLE_REQUEST_TIMEOUT_MS = 120_000;
+
 export class ArticleReader {
-  private readonly client: Pick<NativeWeChatClient, "messageArticle">;
+  private readonly client: ArticleReaderClient;
   private readonly listeners = new Set<() => void>();
   private value: ArticleView = { status: "closed" };
   private current?: AbortController;
 
-  constructor(client: Pick<NativeWeChatClient, "messageArticle">) {
+  constructor(client: ArticleReaderClient) {
     this.client = client;
   }
 
@@ -86,13 +103,13 @@ export class ArticleReader {
   };
   readonly snapshot = () => this.value;
 
-  /** Read a message's article. An earlier read still in flight is stopped and ignored. */
+  /** Read a message, favorite, or Moments post's article. An earlier read still in flight is stopped and ignored. */
   open(source: ArticleSource) {
     this.current?.abort();
     const request = new AbortController();
     this.current = request;
     this.set({ status: "loading", source });
-    void this.client.messageArticle(source.accountId, source.messageId, request.signal).then(
+    void this.fetchArticle(source, request.signal).then(
       (article) => {
         if (this.current === request) this.set({ status: "ready", source, article });
       },
@@ -100,6 +117,36 @@ export class ArticleReader {
         if (this.current === request) this.set({ status: "failed", source, problem: articleProblem(error) });
       },
     );
+  }
+
+  private fetchArticle(source: ArticleSource, signal: AbortSignal): Promise<MessageArticle> {
+    if (source.kind === "favorite") {
+      if (typeof this.client.favoriteArticle === "function") {
+        return this.client.favoriteArticle(source.accountId, source.favoriteId, signal);
+      }
+      if (typeof this.client.request === "function") {
+        return this.client.request<MessageArticle>(
+          `v1/accounts/${encodeURIComponent(source.accountId)}/favorites/${source.favoriteId}/article`,
+          { signal },
+          ARTICLE_REQUEST_TIMEOUT_MS,
+        );
+      }
+      return Promise.reject(new NativeApiError(404, "not_found"));
+    }
+    if (source.kind === "moment") {
+      if (typeof this.client.momentArticle === "function") {
+        return this.client.momentArticle(source.accountId, source.momentId, signal);
+      }
+      if (typeof this.client.request === "function") {
+        return this.client.request<MessageArticle>(
+          `v1/accounts/${encodeURIComponent(source.accountId)}/moments/${encodeURIComponent(source.momentId)}/article`,
+          { signal },
+          ARTICLE_REQUEST_TIMEOUT_MS,
+        );
+      }
+      return Promise.reject(new NativeApiError(404, "not_found"));
+    }
+    return this.client.messageArticle(source.accountId, source.messageId, signal);
   }
 
   /** Read the same article again after a failure. */

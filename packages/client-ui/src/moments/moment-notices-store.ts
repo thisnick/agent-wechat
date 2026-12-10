@@ -9,6 +9,7 @@ import {
 } from "@agent-wechat/shared";
 import { t } from "../i18n.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
+import { mergeRefreshedPage } from "../pull-to-refresh-state.ts";
 import { momentErrorMessage } from "./moment-errors.ts";
 import { momentUnixSeconds } from "./moment-helpers.ts";
 
@@ -232,6 +233,7 @@ export class MomentNoticesController {
     this.listActivated = true;
     const filterChanged = filter !== this.state.filter;
     const refresh = options.refresh === true;
+    if (refresh && !filterChanged && this.listInFlight && this.state.refreshing) return;
     const gen = ++this.listGeneration;
     this.listAbort?.abort();
     this.moreAbort?.abort();
@@ -266,8 +268,12 @@ export class MomentNoticesController {
       this.listInFlight = false;
       this.bufferedListEvents = [];
 
-      let items = page.items;
-      let next = page.next;
+      const merged =
+        refresh && !filterChanged && this.state.items.length > 0
+          ? mergeRefreshedPage(this.state.items, page.items, (item) => item.id, this.state.next, page.next)
+          : { items: page.items, next: page.next };
+      let items = merged.items;
+      let next = merged.next;
       let recent = filter === "all" ? page.items.slice(0, RECENT_NOTICES_LIMIT) : this.state.recent;
       let unreadCount = this.state.unreadCount;
       let unreadHasMore = this.state.unreadHasMore;
@@ -346,9 +352,8 @@ export class MomentNoticesController {
   }
 
   /** Reload both the unread badge count and the active notices list. */
-  refresh(): void {
-    void this.refreshUnread();
-    void this.loadList(this.state.filter, { refresh: true });
+  refresh(): Promise<void> {
+    return Promise.all([this.refreshUnread(), this.loadList(this.state.filter, { refresh: true })]).then(() => {});
   }
 
   /** Load the next older page of notices when `state.next` is non-null. */
