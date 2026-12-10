@@ -390,6 +390,7 @@
     "message": "消息",
     "myAlbumTab": "我的相册",
     "navUnreadLabel_other": "朋友圈，{{count}} 条未读通知",
+    "navUnreadLabelMore": "朋友圈，{{count}}+ 条未读通知",
     "newPost": "新建动态",
     "noCommentsYet": "还没有评论",
     "noticeCommented": "{{name}} 评论了你的动态",

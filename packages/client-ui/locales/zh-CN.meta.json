@@ -1468,6 +1468,7 @@
   "moments.mentionsRemove": {"source":"43e1269ac88a","machine":"5773020ee5f8"},
   "moments.message": {"source":"2f77668a9dfb","machine":"4da199fae933"},
   "moments.myAlbumTab": {"source":"018b206dc1d4","machine":"7223ef689e71"},
+  "moments.navUnreadLabelMore": {"source":"18271c673a58","machine":"e933ca2ace39"},
   "moments.navUnreadLabel_other": {"source":"4670cb469edb","machine":"10b94a827f06"},
   "moments.newPost": {"source":"7e50e2667b86","machine":"870cdae29821"},
   "moments.noCommentsYet": {"source":"6b258083657f","machine":"42784f502e47"},
