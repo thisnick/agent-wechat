@@ -180,7 +180,7 @@ export function ChatsSidebar({
   localHubStatus: LocalHubStatus | null;
   setFocusTroubleshoot: (focus: boolean) => void;
 }) {
-  const chatListRef = useRef<HTMLDivElement | null>(null);
+  const [chatListNode, setChatListNode] = useState<HTMLDivElement | null>(null);
   const [refreshingChats, setRefreshingChats] = useState(false);
   const [chatRefreshError, setChatRefreshError] = useState<string | null>(null);
   const refreshingChatsRef = useRef(false);
@@ -201,7 +201,7 @@ export function ChatsSidebar({
   }, [connection.session, state.account]);
 
   const chatPull = usePullToRefresh({
-    containerRef: chatListRef,
+    container: chatListNode,
     refreshing: refreshingChats,
     disabled: section !== "chats" || !state.account,
     onRefresh: handleRefreshChats,
@@ -260,7 +260,7 @@ export function ChatsSidebar({
           setRequestSelection={setRequestSelection}
         />
       ) : (
-        <div ref={chatListRef} className="chat-list pull-to-refresh-container">
+        <div ref={setChatListNode} className="chat-list pull-to-refresh-container">
           <PullToRefreshIndicator
             pullDistance={chatPull.pullDistance}
             phase={chatPull.phase}

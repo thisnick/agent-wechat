@@ -441,10 +441,10 @@ export function FavoriteVideoCard({
 
   useEffect(() => {
     if (!wantsPlay || !originalAsset || videoReady) return;
-    if (media.originalView.kind === "pending" || (media.originalView.kind === "failed" && media.originalView.retryable)) {
+    if (media.originalView.kind === "pending") {
       void media.download(originalAsset);
     }
-  }, [wantsPlay, originalAsset, videoReady, media.originalView.kind, media.originalView.retryable, media.download]);
+  }, [wantsPlay, originalAsset, videoReady, media.originalView.kind, media.download]);
 
   function handlePlayClick() {
     setWantsPlay(true);

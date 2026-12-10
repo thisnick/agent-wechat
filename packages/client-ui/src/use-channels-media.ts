@@ -1,4 +1,4 @@
-import type { Favorite, MediaAsset, Moment, NativeMessage } from "@agent-wechat/shared";
+import type { Favorite, FavoriteChannels, MediaAsset, Moment, NativeMessage } from "@agent-wechat/shared";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import { suggestMediaFilename } from "./media-download.ts";
@@ -6,25 +6,9 @@ import { mediaPreviewIdentity } from "./media-preview-cache.ts";
 import { cachedVariant, canAutoRetrieve, canRetrieve, isChannelsCard } from "./media-variants.ts";
 import { type MediaStreamConnection, type MediaTicketInput, useMediaStreamUrl } from "./use-media-stream.ts";
 
-/** Structured Channels metadata carried on `Favorite.channels` (safe across older daemons). */
-export type FavoriteChannelsInfo = {
-  kind: "video" | "live";
-  objectId: string | null;
-  author: string | null;
-  description: string | null;
-  durationSeconds: number | null;
-  width: number | null;
-  height: number | null;
-  liveStatus: string | null;
-  hasCover: boolean;
-  playable: boolean;
-};
-
-/** Read optional `channels` metadata from a `Favorite` payload (safe across older daemons). */
-export function favoriteChannelsOf(favorite?: Favorite | null): FavoriteChannelsInfo | null {
-  if (!favorite || typeof favorite !== "object") return null;
-  const candidate = (favorite as Favorite & { channels?: FavoriteChannelsInfo | null }).channels;
-  return candidate ?? null;
+/** Read `channels` metadata from a `Favorite` payload (null when absent or from an older daemon). */
+export function favoriteChannelsOf(favorite?: Favorite | null): FavoriteChannels | null {
+  return favorite?.channels ?? null;
 }
 
 export type ChannelsMediaSource =
@@ -170,7 +154,9 @@ function useMessageChannelsAdapter(source: Extract<ChannelsMediaSource, { kind: 
       !thumbWorking &&
       (thumbnail.state === "failed" || thumbnail.state === "expired" || thumbnail.state === "cancelled"),
   );
-  const failed = Boolean(source && !coverUrl && (Boolean(brokenUrl && rawUrl === brokenUrl) || previewFailed || thumbAssetFailed));
+  const failed = Boolean(
+    source && !coverUrl && (Boolean(media.error) || Boolean(brokenUrl && rawUrl === brokenUrl) || previewFailed || thumbAssetFailed),
+  );
   const loading = Boolean(
     source &&
       visible &&

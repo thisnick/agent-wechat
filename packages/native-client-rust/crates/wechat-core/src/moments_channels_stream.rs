@@ -410,8 +410,11 @@ impl Core {
         let complete = item.sync_status != Some(wechat_profile::FavoriteSyncStatus::NoDetail)
             && !item.content.is_empty();
         let channels = complete
-            .then(|| wechat_profile::FavoriteChannelsData::parse(&item.content))
-            .transpose()?
+            .then(|| {
+                wechat_profile::FavoriteChannelsData::parse(&item.content)
+                    .ok()
+                    .flatten()
+            })
             .flatten()
             .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
         if thumb {

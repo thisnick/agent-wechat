@@ -1313,7 +1313,7 @@ async fn channels_favorites_work_in_media_and_download_commands() {
         duration_seconds: None,
         width: None,
         height: None,
-        live_status: Some("ended".into()),
+        live_status: Some(wechat_core::ChannelsLiveStatus::Ended),
         has_cover: false,
         playable: false,
     });
@@ -1402,6 +1402,15 @@ async fn channels_favorites_work_in_media_and_download_commands() {
     assert_eq!(preview["summary"]["totalItems"], 2);
     assert_eq!(preview["summary"]["includedItems"], 1);
     assert_eq!(preview["summary"]["skippedItems"], 1);
+
+    // `wx favorites download --wait 0` honors the wait bound for Channels favorites without streaming.
+    let before_wait0 = channels_calls.load(Ordering::SeqCst);
+    let mut wait0_args = dl_args(vec![70], Some(tmp.path().join("wait0.mp4")));
+    wait0_args.wait = 0;
+    let wait0_res = run_download(&remote, wait0_args).await.unwrap();
+    assert_eq!(wait0_res["state"], "preparing");
+    assert_eq!(wait0_res["clientWaitExpired"], true);
+    assert_eq!(channels_calls.load(Ordering::SeqCst), before_wait0);
 
     // `wx favorites download` saves single Channels video to raw MP4 file.
     let dl_path = tmp.path().join("downloaded.mp4");

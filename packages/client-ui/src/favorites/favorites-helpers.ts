@@ -330,7 +330,7 @@ export function favoriteDisplayTitle(item: FavoriteSummary, detail?: Favorite | 
   if (detail?.location?.label?.trim()) return detail.location.label.trim();
   if (detail?.link?.title?.trim()) return detail.link.title.trim();
   if (detail?.link?.url?.trim()) return sharedLinkTarget(detail.link.url)?.host ?? detail.link.url.trim();
-  const channels = (detail as (Favorite & { channels?: { author?: string | null; description?: string | null } | null }) | undefined)?.channels;
+  const channels = detail?.channels;
   if (channels?.description?.trim()) return firstNonEmptyLine(channels.description);
   if (channels?.author?.trim()) return channels.author.trim();
   const firstAttachment = detail?.dataItems.find((entry) => !isNoteBodyDataItem(entry) && entry.title?.trim());
@@ -351,8 +351,7 @@ export function favoriteDisplaySubtitle(item: FavoriteSummary, detail?: Favorite
     if (second) return second;
   }
   if (item.type === "channels") {
-    const channels = (detail as (Favorite & { channels?: { kind?: string; author?: string | null; description?: string | null } | null }) | undefined)
-      ?.channels;
+    const channels = detail?.channels;
     const base = channels?.kind === "live" ? t("messageSummary.channelsLive") : t("sharedLink.wechatChannels");
     return channels?.author?.trim() ? `${base} · ${channels.author.trim()}` : base;
   }
@@ -383,7 +382,7 @@ export function matchesLocalSearch(item: FavoriteSummary, rawQuery: string, deta
     favoriteTypeLabel(item.type),
   ];
   if (detail) {
-    const channels = (detail as Favorite & { channels?: { author?: string | null; description?: string | null } | null }).channels;
+    const channels = detail.channels;
     parts.push(
       detail.link?.title,
       detail.link?.description,

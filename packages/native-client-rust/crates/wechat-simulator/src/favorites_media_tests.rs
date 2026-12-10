@@ -639,7 +639,10 @@ async fn assert_channels_and_article_favorites(hub: &FavE2eHub, list: &FavoriteL
         .unwrap();
     let live = live_fav.channels.expect("channels live metadata");
     assert_eq!(live.kind, FavoriteChannelsKind::Live);
-    assert_eq!(live.live_status.as_deref(), Some("ended"));
+    assert_eq!(
+        live.live_status,
+        Some(wechat_core::ChannelsLiveStatus::Ended)
+    );
     assert!(!live.has_cover && !live.playable);
 
     // 8. Seeded Mini Program favorite carries its type and title.

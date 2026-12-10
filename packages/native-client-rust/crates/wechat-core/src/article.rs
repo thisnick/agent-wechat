@@ -127,7 +127,9 @@ impl Core {
         let link = self
             .read(account, move |core| core.article_link(&reading, &id))
             .await?;
-        let article = self.read_article(account, link, SCENE_CHAT).await?;
+        let article = self
+            .read_article(account, link, SCENE_CHAT, "message_article")
+            .await?;
         let (reading, id) = (account.to_owned(), message_id.to_owned());
         self.read(account, move |core| {
             core.ensure_message_not_recalled(&reading, &id)
@@ -150,7 +152,8 @@ impl Core {
             .and_then(|link| link.url)
             .filter(|url| !url.is_empty())
             .context(codes::ARTICLE_LINK_REQUIRED)?;
-        self.read_article(account, link, SCENE_FAVORITES).await
+        self.read_article(account, link, SCENE_FAVORITES, "favorite_article")
+            .await
     }
 
     /// Read the Official Account article a stored Moments post links to, as Markdown.
@@ -160,14 +163,14 @@ impl Core {
         id: &str,
     ) -> Result<MessageArticle> {
         let parsed_id = crate::moments::parse_id(id)?;
-        self.store.account(account)?;
         let reading = account.to_owned();
         let link = self
             .read(account, move |core| {
                 core.moment_article_link(&reading, parsed_id)
             })
             .await?;
-        self.read_article(account, link, SCENE_MOMENTS).await
+        self.read_article(account, link, SCENE_MOMENTS, "moment_article")
+            .await
     }
 
     async fn read_article(
@@ -175,10 +178,13 @@ impl Core {
         account: &str,
         link: String,
         scene: u32,
+        operation: &'static str,
     ) -> Result<MessageArticle> {
         let mut target = article_address(&link)?;
         for _ in 0..MAX_HOPS {
-            let grant = self.authorize_page(account, &target, scene).await?;
+            let grant = self
+                .authorize_page(account, &target, scene, operation)
+                .await?;
             let page_url = match &grant.reply.full_url {
                 Some(full) => Url::parse(full).ok().context(codes::ARTICLE_UNAVAILABLE)?,
                 None => target.clone(),
@@ -250,10 +256,11 @@ impl Core {
         account: &str,
         target: &Url,
         scene: u32,
+        operation: &'static str,
     ) -> Result<PageGrant> {
         let request = a8key_request(target, scene);
         let granted = self
-            .session_request(account, "message_article", |fence| async move {
+            .session_request(account, operation, |fence| async move {
                 let guard = self.lock_account(account).await?;
                 let core = self.clone();
                 let account = account.to_owned();

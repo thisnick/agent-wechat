@@ -160,7 +160,7 @@ impl MomentShare {
     }
 }
 
-fn live_status(raw: &str) -> Option<ChannelsLiveStatus> {
+pub(crate) fn channels_live_status(raw: &str) -> Option<ChannelsLiveStatus> {
     match raw.trim() {
         "" => None,
         "1" => Some(ChannelsLiveStatus::Live),
@@ -200,7 +200,7 @@ fn card_share(post: &MomentPost, card: &MomentCard) -> Option<MomentShare> {
     share.cover_url = web_address(&card.cover_url);
     share.app_id = non_empty(&card.app_id);
     share.item_id = non_empty(&card.item_id);
-    share.live_status = live_status(&card.live_status);
+    share.live_status = channels_live_status(&card.live_status);
     Some(share)
 }
 

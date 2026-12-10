@@ -99,7 +99,8 @@ export function StreamingVideo({
     isDesktop,
     isWindows,
   });
-  const targetKey = targetCacheKey(target);
+  const rawTargetKey = targetCacheKey(target);
+  const targetKey = rawTargetKey && accountId ? `${accountId}:${rawTargetKey}` : "";
   const [playbackNonce, setPlaybackNonce] = useState(0);
   const instanceKey = `${stream.url}#${stream.attempt}#${playbackNonce}`;
   const [bufferingKey, setBufferingKey] = useState("");
@@ -109,6 +110,7 @@ export function StreamingVideo({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const playbackRef = useRef<PlaybackSnapshot>({ time: 0, shouldPlay: autoPlay, rate: 1 });
   const pendingRestoreRef = useRef<PlaybackSnapshot | null>(null);
+  const awaitingRestoreSeekRef = useRef(false);
   const autoRecoveryCountRef = useRef(0);
   const needsRenewalOnPauseRef = useRef(false);
   const lastTargetKeyRef = useRef(targetKey);
@@ -117,6 +119,7 @@ export function StreamingVideo({
     lastTargetKeyRef.current = targetKey;
     playbackRef.current = { time: 0, shouldPlay: autoPlay, rate: 1 };
     pendingRestoreRef.current = null;
+    awaitingRestoreSeekRef.current = false;
     autoRecoveryCountRef.current = 0;
     needsRenewalOnPauseRef.current = false;
   }
@@ -186,6 +189,7 @@ export function StreamingVideo({
     if (snap.time > 0 || snap.shouldPlay || snap.rate !== 1) {
       pendingRestoreRef.current = snap;
     }
+    awaitingRestoreSeekRef.current = false;
     autoRecoveryCountRef.current = 0;
     needsRenewalOnPauseRef.current = false;
     setErrorKey("");
@@ -245,17 +249,24 @@ export function StreamingVideo({
         onWaiting={() => setBufferingKey(instanceKey)}
         onLoadedMetadata={(event) => {
           setBufferingKey("");
-          autoRecoveryCountRef.current = 0;
           const restore = pendingRestoreRef.current;
-          if (!restore) return;
+          if (!restore) {
+            awaitingRestoreSeekRef.current = false;
+            autoRecoveryCountRef.current = 0;
+            return;
+          }
           pendingRestoreRef.current = null;
           const video = event.currentTarget;
           if (restore.rate > 0 && Number.isFinite(restore.rate)) {
             video.playbackRate = restore.rate;
           }
           if (restore.time > 0 && Number.isFinite(restore.time)) {
+            awaitingRestoreSeekRef.current = true;
             const clamped = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(restore.time, video.duration) : restore.time;
             video.currentTime = clamped;
+          } else {
+            awaitingRestoreSeekRef.current = false;
+            autoRecoveryCountRef.current = 0;
           }
           if (restore.shouldPlay && typeof video.play === "function") {
             void Promise.resolve(video.play()).catch(() => {});
@@ -263,7 +274,9 @@ export function StreamingVideo({
         }}
         onLoadedData={() => {
           setBufferingKey("");
-          autoRecoveryCountRef.current = 0;
+          if (!pendingRestoreRef.current && !awaitingRestoreSeekRef.current) {
+            autoRecoveryCountRef.current = 0;
+          }
         }}
         onCanPlay={() => setBufferingKey("")}
         onPlay={() => {
@@ -271,7 +284,9 @@ export function StreamingVideo({
         }}
         onPlaying={() => {
           setBufferingKey("");
-          autoRecoveryCountRef.current = 0;
+          if (!pendingRestoreRef.current && !awaitingRestoreSeekRef.current) {
+            autoRecoveryCountRef.current = 0;
+          }
           playbackRef.current.shouldPlay = true;
         }}
         onTimeUpdate={(event) => {
@@ -279,6 +294,8 @@ export function StreamingVideo({
           if (Number.isFinite(time) && time > 0) playbackRef.current.time = time;
         }}
         onSeeked={(event) => {
+          awaitingRestoreSeekRef.current = false;
+          autoRecoveryCountRef.current = 0;
           const time = event.currentTarget.currentTime;
           if (Number.isFinite(time)) playbackRef.current.time = time;
         }}

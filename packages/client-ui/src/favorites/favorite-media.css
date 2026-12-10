@@ -253,16 +253,17 @@
 
 .fav-video-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
 
 .fav-video-meta {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -271,9 +272,10 @@
 
 .fav-video-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .fav-file-card {

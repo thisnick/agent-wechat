@@ -153,14 +153,17 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /**
  * Compute how long to wait before proactively renewing a short-lived media ticket.
- * Returns `null` when `expiresAt` is absent or unparseable.
+ * Returns `null` when `expiresAt` is absent, unparseable, already past `nowMs`, or within
+ * `leadMs` of `nowMs` (preventing tight proactive renewal loops under client clock skew;
+ * reactive `onError` auto-recovery still handles genuine 401 expirations).
  */
 export function computeTicketRenewalDelayMs(expiresAt: string | null | undefined, nowMs = Date.now(), leadMs = DEFAULT_TICKET_RENEW_LEAD_MS): number | null {
   if (!expiresAt) return null;
   const expiryMs = Date.parse(expiresAt);
-  if (!Number.isFinite(expiryMs)) return null;
+  if (!Number.isFinite(expiryMs) || expiryMs <= nowMs) return null;
   const delay = expiryMs - nowMs - Math.max(0, leadMs);
-  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TICKET_RENEW_DELAY_MS, delay));
+  if (delay < MIN_TICKET_RENEW_DELAY_MS) return null;
+  return Math.min(MAX_TIMEOUT_MS, delay);
 }
 
 export type ResolvedMediaStream = {
@@ -278,7 +281,8 @@ export function useMediaStreamUrl(
   const externalRetry = options.retryNonce ?? 0;
   const useDesktop = options.isDesktop ?? desktop;
   const isWindows = options.isWindows;
-  const targetKey = targetCacheKey(target);
+  const rawTargetKey = targetCacheKey(target);
+  const targetKey = rawTargetKey && accountId ? `${accountId}:${rawTargetKey}` : "";
 
   const [internalRetry, setInternalRetry] = useState(0);
   const attempt = externalRetry + internalRetry;

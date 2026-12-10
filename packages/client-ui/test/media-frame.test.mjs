@@ -840,16 +840,37 @@ test("StreamingVideo auto-recovers once on ticketed playback error restoring cur
   assert.equal(recoveredVideo.playbackRate, 1.25);
   assert.equal(playCalls, 1);
 
-  // If recovery itself immediately errors (before loadedmetadata), it stops retrying and shows Retry.
+  // If the restored seek itself fails before `onSeeked` completes (e.g. mid-stream 502 / corrupt segment),
+  // do NOT auto-recover infinitely: surface the Retry button directly.
   await view.flush(async () => {
     fireReactProp(recoveredVideo, "onError");
   });
+  assert.equal(ticketNum, 2);
+  assert.equal(findByTag(view.container, "video").length, 0);
+  assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
+
+  // Manual Retry clears the counter and mints tk_3; once `onSeeked` succeeds, a future expiry can auto-recover again.
+  const retryBtn = findByClass(view.container, "media-frame-retry")[0];
+  await view.flush(async () => {
+    fireReactProp(retryBtn, "onClick");
+  });
   assert.equal(ticketNum, 3);
   const thirdVideo = findByTag(view.container, "video")[0];
+  thirdVideo.duration = 120;
+  thirdVideo.play = async () => {};
+  await view.flush(async () => {
+    fireReactProp(thirdVideo, "onLoadedMetadata");
+    fireReactProp(thirdVideo, "onSeeked");
+  });
   await view.flush(async () => {
     fireReactProp(thirdVideo, "onError");
   });
-  assert.equal(ticketNum, 3);
+  assert.equal(ticketNum, 4);
+  const fourthVideo = findByTag(view.container, "video")[0];
+  await view.flush(async () => {
+    fireReactProp(fourthVideo, "onError");
+  });
+  assert.equal(ticketNum, 4);
   assert.equal(findByTag(view.container, "video").length, 0);
   assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
   await view.unmount();

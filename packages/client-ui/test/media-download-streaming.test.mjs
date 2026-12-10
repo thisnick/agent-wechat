@@ -388,7 +388,9 @@ test("useMediaStreamUrl resolves desktop wxmedia synchronously, web ticket URLs 
   assert.equal(computeTicketRenewalDelayMs(null, 1_000_000), null);
   assert.equal(computeTicketRenewalDelayMs("invalid", 1_000_000), null);
   assert.equal(computeTicketRenewalDelayMs(new Date(1_000_000 + 30 * 60_000).toISOString(), 1_000_000, 120_000), 28 * 60_000);
-  assert.equal(computeTicketRenewalDelayMs(new Date(1_000_000 + 30_000).toISOString(), 1_000_000, 120_000), 1_000);
+  // Already-expired or within lead window (e.g. client clock skew ahead of server) skips proactive loop.
+  assert.equal(computeTicketRenewalDelayMs(new Date(1_000_000 + 30_000).toISOString(), 1_000_000, 120_000), null);
+  assert.equal(computeTicketRenewalDelayMs(new Date(1_000_000 - 10_000).toISOString(), 1_000_000, 120_000), null);
 
   // Legacy 404 fallback revokes blob URL cleanly on unmount
   const revoked = [];

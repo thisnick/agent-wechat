@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { act, createElement, useRef } from "react";
+import { act, createElement, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
 import { MomentNoticesController } from "../src/moments/moment-notices-store.ts";
@@ -239,6 +239,31 @@ test("MomentNoticesController refresh preserves already-loaded older pages and e
   controller.close();
 });
 
+function ConditionalPullHarness({ show, onRefresh, onAttach }) {
+  const [node, setNode] = useState(null);
+  const pull = usePullToRefresh({
+    container: node,
+    refreshing: false,
+    onRefresh,
+  });
+  if (!show) return createElement("div", { className: "other-section" });
+  return createElement(
+    "div",
+    {
+      ref(el) {
+        if (el) onAttach(el);
+        setNode(el);
+      },
+      className: "pull-to-refresh-container",
+    },
+    createElement(PullToRefreshIndicator, {
+      pullDistance: pull.pullDistance,
+      phase: pull.phase,
+      refreshing: pull.refreshing,
+    }),
+  );
+}
+
 test("usePullToRefresh fires once on touch pull past threshold and PullToRefreshIndicator renders retry on error", async () => {
   const doc = ensureFakeDom();
   if (typeof doc.createElementNS !== "function") {
@@ -319,6 +344,66 @@ test("usePullToRefresh fires once on touch pull past threshold and PullToRefresh
   });
   assert.equal(findByClass(host, "pull-to-refresh-error").length, 1);
   assert.equal(findByClass(host, "infinite-scroll-retry").length, 1);
+
+  await act(async () => {
+    root.unmount();
+  });
+  doc.body.removeChild(host);
+});
+
+test("usePullToRefresh reattaches listeners when container mounts conditionally and recovers from throwing onRefresh", async () => {
+  const doc = ensureFakeDom();
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
+  const listeners = new Map();
+  let refreshCalls = 0;
+  const handleRefresh = () => {
+    refreshCalls += 1;
+    if (refreshCalls === 1) throw new Error("sync boom");
+    return Promise.reject(new Error("async boom"));
+  };
+  const handleAttach = (el) => {
+    Object.defineProperty(el, "scrollTop", { configurable: true, value: 0 });
+    el.addEventListener = (type, fn) => listeners.set(type, fn);
+    el.removeEventListener = (type) => listeners.delete(type);
+  };
+
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host);
+
+  // Start unmounted (e.g. Contacts section active), then mount container (switch to Chats).
+  await act(async () => {
+    root.render(createElement(ConditionalPullHarness, { show: false, onRefresh: handleRefresh, onAttach: handleAttach }));
+  });
+  assert.equal(listeners.size, 0);
+
+  await act(async () => {
+    root.render(createElement(ConditionalPullHarness, { show: true, onRefresh: handleRefresh, onAttach: handleAttach }));
+  });
+  assert.equal(typeof listeners.get("touchstart"), "function");
+
+  // First pull throws synchronously — should NOT wedge refreshing/inFlight.
+  await act(async () => {
+    listeners.get("touchstart")({ touches: [{ identifier: 1, clientX: 20, clientY: 100 }], target: host });
+    listeners.get("touchmove")({ touches: [{ identifier: 1, clientX: 20, clientY: 260 }], cancelable: true, preventDefault() {} });
+    listeners.get("touchend")({});
+    await Promise.resolve();
+  });
+  assert.equal(refreshCalls, 1);
+  assert.equal(findByClass(host, "is-refreshing").length, 0);
+
+  // Second pull rejects asynchronously — should ALSO settle cleanly without wedging.
+  await act(async () => {
+    listeners.get("touchstart")({ touches: [{ identifier: 2, clientX: 20, clientY: 100 }], target: host });
+    listeners.get("touchmove")({ touches: [{ identifier: 2, clientX: 20, clientY: 260 }], cancelable: true, preventDefault() {} });
+    listeners.get("touchend")({});
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(refreshCalls, 2);
+  assert.equal(findByClass(host, "is-refreshing").length, 0);
 
   await act(async () => {
     root.unmount();

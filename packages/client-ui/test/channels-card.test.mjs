@@ -493,6 +493,43 @@ test("ChannelsCard renders identical loading, loaded, cover-failed retry, unavai
     assert.ok(dialog, "MediaLightbox dialog should open");
     assert.equal(findByClass(dialog, "media-download-button").length, 1);
     await favView.unmount();
+    // 7. Chat message asset-lookup failure (`media.error`) surfaces cover Retry and reloads model.
+    let msgReloadCalls = 0;
+    const errSnap = { loaded: true, assets: [], jobs: {}, error: "Temporary network error" };
+    const msgLoadFailed = {
+      kind: "message",
+      connection: {
+        desktopId: "local",
+        session: { subscribe: () => () => {}, snapshot: () => STABLE_SESSION_SNAPSHOT, client: {} },
+        incomingMedia: {
+          get: () => ({
+            subscribe: () => () => {},
+            snapshot: () => errSnap,
+            load(force) {
+              if (force) msgReloadCalls += 1;
+              return Promise.resolve();
+            },
+            ensure() {},
+            retrieve() {},
+            working: () => false,
+          }),
+          previews: { peek: () => undefined, acquire: () => ({ ready: Promise.resolve({ url: "" }), release() {} }) },
+        },
+      },
+      message: {
+        id: "msg-err",
+        accountId: "acc1",
+        type: 49,
+        appMessageType: 51,
+        link: { description: "Transient media error", sourceName: "Coastal Trails", durationSeconds: 42 },
+      },
+    };
+    const msgErrView = await renderTree(createElement(ChannelsCard, { source: msgLoadFailed }));
+    assert.equal(findByClass(msgErrView.container, "shared-link-art-failed").length, 1);
+    assert.equal(findByClass(msgErrView.container, "shared-link-retry").length, 1);
+    await msgErrView.flush(async () => clickNode(findByClass(msgErrView.container, "shared-link-retry")[0]));
+    assert.equal(msgReloadCalls, 1);
+    await msgErrView.unmount();
   } finally {
     dom.restore();
   }

@@ -615,7 +615,7 @@ fn favorite_channels_parses_official_style_video_and_redacts_debug() {
     );
     assert_eq!((parsed.width, parsed.height), (720, 1280));
     assert_eq!(parsed.duration_seconds, 84);
-    assert_eq!(parsed.live_status, None);
+    assert_eq!(parsed.live_status, "");
     let video = parsed.video.as_ref().unwrap();
     assert_eq!(video.object_id, 14_200_000_000_000_000_888);
     assert_eq!(
@@ -624,6 +624,7 @@ fn favorite_channels_parses_official_style_video_and_redacts_debug() {
     );
 
     let printed = format!("{parsed:?}");
+    assert!(!printed.contains("14200000000000000888"), "{printed}");
     assert!(!printed.contains("secret-fav-cover"), "{printed}");
     assert!(!printed.contains("secret-fav-nonce"), "{printed}");
     assert!(printed.contains("[redacted]"), "{printed}");
@@ -661,7 +662,7 @@ fn favorite_channels_parses_live_mega_video_datalist_and_ignores_non_channels() 
     assert_eq!(live.object_id, Some(14_200_000_000_000_000_889));
     assert_eq!(live.author, "Acoustic Host");
     assert_eq!(live.description, "Evening set");
-    assert_eq!(live.live_status.as_deref(), Some("live"));
+    assert_eq!(live.live_status, "1");
     assert_eq!(
         live.cover_url,
         "https://finder.invalid/live-media-cover.jpg"
@@ -671,12 +672,14 @@ fn favorite_channels_parses_live_mega_video_datalist_and_ignores_non_channels() 
 
     let ended_xml = live_xml
         .replace("<liveStatus>1</liveStatus>", "<liveStatus>2</liveStatus>")
+        .replace("finderObjectID", "finderObjectId")
         .replace(
             "<media>",
             "<coverUrl>https://finder.invalid/live-direct.jpg</coverUrl><media>",
         );
     let ended = FavoriteChannelsData::parse(&ended_xml).unwrap().unwrap();
-    assert_eq!(ended.live_status.as_deref(), Some("ended"));
+    assert_eq!(ended.object_id, Some(14_200_000_000_000_000_889));
+    assert_eq!(ended.live_status, "2");
     assert_eq!(ended.cover_url, "https://finder.invalid/live-direct.jpg");
 
     let datalist_xml = concat!(

@@ -60,7 +60,7 @@ async function waitForDesktopSidebarThumbs(page, expect) {
   const viewport = page.viewportSize();
   if (!viewport || viewport.width > 720) {
     await expect(page.getByText("128 MB of 2 GB")).toBeVisible();
-    await waitForLoadedImages(page, ".fav-row-thumb img", 4, expect);
+    await waitForLoadedImages(page, ".fav-row-thumb img", 3, expect);
   }
 }
 

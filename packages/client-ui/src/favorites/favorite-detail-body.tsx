@@ -185,7 +185,7 @@ export function FavoriteDetailBody({ connection, account, favorite }: { connecti
     return <div className="fav-prose">{favorite.description ?? favorite.title ?? ""}</div>;
   }
 
-  if (favorite.type === "channels") {
+  if (favorite.type === "channels" || favorite.channels) {
     return <FavoriteChannelsView connection={connection} account={account} favorite={favorite} />;
   }
 

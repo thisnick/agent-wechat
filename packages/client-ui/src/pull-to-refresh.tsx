@@ -15,7 +15,10 @@ import "./pull-to-refresh.css";
 const IGNORED_TARGET_SELECTOR = "input, textarea, select, video, audio, .filter-scroller";
 
 export type UsePullToRefreshOptions = {
-  containerRef: RefObject<HTMLElement | null>;
+  /** Scroll container element (reactive — reattaches listeners when conditionally mounted/unmounted). */
+  container?: HTMLElement | null;
+  /** Scroll container ref for unconditionally mounted containers. */
+  containerRef?: RefObject<HTMLElement | null>;
   refreshing: boolean;
   disabled?: boolean;
   onRefresh: () => void | Promise<void>;
@@ -33,7 +36,7 @@ export type PullToRefreshState = {
  * never fights browser scroll/overscroll (`overscroll-behavior-y: contain`), and keeps
  * at most one refresh in flight at a time.
  */
-export function usePullToRefresh({ containerRef, refreshing, disabled = false, onRefresh }: UsePullToRefreshOptions): PullToRefreshState {
+export function usePullToRefresh({ container, containerRef, refreshing, disabled = false, onRefresh }: UsePullToRefreshOptions): PullToRefreshState {
   const [gesture, setGesture] = useState<PullGestureState>(IDLE_PULL_GESTURE);
   const [localRefreshing, setLocalRefreshing] = useState(false);
   const gestureRef = useRef<PullGestureState>(IDLE_PULL_GESTURE);
@@ -50,7 +53,7 @@ export function usePullToRefresh({ containerRef, refreshing, disabled = false, o
   }, []);
 
   useEffect(() => {
-    const element = containerRef.current;
+    const element = container ?? containerRef?.current ?? null;
     if (!element) return;
 
     const updateGesture = (next: PullGestureState) => {
@@ -122,10 +125,13 @@ export function usePullToRefresh({ containerRef, refreshing, disabled = false, o
       if (shouldRefresh && !inFlightRef.current && !stateRef.current.refreshing && !stateRef.current.disabled) {
         inFlightRef.current = true;
         setLocalRefreshing(true);
-        void Promise.resolve(stateRef.current.onRefresh()).finally(() => {
-          inFlightRef.current = false;
-          if (mountedRef.current) setLocalRefreshing(false);
-        });
+        void Promise.resolve()
+          .then(() => stateRef.current.onRefresh())
+          .catch(() => {})
+          .finally(() => {
+            inFlightRef.current = false;
+            if (mountedRef.current) setLocalRefreshing(false);
+          });
       }
     };
 
@@ -143,7 +149,7 @@ export function usePullToRefresh({ containerRef, refreshing, disabled = false, o
       element.removeEventListener("touchcancel", onTouchCancel);
       gestureRef.current = IDLE_PULL_GESTURE;
     };
-  }, [containerRef]);
+  }, [container, containerRef]);
 
   return {
     pullDistance: gesture.distance,

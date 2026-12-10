@@ -355,8 +355,8 @@ pub struct FavoriteChannels {
     pub width: Option<u32>,
     /// Cover or video height in pixels, when known and positive.
     pub height: Option<u32>,
-    /// Live stream status (`live` or `ended`) for live favorites; null otherwise.
-    pub live_status: Option<String>,
+    /// Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
+    pub live_status: Option<crate::message_summary::ChannelsLiveStatus>,
     /// True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
     pub has_cover: bool,
     /// True when the video can be streamed from `/favorites/{id}/channels/content`.
@@ -549,7 +549,7 @@ fn favorite_channels(data: wechat_profile::FavoriteChannelsData) -> FavoriteChan
         duration_seconds: positive(data.duration_seconds),
         width: positive(data.width),
         height: positive(data.height),
-        live_status: data.live_status,
+        live_status: crate::moments_view::channels_live_status(&data.live_status),
         has_cover,
         playable,
     }

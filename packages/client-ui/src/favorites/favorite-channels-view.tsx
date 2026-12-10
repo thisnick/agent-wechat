@@ -2,7 +2,7 @@ import type { Favorite } from "@agent-wechat/shared";
 import { ChannelsCard } from "../channels-card.tsx";
 import type { Connection } from "../connection.ts";
 
-export { type FavoriteChannelsInfo, favoriteChannelsOf } from "../use-channels-media.ts";
+export { favoriteChannelsOf } from "../use-channels-media.ts";
 
 /**
  * Shared Channels video / live renderer for saved Channels favorites (`type: "channels"`),

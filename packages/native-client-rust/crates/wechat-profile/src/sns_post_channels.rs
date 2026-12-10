@@ -139,8 +139,8 @@ pub struct FavoriteChannelsData {
     pub height: u32,
     /// Video length in seconds (`videoPlayDuration`), or 0 when absent or not positive.
     pub duration_seconds: u32,
-    /// Live stream status (`"live"` or `"ended"`) for live favorites, or `None`.
-    pub live_status: Option<String>,
+    /// Raw `<liveStatus>` text for live favorites (`"1"` live, `"2"` ended), or empty when absent.
+    pub live_status: String,
     /// The favorite's single retrievable video, when `<finderFeed>` matches the
     /// single-video shape (`feedType` 4, `mediaCount` 1, `mediaType` 4) with
     /// valid `objectId` and `objectNonceId`.
@@ -151,7 +151,7 @@ impl std::fmt::Debug for FavoriteChannelsData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FavoriteChannelsData")
             .field("kind", &self.kind)
-            .field("object_id", &self.object_id)
+            .field("object_id", &self.object_id.map(|_| "[redacted]"))
             .field("author", &self.author)
             .field("description", &self.description)
             .field(
@@ -263,22 +263,27 @@ fn extract_favorite_channels(container: Src<'_, '_>) -> Option<FavoriteChannelsD
     let feed = container.child("finderFeed");
     let mega = container.child("finderMegaVideo");
     if live.present() {
-        let object_id = first_object_id(&[live.str("finderObjectID"), feed.str("objectId")]);
+        let object_id = first_object_id(&[
+            live.str("finderObjectID"),
+            live.str("finderObjectId"),
+            feed.str("objectId"),
+        ]);
         let author = first_trimmed(&[feed.str("nickname"), live.str("nickname")]);
         let description = first_trimmed(&[live.str("desc"), feed.str("desc")]);
         let cover_url = first_trimmed(&[live.str("coverUrl"), live.child("media").str("coverUrl")]);
         let live_media = live.child("media");
         let width = as_u32(live_media.str("width"));
         let height = as_u32(live_media.str("height"));
-        let live_status = parse_live_status(live.str("liveStatus"));
-        let has_live_id = !live.str("finderLiveID").trim().is_empty();
+        let live_status = first_trimmed(&[live.str("liveStatus")]);
+        let has_live_id = !live.str("finderLiveID").trim().is_empty()
+            || !live.str("finderLiveId").trim().is_empty();
         if object_id.is_none()
             && author.is_empty()
             && description.is_empty()
             && cover_url.is_empty()
             && width == 0
             && height == 0
-            && live_status.is_none()
+            && live_status.is_empty()
             && !has_live_id
         {
             return None;
@@ -323,7 +328,7 @@ fn extract_favorite_channels(container: Src<'_, '_>) -> Option<FavoriteChannelsD
         width: extracted.width,
         height: extracted.height,
         duration_seconds: extracted.duration_seconds,
-        live_status: None,
+        live_status: String::new(),
         video: extracted.video,
     })
 }
@@ -339,14 +344,6 @@ fn first_trimmed(values: &[&str]) -> String {
 
 fn first_object_id(values: &[&str]) -> Option<u64> {
     values.iter().map(|v| v.trim()).find_map(canonical_u64)
-}
-
-fn parse_live_status(raw: &str) -> Option<String> {
-    match raw.trim() {
-        "1" => Some("live".to_owned()),
-        "2" => Some("ended".to_owned()),
-        _ => None,
-    }
 }
 
 fn media_cover(media: Src<'_, '_>) -> String {

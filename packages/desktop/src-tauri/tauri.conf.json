@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' blob: data: https://mmbiz.qpic.cn https://mmbiz.qlogo.cn; media-src 'self' blob: wxmedia: http://wxmedia.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; frame-src 'none'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' blob: data: wxmedia: http://wxmedia.localhost https://mmbiz.qpic.cn https://mmbiz.qlogo.cn; media-src 'self' blob: wxmedia: http://wxmedia.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; frame-src 'none'"
     }
   },
   "bundle": {
