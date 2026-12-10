@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EditBlocked, editReceipts, unsettled } from "../src/contact-editor.ts";
+import { EditBlocked, editReceipts, shouldSkipRemarkEdit, unsettled } from "../src/contact-editor.ts";
 
 /** The browser cache's receipt store, in memory. */
 function memoryCache() {
@@ -68,4 +68,27 @@ test("the slot is per account and contact, and keeps the name earlier versions u
     "one/contact-change:privacy:someone-else",
     "two/contact-change:privacy:peer",
   ]);
+});
+
+test("star, block, and label edits share the contact edit receipt slot and unsettle checks", () => {
+  const star = { key: "star-k", action: "star", contactId: "peer", input: { starred: true, expectedVersion: "v1" } };
+  const block = { key: "block-k", action: "block", contactId: "peer", input: { blocked: true, expectedVersion: "v1" } };
+  const labels = { key: "labels-k", action: "labels", contactId: "peer", input: { labelIds: [1, 2], expectedVersion: "v1" } };
+  for (const edit of [star, block, labels]) {
+    assert.equal(unsettled(edit), true);
+    assert.equal(unsettled({ ...edit, operation: { id: "op", state: "succeeded" } }), false);
+  }
+  const cache = memoryCache();
+  const receipts = editReceipts(cache, "one", "peer");
+  receipts.write(star, star);
+  assert.throws(() => receipts.write(block, block), EditBlocked);
+  assert.throws(() => receipts.write(labels, labels), EditBlocked);
+});
+
+test("reverting a WeCom remark while an earlier edit is awaiting_contact_sync is not skipped", () => {
+  const snapshot = { remark: "Old", remarkPending: false };
+  assert.equal(shouldSkipRemarkEdit(snapshot, "Old", null), true);
+  assert.equal(shouldSkipRemarkEdit(snapshot, "New", null), false);
+  assert.equal(shouldSkipRemarkEdit(snapshot, "Old", { value: "New", awaitSync: true }), false);
+  assert.equal(shouldSkipRemarkEdit({ ...snapshot, remark: "New" }, "New", { value: "New", awaitSync: true }), true);
 });

@@ -37,7 +37,7 @@ function picturesShown(initials) {
   );
   // A group's own picture shows an icon, not initials, until it arrives.
   const roomPending = [...document.querySelectorAll(".group-avatar:not(.has-members)")].some((avatar) => !avatar.querySelector("img") && onScreen(avatar));
-  const photoPending = [...document.querySelectorAll(".media-spinner, .media-placeholder")].some(onScreen);
+  const photoPending = [...document.querySelectorAll(".media-spinner, .media-placeholder, .media-frame.is-loading, .media-frame-spinner")].some(onScreen);
   return !avatarPending && !roomPending && !photoPending;
 }
 

@@ -327,6 +327,42 @@ pub struct FavoriteChatMessage {
     pub description: Option<String>,
 }
 
+/// Whether a Channels favorite points to a Channels video/post or a live stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FavoriteChannelsKind {
+    /// A Channels post or video (`<finderFeed>` / `<finderMegaVideo>`).
+    Video,
+    /// A Channels live stream (`<finderLive>` / `<finderLiveInvite>`).
+    Live,
+}
+
+/// Channels metadata for a saved Channels favorite (`type: "channels"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteChannels {
+    /// Whether this favorite is a Channels video/post or a live stream.
+    pub kind: FavoriteChannelsKind,
+    /// Channels object ID as a decimal string, when present.
+    pub object_id: Option<String>,
+    /// Channels creator display name, when present.
+    pub author: Option<String>,
+    /// Channels caption or description, when present.
+    pub description: Option<String>,
+    /// Video duration in seconds, when known and positive.
+    pub duration_seconds: Option<u32>,
+    /// Cover or video width in pixels, when known and positive.
+    pub width: Option<u32>,
+    /// Cover or video height in pixels, when known and positive.
+    pub height: Option<u32>,
+    /// Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
+    pub live_status: Option<crate::message_summary::ChannelsLiveStatus>,
+    /// True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+    pub has_cover: bool,
+    /// True when the video can be streamed from `/favorites/{id}/channels/content`.
+    pub playable: bool,
+}
+
 /// One favorite with the fields of its type.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -343,6 +379,8 @@ pub struct Favorite {
     pub data_items: Vec<FavoriteDataItem>,
     /// The messages, for a saved chat history. Null for other types.
     pub chat_history: Option<Vec<FavoriteChatMessage>>,
+    /// Channels metadata, for a Channels favorite. Null otherwise.
+    pub channels: Option<FavoriteChannels>,
 }
 
 /// A Favorites tag.
@@ -494,6 +532,29 @@ fn non_empty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+fn favorite_channels(data: wechat_profile::FavoriteChannelsData) -> FavoriteChannels {
+    let kind = match data.kind {
+        wechat_profile::FavoriteChannelsKind::Live => FavoriteChannelsKind::Live,
+        _ => FavoriteChannelsKind::Video,
+    };
+    let has_cover = !data.cover_url.is_empty()
+        && wechat_protocol::media::validate_link_thumbnail_url(&data.cover_url).is_ok();
+    let playable = data.video.is_some();
+    let positive = |n: u32| (n > 0).then_some(n);
+    FavoriteChannels {
+        kind,
+        object_id: data.object_id.map(|id| id.to_string()),
+        author: non_empty(&data.author),
+        description: non_empty(&data.description),
+        duration_seconds: positive(data.duration_seconds),
+        width: positive(data.width),
+        height: positive(data.height),
+        live_status: crate::moments_view::channels_live_status(&data.live_status),
+        has_cover,
+        playable,
+    }
+}
+
 /// The summary and detail of one stored favorite. `tags` names the stored
 /// tags by ID.
 pub(super) fn favorite(
@@ -570,11 +631,20 @@ pub(super) fn favorite(
             })
             .collect()
     };
+    let channels = complete
+        .then(|| {
+            wechat_profile::FavoriteChannelsData::parse(&item.content)
+                .ok()
+                .flatten()
+        })
+        .flatten()
+        .map(favorite_channels);
     Favorite {
         summary,
         link: parsed.link,
         location: parsed.location,
         data_items,
         chat_history,
+        channels,
     }
 }

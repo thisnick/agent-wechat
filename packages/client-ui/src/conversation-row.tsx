@@ -1,12 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { ConversationAvatar } from "./avatars.tsx";
-import { formatLocale, t } from "./i18n.ts";
+import { ThreadInfoCard, ThreadRowMenu } from "./conversation-row-overlays.tsx";
+import { t } from "./i18n.ts";
+import { FoldFeedback } from "./thread-folding.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { threadPreview } from "./thread-preview.ts";
 import { Icon } from "./ui.tsx";
+import { useDismissableLayer } from "./use-dismissable-layer.ts";
 
 export function ConversationRow({
   connection,
@@ -33,6 +35,8 @@ export function ConversationRow({
   const pin = useSyncExternalStore(model.subscribe, model.snapshot);
   const muteModel = connection.threadMuting(account, thread.id);
   const mute = useSyncExternalStore(muteModel.subscribe, muteModel.snapshot);
+  const foldModel = connection.threadFolding(account, thread.id);
+  const fold = useSyncExternalStore(foldModel.subscribe, foldModel.snapshot);
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
@@ -71,22 +75,22 @@ export function ConversationRow({
     setOpen(false);
     if (restore) (trigger.current?.disabled ? frame.current?.querySelector<HTMLButtonElement>(".chat-row") : trigger.current)?.focus({ preventScroll: true });
   };
+  useDismissableLayer(open, {
+    isInside: (target) => Boolean(menu.current?.contains(target) || trigger.current?.contains(target)),
+    onDismiss: () => close(false),
+    onEscapeDismiss: () => close(true),
+  });
   useLayoutEffect(() => {
     if (!open) return;
     const items = menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)');
     (items?.[0] ?? menu.current)?.focus();
-    const dismiss = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) close();
-    };
     const scrolled = (event: Event) => {
       const target = event.target;
       if (event.type === "resize" || target === document || (target instanceof Element && frame.current && target.contains(frame.current))) close(true);
     };
-    document.addEventListener("pointerdown", dismiss);
     window.addEventListener("resize", scrolled);
     document.addEventListener("scroll", scrolled, true);
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
       window.removeEventListener("resize", scrolled);
       document.removeEventListener("scroll", scrolled, true);
     };
@@ -98,6 +102,8 @@ export function ConversationRow({
       if (
         event.type === "resize" ||
         event.type === "pointerdown" ||
+        event.type === "fullscreenchange" ||
+        event.type === "popstate" ||
         target === document ||
         (target instanceof Element && frame.current && target.contains(frame.current))
       )
@@ -106,13 +112,17 @@ export function ConversationRow({
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") hideInfo();
     };
-    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("keydown", escape);
+    document.addEventListener("fullscreenchange", dismiss);
+    window.addEventListener("popstate", dismiss);
     document.addEventListener("scroll", dismiss, true);
     window.addEventListener("resize", dismiss);
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("keydown", escape);
+      document.removeEventListener("fullscreenchange", dismiss);
+      window.removeEventListener("popstate", dismiss);
       document.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
     };
@@ -121,6 +131,7 @@ export function ConversationRow({
   const displayedPin = pin.preview ?? pin.pinned;
   const label = displayedPin ? t("conversationRow.unpinChat") : t("conversationRow.pinChat");
   const muteLabel = mute.muted ? t("conversationRow.unmuteNotifications") : t("conversationRow.muteNotifications");
+  const showUnfoldAction = thread.folded === true && fold.supported;
   const accountName = connection.session.snapshot().accounts.find((item) => item.id === account)?.alias;
   const value = thread.lastMessage?.createdAt;
   const date = value ? new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value) : null;
@@ -131,7 +142,7 @@ export function ConversationRow({
       {divider && <div className="pinned-divider" aria-hidden="true" />}
       <div
         ref={frame}
-        className="chat-row-frame"
+        className={`chat-row-frame ${showUnfoldAction ? "has-three-actions" : ""}`}
         data-menu-open={open}
         onPointerEnter={(event) => {
           if (event.pointerType === "mouse") showInfo();
@@ -197,6 +208,22 @@ export function ConversationRow({
           {thread.muted === true && <Icon name="bell-off" />}
         </span>
         <div className="thread-row-actions">
+          {showUnfoldAction && (
+            <button
+              type="button"
+              className="thread-row-unfold icon-btn"
+              aria-label={fold.saving ? t("threadFold.removingFromMinimized") : t("threadFold.moveOutOfMinimized")}
+              title={t("threadFold.moveOutOfMinimized")}
+              disabled={fold.disabled}
+              aria-disabled={fold.disabled}
+              onClick={() => {
+                hideInfo();
+                void foldModel.toggle();
+              }}
+            >
+              {fold.saving ? <span className="pin-spinner" aria-hidden="true" /> : <Icon name="folder-output" />}
+            </button>
+          )}
           <button
             ref={trigger}
             className="thread-row-pin icon-btn"
@@ -240,158 +267,37 @@ export function ConversationRow({
       </div>
       <PinFeedback model={model} />
       <PinFeedback model={muteModel} kind="notification" />
-      {info &&
-        !open &&
-        createPortal(
-          <div
-            ref={card}
-            id={infoId}
-            role="tooltip"
-            className="thread-info-card"
-            onPointerEnter={() => clearTimeout(infoTimer.current)}
-            onPointerLeave={leaveInfo}
-          >
-            <div className="thread-info-heading">
-              <strong>{name}</strong>
-              {lastActivity && (
-                <time dateTime={lastActivity.toISOString()}>
-                  {lastActivity.toLocaleString(formatLocale(), {
-                    month: "short",
-                    day: "numeric",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })}
-                </time>
-              )}
-            </div>
-            <div className="thread-info-meta">
-              <Icon name={thread.kind === "group" ? "people" : "chat"} />
-              <span>
-                {[accountName, thread.kind === "group" ? t("conversationRow.groupChat") : t("conversationRow.directChat")].filter(Boolean).join(" · ")}
-              </span>
-            </div>
-            {(!!thread.unreadCount || thread.muted === true) && (
-              <div className="thread-info-meta">
-                {[
-                  thread.unreadCount ? t("conversationRow.unread", { unreadCount: thread.unreadCount }) : "",
-                  thread.muted === true ? t("conversationRow.notificationsMuted") : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </div>
-            )}
-            <p>{threadPreview(thread)}</p>
-          </div>,
-          document.body,
-        )}
-      {open &&
-        createPortal(
-          <div
-            ref={menu}
-            id={menuId}
-            role="menu"
-            tabIndex={-1}
-            aria-label={t("conversationRow.actions", { name })}
-            className="thread-row-menu"
-            style={{
-              top: Math.max(8, Math.min((anchor?.bottom ?? 8) + 4, innerHeight - 155)),
-              left: Math.max(8, Math.min((anchor?.right ?? 8) - 180, innerWidth - 188)),
-            }}
-            onKeyDown={(event) => {
-              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
-              const index = items.indexOf(document.activeElement as HTMLButtonElement);
-              if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-                event.preventDefault();
-                const next =
-                  event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? items.length - 1
-                      : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-                items[next]?.focus();
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                close(true);
-              } else if (event.key === "Tab") close(true);
-              else if (event.key.length === 1 && event.key.trim() && !event.ctrlKey && !event.altKey && !event.metaKey) {
-                const next = [...items.slice(index + 1), ...items.slice(0, index + 1)].find((item) =>
-                  item.textContent?.trim().toLowerCase().startsWith(event.key.toLowerCase()),
-                );
-                if (next) {
-                  event.preventDefault();
-                  next.focus();
-                }
-              }
-            }}
-          >
-            <button
-              role="menuitem"
-              disabled={pin.disabled}
-              title={
-                !pin.supported ? t("conversationRow.pinningIsnTSupportedChat") : pin.pinned === null ? t("conversationRow.pinStateUnavailable") : undefined
-              }
-              onClick={() => {
-                close(true);
-                void model.toggle();
-              }}
-            >
-              <Icon name="pin" />
-              {label}
-            </button>
-            <button
-              role="menuitem"
-              disabled={mute.disabled}
-              onClick={() => {
-                close(true);
-                void muteModel.toggle();
-              }}
-            >
-              <Icon name={mute.muted ? "bell" : "bell-off"} />
-              {muteLabel}
-            </button>
-            {(mute.uncertain || mute.error || mute.muted === null) && (
-              <button
-                role="menuitem"
-                disabled={mute.busy}
-                onClick={() => {
-                  close(true);
-                  void muteModel.check();
-                }}
-              >
-                <Icon name="refresh" />
-                {mute.uncertain ? t("conversationRow.checkNotificationStatus") : t("conversationRow.refreshNotificationState")}
-              </button>
-            )}
-            {(pin.uncertain || pin.error) && (
-              <button
-                role="menuitem"
-                disabled={pin.busy}
-                onClick={() => {
-                  close(true);
-                  void model.check();
-                }}
-              >
-                <Icon name="refresh" />
-                {pin.uncertain ? t("conversationRow.checkStatus") : t("conversationRow.refresh")}
-              </button>
-            )}
-            {pin.pinned === null && !pin.error && !pin.uncertain && (
-              <button
-                role="menuitem"
-                disabled={pin.busy}
-                onClick={() => {
-                  close(true);
-                  void model.check();
-                }}
-              >
-                <Icon name="refresh" />
-                {t("conversationRow.refreshPinState")}
-              </button>
-            )}
-          </div>,
-          document.body,
-        )}
+      <FoldFeedback model={foldModel} />
+      {info && !open && (
+        <ThreadInfoCard
+          card={card}
+          infoId={infoId}
+          name={name}
+          accountName={accountName}
+          thread={thread}
+          lastActivity={lastActivity}
+          onEnter={() => clearTimeout(infoTimer.current)}
+          onLeave={leaveInfo}
+        />
+      )}
+      {open && (
+        <ThreadRowMenu
+          menu={menu}
+          menuId={menuId}
+          name={name}
+          anchor={anchor}
+          isGroup={thread.id.endsWith("@chatroom")}
+          pin={pin}
+          pinModel={model}
+          pinLabel={label}
+          mute={mute}
+          muteModel={muteModel}
+          muteLabel={muteLabel}
+          fold={fold}
+          foldModel={foldModel}
+          close={close}
+        />
+      )}
     </div>
   );
 }

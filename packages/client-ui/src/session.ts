@@ -25,6 +25,7 @@ import { ContactQueries } from "./contact-queries.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 import { ContactCardSendError } from "./contact-card-helpers.ts";
 import { ForwardError } from "./forward-helpers.ts";
+import { FavoriteActionError } from "./favorites/favorites-helpers.ts";
 
 export type Account = {
   id: string;
@@ -102,6 +103,7 @@ export function readableError(error: unknown): string {
   if (error instanceof StickerJobError) return error.message;
   if (error instanceof ContactCardSendError) return error.message;
   if (error instanceof ForwardError) return error.message;
+  if (error instanceof FavoriteActionError) return error.message;
   if (error instanceof NativeApiError)
     return (
       (
@@ -147,10 +149,44 @@ export function readableError(error: unknown): string {
           invalid_group_members: t("session.chooseDistinctContactsGroupCreation"),
           ordinary_contact_required: t("session.oneTheseContactsCannotAdded"),
           ordinary_group_required: t("session.refreshGroupCheckStillMember"),
+          group_contact_unavailable: t("session.refreshGroupBeforeChangingSettings"),
           group_state_incomplete: t("session.refreshGroupBeforeChangingSettings"),
+          contact_snapshot_unavailable: t("session.refreshGroupBeforeChangingSettings"),
+          group_qr_code_unavailable: t("session.groupQrUnavailable"),
+          invalid_group_operation: t("session.invalidGroupOperation"),
           operation_cannot_cancel: t("session.changeHasStartedCanNo"),
           invalid_group_text: t("session.useNameMost512Utf"),
+          fold_requires_mute: t("threadFold.muteBeforeMinimizing"),
+          thread_folding_unavailable: t("threadFold.unavailableRefreshCheck"),
+          wecom_unpin_rejected: t("threadFold.wecomUnpinRejected"),
           pagination_cursor_expired: t("session.historyViewExpiredReopenConversation"),
+          contact_label_name_empty: t("session.contactLabelNameEmpty"),
+          contact_label_name_too_long: t("session.contactLabelNameTooLong"),
+          contact_label_name_invalid_character: t("session.contactLabelNameInvalidChar"),
+          contact_label_name_taken: t("session.contactLabelNameTaken"),
+          contact_label_not_found: t("session.contactLabelNotFound"),
+          contact_label_id_invalid: t("session.contactLabelInvalid"),
+          contact_label_id_repeated: t("session.contactLabelInvalid"),
+          wecom_contact_required: t("session.wecomContactRequired"),
+          wecom_context_required: t("session.wecomContextRequired"),
+          wecom_labels_unsupported: t("session.wecomLabelsUnsupported"),
+          wecom_privacy_unsupported: t("session.wecomPrivacyUnsupported"),
+          favorite_not_found: t("session.favoriteNotFound"),
+          favorite_not_a_note: t("session.favoriteNotANote"),
+          favorite_tag_not_found: t("session.favoriteTagNotFound"),
+          favorite_change_rejected: t("session.favoriteChangeRejected"),
+          favorite_change_uncertain: t("session.favoriteChangeUncertain"),
+          favorite_details_failed: t("session.favoriteDetailsFailed"),
+          favorite_details_incomplete: t("session.favoriteDetailsIncomplete"),
+          favorite_media_unavailable: t("session.favoriteMediaUnavailable"),
+          favorite_media_upload_failed: t("session.favoriteMediaUploadFailed"),
+          favorite_note_conflict_unsaved: t("session.favoriteNoteConflictUnsaved"),
+          favorites_security_check_required: t("session.favoritesSecurityCheckRequired"),
+          invalid_favorite_tag: t("session.invalidFavoriteTag"),
+          invalid_favorite_text: t("session.invalidFavoriteText"),
+          invalid_favorite_type: t("session.invalidFavoriteType"),
+          unsupported_favorite_message_type: t("session.unsupportedFavoriteMessageType"),
+          unsupported_favorite_note: t("session.unsupportedFavoriteNote"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );
@@ -584,7 +620,8 @@ export class HubSession {
       this.replayReady = true;
       this.restoring = false;
       const previous = preferred && this.value.threads.some((thread) => thread.id === preferred) ? preferred : this.cache?.view(account).thread;
-      const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : this.value.threads[0]?.id;
+      const firstActive = this.value.threads.find((thread) => thread.folded !== true)?.id ?? this.value.threads[0]?.id;
+      const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : firstActive;
       if (target) await this.select(target);
       else this.publish({ loading: false });
     } catch (error) {
@@ -1126,7 +1163,9 @@ export class HubSession {
       this.contactQueries.invalidate(account, id);
     }
     const contactsMayHaveChanged =
-      (event.kind === "metadata.changed" && event.data.kind === "contacts") || (event.kind === "projection.blocked" && event.data.stream === "contact");
+      (event.kind === "metadata.changed" && event.data.kind === "contacts") ||
+      (event.kind === "projection.blocked" && event.data.stream === "contact") ||
+      isEventKind(event, "contacts.labels.updated");
     if (contactsMayHaveChanged && !this.contactQueries.denied(account)) {
       this.contactQueries.invalidateAccount(account);
       this.detailsRequest++;
@@ -1169,7 +1208,11 @@ export class HubSession {
       void this.refreshConversations(account, true).catch((error) => {
         if (this.current(account, generation)) this.publish({ error: readableError(error) });
       });
-    } else if (event.kind === "contact.updated" || (event.kind === "metadata.changed" && event.data.kind !== "avatar")) {
+    } else if (
+      event.kind === "contact.updated" ||
+      isEventKind(event, "contacts.labels.updated") ||
+      (event.kind === "metadata.changed" && event.data.kind !== "avatar")
+    ) {
       await this.refreshConversations(account, true);
     }
     // Push hints and control diagnostics carry no conversation content.

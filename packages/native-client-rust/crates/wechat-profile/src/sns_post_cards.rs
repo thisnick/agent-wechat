@@ -91,6 +91,9 @@ pub struct MomentCard {
     pub app_id: String,
     /// The item's ID: a Ting item or category ID, or a Channels live ID.
     pub item_id: String,
+    /// A Channels live stream's status (`<liveStatus>`), such as `"1"` (live)
+    /// or `"2"` (ended).
+    pub live_status: String,
 }
 
 impl MomentCard {
@@ -107,6 +110,7 @@ impl MomentCard {
             cover_url: String::new(),
             app_id: String::new(),
             item_id: String::new(),
+            live_status: String::new(),
         }
     }
 
@@ -201,6 +205,7 @@ impl MomentCard {
         // The official client follows a live stream by its live ID and logs
         // an empty one as an error.
         self.item_id = first(&[live.str("finderLiveID")]);
+        self.live_status = first(&[live.str("liveStatus")]);
         !self.item_id.is_empty()
     }
 

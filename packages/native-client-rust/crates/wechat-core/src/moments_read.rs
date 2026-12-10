@@ -84,7 +84,7 @@ fn refused_as_deleted(error: &anyhow::Error) -> bool {
 impl Core {
     /// Whether WeChat accepted this account's deletion of the post within
     /// the last 30 days. For callers already on a read.
-    pub(super) fn has_deletion_receipt(&self, account: &str, id: u64) -> Result<bool> {
+    pub(crate) fn has_deletion_receipt(&self, account: &str, id: u64) -> Result<bool> {
         Ok(self.store.runtime(account, &deleted_key(id))?.is_some())
     }
 
@@ -280,9 +280,15 @@ impl Core {
             let own = core.profile_username(&a)?;
             let reader = core.profile_reader_owned(&a)?;
             let cards = moments_view::cards(&reader, [(id, &read.post)])?;
+            let channels = moments_view::channels_posts(&reader, [(id, &read.post)])?;
             let files = moments_view::media_files(&reader, [(id, &read.post)])?;
-            let mut moment =
-                moments_view::moment(&read.post, cards.get(&id), files.get(&id), own.as_deref());
+            let mut moment = moments_view::moment(
+                &read.post,
+                cards.get(&id),
+                channels.get(&id),
+                files.get(&id),
+                own.as_deref(),
+            );
             moment.deleted = read.deleted;
             Ok(moment)
         })

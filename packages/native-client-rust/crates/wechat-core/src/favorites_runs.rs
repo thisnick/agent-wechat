@@ -65,12 +65,10 @@ impl Drop for FavoritesRunGuard {
 
 impl Core {
     /// Start a Favorites sync of `account` in the background, unless the
-    /// account is not connected or the upstream is the simulator. A request
-    /// made while a run is going is merged into one more run after it.
+    /// account is not connected or the upstream does not answer Favorites. A
+    /// request made while a run is going is merged into one more run after it.
     pub(crate) fn start_favorites_sync(self: &Arc<Self>, account: &str, scene: FavoriteSyncScene) {
-        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator
-            || !self.push_connected(account)
-        {
+        if !self.upstream.answers_favorites() || !self.push_connected(account) {
             return;
         }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {

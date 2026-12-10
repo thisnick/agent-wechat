@@ -100,6 +100,15 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::CALL_NOT_FOUND, 500, "operation_failed"),
     (codes::CANCELLED, 500, "operation_failed"),
     (codes::CDN_404_ORIGINAL_UNAVAILABLE, 500, "operation_failed"),
+    (codes::CHANNELS_DOWNLOAD_FAILED, 500, "operation_failed"),
+    (codes::CHANNELS_MEDIA_TOO_LARGE, 500, "operation_failed"),
+    (codes::CHANNELS_POST_UNAVAILABLE, 500, "operation_failed"),
+    (
+        codes::CHANNELS_RANGE_NOT_SATISFIABLE,
+        500,
+        "operation_failed",
+    ),
+    (codes::CHANNELS_UNSUPPORTED_MEDIA, 409, "unsupported_media"),
     (
         codes::CHAT_HISTORY_ITEM_NOT_FOUND,
         404,
@@ -432,6 +441,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::IMAGE_DECODE_FAILED, 500, "operation_failed"),
     (codes::IMAGE_DECODE_LIMIT, 500, "operation_failed"),
+    (codes::IMAGE_FORMAT_UNSUPPORTED, 409, "unsupported_profile"),
     (codes::IMAGE_SIZE_LIMIT, 413, "image_size_limit"),
     (codes::INCOMPLETE_GROUP_REPLY, 500, "operation_failed"),
     (codes::INVALID_ACCEPTED_MEDIA, 400, "invalid_request"),

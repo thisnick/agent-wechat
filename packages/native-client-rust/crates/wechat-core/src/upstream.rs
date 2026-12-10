@@ -177,8 +177,9 @@ pub trait Upstream: Send + Sync {
         None
     }
     /// HTTP transport for media URLs carried in messages (avatars, stickers,
-    /// link thumbnails, Enterprise WeChat media, Channels videos): it connects
-    /// only to checked public addresses. Simulators have none.
+    /// link thumbnails, Enterprise WeChat media, Channels videos) and Official
+    /// Account article pages: native sessions connect only to checked public
+    /// addresses, while simulators return `None` or a fixture-only transport.
     fn public_media_http(&self) -> Option<Arc<dyn HttpTransport>> {
         None
     }
@@ -319,6 +320,28 @@ pub trait Upstream: Send + Sync {
     /// upstream does; a simulator that implements it says so.
     fn answers_moments(&self) -> bool {
         self.kind() == UpstreamKind::Native
+    }
+    /// Whether WeCom (OpenIM) sync (CGI 810), resource (CGI 453) and exact
+    /// lookup (CGI 881) requests are answered. The native upstream does; a
+    /// simulator that implements them says so.
+    fn answers_openim(&self) -> bool {
+        self.kind() != UpstreamKind::Simulator
+    }
+    /// Whether [`Self::favorites_info`] and the other Favorites methods answer
+    /// Favorites requests. The native upstream does; a simulator that
+    /// implements them says so.
+    fn answers_favorites(&self) -> bool {
+        self.kind() == UpstreamKind::Native
+    }
+    /// Download a Moments photo, video or thumbnail from the simulator.
+    /// Native upstreams return `Ok(None)` and use the Moments CDN or HTTPS path.
+    fn simulator_moment_media(
+        &self,
+        _state: &mut AccountState,
+        _source: &wechat_protocol::moments::SnsMediaSource,
+        _variant: wechat_profile::MomentMediaVariant,
+    ) -> Result<Option<Vec<u8>>> {
+        Ok(None)
     }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
@@ -635,6 +658,15 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Tell other devices of this account that Moments notices were read
+    /// (`statusnotify`, CGI 251, opcode 7).
+    fn notify_moment_notices_read(
+        &self,
+        _state: &mut AccountState,
+        _notification: &wechat_protocol::MomentNoticesReadNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn lookup_contacts_raw(&self, _state: &mut AccountState, _ids: &[String]) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -721,6 +753,24 @@ pub trait Upstream: Send + Sync {
             progress,
             &mut media::WriteSink(sink),
         ))
+    }
+    /// Resolve a Channels post's playback material without downloading the
+    /// video bytes. Each authenticated step is submitted once; `checkpoint`
+    /// runs between steps and stops when the account is no longer current.
+    fn resolve_channels_media(
+        &self,
+        _state: &mut AccountState,
+        _post: &wechat_protocol::ChannelsPost,
+        _checkpoint: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<wechat_protocol::ChannelsMedia> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
     }
     /// Resolve a Channels post's playback material and download its decoded video. Each
     /// authenticated step is submitted once; `checkpoint` runs between steps and stops the

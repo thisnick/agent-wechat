@@ -607,7 +607,22 @@ pub(crate) async fn dispatch(
             status
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
+        Command::Moments {
+            command: moments_cli::MomentsCommand::Article { id },
+        } => {
+            if id.is_empty() || id.len() > 8192 {
+                bail!("invalid moment ID");
+            }
+            article_cli::run_path(r, &format!("moments/{}/article", encode(&id)), output).await?;
+            return Ok(None);
+        }
         Command::Moments { command } => moments_cli::run(r, settings, command).await?,
+        Command::Favorites {
+            command: favorites_cli::FavoriteCommand::Article { id },
+        } => {
+            article_cli::run_path(r, &format!("favorites/{id}/article"), output).await?;
+            return Ok(None);
+        }
         Command::Favorites { command } => favorites_cli::run(r, command).await?,
         Command::Contacts {
             command,

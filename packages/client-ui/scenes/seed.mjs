@@ -220,7 +220,10 @@ export function seeder(stack, { templates } = {}) {
     /**
      * An image, file, video, voice note, sticker, forwarded chat history (`chat_history`), Group
      * Note (`group_note`, then `group_note_joined` for its next copy) or Channels contact card
-     * (`channels_card`) from a contact, or from `sender` in a group. `file_upload_notice` posts the
+     * (`channels_card`) from a contact, or from `sender` in a group. `article_link` is a link to
+     * an Official Account article the hub can read, `article_link_removed` and
+     * `article_link_refused` are links it can't, and `web_link` links to another site.
+     * `file_upload_notice` posts the
      * upload notice for the file fixture, and `uploaded_file` then posts that file, which replaces
      * the chat's latest notice.
      */
@@ -249,6 +252,134 @@ export function seeder(stack, { templates } = {}) {
     async messages(thread) {
       const page = await client.messages(ACCOUNT.id, thread, { limit: 100 });
       return [...page.items].reverse();
+    },
+    /** Seed the synthetic WeCom contact (`sim_wecom@openim`) and wait until its company wording resolves. */
+    async seedWecom(account = ACCOUNT) {
+      await stack.control({ op: "seed_wecom", account: account.id });
+      return until(
+        "the WeCom contact and company wording to sync",
+        async () => (await client.contacts(account.id)).items.find((item) => item.id === "sim_wecom@openim"),
+        (contact) => Boolean(contact?.classification?.openIm?.wordings?.some((w) => w.text === "Acme Corp")),
+      );
+    },
+    /** Create one contact label via the daemon and wait until the operation succeeds. */
+    async createLabel(name, account = ACCOUNT) {
+      const op = await client.createContactLabel(account.id, name);
+      const done = await until(
+        `contact label ${name}`,
+        () => client.operation(account.id, op.id),
+        (current) => ["succeeded", "failed", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded" || !done.result?.label) throw new Error(`Create label ${name} ${done.state}`);
+      return done.result.label;
+    },
+    /** Assign a contact's full label set and wait until contact sync reflects it. */
+    async setContactLabels(contactId, labelIds, account = ACCOUNT) {
+      const before = await client.contact(account.id, contactId);
+      const op = await client.updateContact(account.id, contactId, { labelIds, expectedVersion: before.privacyVersion });
+      const done = await until(
+        `labels on ${contactId}`,
+        () => client.operation(account.id, op.id),
+        (current) => ["succeeded", "failed", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded") throw new Error(`Set labels on ${contactId} ${done.state}`);
+      await until(
+        `synced labels on ${contactId}`,
+        () => client.contact(account.id, contactId),
+        (current) => labelIds.every((id) => (current.labels ?? []).some((ref) => ref.id === id)),
+      );
+    },
+    /** Star or unstar a contact and wait until the contact reflects it. */
+    async starContact(contactId, starred, account = ACCOUNT) {
+      const before = await client.contact(account.id, contactId);
+      const op = await client.updateContact(account.id, contactId, { starred, expectedVersion: before.privacyVersion });
+      const done = await until(
+        `star=${starred} on ${contactId}`,
+        () => client.operation(account.id, op.id),
+        (current) => ["succeeded", "failed", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded") throw new Error(`Star ${contactId} ${done.state}`);
+      await until(
+        `starred=${starred} on ${contactId}`,
+        () => client.contact(account.id, contactId),
+        (current) => current.starred === starred,
+      );
+    },
+    /** Populates synthetic Favorites items, tags and quota and waits for the hub to sync them. */
+    async seedFavorites({ includeMedia = false } = {}) {
+      const seeded = await stack.control({
+        op: "seed_favorites",
+        account: ACCOUNT.id,
+        notify: true,
+        ...(includeMedia ? { include_media: true } : {}),
+      });
+      const expectedItems = Array.isArray(seeded?.itemIds) ? seeded.itemIds.length : includeMedia ? 8 : 6;
+      const expectedTags = Array.isArray(seeded?.tagIds) ? seeded.tagIds.length : 3;
+      const page = await until(
+        "seeded favorites to sync",
+        () => client.favorites(ACCOUNT.id, { limit: 50 }),
+        (current) => current.items.length >= expectedItems && current.items.every((item) => item.status === "complete") && current.usage !== null,
+      );
+      const tagList = await until(
+        "seeded favorite tags to sync",
+        () => client.favoriteTags(ACCOUNT.id),
+        (current) => current.tags.length >= expectedTags,
+      );
+      return { items: page.items, tags: tagList.tags };
+    },
+    /** Publishes a synthetic Moments post (plain text, photos, video, or shared card) and returns its decimal ID. */
+    async momentPost({ author, text = "", notify = true, location, media, share, contentStyle } = {}) {
+      const result = await stack.control({
+        op: "moment_post",
+        account: ACCOUNT.id,
+        ...(author ? { author } : {}),
+        text,
+        notify,
+        ...(location ? { location } : {}),
+        ...(media ? { media } : {}),
+        ...(share ? { share } : {}),
+        ...(contentStyle !== undefined ? { content_style: contentStyle } : {}),
+      });
+      return result.id;
+    },
+    /** Adds a contact's like, comment, threaded reply, or comment deletion to a Moments post. */
+    async momentAction({ post, from, kind, text, comment, replyTo, imageCount, stickerCount, notify = true }) {
+      return stack.control({
+        op: "moment_action",
+        account: ACCOUNT.id,
+        post,
+        from,
+        kind,
+        ...(text !== undefined ? { text } : {}),
+        ...(comment !== undefined ? { comment } : {}),
+        ...(replyTo !== undefined ? { reply_to: replyTo } : {}),
+        ...(imageCount !== undefined ? { image_count: imageCount } : {}),
+        ...(stickerCount !== undefined ? { sticker_count: stickerCount } : {}),
+        notify,
+      });
+    },
+    /** Sets the album visibility notice returned on the final page of `author`'s Moments album. */
+    momentAlbumNotice: (author, notice) => stack.control({ op: "moment_album_notice", account: ACCOUNT.id, author, notice }),
+    /** Waits until Moments sync has projected at least `minimum` notices into the profile. */
+    async momentNoticesSettled(minimum = 1) {
+      return until(
+        `at least ${minimum} Moments notice(s) to sync`,
+        async () => (await client.momentNotices(ACCOUNT.id, { limit: Math.max(minimum, 20) })).items,
+        (items) => items.length >= minimum,
+      );
+    },
+    /** Likes a Moments post as the signed-in account through the hub API. */
+    likeMoment: (postId) => client.likeMoment(ACCOUNT.id, postId),
+    /** Comments on a Moments post as the signed-in account through the hub API and waits until committed. */
+    async commentMoment(postId, text, replyTo) {
+      const op = await client.commentMoment(ACCOUNT.id, postId, { text, ...(replyTo ? { replyTo } : {}) }, key("moment-comment"));
+      const done = await until(
+        "the Moments comment to commit",
+        () => client.operation(ACCOUNT.id, op.id),
+        (current) => ["succeeded", "failed", "rejected", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded") throw new Error(`Moment comment ${done.state}`);
+      return done.result?.commentId ?? null;
     },
   };
   return sim;

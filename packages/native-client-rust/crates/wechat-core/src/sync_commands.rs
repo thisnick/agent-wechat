@@ -261,6 +261,16 @@ impl Core {
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(true);
         }
+        if let Some(read) = crate::runtime::read_control::parse_remote_moment_notices_read(
+            message,
+            &state.own_username,
+        ) {
+            self.retain_control_raw(account, command, receipt)?;
+            if !self.apply_remote_moment_notices_read(account, &read, receipt)? {
+                return Err(message_blocker(message).into());
+            }
+            return Ok(true);
+        }
         if let Some(read) = crate::runtime::read_control::parse_remote_thread_entry_read(
             message,
             &state.own_username,

@@ -60,7 +60,7 @@ fn encode_rfc5987(value: &str) -> String {
     out
 }
 
-fn content_disposition_header(filename: &str) -> String {
+pub(crate) fn content_disposition_header(filename: &str) -> String {
     let ascii: String = filename
         .chars()
         .map(|c| {

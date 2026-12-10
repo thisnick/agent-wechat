@@ -465,6 +465,7 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(download_voice(server_id: u64, length: u32, offset: u32) -> wechat_protocol::VoiceChunk => download_voice_chunk);
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);
+    forward!(notify_moment_notices_read(request: &wechat_protocol::MomentNoticesReadNotification) -> wechat_protocol::SessionReadReply => notify_moment_notices_read);
     forward!(send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> wechat_protocol::media_send::MediaSendResult => send_share);
     forward!(send_quote(destination: &str, client_id: &str, created_at: u32, content: &str, source: Option<&str>) -> wechat_protocol::media_send::MediaSendResult => send_quote);
     fn send_app_msg_with_source(
@@ -636,17 +637,15 @@ impl crate::upstream::Upstream for BoundUpstream {
         configuration.auth_key.fill(0);
         Ok(Box::new(transport))
     }
-    fn fetch_channels_video(
+    fn resolve_channels_media(
         &self,
         state: &mut AccountState,
         post: &wechat_protocol::ChannelsPost,
-        max_bytes: usize,
         checkpoint: &mut dyn FnMut() -> Result<()>,
-        progress: crate::upstream::media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
-        // A fresh page address and ticket per retrieval: retrievals are user-requested and rare,
-        // and nothing credential-bearing outlives the transfer. The page address comes first and
-        // the ticket after it, as in the accepted native sequence.
+    ) -> Result<wechat_protocol::ChannelsMedia> {
+        // A fresh page address and ticket per resolution: nothing credential-bearing
+        // is persisted, and the page address comes first with the ticket after it,
+        // matching the accepted native sequence.
         let mut renewed = false;
         let page = loop {
             match mirror(&self.client, state, async |request| {
@@ -680,6 +679,17 @@ impl crate::upstream::Upstream for BoundUpstream {
         .map_err(|error| channels_stage(error, "channels_detail_failed"))?;
         drop((ticket, page));
         checkpoint()?;
+        Ok(media)
+    }
+    fn fetch_channels_video(
+        &self,
+        state: &mut AccountState,
+        post: &wechat_protocol::ChannelsPost,
+        max_bytes: usize,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+        progress: crate::upstream::media::Progress<'_>,
+    ) -> Result<wechat_protocol::media::ChannelsVideo> {
+        let media = self.resolve_channels_media(state, post, checkpoint)?;
         block_on(wechat_protocol::media::fetch_channels_video_async(
             &media,
             max_bytes,

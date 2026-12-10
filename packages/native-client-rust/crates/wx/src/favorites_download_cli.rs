@@ -7,7 +7,6 @@ use super::media::{
     fetch_item_assets, select_favorite_copy, FavoriteDownloadItemKind, FavoriteDownloadItemState,
 };
 use clap::Args;
-use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -15,8 +14,19 @@ use std::{
 };
 use wechat_core::{
     downloads::zip_stream::dos_datetime, DownloadPackaging, DownloadQuality, Favorite,
-    FavoriteDataItem, FavoriteDataType, FavoriteMediaTransferRequest, FavoriteType, MediaAsset,
-    MediaJob, MediaVariant,
+    FavoriteDataItem, FavoriteDataType, FavoriteMediaTransferRequest, MediaAsset, MediaJob,
+    MediaVariant,
+};
+
+#[path = "favorites_download_channels.rs"]
+mod channels;
+#[path = "favorites_download_report.rs"]
+mod report;
+
+use report::{
+    assign_archive_paths, build_group_views, count_ready_items, failure_reason_for_empty,
+    refresh_resolved_filenames, suggested_download_filename, summarize_groups,
+    FavoriteDownloadPreview, FavoriteDownloadResult, FavoriteDownloadState,
 };
 
 const MAX_DOWNLOAD_WAIT_SECS: u64 = 3600;
@@ -27,7 +37,7 @@ pub struct FavoriteDownloadArgs {
     /// One or more favorite IDs from wx favorites list.
     #[arg(required = true, value_name = "FAVORITE_ID")]
     pub favorite_ids: Vec<u32>,
-    /// Prefer a smaller copy when offered (thumbnail or cover for pictures, videos and sights); otherwise download the original.
+    /// Prefer a smaller copy when offered (thumbnail or cover for pictures, videos, sights and Channels favorites); otherwise download the original.
     #[arg(long)]
     pub standard: bool,
     /// Use only copies the daemon has already saved; never start a transfer.
@@ -47,95 +57,24 @@ pub struct FavoriteDownloadArgs {
     pub wait: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum FavoriteDownloadState {
-    Preparing,
-    Ready,
-    Partial,
-    Failed,
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FavoriteDownloadSummary {
-    total_items: u32,
-    included_items: u32,
-    skipped_items: u32,
-    failed_items: u32,
-    cached_bytes: u64,
-    fetch_bytes: u64,
-    unknown_size_count: u32,
-    fetch_count: u32,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FavoriteDownloadItemView {
-    data_id: String,
-    kind: FavoriteDownloadItemKind,
-    filename: String,
-    archive_path: Option<String>,
-    requested_variant: MediaVariant,
-    resolved_variant: Option<MediaVariant>,
-    state: FavoriteDownloadItemState,
-    advertised_bytes: Option<u64>,
-    actual_bytes: Option<u64>,
-    asset_id: Option<String>,
-    job_id: Option<String>,
-    reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FavoriteDownloadGroupView {
-    favorite_id: u32,
-    #[serde(rename = "type")]
-    favorite_type: FavoriteType,
-    title: Option<String>,
-    folder: String,
-    items: Vec<FavoriteDownloadItemView>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FavoriteDownloadPreview {
-    suggested_filename: String,
-    packaging: DownloadPackaging,
-    quality: DownloadQuality,
-    summary: FavoriteDownloadSummary,
-    favorites: Vec<FavoriteDownloadGroupView>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FavoriteDownloadResult {
-    state: FavoriteDownloadState,
-    packaging: DownloadPackaging,
-    quality: DownloadQuality,
-    suggested_filename: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    output: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    content_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_wait_expired: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_interrupted: Option<bool>,
-    summary: FavoriteDownloadSummary,
-    favorites: Vec<FavoriteDownloadGroupView>,
-}
-
 struct PlannedFavoriteGroup {
     favorite: Favorite,
     folder: String,
     items: Vec<PlannedFavoriteItem>,
 }
 
+enum PlannedItemSource {
+    Asset,
+    Channels {
+        thumb: bool,
+        media_type: Option<String>,
+        byte_length: Option<u64>,
+        staged_temp: Option<tempfile::NamedTempFile>,
+    },
+}
+
 struct PlannedFavoriteItem {
-    data_item: FavoriteDataItem,
+    data_item: Option<FavoriteDataItem>,
     data_id: String,
     kind: FavoriteDownloadItemKind,
     filename: String,
@@ -146,6 +85,7 @@ struct PlannedFavoriteItem {
     job_id: Option<String>,
     reason: Option<String>,
     is_thumbnail: bool,
+    source: PlannedItemSource,
 }
 
 /// Runs `wx favorites download <FAVORITE_ID>...`.
@@ -157,7 +97,7 @@ pub async fn run_download(r: &Remote, args: FavoriteDownloadArgs) -> Result<Valu
             &format!("wait must be at most {MAX_DOWNLOAD_WAIT_SECS} seconds"),
         ));
     }
-    let favorite_ids = deduplicate_ids(&args.favorite_ids);
+    let favorite_ids = downloads_cli::deduplicate_ordered(&args.favorite_ids);
     let quality = if args.standard {
         DownloadQuality::Standard
     } else {
@@ -200,7 +140,20 @@ pub async fn run_download(r: &Remote, args: FavoriteDownloadArgs) -> Result<Valu
     );
     downloads_cli::check_output_noclobber(&initial_dest)?;
 
-    if let Some(early) = run_transfers_and_wait(r, &mut groups, args.wait).await? {
+    let wait_deadline = (args.wait > 0).then(|| Instant::now() + Duration::from_secs(args.wait));
+    if let Some(early) = run_transfers_and_wait(r, &mut groups, wait_deadline).await? {
+        return finalize_early_result(early, packaging, quality, suggested_filename, &groups);
+    }
+    let mut stage_dir = None;
+    if let Some(early) = channels::stream_channels_items(
+        r,
+        &mut groups,
+        &mut stage_dir,
+        &initial_dest,
+        wait_deadline,
+    )
+    .await?
+    {
         return finalize_early_result(early, packaging, quality, suggested_filename, &groups);
     }
 
@@ -231,7 +184,8 @@ pub async fn run_download(r: &Remote, args: FavoriteDownloadArgs) -> Result<Valu
     }
     downloads_cli::check_output_noclobber(&dest)?;
 
-    let written_bytes = write_ready_output(r, &groups, packaging, want_dir, &dest).await?;
+    let written_bytes =
+        write_ready_output(r, &mut groups, stage_dir, packaging, want_dir, &dest).await?;
     let summary = summarize_groups(&groups);
     let has_unavailable = summary.skipped_items > 0 || summary.failed_items > 0;
     let state = if has_unavailable {
@@ -324,7 +278,7 @@ async fn discover_favorites(
                 &mut used_names,
             );
             items.push(PlannedFavoriteItem {
-                data_item: data_item.clone(),
+                data_item: Some(data_item.clone()),
                 data_id: data_id.to_owned(),
                 kind: classify_item_kind(data_item),
                 filename,
@@ -335,7 +289,19 @@ async fn discover_favorites(
                 job_id: None,
                 reason: selection.reason,
                 is_thumbnail,
+                source: PlannedItemSource::Asset,
             });
+        }
+        if items.is_empty() {
+            if let Some(channels_meta) = favorite.channels.as_ref() {
+                items.push(channels::plan_channels_item(
+                    &favorite,
+                    channels_meta,
+                    quality,
+                    cached_only,
+                    &mut used_names,
+                ));
+            }
         }
         groups.push(PlannedFavoriteGroup {
             favorite,
@@ -349,13 +315,15 @@ async fn discover_favorites(
 async fn run_transfers_and_wait(
     r: &Remote,
     groups: &mut [PlannedFavoriteGroup],
-    wait_secs: u64,
+    wait_deadline: Option<Instant>,
 ) -> Result<Option<EarlyStop>> {
     let mut active: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for (g_idx, group) in groups.iter_mut().enumerate() {
         let fav_id = group.favorite.summary.id;
         for (i_idx, item) in group.items.iter_mut().enumerate() {
-            if item.state != FavoriteDownloadItemState::NeedsFetch {
+            if item.state != FavoriteDownloadItemState::NeedsFetch
+                || !matches!(item.source, PlannedItemSource::Asset)
+            {
                 continue;
             }
             let path = r.path(&format!(
@@ -386,12 +354,11 @@ async fn run_transfers_and_wait(
     if active.is_empty() {
         return Ok(None);
     }
-    if wait_secs == 0 {
+    let Some(deadline) = wait_deadline else {
         return Ok(Some(EarlyStop::WaitExpired));
-    }
+    };
 
     let mut ctrl_c = crate::ctrl_c::CtrlC::register()?;
-    let deadline = Instant::now() + Duration::from_secs(wait_secs);
     while !active.is_empty() {
         if ctrl_c.check()? {
             return Ok(Some(EarlyStop::Interrupted));
@@ -534,6 +501,9 @@ fn mark_item_error(item: &mut PlannedFavoriteItem, code: &str) {
     item.state = if code == "media_expired" {
         FavoriteDownloadItemState::Expired
     } else if code == "image_size_limit"
+        || code == "moment_media_full_not_offered"
+        || code == "moments_media_too_large"
+        || code == "unsupported_simulator_operation"
         || code.starts_with("unsupported")
         || code.ends_with("_unsupported")
     {
@@ -547,218 +517,73 @@ fn mark_item_error(item: &mut PlannedFavoriteItem, code: &str) {
 
 async fn write_ready_output(
     r: &Remote,
-    groups: &[PlannedFavoriteGroup],
+    groups: &mut [PlannedFavoriteGroup],
+    stage_dir: Option<tempfile::TempDir>,
     packaging: DownloadPackaging,
     want_dir: bool,
     dest: &Path,
 ) -> Result<u64> {
-    let mut entries = Vec::new();
-    for group in groups {
+    downloads_cli::check_output_noclobber(dest)?;
+    let stage_dir = match stage_dir {
+        Some(existing) => existing,
+        None => downloads_cli::create_staging_dir(dest)?,
+    };
+    let mut staged = Vec::new();
+    for group in groups.iter_mut() {
         let ts = group
             .favorite
             .summary
             .created_at
             .unwrap_or(group.favorite.summary.updated_at);
         let mtime = dos_datetime(i64::from(ts));
-        for item in &group.items {
+        for item in &mut group.items {
             if item.state != FavoriteDownloadItemState::Ready {
                 continue;
             }
-            let asset = item.asset.as_ref().context("ready asset missing")?;
-            let archive_path = item.archive_path.as_deref().unwrap_or(&item.filename);
-            entries.push(downloads_cli::MediaOutputEntry {
-                folder: &group.folder,
-                filename: &item.filename,
-                archive_path,
-                mtime,
-                asset,
-            });
-        }
-    }
-    downloads_cli::write_media_entries_output(r, &entries, packaging, want_dir, dest).await
-}
-
-fn deduplicate_ids(ids: &[u32]) -> Vec<u32> {
-    let mut seen = BTreeSet::new();
-    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
-}
-
-fn assign_archive_paths(groups: &mut [PlannedFavoriteGroup], packaging: DownloadPackaging) {
-    for group in groups {
-        for item in &mut group.items {
-            if matches!(
-                item.state,
-                FavoriteDownloadItemState::Ready
-                    | FavoriteDownloadItemState::NeedsFetch
-                    | FavoriteDownloadItemState::Queued
-                    | FavoriteDownloadItemState::Downloading
-            ) {
-                item.archive_path = Some(if packaging == DownloadPackaging::SingleFile {
-                    item.filename.clone()
-                } else {
-                    format!("{}/{}", group.folder, item.filename)
-                });
-            } else {
-                item.archive_path = None;
-            }
-        }
-    }
-}
-
-fn refresh_resolved_filenames(groups: &mut [PlannedFavoriteGroup], packaging: DownloadPackaging) {
-    for group in groups {
-        let mut used = BTreeSet::new();
-        for item in &mut group.items {
-            if item.state != FavoriteDownloadItemState::Ready {
-                item.archive_path = None;
-                continue;
-            }
-            item.filename = favorite_item_filename(
-                &item.data_item,
-                &item.data_id,
-                item.asset.as_ref(),
-                item.is_thumbnail,
-                &mut used,
-            );
-            item.archive_path = Some(if packaging == DownloadPackaging::SingleFile {
-                item.filename.clone()
-            } else {
-                format!("{}/{}", group.folder, item.filename)
-            });
-        }
-    }
-}
-
-fn suggested_download_filename(
-    groups: &[PlannedFavoriteGroup],
-    packaging: DownloadPackaging,
-) -> String {
-    if packaging == DownloadPackaging::SingleFile {
-        if let Some(item) = groups.iter().flat_map(|g| g.items.iter()).next() {
-            return item.filename.clone();
-        }
-    }
-    let date = chrono::Utc::now().format("%Y-%m-%d");
-    if groups.len() == 1 {
-        format!(
-            "wechat-favorite-{}-{date}.zip",
-            groups[0].favorite.summary.id
-        )
-    } else {
-        format!("wechat-favorites-{date}.zip")
-    }
-}
-
-fn count_ready_items(groups: &[PlannedFavoriteGroup]) -> usize {
-    groups
-        .iter()
-        .flat_map(|g| g.items.iter())
-        .filter(|i| i.state == FavoriteDownloadItemState::Ready)
-        .count()
-}
-
-fn failure_reason_for_empty(groups: &[PlannedFavoriteGroup]) -> String {
-    let reasons: BTreeSet<&str> = groups
-        .iter()
-        .flat_map(|g| g.items.iter())
-        .filter_map(|i| i.reason.as_deref())
-        .collect();
-    if reasons.len() == 1 {
-        return (*reasons.iter().next().unwrap()).to_owned();
-    }
-    "no_downloadable_items".into()
-}
-
-fn summarize_groups(groups: &[PlannedFavoriteGroup]) -> FavoriteDownloadSummary {
-    let mut summary = FavoriteDownloadSummary::default();
-    for item in groups.iter().flat_map(|g| g.items.iter()) {
-        summary.total_items += 1;
-        let known_bytes = item
-            .asset
-            .as_ref()
-            .and_then(|a| a.byte_length.or(a.advertised_byte_length))
-            .or(item.data_item.size);
-        match item.state {
-            FavoriteDownloadItemState::Ready => {
-                summary.included_items += 1;
-                match known_bytes {
-                    Some(b) => summary.cached_bytes = summary.cached_bytes.saturating_add(b),
-                    None => summary.unknown_size_count += 1,
+            let archive_path = item
+                .archive_path
+                .as_deref()
+                .unwrap_or(&item.filename)
+                .to_owned();
+            match &mut item.source {
+                PlannedItemSource::Asset => {
+                    let asset = item.asset.as_ref().context("ready asset missing")?;
+                    let entry = downloads_cli::MediaOutputEntry {
+                        folder: &group.folder,
+                        filename: &item.filename,
+                        archive_path: &archive_path,
+                        mtime,
+                        asset,
+                    };
+                    staged.push(
+                        downloads_cli::stage_media_output_entry(r, &entry, stage_dir.path())
+                            .await?,
+                    );
                 }
-            }
-            FavoriteDownloadItemState::NeedsFetch
-            | FavoriteDownloadItemState::Queued
-            | FavoriteDownloadItemState::Downloading => {
-                summary.included_items += 1;
-                summary.fetch_count += 1;
-                match known_bytes {
-                    Some(b) => summary.fetch_bytes = summary.fetch_bytes.saturating_add(b),
-                    None => summary.unknown_size_count += 1,
-                }
-            }
-            FavoriteDownloadItemState::Expired
-            | FavoriteDownloadItemState::Unsupported
-            | FavoriteDownloadItemState::NotCached
-            | FavoriteDownloadItemState::Cancelled => {
-                summary.skipped_items += 1;
-            }
-            FavoriteDownloadItemState::Failed => {
-                summary.failed_items += 1;
-            }
-        }
-    }
-    summary
-}
-
-fn build_group_views(groups: &[PlannedFavoriteGroup]) -> Vec<FavoriteDownloadGroupView> {
-    groups
-        .iter()
-        .map(|group| FavoriteDownloadGroupView {
-            favorite_id: group.favorite.summary.id,
-            favorite_type: group.favorite.summary.favorite_type,
-            title: group.favorite.summary.title.clone(),
-            folder: group.folder.clone(),
-            items: group
-                .items
-                .iter()
-                .map(|item| {
-                    let advertised_bytes = item
-                        .asset
-                        .as_ref()
-                        .and_then(|a| a.advertised_byte_length.or(a.byte_length))
-                        .or(item.data_item.size);
-                    let actual_bytes = item.asset.as_ref().and_then(|a| a.byte_length);
-                    let resolved_variant = item
-                        .asset
-                        .as_ref()
-                        .and_then(|a| a.actual_variant.or(Some(a.variant)))
-                        .filter(|_| {
-                            matches!(
-                                item.state,
-                                FavoriteDownloadItemState::Ready
-                                    | FavoriteDownloadItemState::NeedsFetch
-                                    | FavoriteDownloadItemState::Queued
-                                    | FavoriteDownloadItemState::Downloading
-                            )
-                        });
-                    FavoriteDownloadItemView {
-                        data_id: item.data_id.clone(),
-                        kind: item.kind,
+                PlannedItemSource::Channels {
+                    byte_length,
+                    staged_temp,
+                    ..
+                } => {
+                    let temp = staged_temp
+                        .take()
+                        .context("ready channels media tempfile missing")?;
+                    staged.push(downloads_cli::StagedOutputEntry {
+                        folder: group.folder.clone(),
                         filename: item.filename.clone(),
-                        archive_path: item.archive_path.clone(),
-                        requested_variant: item.requested_variant,
-                        resolved_variant,
-                        state: item.state,
-                        advertised_bytes,
-                        actual_bytes,
-                        asset_id: item.asset.as_ref().map(|a| a.id.clone()),
-                        job_id: item.job_id.clone(),
-                        reason: item.reason.clone(),
-                    }
-                })
-                .collect(),
-        })
-        .collect()
+                        archive_path,
+                        mtime,
+                        byte_length: byte_length.unwrap_or(0),
+                        temp,
+                    });
+                }
+            }
+        }
+    }
+    let written =
+        downloads_cli::write_staged_entries_output(staged, packaging, want_dir, dest).await?;
+    drop(stage_dir);
+    Ok(written)
 }
 
 #[cfg(test)]

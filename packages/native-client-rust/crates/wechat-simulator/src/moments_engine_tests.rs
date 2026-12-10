@@ -34,6 +34,10 @@ fn publish(engine: &Engine, author: Option<&str>, notify: bool) -> u64 {
             author: author.map(str::to_owned),
             text: "A <synthetic> post".into(),
             notify,
+            location: None,
+            media: Vec::new(),
+            share: None,
+            content_style: None,
         })
         .unwrap();
     reply["id"].as_str().unwrap().parse().unwrap()
@@ -54,6 +58,9 @@ fn act(
             kind,
             text: text.map(str::to_owned),
             comment: None,
+            reply_to: None,
+            image_count: 0,
+            sticker_count: 0,
             notify: true,
         })
         .unwrap()
@@ -192,6 +199,8 @@ fn the_accounts_likes_and_comments_change_the_post_the_replies_carry() {
                 id,
                 client_id: client_id.into(),
                 text: text.map(str::to_owned),
+                reply_comment_id: None,
+                reply_username: None,
             },
         );
         m::decode_comment(&raw, id).unwrap().unwrap()
@@ -239,6 +248,9 @@ fn the_accounts_likes_and_comments_change_the_post_the_replies_carry() {
             kind: MomentActionKind::DeleteComment,
             text: None,
             comment: theirs["commentId"].as_i64().map(|c| c as i32),
+            reply_to: None,
+            image_count: 0,
+            sticker_count: 0,
             notify: true,
         })
     };
@@ -379,4 +391,852 @@ fn a_post_must_name_this_account_and_a_contacts_post_cannot_be_deleted() {
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "auth_required");
+}
+
+#[test]
+fn rich_seeded_posts_and_synthetic_media_round_trip() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-rich-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+
+    let photo_reply = engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some("sim_mei".into()),
+            text: "Sunset over the headlands".into(),
+            notify: false,
+            location: Some(Box::new(MomentSeedLocation {
+                name: Some("Marin Headlands".into()),
+                city: Some("San Francisco".into()),
+                address: None,
+            })),
+            media: vec![MomentSeedMedia {
+                kind: "image".into(),
+                art: "sunset".into(),
+                width: Some(640),
+                height: Some(400),
+                duration_seconds: None,
+            }],
+            share: None,
+            content_style: None,
+        })
+        .unwrap();
+    let photo_id: u64 = photo_reply["id"].as_str().unwrap().parse().unwrap();
+
+    let video_reply = engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some("sim_daniel".into()),
+            text: "Last ferry".into(),
+            notify: false,
+            location: None,
+            media: vec![MomentSeedMedia {
+                kind: "video".into(),
+                art: "harbor".into(),
+                width: Some(640),
+                height: Some(360),
+                duration_seconds: Some(21),
+            }],
+            share: None,
+            content_style: None,
+        })
+        .unwrap();
+    let video_id: u64 = video_reply["id"].as_str().unwrap().parse().unwrap();
+
+    let article_reply = engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some("sim_mei".into()),
+            text: "Worth a read".into(),
+            notify: false,
+            location: None,
+            media: Vec::new(),
+            share: Some(Box::new(MomentSeedShare {
+                kind: "article".into(),
+                title: "Quiet Desktop Software".into(),
+                source: Some("Design Weekly".into()),
+                url: Some("https://mp.weixin.qq.com/s?__biz=sim&mid=1&idx=1&sn=quiet".into()),
+                cover_art: Some("editorial".into()),
+                ..Default::default()
+            })),
+            content_style: None,
+        })
+        .unwrap();
+    let article_id: u64 = article_reply["id"].as_str().unwrap().parse().unwrap();
+
+    let read_detail = |id: u64| {
+        let raw = rpc(&engine, &session, MomentsRpc::Post { id });
+        let obj = m::decode_object_detail(&raw, id).unwrap().unwrap();
+        let xml = String::from_utf8(obj.object_desc).unwrap();
+        wechat_profile::MomentPost::parse(&xml).unwrap()
+    };
+    let photo_post = read_detail(photo_id);
+    assert_eq!(photo_post.content_type, 1);
+    assert_eq!(photo_post.media.len(), 1);
+    assert_eq!(
+        photo_post.location.as_ref().unwrap().poi_name,
+        "Marin Headlands"
+    );
+    let video_post = read_detail(video_id);
+    assert_eq!(video_post.content_type, 15);
+    assert!(video_post.media[0].is_video());
+    assert_eq!(video_post.media[0].video_duration, 21.0);
+    let article_post = read_detail(article_id);
+    assert_eq!(article_post.content_type, 3);
+    assert_eq!(article_post.title, "Quiet Desktop Software");
+
+    let png_thumb_b64: String = serde_json::from_value(
+        engine
+            .request(Request::Moments {
+                session: session.clone(),
+                request: MomentsRpc::Media {
+                    url: photo_post.media[0].thumbs[0].url.clone(),
+                    thumb: true,
+                    video: false,
+                },
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let png_bytes = STANDARD.decode(png_thumb_b64).unwrap();
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let mp4_b64: String = serde_json::from_value(
+        engine
+            .request(Request::Moments {
+                session: session.clone(),
+                request: MomentsRpc::Media {
+                    url: video_post.media[0].url.as_ref().unwrap().url.clone(),
+                    thumb: false,
+                    video: true,
+                },
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!STANDARD.decode(mp4_b64).unwrap().is_empty());
+
+    assert!(engine
+        .request(Request::Moments {
+            session,
+            request: MomentsRpc::Media {
+                url: "https://example.invalid/photo.png".into(),
+                thumb: true,
+                video: false,
+            },
+        })
+        .is_err());
+}
+
+#[test]
+fn threaded_comment_replies_and_album_notice_round_trip() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-reply-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let post_id = publish(&engine, Some("sim_mei"), false);
+
+    let first = engine
+        .control(Control::MomentAction {
+            account: "personal".into(),
+            post: post_id.to_string(),
+            from: "sim_daniel".into(),
+            kind: MomentActionKind::Comment,
+            text: Some("Great light".into()),
+            comment: None,
+            reply_to: None,
+            image_count: 1,
+            sticker_count: 1,
+            notify: false,
+        })
+        .unwrap();
+    let first_id = first["commentId"].as_i64().unwrap() as i32;
+    let reply_raw = rpc(
+        &engine,
+        &session,
+        MomentsRpc::Comment {
+            id: post_id,
+            client_id: "sns_comment:reply-1".into(),
+            text: Some("Thanks!".into()),
+            reply_comment_id: Some(first_id),
+            reply_username: Some("sim_daniel".into()),
+        },
+    );
+    let updated = m::decode_comment(&reply_raw, post_id).unwrap().unwrap();
+    assert_eq!(updated.comments.len(), 2);
+    assert_eq!(updated.comments[0].image_count, 1);
+    assert_eq!(updated.comments[0].emojis.len(), 1);
+    assert_eq!(updated.comments[1].reply_comment_id, first_id);
+    assert_eq!(updated.comments[1].reply_username, "sim_daniel");
+
+    engine
+        .control(Control::MomentAlbumNotice {
+            account: "personal".into(),
+            author: "sim_mei".into(),
+            notice: Some("Only posts from the last 6 months are visible".into()),
+        })
+        .unwrap();
+    let mei_album = album(&engine, &session, "sim_mei");
+    assert_eq!(mei_album.code, 2003);
+    assert_eq!(
+        mei_album.notice(),
+        Some("Only posts from the last 6 months are visible")
+    );
+}
+
+#[test]
+fn moment_notices_read_notifications_and_remote_controls_are_handled() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-read-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+
+    let initial = engine.snapshot().unwrap();
+    assert_eq!(initial["accounts"][0]["moments"]["lastReadCutoff"], 0);
+    assert_eq!(initial["accounts"][0]["moments"]["readNotifications"], 0);
+
+    let reply = engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_050,
+                client_message_id: "moment-notices-read:1700000050:1".into(),
+            },
+        })
+        .unwrap();
+    assert_eq!(reply["accepted"], true);
+
+    // A lower cutoff keeps the higher monotonic watermark while counting the call.
+    engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_010,
+                client_message_id: "moment-notices-read:1700000010:2".into(),
+            },
+        })
+        .unwrap();
+    let after = engine.snapshot().unwrap();
+    assert_eq!(
+        after["accounts"][0]["moments"]["lastReadCutoff"],
+        1_700_000_050
+    );
+    assert_eq!(after["accounts"][0]["moments"]["readNotifications"], 2);
+    assert_eq!(after["requests"]["moment_notices_read"], 2);
+
+    // Invalid payloads and stale sessions are rejected.
+    let zero_cutoff = engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 0,
+                client_message_id: "moment-notices-read:0:1".into(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(
+        zero_cutoff.to_string(),
+        "invalid_moment_notices_read_notification"
+    );
+    let control_char = engine
+        .request(Request::MomentNoticesRead {
+            session: session.clone(),
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_050,
+                client_message_id: "bad\nid".into(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(
+        control_char.to_string(),
+        "invalid_moment_notices_read_notification"
+    );
+    let stale = Session {
+        account: "personal".into(),
+        generation: session.generation + 1,
+    };
+    let stale_err = engine
+        .request(Request::MomentNoticesRead {
+            session: stale,
+            notification: wechat_protocol::MomentNoticesReadNotification {
+                max_create_time: 1_700_000_050,
+                client_message_id: "stale".into(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(stale_err.to_string(), "auth_required");
+
+    // Remote device read controls queue AddMsg type 51 opcode 7 packets.
+    engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: Some(1_700_000_050),
+            notify: true,
+        })
+        .unwrap();
+    engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: None,
+            notify: true,
+        })
+        .unwrap();
+    let batch: SyncBatch = serde_json::from_value(
+        engine
+            .request(Request::Sync {
+                session: session.clone(),
+                cursor: vec![],
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let parsed: Vec<_> = batch
+        .commands
+        .iter()
+        .filter(|cmd| cmd.id == 5)
+        .map(|cmd| wechat_protocol::wire::decode_add_message(&cmd.payload, "sim_personal").unwrap())
+        .filter_map(|msg| {
+            wechat_protocol::read_control::parse_remote_moment_notices_read(&msg, "sim_personal")
+        })
+        .collect();
+    assert_eq!(
+        parsed,
+        vec![
+            wechat_protocol::read_control::RemoteMomentNoticesRead {
+                up_to: Some(1_700_000_050),
+            },
+            wechat_protocol::read_control::RemoteMomentNoticesRead { up_to: None },
+        ]
+    );
+}
+
+fn seed_profile_notices(
+    location: &wechat_profile::ProfileLocation,
+    keys: &wechat_profile::KeyFile,
+    timestamps: &[u32],
+) {
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "sim-moment-notices-seed".into(),
+    };
+    let writes: Vec<_> = timestamps
+        .iter()
+        .enumerate()
+        .map(|(idx, &create_time)| {
+            let mut staged = wechat_profile::stage_moment_notice(
+                &wechat_profile::MomentActionGroupInput {
+                    id: 9_000_000_000_000_000_001 + idx as u64,
+                    client_id: format!("sim-notice-{create_time}-{idx}"),
+                    current: wechat_profile::MomentActionInput {
+                        from_username: "sim_mei".into(),
+                        to_username: "sim_personal".into(),
+                        from_nickname: "Mei".into(),
+                        to_nickname: "Personal".into(),
+                        kind: wechat_profile::MOMENT_ACTION_LIKE,
+                        create_time,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                "sim_personal",
+            );
+            staged.create_time = create_time;
+            wechat_profile::MomentSyncWrite::Notice(staged)
+        })
+        .collect();
+    wechat_profile::apply_moments_sync(location, keys, &writes, &options).unwrap();
+}
+
+struct E2eHub {
+    _scratch: wechat_platform::PrivateTempDir,
+    engine: std::sync::Arc<Engine>,
+    core: std::sync::Arc<wechat_core::Core>,
+    location: wechat_profile::ProfileLocation,
+    keys: wechat_profile::KeyFile,
+    base: String,
+    token: &'static str,
+    client: reqwest::Client,
+}
+
+async fn setup_e2e_hub() -> E2eHub {
+    use std::sync::Arc;
+    const SIM_TOKEN: &str = "synthetic-sim-token-01234567890123456789";
+    const HUB_TOKEN: &str = "synthetic-hub-token-01234567890123456789";
+
+    let scratch = wechat_platform::private_tempdir("simulator-moments-read-e2e-").unwrap();
+    let root = crate::workspace::prepare(&scratch.path().join("sim")).unwrap();
+    let hub_dir = crate::workspace::hub_directory(&root).unwrap();
+    let engine = Arc::new(Engine::open(&root.join("remote.sqlite")).unwrap());
+    let (sim_router, _stopping) = crate::service::router(engine.clone(), SIM_TOKEN).unwrap();
+    let sim_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sim_addr = sim_listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(sim_listener, sim_router).await });
+
+    let store = Arc::new(wechat_store::Store::open(&hub_dir).unwrap());
+    let upstream =
+        Arc::new(crate::adapter::SimulatorUpstream::new(sim_addr, SIM_TOKEN.into()).unwrap());
+    let core = wechat_core::Core::with_upstream(store.clone(), None, upstream).unwrap();
+    core.configure_profile_format_key(&[9; 16]).unwrap();
+
+    let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hub_addr = hub_listener.local_addr().unwrap();
+    let hub_router = wechat_api::router(core.clone(), HUB_TOKEN);
+    tokio::spawn(async move { axum::serve(hub_listener, hub_router).await });
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let api = format!("http://{hub_addr}/v1");
+    let created = client
+        .post(format!("{api}/accounts"))
+        .bearer_auth(HUB_TOKEN)
+        .json(&json!({"id": "personal"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+
+    let login_op: Value = client
+        .post(format!("{api}/accounts/personal/auth/login"))
+        .bearer_auth(HUB_TOKEN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let op_id = login_op["id"].as_str().unwrap().to_owned();
+    let mut approved = false;
+    let mut succeeded = false;
+    for _ in 0..200 {
+        let op: Value = client
+            .get(format!(
+                "{api}/accounts/personal/account-operations/{op_id}"
+            ))
+            .bearer_auth(HUB_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let state = op["state"].as_str().unwrap();
+        if state == "awaiting_scan" && !approved {
+            engine
+                .control(Control::Login {
+                    account: "personal".into(),
+                    status: LoginStatus::Approved,
+                })
+                .unwrap();
+            approved = true;
+        } else if state == "succeeded" {
+            succeeded = true;
+            break;
+        }
+        assert_ne!(state, "failed", "login failed: {op}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(succeeded, "simulator login did not settle");
+
+    let account = store.account("personal").unwrap();
+    let keys =
+        wechat_profile::KeyFile::load(store.root.join("accounts/personal/agent/profile-keys.json"))
+            .unwrap();
+    let location = wechat_profile::ProfileLocation::new(
+        account
+            .profile_path
+            .join("xwechat_files")
+            .join(&keys.account_binding),
+    )
+    .unwrap();
+
+    E2eHub {
+        _scratch: scratch,
+        engine,
+        core,
+        location,
+        keys,
+        base: format!("{api}/accounts/personal"),
+        token: HUB_TOKEN,
+        client,
+    }
+}
+
+impl E2eHub {
+    async fn sync(&self) {
+        let op: Value = self
+            .client
+            .post(format!("{}/sync", self.base))
+            .bearer_auth(self.token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let Some(id) = op["id"].as_str() else {
+            return;
+        };
+        for _ in 0..200 {
+            let status: Value = self
+                .client
+                .get(format!("{}/account-operations/{id}", self.base))
+                .bearer_auth(self.token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let state = status["state"].as_str().unwrap_or_default();
+            if state == "succeeded" {
+                return;
+            }
+            assert_ne!(state, "failed", "sync failed: {status}");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("sync operation {id} did not settle");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mark_moment_notices_read_syncs_through_http_api_and_simulator() {
+    let hub = setup_e2e_hub().await;
+
+    // Local mark-read: clears sns.db, emits moment_notice.read, and delivers opcode 7 to simulator.
+    seed_profile_notices(&hub.location, &hub.keys, &[1_700_000_010, 1_700_000_050]);
+    let resp = hub
+        .client
+        .post(format!("{}/moment-notices/read", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["updated"], 2);
+    assert_eq!(body["upTo"], 1_700_000_050);
+    assert_eq!(body["remoteSync"], "accepted");
+    assert_eq!(body["serviceCode"], 0);
+
+    let snap = hub.engine.snapshot().unwrap();
+    assert_eq!(
+        snap["accounts"][0]["moments"]["lastReadCutoff"],
+        1_700_000_050
+    );
+    assert_eq!(snap["accounts"][0]["moments"]["readNotifications"], 1);
+
+    let unread: Value = hub
+        .client
+        .get(format!("{}/moment-notices?unread=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unread["items"].as_array().unwrap().len(), 0);
+
+    // Remote mark-read with a partial cutoff followed by clear-all via NewSync.
+    seed_profile_notices(&hub.location, &hub.keys, &[1_700_000_100, 1_700_000_200]);
+    hub.engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: Some(1_700_000_100),
+            notify: false,
+        })
+        .unwrap();
+    hub.sync().await;
+
+    let unread_after_partial: Value = hub
+        .client
+        .get(format!("{}/moment-notices?unread=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unread_after_partial["items"].as_array().unwrap().len(), 1);
+    assert_eq!(unread_after_partial["items"][0]["at"], 1_700_000_200);
+
+    hub.engine
+        .control(Control::MomentNoticesRead {
+            account: "personal".into(),
+            up_to: None,
+            notify: false,
+        })
+        .unwrap();
+    hub.sync().await;
+
+    let unread_after_clear: Value = hub
+        .client
+        .get(format!("{}/moment-notices?unread=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(unread_after_clear["items"].as_array().unwrap().len(), 0);
+
+    let events: Value = hub
+        .client
+        .get(format!("{}/events", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let read_events: Vec<&Value> = events["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "moment_notice.read")
+        .collect();
+    assert_eq!(read_events.len(), 3);
+    assert_eq!(read_events[0]["data"]["origin"], "local");
+    assert_eq!(read_events[0]["data"]["upTo"], 1_700_000_050);
+    assert_eq!(read_events[0]["data"]["updated"], 2);
+    assert_eq!(read_events[1]["data"]["origin"], "remote");
+    assert_eq!(read_events[1]["data"]["upTo"], 1_700_000_100);
+    assert_eq!(read_events[1]["data"]["updated"], 1);
+    assert_eq!(read_events[2]["data"]["origin"], "remote");
+    assert!(read_events[2]["data"]["upTo"].is_null());
+    assert_eq!(read_events[2]["data"]["updated"], 1);
+    hub.core.shutdown();
+}
+
+#[test]
+fn opening_legacy_workspace_upgrades_moments_tables_in_place() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-upgrade-").unwrap();
+    let db_path = scratch.path().join("upstream.sqlite");
+    // Seed a database with the exact pre-PR `main` Moments schema (missing seed_xml and the 4 reaction columns).
+    {
+        wechat_platform::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .open(&db_path)
+            .unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE moment_posts(account TEXT NOT NULL, id INTEGER NOT NULL,
+                author TEXT NOT NULL, created INTEGER NOT NULL, text TEXT NOT NULL,
+                comments INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,id));
+            CREATE TABLE moment_reactions(account TEXT NOT NULL, post INTEGER NOT NULL,
+                kind INTEGER NOT NULL, comment INTEGER NOT NULL, username TEXT NOT NULL,
+                text TEXT NOT NULL, created INTEGER NOT NULL, client_id TEXT NOT NULL,
+                PRIMARY KEY(account,post,kind,comment,username));",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO moment_posts(account, id, author, created, text, comments)
+             VALUES('personal', ?1, 'sim_mei', 1699999900, 'Legacy post', 1)",
+            params![FIRST_POST as i64],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO moment_reactions(account, post, kind, comment, username, text, created, client_id)
+             VALUES('personal', ?1, 2, 1, 'sim_daniel', 'Legacy comment', 1699999901, 'legacy-c1')",
+            params![FIRST_POST as i64],
+        )
+        .unwrap();
+    }
+
+    let engine = Engine::open(&db_path).unwrap();
+    let session = login(&engine, "personal");
+
+    // Existing legacy post and comment decode cleanly.
+    let detail = m::decode_object_detail(
+        &rpc(&engine, &session, MomentsRpc::Post { id: FIRST_POST }),
+        FIRST_POST,
+    )
+    .unwrap()
+    .expect("legacy post readable after upgrade");
+    assert!(String::from_utf8_lossy(&detail.object_desc).contains("Legacy post"));
+    assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.comments[0].content, "Legacy comment");
+
+    // New posts and replies write cleanly into the upgraded columns.
+    let new_post = publish(&engine, Some("sim_mei"), false);
+    let reply_raw = rpc(
+        &engine,
+        &session,
+        MomentsRpc::Comment {
+            id: FIRST_POST,
+            client_id: "upgrade-reply".into(),
+            text: Some("Reply after upgrade".into()),
+            reply_comment_id: Some(1),
+            reply_username: Some("sim_daniel".into()),
+        },
+    );
+    let updated = m::decode_comment(&reply_raw, FIRST_POST).unwrap().unwrap();
+    assert_eq!(updated.comments.len(), 2);
+    assert_eq!(updated.comments[1].reply_comment_id, 1);
+    assert_eq!(updated.comments[1].reply_username, "sim_daniel");
+    assert!(new_post > FIRST_POST);
+}
+
+fn seed_share_post(engine: &Engine, author: &str, text: &str, share: MomentSeedShare) -> String {
+    engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some(author.into()),
+            text: text.into(),
+            notify: false,
+            location: None,
+            media: Vec::new(),
+            share: Some(Box::new(share)),
+            content_style: None,
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn simulator_channels_video_and_live_posts_round_trip_through_hub() {
+    let hub = setup_e2e_hub().await;
+
+    let playable_id = seed_share_post(
+        &hub.engine,
+        "sim_daniel",
+        "Fog lifting over the headlands.",
+        MomentSeedShare {
+            kind: "channels".into(),
+            title: "Fog rolling across the Marin headlands".into(),
+            source: Some("Coastal Trails".into()),
+            cover_art: Some("autumn".into()),
+            width: Some(1080),
+            height: Some(1920),
+            duration_seconds: Some(96),
+            playable: Some(true),
+            ..Default::default()
+        },
+    );
+    let cover_only_id = seed_share_post(
+        &hub.engine,
+        "sim_mei",
+        "Trail photo set.",
+        MomentSeedShare {
+            kind: "channels".into(),
+            title: "Autumn ridge gallery".into(),
+            source: Some("Coastal Trails".into()),
+            cover_art: Some("forest".into()),
+            playable: Some(false),
+            ..Default::default()
+        },
+    );
+    let live_id = seed_share_post(
+        &hub.engine,
+        "sim_daniel",
+        "Tuning in tonight.",
+        MomentSeedShare {
+            kind: "channels_live".into(),
+            title: "Late-night studio session".into(),
+            source: Some("Studio Acoustic".into()),
+            item_id: Some("9001".into()),
+            live_status: Some("live".into()),
+            ..Default::default()
+        },
+    );
+
+    let page: Value = hub
+        .client
+        .get(format!("{}/moments?refresh=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let items = page["items"].as_array().unwrap();
+    let find = |id: &str| items.iter().find(|item| item["id"] == id).unwrap();
+
+    let playable = find(&playable_id);
+    assert_eq!(playable["kind"], "channels");
+    assert_eq!(playable["media"][0]["kind"], "video");
+    assert_eq!(playable["media"][0]["full"], true);
+    assert_eq!(playable["media"][0]["durationSeconds"], 96.0);
+    assert_eq!(playable["media"][0]["width"], 1080);
+    assert_eq!(playable["media"][0]["height"], 1920);
+
+    let cover_only = find(&cover_only_id);
+    assert_eq!(cover_only["kind"], "channels");
+    assert_eq!(cover_only["media"][0]["kind"], "image");
+    assert_eq!(cover_only["media"][0]["full"], false);
+
+    let live = find(&live_id);
+    assert_eq!(live["kind"], "channels_live");
+    assert_eq!(live["share"]["liveStatus"], "live");
+    assert_eq!(live["share"]["source"], "Studio Acoustic");
+
+    // Thumb serves synthetic JPEG cover.
+    let thumb_resp = hub
+        .client
+        .get(format!(
+            "{}/moments/{playable_id}/media/0/content?variant=thumb",
+            hub.base
+        ))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(thumb_resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(thumb_resp.headers()["content-type"], "image/jpeg");
+    let thumb_bytes = thumb_resp.bytes().await.unwrap();
+    assert!(thumb_bytes.starts_with(&[0xff, 0xd8, 0xff]));
+
+    // Full serves synthetic MP4 for playable Channels post.
+    let video_resp = hub
+        .client
+        .get(format!(
+            "{}/moments/{playable_id}/media/0/content",
+            hub.base
+        ))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(video_resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(video_resp.headers()["content-type"], "video/mp4");
+    let video_bytes = video_resp.bytes().await.unwrap();
+    assert!(!video_bytes.is_empty());
+
+    // Cover-only Channels post refuses full content.
+    let refused_resp = hub
+        .client
+        .get(format!(
+            "{}/moments/{cover_only_id}/media/0/content",
+            hub.base
+        ))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused_resp.status(), reqwest::StatusCode::NOT_FOUND);
+    let refused_body: Value = refused_resp.json().await.unwrap();
+    assert_eq!(
+        refused_body["error"]["code"],
+        "moment_media_full_not_offered"
+    );
+
+    // No unknown files written into official `cache/Sns/`.
+    assert!(!hub.location.root().join("cache").exists());
+    hub.core.shutdown();
 }

@@ -966,7 +966,7 @@ input:focus-visible {
   line-height: 1.55;
   margin: 8px 0 16px;
 }
-.group-settings button:not(.text-button):not(.group-toggle):not(.member-button) {
+.group-settings button:not(.text-button):not(.group-toggle):not(.member-button):not(.group-qr-row) {
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 7px 10px;
@@ -1295,6 +1295,7 @@ input:focus-visible {
 .photo-viewer {
   position: fixed;
   inset: 0;
+  z-index: 2500;
   width: 100vw;
   height: 100dvh;
   max-width: none;
@@ -1312,28 +1313,39 @@ input:focus-visible {
   --muted: #b4b7b2;
   --bubble: #2c2e2c;
 }
+.photo-viewer:focus {
+  outline: none;
+}
 .photo-viewer::backdrop {
   background: #171817e6;
 }
 .photo-viewer[open] {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 .photo-viewer-head {
-  position: absolute;
-  inset: 0 0 auto;
+  position: relative;
+  flex: none;
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 28px 24px;
-  background: linear-gradient(#171817ee, #171817c4 65%, transparent);
+  padding: 14px 24px;
+  background: #171817;
+  border-bottom: 1px solid #ffffff14;
   font-size: 12px;
   color: var(--muted);
 }
 .photo-viewer-body {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+.photo-viewer-body.is-video {
+  overflow: visible;
 }
 .photo-viewer-body > .icon-btn {
   position: absolute;
@@ -1362,7 +1374,7 @@ input:focus-visible {
 }
 .viewer-media .media-preview {
   max-width: 100%;
-  max-height: calc(100dvh - 160px);
+  max-height: 100%;
   width: auto;
   height: auto;
   object-fit: contain;
@@ -1729,6 +1741,14 @@ input:focus-visible {
   height: 100%;
   overflow: hidden;
 }
+.photo-stage.photo-video-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
 .photo-stage {
   touch-action: pan-y;
   overscroll-behavior-x: contain;
@@ -1739,6 +1759,12 @@ input:focus-visible {
 .photo-stage .photo-transform {
   width: 100%;
   height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.photo-viewer-body.has-arrows .photo-stage {
+  padding: 0 76px;
 }
 .photo-image-stage {
   touch-action: none;
@@ -1775,17 +1801,17 @@ input:focus-visible {
   object-fit: contain;
 }
 .photo-thumbnails {
-  position: absolute;
-  inset: auto 0 0;
+  position: relative;
+  flex: none;
   z-index: 3;
   display: flex;
   overflow-x: auto;
   scrollbar-width: none;
   align-items: center;
   gap: 8px;
-  padding: 24px 28px 20px;
-  min-height: 98px;
-  background: linear-gradient(transparent, #17181799 40%, #171817dd);
+  padding: 10px 24px 14px;
+  background: #171817;
+  border-top: 1px solid #ffffff14;
 }
 .photo-thumbnails::-webkit-scrollbar {
   display: none;
@@ -1848,6 +1874,7 @@ input:focus-visible {
   display: grid;
   place-items: center;
   position: absolute;
+  z-index: 2;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -1893,7 +1920,7 @@ input:focus-visible {
 }
 @media (max-width: 640px) {
   .photo-viewer-head {
-    padding: 12px 14px 24px;
+    padding: 10px 14px;
     gap: 10px;
   }
   .photo-viewer-tools {
@@ -1907,15 +1934,32 @@ input:focus-visible {
     padding-left: 6px;
   }
   .photo-thumbnails {
-    padding: 20px 10px 12px;
+    padding: 8px 10px 12px;
+  }
+  .photo-viewer-body.has-arrows .photo-stage {
+    padding: 0 46px;
   }
 }
 .photo-stage .bubble.viewer-media {
-  padding: clamp(76px, 15dvh, 112px) clamp(48px, 6vw, 80px);
+  padding: 12px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+@media (max-width: 640px) {
+  .photo-stage .bubble.viewer-media {
+    padding: 6px 8px;
+  }
+}
+@media (pointer: coarse) {
+  .photo-viewer-body.has-arrows .photo-stage {
+    padding: 0;
+  }
+  .photo-viewer-body > .photo-previous,
+  .photo-viewer-body > .photo-next {
+    display: none;
+  }
 }
 .message .bubble.voice-card {
   width: 300px;

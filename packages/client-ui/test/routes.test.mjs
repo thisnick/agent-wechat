@@ -7,12 +7,21 @@ const samples = {
   accounts: { server: "hub-1" },
   login: { server: "hub-1", account: "account-1" },
   chats: { server: "hub-1", account: "account-1" },
+  "minimized-chats": { server: "hub-1", account: "account-1" },
   chat: { server: "hub-1", account: "account-1", thread: "wxid_peer" },
   message: { server: "hub-1", account: "account-1", thread: "123@chatroom", message: "msg_9" },
   media: { server: "hub-1", account: "account-1", thread: "123@chatroom", message: "msg_9" },
   info: { server: "hub-1", account: "account-1", thread: "123@chatroom" },
   contacts: { server: "hub-1", account: "account-1" },
+  "contact-labels": { server: "hub-1", account: "account-1" },
   "friend-requests": { server: "hub-1", account: "account-1" },
+  favorites: { server: "hub-1", account: "account-1" },
+  "favorite-new": { server: "hub-1", account: "account-1" },
+  favorite: { server: "hub-1", account: "account-1", favorite: "1001" },
+  moments: { server: "hub-1", account: "account-1" },
+  "moment-album": { server: "hub-1", account: "account-1", username: "wxid_mei" },
+  "moment-notices": { server: "hub-1", account: "account-1" },
+  "moment-detail": { server: "hub-1", account: "account-1", postId: "900001" },
   "new-chat": { server: "hub-1", account: "account-1" },
   settings: { server: "hub-1", account: "account-1" },
 };
@@ -33,11 +42,20 @@ test("addresses follow the published patterns", () => {
   assert.equal(formatRoute({ name: "accounts", server: "s" }), "#/s/accounts");
   assert.equal(formatRoute({ name: "login", server: "s", account: "a" }), "#/s/a/login");
   assert.equal(formatRoute({ name: "chats", server: "s", account: "a" }), "#/s/a/chats");
+  assert.equal(formatRoute({ name: "minimized-chats", server: "s", account: "a" }), "#/s/a/minimized");
   assert.equal(formatRoute({ name: "chat", server: "s", account: "a", thread: "t" }), "#/s/a/chats/t");
   assert.equal(formatRoute({ name: "message", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/message/m");
   assert.equal(formatRoute({ name: "media", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/media/m");
   assert.equal(formatRoute({ name: "info", server: "s", account: "a", thread: "t" }), "#/s/a/chats/t/info");
   assert.equal(formatRoute({ name: "contacts", server: "s", account: "a" }), "#/s/a/contacts");
+  assert.equal(formatRoute({ name: "contact-labels", server: "s", account: "a" }), "#/s/a/contacts/labels");
+  assert.equal(formatRoute({ name: "favorites", server: "s", account: "a" }), "#/s/a/favorites");
+  assert.equal(formatRoute({ name: "favorite-new", server: "s", account: "a" }), "#/s/a/favorites/new");
+  assert.equal(formatRoute({ name: "favorite", server: "s", account: "a", favorite: "42" }), "#/s/a/favorites/42");
+  assert.equal(formatRoute({ name: "moments", server: "s", account: "a" }), "#/s/a/moments");
+  assert.equal(formatRoute({ name: "moment-album", server: "s", account: "a", username: "u" }), "#/s/a/moments/album/u");
+  assert.equal(formatRoute({ name: "moment-notices", server: "s", account: "a" }), "#/s/a/moments/notices");
+  assert.equal(formatRoute({ name: "moment-detail", server: "s", account: "a", postId: "p" }), "#/s/a/moments/p");
   assert.equal(formatRoute({ name: "new-chat", server: "s", account: "a" }), "#/s/a/new-chat");
   assert.equal(formatRoute({ name: "settings", server: "s", account: "a" }), "#/s/a/settings");
 });
@@ -59,7 +77,13 @@ test("an identifier named like a route word is still an identifier", () => {
   assert.deepEqual(parseRoute("#/servers/accounts"), { name: "accounts", server: "servers" });
   assert.deepEqual(parseRoute("#/s/accounts/chats"), { name: "chats", server: "s", account: "accounts" });
   assert.deepEqual(parseRoute("#/s/a/chats/info"), { name: "chat", server: "s", account: "a", thread: "info" });
+  assert.deepEqual(parseRoute("#/s/a/chats/minimized"), { name: "chat", server: "s", account: "a", thread: "minimized" });
   assert.deepEqual(parseRoute("#/s/a/chats/chats/info"), { name: "info", server: "s", account: "a", thread: "chats" });
+  assert.deepEqual(parseRoute("#/s/a/favorites/new"), { name: "favorite-new", server: "s", account: "a" });
+  assert.deepEqual(parseRoute("#/s/a/favorites/1001"), { name: "favorite", server: "s", account: "a", favorite: "1001" });
+  assert.deepEqual(parseRoute("#/s/a/moments/album/sim_mei"), { name: "moment-album", server: "s", account: "a", username: "sim_mei" });
+  assert.deepEqual(parseRoute("#/s/a/moments/notices"), { name: "moment-notices", server: "s", account: "a" });
+  assert.deepEqual(parseRoute("#/s/a/moments/90001"), { name: "moment-detail", server: "s", account: "a", postId: "90001" });
 });
 
 test("a trailing slash is ignored and the leading # is optional", () => {
@@ -125,6 +149,25 @@ test("route kinds separate account routes, signed-in routes and full views", () 
   assert.deepEqual(kinds("login"), [true, false, false]);
   assert.deepEqual(kinds("settings"), [true, true, false]);
   assert.deepEqual(kinds("new-chat"), [true, true, false]);
-  for (const name of ["chats", "chat", "message", "media", "info", "contacts"]) assert.deepEqual(kinds(name), [true, true, true], name);
+  for (const name of [
+    "chats",
+    "minimized-chats",
+    "chat",
+    "message",
+    "media",
+    "info",
+    "contacts",
+    "contact-labels",
+    "friend-requests",
+    "favorites",
+    "favorite-new",
+    "favorite",
+    "moments",
+    "moment-album",
+    "moment-notices",
+    "moment-detail",
+  ]) {
+    assert.deepEqual(kinds(name), [true, true, true], name);
+  }
   assert.equal(isAccountRoute(null), false);
 });

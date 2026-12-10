@@ -501,6 +501,48 @@ sentAt: number | null,
  * The message text or description. Null when there is none.
  */
 description: string | null, };
+export type FavoriteChannelsKind = "video" | "live";
+export type FavoriteChannels = {
+/**
+ * Whether this favorite is a Channels video/post or a live stream.
+ */
+kind: FavoriteChannelsKind,
+/**
+ * Channels object ID as a decimal string, when present.
+ */
+objectId: string | null,
+/**
+ * Channels creator display name, when present.
+ */
+author: string | null,
+/**
+ * Channels caption or description, when present.
+ */
+description: string | null,
+/**
+ * Video duration in seconds, when known and positive.
+ */
+durationSeconds: number | null,
+/**
+ * Cover or video width in pixels, when known and positive.
+ */
+width: number | null,
+/**
+ * Cover or video height in pixels, when known and positive.
+ */
+height: number | null,
+/**
+ * Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
+ */
+liveStatus: ChannelsLiveStatus | null,
+/**
+ * True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+ */
+hasCover: boolean,
+/**
+ * True when the video can be streamed from `/favorites/{id}/channels/content`.
+ */
+playable: boolean, };
 export type Favorite = {
 /**
  * The link, for a link favorite. Null otherwise.
@@ -518,6 +560,10 @@ dataItems: Array<FavoriteDataItem>,
  * The messages, for a saved chat history. Null for other types.
  */
 chatHistory: Array<FavoriteChatMessage> | null,
+/**
+ * Channels metadata, for a Channels favorite. Null otherwise.
+ */
+channels: FavoriteChannels | null,
 /**
  * Favorite ID. Pass it to `GET /favorites/{id}`.
  */
@@ -3292,8 +3338,64 @@ export type MomentMediaQuery = {
 /**
  * `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
  */
-variant?: MomentMediaVariant, };
+variant?: MomentMediaVariant,
+/**
+ * Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets`
+ * for callers that cannot send an `Authorization` header.
+ */
+ticket?: string,
+/**
+ * When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
+ */
+download?: boolean,
+/**
+ * Optional safe attachment basename used when `download` is enabled.
+ */
+filename?: string, };
 export type MomentMediaVariant = "thumb" | "full";
+export type ContentRepresentation = "original" | "preview";
+export type NativeMediaTicketRequest = { "kind": "asset",
+/**
+ * Media asset identifier from `/media` or `/media/lookup`.
+ */
+assetId: string,
+/**
+ * Which representation to serve (`original` or `preview`). Defaults to `original`.
+ */
+representation?: ContentRepresentation, } | { "kind": "moment",
+/**
+ * Decimal Moments post identifier.
+ */
+postId: string,
+/**
+ * Zero-based media item index (`0..64`).
+ */
+index: number,
+/**
+ * Which variant to serve (`full` or `thumb`). Defaults to `full`.
+ */
+variant?: MomentMediaVariant, } | { "kind": "favorite_channels",
+/**
+ * Positive favorite identifier from `/favorites`.
+ */
+favoriteId: number,
+/**
+ * Which variant to serve (`full` or `thumb`). Defaults to `full`.
+ */
+variant?: MomentMediaVariant, };
+export type NativeMediaTicket = {
+/**
+ * 64-character lowercase hexadecimal ticket passed in `?ticket=`.
+ */
+ticket: string,
+/**
+ * Relative content URL path including `?ticket=<ticket>` and variant or representation.
+ */
+url: string,
+/**
+ * RFC 3339 UTC timestamp when this ticket expires.
+ */
+expiresAt: string, };
 export type StorageCount = {
 /**
  * Table name or runtime key family prefix.
@@ -4986,7 +5088,11 @@ appId?: string,
  * The shared item's ID: a Ting item or category ID, or a Channels live
  * stream ID.
  */
-itemId?: string, };
+itemId?: string,
+/**
+ * Live-stream status carried on a Channels live share card, when stored.
+ */
+liveStatus?: ChannelsLiveStatus, };
 export type MomentShareKind = "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note";
 export type MomentLocation = {
 /**
@@ -5172,6 +5278,26 @@ momentId: string,
  * The deleted comment's ID, written in decimal, when the notice names it.
  */
 commentId: string | null, };
+export type MomentNoticeReadSyncState = "not_needed" | "accepted" | "rejected" | "failed";
+export type MomentNoticesRead = {
+/**
+ * How many stored unread notices were marked read in the profile.
+ */
+updated: number,
+/**
+ * Highest notice creation time in the profile, in Unix seconds, or null
+ * when no notice with a positive timestamp is stored.
+ */
+upTo: number | null,
+/**
+ * Whether other devices were notified via `MomentsUnreadMsgStatus`.
+ */
+remoteSync: MomentNoticeReadSyncState,
+/**
+ * WeChat's `BaseResponse` status code when the notification received a
+ * service reply, or null otherwise.
+ */
+serviceCode: number | null, };
 export type MomentCommentResult = {
 /**
  * The post's ID, written in decimal.
@@ -5285,7 +5411,7 @@ publishedAt?: string,
  * players are left out.
  */
 markdown: string, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "projection.blocked" | "group.refresh_blocked";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
 export type ContactChangeSource = "remote_sync" | "openim";
@@ -5385,6 +5511,7 @@ usageError: string | null,
 detailsError: string | null, };
 export type StickerCollectionId = "saved" | "packs";
 export type MetadataKind = "contacts" | "group_catalog" | "contact_catalog" | "members" | "group_detail" | "avatar";
+export type MomentNoticeReadOrigin = "local" | "remote";
 export type MessageCommittedEvent = {
 /**
  * Whether the message was received or sent.
@@ -5826,6 +5953,22 @@ receiptId: string,
  * How many records were saved.
  */
 recordCount: number, };
+export type MomentNoticeReadEvent = {
+/**
+ * Where the read came from: `local` or `remote`.
+ */
+origin: MomentNoticeReadOrigin,
+/**
+ * Read-through cutoff in Unix seconds: for `local` reads, the highest
+ * `create_time` across stored notices (or null when none has a positive
+ * timestamp); for `remote` reads, the cutoff sent by the other device (or
+ * null when the remote control omitted one to clear all unread notices).
+ */
+upTo: number | null,
+/**
+ * How many stored unread notices were marked read.
+ */
+updated: number, };
 /** The data of each documented event kind. */
 export type NativeEventDataMap = {
   "message.committed": MessageCommittedEvent;
@@ -5849,6 +5992,7 @@ export type NativeEventDataMap = {
   "metadata.changed": MetadataChangedEvent;
   "moment_notice.committed": MomentNotice;
   "moment_notice.removed": MomentNoticeRemoved;
+  "moment_notice.read": MomentNoticeReadEvent;
 };
 /** An event kind documented for consumers, with a typed payload. */
 export type NativeConsumerEventKind = keyof NativeEventDataMap;
@@ -5859,6 +6003,6 @@ export type NativeEventOf<K extends NativeConsumerEventKind> = Omit<NativeEvent,
 /** A `NativeEvent` of a kind this SDK knows, which narrows on `kind`. */
 export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K> }[NativeConsumerEventKind] | (Omit<NativeEvent, "kind"> & { kind: NativeDiagnosticEventKind });
 /** Every consumer event kind. */
-export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
+export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed", "moment_notice.read"] as const;
 /** Every diagnostic event kind. */
 export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "group.refresh_blocked"] as const;

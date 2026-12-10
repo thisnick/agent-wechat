@@ -1,6 +1,16 @@
 //! A Moments post's photo, video or thumbnail: served from the profile's
 //! Moments cache, or downloaded from the Moments CDN, decrypted and cached
 //! first. Never starts an upload.
+#[path = "moments_channels_media.rs"]
+pub(crate) mod channels;
+#[path = "moments_media_stream.rs"]
+mod stream;
+pub(crate) use stream::parse_open_byte_range_u64;
+pub use stream::{
+    etag_matches, parse_byte_range_u64, MomentMediaRangeRequest, MomentMediaStream,
+    MomentStreamBody,
+};
+
 use crate::moments::{coded, parse_id, INTENT};
 use crate::runtime::SessionFence;
 use crate::Core;
@@ -69,18 +79,35 @@ impl Core {
         // A deleted post's media are not served.
         ensure!(!read.deleted, codes::MOMENT_NOT_FOUND);
         let post = read.post;
-        let media = post
-            .media
-            .get(index)
-            .cloned()
-            .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let variant = variant_of(&media, thumb);
+        if index == 0
+            && post.media.is_empty()
+            && crate::moments_view::is_channels_content_type(post.content_type)
+        {
+            return self.moment_channels_media(account, id, thumb).await;
+        }
         if let Some(cached) = self
             .cached_moment_media(account, post.clone(), index, thumb)
             .await?
         {
             return Ok(cached);
         }
+        self.download_regular_moment_media(account, post, index, thumb)
+            .await
+    }
+
+    async fn download_regular_moment_media(
+        self: &Arc<Self>,
+        account: &str,
+        post: MomentPost,
+        index: usize,
+        thumb: bool,
+    ) -> Result<wechat_profile::CachedBytes> {
+        let media = post
+            .media
+            .get(index)
+            .cloned()
+            .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
+        let variant = variant_of(&media, thumb);
         // Not in the cache: the network decides. A share card's full file is
         // not asked for.
         if !thumb {
@@ -112,7 +139,14 @@ impl Core {
             md5: (variant == MomentMediaVariant::Video && !address.md5.is_empty())
                 .then(|| address.md5.clone()),
         };
-        crate::upstream::require_native(self.upstream.kind())?;
+        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+            ensure!(
+                self.upstream.answers_moments(),
+                codes::UNSUPPORTED_SIMULATOR_OPERATION
+            );
+        } else {
+            crate::upstream::require_native(self.upstream.kind())?;
+        }
         // Refuse a profile this daemon may not write before downloading a
         // file that would be cached in it.
         let (_, keys) = self.profile_location_keys(account)?;
@@ -190,12 +224,23 @@ impl Core {
             MomentMediaVariant::Thumb | MomentMediaVariant::Full => None,
         };
         let mut carried = Carried::default();
-        let fetched = match self
-            .download_reply(account, source, target, &mut carried)
-            .await
-        {
-            Ok(reply) => plain(reply, variant).await,
-            Err(error) => Err(error),
+        let fetched = if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+            match self
+                .simulator_moment_media(account, &fence, source, variant)
+                .await
+            {
+                Ok(Some(bytes)) => plain_bytes(bytes, variant).await,
+                Ok(None) => Err(anyhow::anyhow!(codes::UNSUPPORTED_SIMULATOR_OPERATION)),
+                Err(error) => Err(error),
+            }
+        } else {
+            match self
+                .download_reply(account, source, target, &mut carried)
+                .await
+            {
+                Ok(reply) => plain(reply, variant).await,
+                Err(error) => Err(error),
+            }
         };
         trace_download(source, variant, &carried, &fetched);
         let (bytes, media_type, sha256) = fetched?;
@@ -313,6 +358,26 @@ impl Core {
         wechat_protocol::moments::download_sns_media_async(source, &*http).await
     }
 
+    async fn simulator_moment_media(
+        self: &Arc<Self>,
+        account: &str,
+        fence: &SessionFence,
+        source: &SnsMediaSource,
+        variant: MomentMediaVariant,
+    ) -> Result<Option<Vec<u8>>> {
+        let core = self.clone();
+        let account = account.to_owned();
+        let fence = fence.clone();
+        let source = source.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut state = core.session_state(&account, &fence)?;
+            core.upstream
+                .simulator_moment_media(&mut state, &source, variant)
+        })
+        .await
+        .context("media worker stopped")?
+    }
+
     async fn cdn_download(
         self: &Arc<Self>,
         account: &str,
@@ -336,20 +401,34 @@ async fn plain(
     // Decrypting and checking up to 512 MiB is CPU work: off the async
     // workers, and without the account lock.
     tokio::task::spawn_blocking(move || -> Result<_> {
-        use sha2::Digest;
         let bytes = reply.into_plain()?;
-        let media_type = if variant == MomentMediaVariant::Video {
-            "video/mp4".to_owned()
-        } else {
-            wechat_media::inspect_image(&bytes)
-                .map(|i| i.content_type)
-                .unwrap_or_else(|_| "application/octet-stream".into())
-        };
-        let sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
-        Ok((bytes, media_type, sha256))
+        inspect_plain(bytes, variant)
     })
     .await
     .context("media worker stopped")?
+}
+
+/// Inspect already-plain media bytes for their media type and SHA-256.
+async fn plain_bytes(
+    bytes: Vec<u8>,
+    variant: MomentMediaVariant,
+) -> Result<(Vec<u8>, String, String)> {
+    tokio::task::spawn_blocking(move || inspect_plain(bytes, variant))
+        .await
+        .context("media worker stopped")?
+}
+
+fn inspect_plain(bytes: Vec<u8>, variant: MomentMediaVariant) -> Result<(Vec<u8>, String, String)> {
+    use sha2::Digest;
+    let media_type = if variant == MomentMediaVariant::Video {
+        "video/mp4".to_owned()
+    } else {
+        wechat_media::inspect_image(&bytes)
+            .map(|i| i.content_type)
+            .unwrap_or_else(|_| "application/octet-stream".into())
+    };
+    let sha256 = format!("{:x}", sha2::Sha256::digest(&bytes));
+    Ok((bytes, media_type, sha256))
 }
 
 /// Whether every Moments CDN download is logged (`WX_MOMENTS_MEDIA_TRACE=1`),
@@ -423,3 +502,7 @@ fn trace_download(
         notes.retries, notes.private_redirects
     );
 }
+
+#[cfg(test)]
+#[path = "moments_stream_tests.rs"]
+mod stream_tests;

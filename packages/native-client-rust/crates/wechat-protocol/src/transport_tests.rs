@@ -476,3 +476,54 @@ async fn http_over_stream_handles_302_204_strict_headers_truncation_and_close_on
     assert_eq!(arc_clock.unix_time_secs().unwrap(), 1_700_000_000);
     arc_clock.sleep(Duration::from_millis(1)).await;
 }
+
+#[tokio::test]
+async fn default_send_streaming_async_caps_unbounded_max_response_bytes() {
+    struct RecordingBufferedHttp(Mutex<Option<usize>>);
+
+    impl HttpTransport for RecordingBufferedHttp {
+        fn send<'a>(&'a self, request: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
+            *self.0.lock().unwrap() = Some(request.max_response_bytes);
+            Box::pin(async {
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: b"ok".to_vec(),
+                })
+            })
+        }
+    }
+
+    struct CountingSink(Vec<u8>);
+    impl AsyncHttpBodySink for CountingSink {
+        fn head<'a>(&'a mut self, _head: &'a HttpResponseHead) -> TransportFuture<'a, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn chunk<'a>(&'a mut self, bytes: &'a [u8]) -> TransportFuture<'a, Result<()>> {
+            self.0.extend_from_slice(bytes);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let http = RecordingBufferedHttp(Mutex::new(None));
+    let mut sink = CountingSink(Vec::new());
+    http.send_streaming_async(
+        HttpRequest {
+            method: HttpMethod::Get,
+            url: Url::parse("https://finder.video.qq.com/test").unwrap(),
+            headers: vec![],
+            body: vec![],
+            timeout: Duration::from_secs(5),
+            max_response_bytes: usize::MAX,
+        },
+        &mut sink,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *http.0.lock().unwrap(),
+        Some(crate::media::MAX_VIDEO_DOWNLOAD_BYTES)
+    );
+    assert_eq!(sink.0, b"ok");
+}

@@ -251,6 +251,15 @@ Shared links use an attachment card with a thumbnail when the message advertises
 one. Thumbnail downloads use the same verified media flow and device storage as
 chat images; cards without a thumbnail show a link icon.
 
+A link to an Official Account article (`mp.weixin.qq.com`) has a **Read** action under
+its card. It opens the article in a dialog: the hub fetches the page and returns Markdown
+(`messageArticle`), and the client draws that Markdown with its own small reader
+(`src/article-markdown.ts`). The client never loads the page and never inserts HTML from
+it. Links open outside the app. Pictures are loaded by address without a referrer, and one
+that fails leaves a link to it. Closing the dialog stops a read in flight. The simulator
+serves one synthetic article (`receive_media` kinds `article_link`, `article_link_removed`
+and `article_link_refused`; `web_link` is a link to another site).
+
 Chat messages, the main viewer and its strip share one preview cache. Requests for the same account, asset, quality and source hash are deduplicated.
 Idle previews are retained within a 64 MiB / 128-entry budget; visible previews stay
 pinned until their consumers close. Reopening a chat or viewer reuses retained blob

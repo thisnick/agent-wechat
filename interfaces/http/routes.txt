@@ -22,7 +22,10 @@ request ContactLookupRequest.ids | array of string, required | One or two distin
 request ContactMutationKeyQuery | object, rejects unknown fields | Original key for inspecting a contact mutation.
 request ContactMutationKeyQuery.key | string, required | Original submitted idempotency key.
 request ContentQuery | object, rejects unknown fields | Options for fetching media bytes.
-request ContentQuery.representation | string, values original|preview | The file itself or its preview. Defaults to the original.
+request ContentQuery.download | boolean, nullable, default null | When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
+request ContentQuery.filename | string, nullable, default null | Optional safe attachment basename used when `download` is enabled.
+request ContentQuery.representation | string, values original|preview, default original | The file itself or its preview. Defaults to the original.
+request ContentQuery.ticket | string, nullable, default null | Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets` for callers that cannot send an `Authorization` header.
 request CreateAccountRequest | object, rejects unknown fields | Request to register a new account.
 request CreateAccountRequest.alias | string, nullable | A friendly name that can be used in place of the ID.
 request CreateAccountRequest.id | string, nullable | Account ID. Omit it and the daemon generates one.
@@ -122,7 +125,10 @@ request MessageForwardRequest.title | string, nullable | Optional chat-history t
 request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
 request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
 request MomentCommentBody.text | string, required | Comment text.
-request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video.
+request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video, or a Channels favorite's cover or video.
+request MomentMediaQuery.download | boolean, nullable, default null | When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
+request MomentMediaQuery.filename | string, nullable, default null | Optional safe attachment basename used when `download` is enabled.
+request MomentMediaQuery.ticket | string, nullable, default null | Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets` for callers that cannot send an `Authorization` header.
 request MomentMediaQuery.variant | string, nullable, values thumb|full | `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
 request MomentNoticesQuery | object, rejects unknown fields | Which page of Moments notices to list.
 request MomentNoticesQuery.before | string, nullable | Continue below this notice ID: the previous page's `next`.
@@ -295,6 +301,14 @@ request NativeMediaBatchRequest | object, rejects unknown fields | Messages whos
 request NativeMediaBatchRequest.messageIds | array of string, required | IDs of the messages to look up, from 1 to 40 per request.
 request NativeMediaJobRetryRequest | object, rejects unknown fields | Options for retrying a media job.
 request NativeMediaJobRetryRequest.reuseCompletedUpload | boolean, nullable | True to reuse the upload a send job already finished instead of uploading again. The retry-completed-upload route requires true here.
+request NativeMediaTicketRequest | object | Request to issue a short-lived, multi-use media stream ticket bound to one media asset or Moments media item on this account.
+request NativeMediaTicketRequest.assetId | string, required, when kind asset | Media asset identifier from `/media` or `/media/lookup`.
+request NativeMediaTicketRequest.favoriteId | integer, required, min 0, format uint32, when kind favorite_channels | Positive favorite identifier from `/favorites`.
+request NativeMediaTicketRequest.index | integer, required, min 0, format uint, when kind moment | Zero-based media item index (`0..64`).
+request NativeMediaTicketRequest.kind | string, required, values asset|moment|favorite_channels | asset: Authorize `GET`/`HEAD /v1/accounts/{a}/media/{assetId}/content`; moment: Authorize `GET`/`HEAD /v1/accounts/{a}/moments/{postId}/media/{index}/content`; favorite_channels: Authorize `GET`/`HEAD /v1/accounts/{a}/favorites/{favoriteId}/channels/content`
+request NativeMediaTicketRequest.postId | string, required, when kind moment | Decimal Moments post identifier.
+request NativeMediaTicketRequest.representation | string, nullable, values original|preview, default null, when kind asset | Which representation to serve (`original` or `preview`). Defaults to `original`.
+request NativeMediaTicketRequest.variant | string, nullable, values thumb|full, default null, when kind moment|favorite_channels | Which variant to serve (`full` or `thumb`). Defaults to `full`.
 request NativeMediaWritebackRequest | object, rejects unknown fields | Request to repair saved media records from bytes the daemon already holds. It never downloads or sends anything.
 request NativeMediaWritebackRequest.limit | integer, required, min 0, format uint | How many saved media records to repair in this request, from 1 to 100.
 request NativeReadRequest | object, rejects unknown fields | Request to mark a chat as read.
@@ -554,6 +568,17 @@ response CustomStickerList.items[].original.state | string, required | `pending`
 response CustomStickerList.items[].original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response CustomStickerList.revision | string, required | Ordered-identity digest, returned as the HTTP entity tag.
 response Favorite | object | One favorite with the fields of its type.
+response Favorite.channels | object, required, nullable | Channels metadata, for a Channels favorite. Null otherwise.
+response Favorite.channels.author | string, required, nullable | Channels creator display name, when present.
+response Favorite.channels.description | string, required, nullable | Channels caption or description, when present.
+response Favorite.channels.durationSeconds | integer, required, nullable, min 0, format uint32 | Video duration in seconds, when known and positive.
+response Favorite.channels.hasCover | boolean, required | True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+response Favorite.channels.height | integer, required, nullable, min 0, format uint32 | Cover or video height in pixels, when known and positive.
+response Favorite.channels.kind | string, required, values video|live | Whether this favorite is a Channels video/post or a live stream.
+response Favorite.channels.liveStatus | string, required, nullable, values live|ended|unknown | Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
+response Favorite.channels.objectId | string, required, nullable | Channels object ID as a decimal string, when present.
+response Favorite.channels.playable | boolean, required | True when the video can be streamed from `/favorites/{id}/channels/content`.
+response Favorite.channels.width | integer, required, nullable, min 0, format uint32 | Cover or video width in pixels, when known and positive.
 response Favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
 response Favorite.chatHistory[] | object | One message of a saved chat history.
 response Favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
@@ -598,6 +623,17 @@ response Favorite.typeCode | integer, required, format int32 | WeChat's number f
 response Favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
 response FavoriteAdd | object | The outcome of adding a chat message to Favorites.
 response FavoriteAdd.favorite | object, required, nullable | The favorite, as `GET /favorites/{id}` returns it. Null when it has no ID yet.
+response FavoriteAdd.favorite.channels | object, required, nullable | Channels metadata, for a Channels favorite. Null otherwise.
+response FavoriteAdd.favorite.channels.author | string, required, nullable | Channels creator display name, when present.
+response FavoriteAdd.favorite.channels.description | string, required, nullable | Channels caption or description, when present.
+response FavoriteAdd.favorite.channels.durationSeconds | integer, required, nullable, min 0, format uint32 | Video duration in seconds, when known and positive.
+response FavoriteAdd.favorite.channels.hasCover | boolean, required | True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+response FavoriteAdd.favorite.channels.height | integer, required, nullable, min 0, format uint32 | Cover or video height in pixels, when known and positive.
+response FavoriteAdd.favorite.channels.kind | string, required, values video|live | Whether this favorite is a Channels video/post or a live stream.
+response FavoriteAdd.favorite.channels.liveStatus | string, required, nullable, values live|ended|unknown | Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
+response FavoriteAdd.favorite.channels.objectId | string, required, nullable | Channels object ID as a decimal string, when present.
+response FavoriteAdd.favorite.channels.playable | boolean, required | True when the video can be streamed from `/favorites/{id}/channels/content`.
+response FavoriteAdd.favorite.channels.width | integer, required, nullable, min 0, format uint32 | Cover or video width in pixels, when known and positive.
 response FavoriteAdd.favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
 response FavoriteAdd.favorite.chatHistory[] | object | One message of a saved chat history.
 response FavoriteAdd.favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
@@ -875,6 +911,7 @@ response Moment.share.audioUrl | string, nullable | A song's audio address, http
 response Moment.share.coverUrl | string, nullable | A cover image address given by the card itself, http or https. Photos stored with the post are served by the media route instead.
 response Moment.share.itemId | string, nullable | The shared item's ID: a Ting item or category ID, or a Channels live stream ID.
 response Moment.share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note | What is shared.
+response Moment.share.liveStatus | string, nullable, values live|ended|unknown | Live-stream status carried on a Channels live share card, when stored.
 response Moment.share.lowAudioUrl | string, nullable | A song's low-bandwidth audio address, http or https.
 response Moment.share.source | string, required, nullable | The account or Channels author it comes from, when given.
 response Moment.share.subtitle | string, nullable | A second line: a song's singer, or the shared item's description.
@@ -929,6 +966,11 @@ response MomentNoticePage.items[].replyTo.user | string, required, nullable | It
 response MomentNoticePage.items[].text | string, required | Comment text; empty for a like.
 response MomentNoticePage.items[].unread | boolean, required | Whether it is unread. Notices of a muted post arrive read.
 response MomentNoticePage.next | string, required, nullable | The `before` value for the next page, or null at the end.
+response MomentNoticesRead | object | Result of marking stored Moments notices read (`POST /v1/accounts/{a}/moment-notices/read`).
+response MomentNoticesRead.remoteSync | string, required, values not_needed|accepted|rejected|failed | Whether other devices were notified via `MomentsUnreadMsgStatus`.
+response MomentNoticesRead.serviceCode | integer, required, nullable, format int32 | WeChat's `BaseResponse` status code when the notification received a service reply, or null otherwise.
+response MomentNoticesRead.upTo | integer, required, nullable, min 0, format uint32 | Highest notice creation time in the profile, in Unix seconds, or null when no notice with a positive timestamp is stored.
+response MomentNoticesRead.updated | integer, required, min 0, format uint | How many stored unread notices were marked read in the profile.
 response MomentPage | object | A page of the feed or an album, newest first.
 response MomentPage.items | array of object, required | Posts, newest first.
 response MomentPage.items[] | object | A Moments post.
@@ -981,6 +1023,7 @@ response MomentPage.items[].share.audioUrl | string, nullable | A song's audio a
 response MomentPage.items[].share.coverUrl | string, nullable | A cover image address given by the card itself, http or https. Photos stored with the post are served by the media route instead.
 response MomentPage.items[].share.itemId | string, nullable | The shared item's ID: a Ting item or category ID, or a Channels live stream ID.
 response MomentPage.items[].share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note | What is shared.
+response MomentPage.items[].share.liveStatus | string, nullable, values live|ended|unknown | Live-stream status carried on a Channels live share card, when stored.
 response MomentPage.items[].share.lowAudioUrl | string, nullable | A song's low-bandwidth audio address, http or https.
 response MomentPage.items[].share.source | string, required, nullable | The account or Channels author it comes from, when given.
 response MomentPage.items[].share.subtitle | string, nullable | A second line: a song's singer, or the shared item's description.
@@ -1496,6 +1539,10 @@ response NativeMediaBatch.items[].assets[].state | string, required | `pending` 
 response NativeMediaBatch.items[].assets[].variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response NativeMediaBatch.items[].error | string, required, nullable | Error code when this message's attachments could not be listed, otherwise null.
 response NativeMediaBatch.items[].messageId | string, required | ID of the message that was looked up.
+response NativeMediaTicket | object | Short-lived, multi-use stream ticket bound to one media asset or Moments item.
+response NativeMediaTicket.expiresAt | string, required | RFC 3339 UTC timestamp when this ticket expires.
+response NativeMediaTicket.ticket | string, required | 64-character lowercase hexadecimal ticket passed in `?ticket=`.
+response NativeMediaTicket.url | string, required | Relative content URL path including `?ticket=<ticket>` and variant or representation.
 response NativeMessage | object | A saved message as read from the account's profile. It carries only readable fields and never raw message XML.
 response NativeMessage.accountId | string, required | ID of the account the message belongs to.
 response NativeMessage.appMessageType | integer, required, nullable, format int32 | For app messages (type 49), the app subtype, such as 5 link, 6 file, 8 shared sticker, 19 forwarded chat and 57 quote reply. Null for other messages.
@@ -2852,6 +2899,8 @@ route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, respons
 route GET /v1/accounts/{a}/favorite-tags | scope read, response FavoriteTags, sdk response FavoriteTags | List the saved Favorites tags with how many favorites carry each.
 route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.
 route GET /v1/accounts/{a}/favorites/{id} | scope read, response Favorite, sdk response Favorite | Read one saved favorite with the fields of its type. Attachments are described, not downloaded.
+route GET /v1/accounts/{a}/favorites/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
+route GET /v1/accounts/{a}/favorites/{id}/channels/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
 route GET /v1/accounts/{a}/favorites/{id}/items/{dataId}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one favorite item's picture, video, file or note body, using a `dataId` from the favorite's `dataItems`, and whether each file is available. Never starts a download; text items or items without CDN data list nothing.
 route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, query ForwardKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a message-forward operation using its original idempotency key.
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
@@ -2863,7 +2912,7 @@ route GET /v1/accounts/{a}/groups/{room}/members | scope read, query PageQuery, 
 route GET /v1/accounts/{a}/jobs/{id} | deprecated alias, scope varies, response MediaJob, sdk response MediaJob | Deprecated alias of GET /v1/accounts/{a}/media-jobs/{id}. Show the state of a media job: a send with an attachment, an attachment download or sticker work. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.
 route GET /v1/accounts/{a}/media-jobs/{id} | scope varies, response MediaJob, sdk response MediaJob | Show the state of a media job: a send with an attachment, an attachment download or sticker work. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.
 route GET /v1/accounts/{a}/media/{id} | scope media, response untyped, sdk response MediaAsset | Show one media asset and whether its bytes are available.
-route GET /v1/accounts/{a}/media/{id}/content | scope media, query ContentQuery, response bytes of the asset's media type | Get the cached bytes of a media asset. It supports Range and If-None-Match, and never starts a download.
+route GET /v1/accounts/{a}/media/{id}/content | scope media, query ContentQuery, response bytes of the asset's media type | Get the cached bytes of a media asset. Supports Range, If-None-Match, optional ?download=1 attachment headers, and a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets. Never starts a download.
 route GET /v1/accounts/{a}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | Search the saved messages of every chat in the account.
 route GET /v1/accounts/{a}/messages/{id} | scope read, response NativeMessage, sdk response NativeMessage | Show one saved message.
 route GET /v1/accounts/{a}/messages/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved message links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
@@ -2874,7 +2923,8 @@ route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, 
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
-route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read a post's photo, video or thumbnail, downloading and caching it in the profile when it is not cached.
+route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
+route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
 route GET /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, Moments post, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | deprecated alias, scope login, query QrQuery, response image/png | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}/qr. Get the current QR code of a login operation as a PNG image.
 route GET /v1/accounts/{a}/schema | scope read, response untyped | Describe the layout of the account's saved WeChat profile.
@@ -2938,6 +2988,7 @@ route POST /v1/accounts/{a}/logout | scope login, idempotency key required, resp
 route POST /v1/accounts/{a}/media-jobs/{id}/cancel | scope varies, response MediaJob, sdk response MediaJob | Ask a media job to stop. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.
 route POST /v1/accounts/{a}/media-jobs/{id}/retry | scope varies, request NativeMediaJobRetryRequest (optional), response MediaJob, status 202, sdk response MediaJob | Retry a failed media job from the start. The body is optional and cannot ask to reuse a finished upload. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.
 route POST /v1/accounts/{a}/media-jobs/{id}/retry-completed-upload | scope send, request NativeMediaJobRetryRequest, response MediaJob, status 202, sdk request NativeMediaJobRetryRequest, sdk response MediaJob | Retry a media send job but reuse the upload that already finished. The body must set reuseCompletedUpload to true.
+route POST /v1/accounts/{a}/media-tickets | scope media, request NativeMediaTicketRequest, response NativeMediaTicket, sdk request NativeMediaTicketRequest, sdk response NativeMediaTicket | Issue a short-lived, multi-use stream ticket bound to one media asset or Moments media item on this account for GET/HEAD playback or download without placing persistent bearer tokens in URLs.
 route POST /v1/accounts/{a}/media-writeback/repair | scope media, request NativeMediaWritebackRequest, response untyped, status 202, sdk response NativeOperation | Start repairing saved media records from bytes the daemon already holds. It never resends or downloads.
 route POST /v1/accounts/{a}/media/lookup | scope media, request NativeMediaBatchRequest, response untyped, sdk response NativeMediaBatch | List the media of up to 40 messages in one request, without downloading anything.
 route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope media, request MediaTransferRequest, response MediaJob, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.
@@ -2945,6 +2996,7 @@ route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
+route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.

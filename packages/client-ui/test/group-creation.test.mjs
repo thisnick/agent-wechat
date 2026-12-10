@@ -270,3 +270,39 @@ test("contact picker search matches names and aliases without matching null fiel
   assert.equal(matchesContactQuery(item, "lin"), true);
   assert.equal(matchesContactQuery(item, "null"), false);
 });
+
+test("contact_mutation receipts are accepted for WeCom pin/mute and rejected for non-preference group actions", async (t) => {
+  const wecomPin = {
+    id: "wecom-pin-op",
+    accountId: "a",
+    kind: "contact_mutation",
+    state: "succeeded",
+    result: {
+      action: "pin",
+      targetId: "ann@openim",
+      peerId: "ann@openim",
+      setting: "pin",
+      on: true,
+      changed: true,
+      remoteOutcome: "accepted",
+      profileProjection: "complete",
+    },
+  };
+  const pinFlow = setup(t, { setThreadPinned: async () => wecomPin });
+  await pinFlow.creation.run({ action: "pin", groupId: "ann@openim", pinned: true });
+  assert.equal(pinFlow.creation.snapshot().error, "");
+  assert.equal(pinFlow.creation.snapshot().receipt.operation.id, "wecom-pin-op");
+
+  const renameFlow = setup(t, {
+    renameGroup: async () => ({
+      id: "wrong-kind-op",
+      accountId: "a",
+      kind: "contact_mutation",
+      state: "succeeded",
+      result: { action: "rename", targetId: "room@chatroom" },
+    }),
+  });
+  await renameFlow.creation.run({ action: "rename", groupId: "room@chatroom", name: "Team" });
+  assert.equal(renameFlow.creation.snapshot().receipt.operation, undefined);
+  assert.ok(renameFlow.creation.snapshot().error);
+});

@@ -29,6 +29,8 @@ pub const REASON_OPEN: u32 = 0;
 pub const REASON_MINOR: u32 = 5;
 /// Scene of a link opened from a chat message.
 pub const SCENE_CHAT: u32 = 1;
+/// Scene of a link opened from Moments.
+pub const SCENE_MOMENTS: u32 = 2;
 /// Scene of a link opened from Favorites.
 pub const SCENE_FAVORITES: u32 = 14;
 
@@ -132,7 +134,8 @@ pub fn select_route(raw_url: &str, reason: u32) -> Result<A8KeyRoute> {
 pub struct WebA8KeyRequest {
     /// The http or https address to authorize.
     pub url: String,
-    /// Where the link was opened from: [`SCENE_CHAT`] or [`SCENE_FAVORITES`].
+    /// Where the link was opened from: [`SCENE_CHAT`], [`SCENE_MOMENTS`], or
+    /// [`SCENE_FAVORITES`].
     pub scene: u32,
     /// Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for
     /// minor mode.
@@ -144,9 +147,23 @@ pub struct WebA8KeyRequest {
 impl WebA8KeyRequest {
     /// A request to open `url` from a chat message.
     pub fn from_chat(url: impl Into<String>) -> Self {
+        Self::with_scene(url, SCENE_CHAT)
+    }
+
+    /// A request to open `url` from Moments.
+    pub fn from_moments(url: impl Into<String>) -> Self {
+        Self::with_scene(url, SCENE_MOMENTS)
+    }
+
+    /// A request to open `url` from Favorites.
+    pub fn from_favorites(url: impl Into<String>) -> Self {
+        Self::with_scene(url, SCENE_FAVORITES)
+    }
+
+    fn with_scene(url: impl Into<String>, scene: u32) -> Self {
         Self {
             url: url.into(),
-            scene: SCENE_CHAT,
+            scene,
             reason: REASON_OPEN,
             language: DEFAULT_LANGUAGE.to_owned(),
         }

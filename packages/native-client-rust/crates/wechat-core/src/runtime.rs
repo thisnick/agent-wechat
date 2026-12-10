@@ -27,11 +27,11 @@ mod contact_sync;
 mod favorites;
 pub(crate) use favorites::data_type as favorite_data_type;
 pub use favorites::{
-    Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage,
-    FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
-    FavoriteLocation, FavoriteNoteBlock, FavoriteNoteChange, FavoriteNoteChangeOutcome,
-    FavoriteNoteInput, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
-    FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
+    Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChannels,
+    FavoriteChannelsKind, FavoriteChatMessage, FavoriteDataItem, FavoriteDataType, FavoriteFilter,
+    FavoriteLink, FavoriteList, FavoriteLocation, FavoriteNoteBlock, FavoriteNoteChange,
+    FavoriteNoteChangeOutcome, FavoriteNoteInput, FavoriteSource, FavoriteStatus, FavoriteSummary,
+    FavoriteTag, FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
     FavoriteTagsChange, FavoriteType, FavoriteUsage, FavoritesReport,
 };
 #[path = "forwards.rs"]

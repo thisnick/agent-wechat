@@ -130,6 +130,10 @@ event moment_notice.committed.replyTo.id | string, required, nullable | Its comm
 event moment_notice.committed.replyTo.user | string, required, nullable | Its author, or null when the notice does not name them.
 event moment_notice.committed.text | string, required | Comment text; empty for a like.
 event moment_notice.committed.unread | boolean, required | Whether it is unread. Notices of a muted post arrive read.
+event moment_notice.read | consumer, data MomentNoticeReadEvent | Moments notices were marked read, here or on another device.
+event moment_notice.read.origin | string, required, values local|remote | Where the read came from: `local` or `remote`.
+event moment_notice.read.upTo | integer, required, nullable, min 0, format uint32 | Read-through cutoff in Unix seconds: for `local` reads, the highest `create_time` across stored notices (or null when none has a positive timestamp); for `remote` reads, the cutoff sent by the other device (or null when the remote control omitted one to clear all unread notices).
+event moment_notice.read.updated | integer, required, min 0, format uint | How many stored unread notices were marked read.
 event moment_notice.removed | consumer, data MomentNoticeRemoved | A Moments notice was removed.
 event moment_notice.removed.commentId | string, required, nullable | The deleted comment's ID, written in decimal, when the notice names it.
 event moment_notice.removed.id | string, required | The notice's ID, as `moment_notice.committed` and the notice list gave it.

@@ -426,6 +426,37 @@ impl EventPayload for MomentNoticeRemoved {
     const KIND: EventKind = EventKind::MomentNoticeRemoved;
 }
 
+/// Where a `moment_notice.read` change came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MomentNoticeReadOrigin {
+    /// Marked read locally through this daemon.
+    Local,
+    /// Marked read on another device of this account.
+    Remote,
+}
+
+/// Data of `moment_notice.read`. Local reads emit when at least one stored
+/// notice changed from unread to read; remote controls emit once per receipt
+/// even when `updated` is 0.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticeReadEvent {
+    /// Where the read came from: `local` or `remote`.
+    pub origin: MomentNoticeReadOrigin,
+    /// Read-through cutoff in Unix seconds: for `local` reads, the highest
+    /// `create_time` across stored notices (or null when none has a positive
+    /// timestamp); for `remote` reads, the cutoff sent by the other device (or
+    /// null when the remote control omitted one to clear all unread notices).
+    pub up_to: Option<u32>,
+    /// How many stored unread notices were marked read.
+    #[ts(type = "number")]
+    pub updated: usize,
+}
+impl EventPayload for MomentNoticeReadEvent {
+    const KIND: EventKind = EventKind::MomentNoticeRead;
+}
+
 /// What marking a chat read changed, as `thread.read-state` reports it.
 pub(crate) fn read_effect(
     projection: &wechat_profile::ThreadReadProjection,

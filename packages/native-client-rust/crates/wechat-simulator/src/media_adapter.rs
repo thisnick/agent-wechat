@@ -98,6 +98,54 @@ impl MediaTransport for SimulatorMedia {
             advertised_size_matches: Some(true),
         })
     }
+    fn download_favorite(
+        &self,
+        descriptor: &wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        progress: Progress<'_>,
+    ) -> Result<DownloadedMedia> {
+        descriptor.validate()?;
+        progress(0, descriptor.expected_bytes)?;
+        let encoded: String = self.upstream.rpc(&Request::Favorites {
+            session: self.session.clone(),
+            request: FavoritesRpc::Download {
+                descriptor: descriptor.clone(),
+            },
+        })?;
+        let bytes = STANDARD.decode(encoded)?;
+        let md5 = hex(&crypto::md5(&bytes));
+        ensure!(
+            !bytes.is_empty()
+                && bytes.len() <= MAX_MEDIA_BODY
+                && descriptor
+                    .expected_bytes
+                    .is_none_or(|size| size == bytes.len() as u64)
+                && descriptor
+                    .expected_md5
+                    .as_ref()
+                    .is_none_or(|hash| hash.eq_ignore_ascii_case(&md5)),
+            "media_integrity_failed"
+        );
+        let requested_quality = if descriptor.thumbnail {
+            MediaQuality::Thumbnail
+        } else {
+            match descriptor.kind {
+                wechat_protocol::favorites::FavoriteDownloadKind::Image => MediaQuality::Original,
+                wechat_protocol::favorites::FavoriteDownloadKind::Video
+                | wechat_protocol::favorites::FavoriteDownloadKind::Sight => MediaQuality::Video,
+                _ => MediaQuality::File,
+            }
+        };
+        progress(bytes.len() as u64, Some(bytes.len() as u64))?;
+        Ok(DownloadedMedia {
+            sha256: hex(&crypto::sha256(&bytes)),
+            bytes,
+            md5,
+            requested_quality,
+            substituted_filetype: None,
+            picture_format: None,
+            advertised_size_matches: Some(true),
+        })
+    }
     fn upload(&self, prepared: &PreparedUpload, progress: Progress<'_>) -> Result<UploadedMedia> {
         progress(0, Some(prepared.encrypted.len() as u64))?;
         let result = self.upload_object(prepared, prepared.kind, None, None)?;

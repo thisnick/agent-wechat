@@ -14,12 +14,15 @@ import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { clearCardAvatars, closeCardAvatars, invalidateCardAvatar } from "./card-avatar-cache.ts";
 import { MediaInbox } from "./media-inbox.ts";
+import { FavoriteMediaStore } from "./favorites/favorite-media-store.ts";
+import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
+import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
 import { validQuoteReference } from "./reply.ts";
 import { validMentionReceipt } from "./mentions.ts";
-import { previewFetch, previewWebSocketFactory } from "./preview-transport.ts";
+import { previewFetch, previewMediaUrl, previewWebSocketFactory } from "./preview-transport.ts";
 import { BrowserCallTransport, CallController } from "./calls/call-controller.ts";
 import type { CallSessionTransport } from "./calls/media-backend.ts";
 
@@ -27,6 +30,7 @@ export type ConnectOptions = {
   webSocketFactory?: NativeCallWebSocketFactory;
   callTransportFactory?: (account: string, client: NativeWeChatClient) => CallSessionTransport;
   callsDisabled?: boolean;
+  mediaStreamUrl?: (relativePath: string) => string;
 };
 
 export type Connection = {
@@ -36,6 +40,8 @@ export type Connection = {
   clearCache: (account: string) => Promise<void>;
   simulator: boolean;
   endpoint: string;
+  /** Resolve a relative `/v1/...` media stream or download URL (preserving multi-hub preview proxy prefixes when active). */
+  mediaStreamUrl?: (relativePath: string) => string;
   /** The hub's stable identity; the first segment of every route. */
   serverId: string;
   /** Daemon version and build target reported by `/v1/status`. */
@@ -46,12 +52,15 @@ export type Connection = {
   close: () => void;
   avatars: AvatarCache;
   incomingMedia: MediaInbox;
+  favoriteMedia: FavoriteMediaStore;
+  momentMedia: MomentMediaCache;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
   clearLogout: (account: string) => void;
   groupCreation: (account: string, target?: string) => GroupMutations;
   threadPinning: (account: string, target: string) => ThreadPinning;
   threadMuting: (account: string, target: string) => ThreadMuting;
+  threadFolding: (account: string, target: string) => ThreadFolding;
   calls: (account: string) => CallController;
 };
 export async function connect(
@@ -163,15 +172,22 @@ export async function connect(
   const attachmentDrafts = new AttachmentDrafts();
   const avatars = new AvatarCache(client, Date.now, () => !session.snapshot().opening, persistent);
   const incomingMedia = new MediaInbox(client, persistent);
+  const favoriteMedia = new FavoriteMediaStore(client);
+  const momentMedia = new MomentMediaCache(client);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
+    favoriteMedia.clear(account);
+    momentMedia.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
   });
   const recalls = new Map<string, MessageRecall>();
   const stopSettings = session.onAccountSettings((account) => incomingMedia.refreshAccount(account));
-  const stopMedia = session.onMediaReady((id) => incomingMedia.ready(id));
+  const stopMedia = session.onMediaReady((id) => {
+    incomingMedia.ready(id);
+    favoriteMedia.onMediaReady(id);
+  });
   const stopMediaInvalidation = session.onMediaInvalidated((account, messageId) => {
     incomingMedia.invalidateMessage(account, messageId);
     invalidateCardAvatar(client, account, messageId);
@@ -179,10 +195,13 @@ export async function connect(
   const groups = new Map<string, GroupMutations>();
   const pins = new Map<string, ThreadPinning>();
   const mutes = new Map<string, ThreadMuting>();
+  const folds = new Map<string, ThreadFolding>();
   const callControllers = new Map<string, CallController>();
   const stopSignOut = session.onSignedOut((account) => {
     attachmentDrafts.clear(account);
     incomingMedia.clear(account);
+    favoriteMedia.clear(account);
+    momentMedia.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
     media.get(account)?.close();
@@ -203,6 +222,11 @@ export async function connect(
       if ((JSON.parse(key) as string[])[0] === account) {
         mute.close();
         mutes.delete(key);
+      }
+    for (const [key, fold] of folds)
+      if ((JSON.parse(key) as string[])[0] === account) {
+        fold.close();
+        folds.delete(key);
       }
     for (const [key, group] of groups)
       if ((JSON.parse(key) as string[])[0] === account) {
@@ -256,12 +280,22 @@ export async function connect(
     async clearCache(account) {
       attachmentDrafts.clear(account);
       incomingMedia.clear(account);
+      favoriteMedia.clear(account);
+      momentMedia.clear(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
       await session.clearLocalCache(account);
     },
     simulator,
     endpoint: client.baseUrl.origin,
+    mediaStreamUrl:
+      options?.mediaStreamUrl ??
+      ((relativePath: string) => {
+        if (!relativePath.startsWith("/v1/") || relativePath.startsWith("//") || relativePath.includes("://")) {
+          throw new Error("Invalid media stream path");
+        }
+        return new URL(relativePath.slice(1), client.baseUrl).toString();
+      }),
     serverId: status.serverId,
     hubVersion: status.version,
     close() {
@@ -279,9 +313,12 @@ export async function connect(
       stopSettings();
       stopMediaInvalidation();
       incomingMedia.close();
+      favoriteMedia.close();
+      momentMedia.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
       for (const mute of mutes.values()) mute.close();
+      for (const fold of folds.values()) fold.close();
       for (const group of groups.values()) group.close();
       for (const call of callControllers.values()) call.close();
       callControllers.clear();
@@ -308,6 +345,8 @@ export async function connect(
     },
     avatars,
     incomingMedia,
+    favoriteMedia,
+    momentMedia,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);
@@ -351,6 +390,15 @@ export async function connect(
         mutes.set(key, mute);
       }
       return mute;
+    },
+    threadFolding(account, target) {
+      const key = JSON.stringify([account, target]);
+      let fold = folds.get(key);
+      if (!fold) {
+        fold = new ThreadFolding(session, groupCreation(account, target), account, target);
+        folds.set(key, fold);
+      }
+      return fold;
     },
     clearLogout(account) {
       saveLogout(account, null);
@@ -469,9 +517,11 @@ export async function bootstrap(suppliedKey?: string, selectedHub?: string): Pro
   const data = await response.json();
   let transport: typeof fetch | undefined;
   let webSocketFactory: NativeCallWebSocketFactory | undefined;
+  let mediaStreamUrl: ((relativePath: string) => string) | undefined;
   if (data.proxyPath !== undefined) {
     transport = previewFetch(data.endpoint, location.origin, data.proxyPath);
     webSocketFactory = previewWebSocketFactory(data.endpoint, location.origin, data.proxyPath);
+    mediaStreamUrl = (relativePath) => previewMediaUrl(relativePath, location.origin, data.proxyPath);
   }
   const connection = await connect(
     data.endpoint,
@@ -479,7 +529,7 @@ export async function bootstrap(suppliedKey?: string, selectedHub?: string): Pro
     data.simulator === true,
     transport,
     undefined,
-    webSocketFactory ? { webSocketFactory } : undefined,
+    webSocketFactory || mediaStreamUrl ? { webSocketFactory, mediaStreamUrl } : undefined,
   );
   if (typeof data.hub === "string")
     try {

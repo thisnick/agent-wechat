@@ -155,6 +155,7 @@ const wechat_protocol::webview_a8key::REASON_MINOR | u32 | Reason that selects t
 const wechat_protocol::webview_a8key::REASON_OPEN | u32 | Reason for a first load of a page.
 const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened from a chat message.
 const wechat_protocol::webview_a8key::SCENE_FAVORITES | u32 | Scene of a link opened from Favorites.
+const wechat_protocol::webview_a8key::SCENE_MOMENTS | u32 | Scene of a link opened from Moments.
 enum wechat_protocol::AccountInterrupted | #[non_exhaustive] enum | Why the account owner ended a request or a notification wait. This says nothing about whether bytes were sent; check [`NativeRequestNotSubmitted`](crate::NativeRequestNotSubmitted) for that.
 enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
 enum wechat_protocol::ContactMark | enum | A contact setting kept as one `contact.flag` bit.
@@ -424,6 +425,8 @@ field wechat_protocol::MessageRecallReply::accepted | bool | MISSING DOC
 field wechat_protocol::MessageRecallReply::service_code | i32 | MISSING DOC
 field wechat_protocol::MetadataReply::raw | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::MetadataReply::value | T | MISSING DOC
+field wechat_protocol::MomentNoticesReadNotification::client_message_id | alloc::string::String | Request identity sent in `StatusNotifyRequest.ClientMsgId`.
+field wechat_protocol::MomentNoticesReadNotification::max_create_time | u32 | Highest `create_time` (Unix seconds) among stored Moments notices marked read. Must be nonzero.
 field wechat_protocol::NativeOptions::long_host | alloc::string::String | MISSING DOC
 field wechat_protocol::NativeOptions::receive_budget | usize | MISSING DOC
 field wechat_protocol::NativeOptions::short_host | alloc::string::String | MISSING DOC
@@ -1201,6 +1204,12 @@ field wechat_protocol::media::ChannelsDownloadFacts::encoded_box | core::option:
 field wechat_protocol::media::ChannelsDownloadFacts::received_bytes | u64 | Bytes actually received.
 field wechat_protocol::media::ChannelsDownloadFailure::check | &'static str | `empty`, `length` (fewer or more bytes than `Content-Length`) or `container`.
 field wechat_protocol::media::ChannelsDownloadFailure::facts | wechat_protocol::media::channels_video::ChannelsDownloadFacts | What the CDN delivered.
+field wechat_protocol::media::ChannelsRangeHead::content_length | core::option::Option<u64> | Declared byte length of this response body, when reported by the CDN.
+field wechat_protocol::media::ChannelsRangeHead::content_type | alloc::string::String | Canonical media type of the response (for example `video/mp4`).
+field wechat_protocol::media::ChannelsRangeHead::end | core::option::Option<u64> | Inclusive last absolute byte offset delivered by this stream, when known.
+field wechat_protocol::media::ChannelsRangeHead::start | u64 | First absolute byte offset delivered by this stream.
+field wechat_protocol::media::ChannelsRangeHead::status | u16 | HTTP status returned by the Channels CDN (`200` or `206`).
+field wechat_protocol::media::ChannelsRangeHead::total_bytes | core::option::Option<u64> | Total length of the complete video object, when reported by the CDN.
 field wechat_protocol::media::ChannelsVideo::bytes | alloc::vec::Vec<u8> | Decoded MP4 bytes.
 field wechat_protocol::media::ChannelsVideo::facts | wechat_protocol::media::channels_video::ChannelsDownloadFacts | Sizes, media type and box types observed during the download.
 field wechat_protocol::media::DownloadReceipt::advertised_size_matches | core::option::Option<bool> | Whether the plaintext length matched the advertised size, when one was advertised.
@@ -1736,6 +1745,7 @@ field wechat_protocol::quote_send::QuoteReference::from_user | alloc::string::St
 field wechat_protocol::quote_send::QuoteReference::message_type | i32 | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::msg_source | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::server_id | alloc::string::String | MISSING DOC
+field wechat_protocol::read_control::RemoteMomentNoticesRead::up_to | core::option::Option<u32> | Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>` is empty or `0` (meaning mark all unread notices read).
 field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
 field wechat_protocol::read_control::RemoteThreadRead::through_time | i64 | Read-through cutoff in Unix seconds. The official handler uses the AddMsg notification time as its local clear cutoff; the JSON last-message time is not that cutoff.
 field wechat_protocol::sticker_packs::StickerPackCaption::captions | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Official language/text pairs; empty values are omitted.
@@ -1793,7 +1803,7 @@ field wechat_protocol::transport::ProtocolTransport::streams | alloc::sync::Arc<
 field wechat_protocol::transport::ReadOutcome::Bytes::0 | usize | -
 field wechat_protocol::webview_a8key::WebA8KeyRequest::language | alloc::string::String | Client language tag, such as `zh_CN`.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::reason | u32 | Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for minor mode.
-field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`] or [`SCENE_FAVORITES`].
+field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`], [`SCENE_MOMENTS`], or [`SCENE_FAVORITES`].
 field wechat_protocol::webview_a8key::WebA8KeyRequest::url | alloc::string::String | The http or https address to authorize.
 field wechat_protocol::webview_a8key::WebA8KeyResponse::action_code | u32 | The server's action code. An authorized article load reports `7`.
 field wechat_protocol::webview_a8key::WebA8KeyResponse::full_url | core::option::Option<alloc::string::String> | The address to load in place of the requested one. `None` when the reply names none.
@@ -1947,6 +1957,7 @@ fn wechat_protocol::AsyncAccountRequest::moments_sync | async fn(&mut self, key:
 fn wechat_protocol::AsyncAccountRequest::moments_timeline | async fn(&mut self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::AsyncAccountRequest::moments_user_page | async fn(&mut self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album.
 fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved membership/placement intent and return the raw reply.
+fn wechat_protocol::AsyncAccountRequest::notify_moment_notices_read | async fn(&mut self, request: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices were read.
 fn wechat_protocol::AsyncAccountRequest::notify_read_session | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the server a conversation was read.
 fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask for a received transfer's status. It moves no money.
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
@@ -2064,6 +2075,7 @@ fn wechat_protocol::NativeClient::moments_sync | async fn(&self, key: &[u8]) -> 
 fn wechat_protocol::NativeClient::moments_timeline | async fn(&self, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Read one page of the account's Moments feed.
 fn wechat_protocol::NativeClient::moments_user_page | async fn(&self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album, the account's own included.
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
+fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
@@ -2552,6 +2564,8 @@ fn wechat_protocol::media::CdnClient::upload_video_original_with_progress_async 
 fn wechat_protocol::media::CdnClient::upload_video_with_progress_async | async fn(&self, p: &wechat_protocol::media::PreparedVideoUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedVideo> | Asynchronously upload a video's prepared copies while reporting cumulative encrypted bytes sent.
 fn wechat_protocol::media::CdnClient::upload_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::PreparedUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload one prepared in-memory media object while reporting cumulative encrypted bytes sent before each chunk.
 fn wechat_protocol::media::CdnConfig::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
+fn wechat_protocol::media::ChannelsRangeSink::chunk | required fn<'a>(&'a mut self, bytes: alloc::vec::Vec<u8>) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Receive the next decoded chunk of video bytes in stream order.
+fn wechat_protocol::media::ChannelsRangeSink::head | required fn<'a>(&'a mut self, head: wechat_protocol::media::channels_video::ChannelsRangeHead) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Receive verified response metadata before any decoded body chunks arrive.
 fn wechat_protocol::media::DownloadedMedia::into_parts | fn(self) -> (alloc::vec::Vec<u8>, wechat_protocol::media::DownloadReceipt) | The bytes and the receipt describing them.
 fn wechat_protocol::media::FileUploadSource::new | fn(file: std::fs::File, length: u64) -> anyhow::Result<Self> | Read from `file`, which must currently be `length` bytes long. A read past `length`, or one that finds the file shorter, fails with `Upload source changed`.
 fn wechat_protocol::media::LargeFileDownloadControl::field_name | const fn(self) -> &'static str | MISSING DOC
@@ -2583,6 +2597,7 @@ fn wechat_protocol::media::fetch_sticker_original_async | async fn(url: &str, ex
 fn wechat_protocol::media::fetch_tp_media_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download and decrypt an Enterprise WeChat media object into memory using a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::media::fetch_tp_media_to_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Asynchronously download and decrypt an Enterprise WeChat media object directly into `sink`, verifying range framing, PKCS#7 padding, size limits, and any advertised length or MD5 digest. Until this returns `Ok`, bytes written to `sink` are unverified and must be discarded on error.
 fn wechat_protocol::media::pack_cdn | fn(fields: &wechat_protocol::media::CdnFields) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::media::stream_channels_video_range_async | async fn(media: &wechat_protocol::client::channels::ChannelsMedia, range: core::option::Option<(u64, core::option::Option<u64>)>, http: &dyn wechat_protocol::transport::HttpTransport, sink: &mut impl wechat_protocol::media::channels_video::ChannelsRangeSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::channels_video::ChannelsDownloadFacts> | Stream one Channels video (or a byte range of it) into `sink`.
 fn wechat_protocol::media::unpack_cdn | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::media::CdnFields> | MISSING DOC
 fn wechat_protocol::media::validate_avatar_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_link_thumbnail_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
@@ -2751,6 +2766,7 @@ fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
 fn wechat_protocol::quote_send::quote_xml | fn(sender: &str, text: &str, reference: &wechat_protocol::quote_send::QuoteReference) -> anyhow::Result<alloc::string::String> | Build an appmsg fragment, followed by fromusername, as required by the app-message carrier. Embedded source XML remains text inside content.
+fn wechat_protocol::read_control::parse_remote_moment_notices_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteMomentNoticesRead> | Return the Moments notice read cutoff from a self-to-self AddMsg type 51 opcode 7 control whose function name is `MomentsUnreadMsgStatus`.
 fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending.
 fn wechat_protocol::read_control::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Opcode 5 includes a bounded unread-clear side effect, plus distinct session exit behavior. Parsing this form does not mark its complete control applied.
 fn wechat_protocol::read_control::parse_remote_thread_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Return only the observed own-account -> peer opcode 1 lastMessage form. Missing, ambiguous, foreign-account and other opcode controls remain blocked by the caller; opcodes 2 and 5 are not aliases for opcode 1.
@@ -2778,6 +2794,8 @@ fn wechat_protocol::sticker_upload::sticker_upload_request | fn(source: &[u8], o
 fn wechat_protocol::transport::AsyncByteStream::close | required fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Best-effort prompt teardown of the underlying stream.
 fn wechat_protocol::transport::AsyncByteStream::read | required fn<'a>(&'a mut self, buf: &'a mut [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::ReadOutcome>> | Read at least one byte (up to `buf.len()`) before `timeout` elapses.
 fn wechat_protocol::transport::AsyncByteStream::write_all | required fn<'a>(&'a mut self, buf: &'a [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Write every byte in `buf` before `timeout` elapses.
+fn wechat_protocol::transport::AsyncHttpBodySink::chunk | required fn<'a>(&'a mut self, bytes: &'a [u8]) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Accept the next piece of the body, in order. Never called with an empty slice. An error stops the transfer and is returned to the caller unchanged.
+fn wechat_protocol::transport::AsyncHttpBodySink::head | required fn<'a>(&'a mut self, head: &'a wechat_protocol::transport::HttpResponseHead) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Inspect the status and headers before any body bytes arrive. An error stops the transfer and is returned to the caller unchanged.
 fn wechat_protocol::transport::Clock::monotonic_ms | required fn(&self) -> u64 | Monotonic elapsed milliseconds from an arbitrary fixed epoch. Return values must never decrease.
 fn wechat_protocol::transport::Clock::sleep | provided fn<'a>(&'a self, _duration: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, ()> | Asynchronously wait for `duration`.
 fn wechat_protocol::transport::Clock::unix_time_ms | required fn(&self) -> anyhow::Result<u64> | Current Unix timestamp in milliseconds since `1970-01-01T00:00:00Z`.
@@ -2791,6 +2809,7 @@ fn wechat_protocol::transport::HttpResponseHead::header | fn(&self, name: &str) 
 fn wechat_protocol::transport::HttpResponseHead::header_values | fn(&self, name: &str) -> alloc::vec::Vec<&str> | Return all header values matching `name` (ASCII case-insensitive), in wire order.
 fn wechat_protocol::transport::HttpTransport::send | required fn<'a>(&'a self, request: wechat_protocol::transport::HttpRequest) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::HttpResponse>> | Execute a single bounded HTTP request without automatic redirects.
 fn wechat_protocol::transport::HttpTransport::send_streaming | provided fn<'a>(&'a self, request: wechat_protocol::transport::HttpRequest, sink: &'a mut dyn wechat_protocol::transport::HttpBodySink) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::HttpResponseHead>> | Execute a request like [`Self::send`], delivering the head and then the body in pieces to `sink` as they arrive, so a caller can report progress or stop a long download early. The whole body is still bounded by `request.max_response_bytes` and `request.timeout`.
+fn wechat_protocol::transport::HttpTransport::send_streaming_async | provided fn<'a>(&'a self, request: wechat_protocol::transport::HttpRequest, sink: &'a mut dyn wechat_protocol::transport::AsyncHttpBodySink) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::HttpResponseHead>> | Execute a request like [`Self::send_streaming`], awaiting `sink` after each piece so a slow consumer applies backpressure to the network read.
 fn wechat_protocol::transport::NativeHttpTransport::new | fn(policy: wechat_protocol::transport::native::DestinationPolicy) -> anyhow::Result<Self> | Construct a transport that connects according to `policy`.
 fn wechat_protocol::transport::NativeHttpTransport::policy | fn(&self) -> wechat_protocol::transport::native::DestinationPolicy | The destination policy this transport enforces.
 fn wechat_protocol::transport::ProtocolTransport::from_streams | fn(streams: alloc::sync::Arc<dyn wechat_protocol::transport::StreamTransport>, clock: alloc::sync::Arc<dyn wechat_protocol::transport::Clock>) -> Self | Construct a transport bundle backed solely by a [`StreamTransport`] and [`Clock`], routing short-link HTTP exchanges through [`HttpOverStream`].
@@ -2809,6 +2828,8 @@ fn wechat_protocol::transport::TokioStreamTransport::new | fn() -> Self | Constr
 fn wechat_protocol::webview_a8key::A8KeyRoute::cgi_id | fn(self) -> u16 | Numeric CGI ID of this route.
 fn wechat_protocol::webview_a8key::A8KeyRoute::path | fn(self) -> &'static str | CGI path of this route.
 fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_chat | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from a chat message.
+fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_favorites | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from Favorites.
+fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_moments | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from Moments.
 fn wechat_protocol::webview_a8key::decode_get_a8key_response | fn(input: &[u8], route: wechat_protocol::webview_a8key::A8KeyRoute) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Decode a reply from the CGI `route`. A rejection is a [`ServiceRejected`] for [`Service::WebView`]; any other failure is a [`WebReplyInvalid`].
 fn wechat_protocol::webview_a8key::encode_fields | fn(base_request: &[u8], request: &wechat_protocol::webview_a8key::WebA8KeyRequest, request_id: u32) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body around an already built base request. `request_id` is the account's numeric ID.
 fn wechat_protocol::webview_a8key::encode_get_a8key_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body for an account.
@@ -2897,6 +2918,7 @@ impl core::clone::Clone for wechat_protocol::LogoutReply | impl | -
 impl core::clone::Clone for wechat_protocol::MessageRecall | impl | -
 impl core::clone::Clone for wechat_protocol::MessageRecallReply | impl | -
 impl core::clone::Clone for wechat_protocol::MetadataReply | impl<T: core::clone::Clone> | -
+impl core::clone::Clone for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::clone::Clone for wechat_protocol::NativeClient | impl | -
 impl core::clone::Clone for wechat_protocol::NativeOptions | impl | -
 impl core::clone::Clone for wechat_protocol::OpenImContact | impl | -
@@ -3031,6 +3053,7 @@ impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFailure | impl | -
+impl core::clone::Clone for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::clone::Clone for wechat_protocol::media::DownloadReceipt | impl | -
 impl core::clone::Clone for wechat_protocol::media::FileUploadSource | impl | -
 impl core::clone::Clone for wechat_protocol::media::LargeCdnRoute | impl | -
@@ -3132,6 +3155,7 @@ impl core::clone::Clone for wechat_protocol::protobuf::Field | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Value | impl | -
 impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
@@ -3191,6 +3215,7 @@ impl core::cmp::Eq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecall | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecallReply | impl | -
+impl core::cmp::Eq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImServiceError | impl | -
 impl core::cmp::Eq for wechat_protocol::Service | impl | -
@@ -3294,6 +3319,7 @@ impl core::cmp::Eq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::Eq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::cmp::Eq for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeFileDownloadControl | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeFileDownloadError | impl | -
@@ -3367,6 +3393,7 @@ impl core::cmp::Eq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -3401,6 +3428,7 @@ impl core::cmp::PartialEq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecall | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecallReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImServiceError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::Service | impl | -
@@ -3509,6 +3537,7 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | imp
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::cmp::PartialEq for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeFileDownloadError | impl | -
@@ -3582,6 +3611,7 @@ impl core::cmp::PartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -3705,6 +3735,7 @@ impl core::fmt::Debug for wechat_protocol::LoginAttempt | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::LogoutReply | impl | -
 impl core::fmt::Debug for wechat_protocol::MessageRecallReply | impl | -
+impl core::fmt::Debug for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::fmt::Debug for wechat_protocol::OpenImContact | impl | -
@@ -3824,6 +3855,7 @@ impl core::fmt::Debug for wechat_protocol::location::StaticLocation | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFailure | impl | -
+impl core::fmt::Debug for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsVideo | impl | -
 impl core::fmt::Debug for wechat_protocol::media::DownloadReceipt | impl | -
 impl core::fmt::Debug for wechat_protocol::media::FileUploadSource | impl | -
@@ -3896,6 +3928,7 @@ impl core::fmt::Debug for wechat_protocol::payments::TransferRef | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferState | impl | -
 impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
@@ -4051,6 +4084,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::LoginStatus | impl |
 impl core::marker::StructuralPartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecall | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecallReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::Service | impl | -
@@ -4159,6 +4193,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordRefer
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeFileDownloadError | impl | -
@@ -4232,6 +4267,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Field | im
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
@@ -4299,6 +4335,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::LoginAttempt | impl<'
 impl serde_core::de::Deserialize<'de> for wechat_protocol::LoginStatus | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MessageRecall | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MetadataReply | impl<'de, T> where T: serde_core::de::Deserialize<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::MomentNoticesReadNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::OpenImContact | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomMember | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomRoster | impl<'de> | -
@@ -4459,6 +4496,7 @@ impl serde_core::ser::Serialize for wechat_protocol::LoginAttempt | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::LoginStatus | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MessageRecall | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MetadataReply | impl<T> where T: serde_core::ser::Serialize | -
+impl serde_core::ser::Serialize for wechat_protocol::MomentNoticesReadNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::OpenImContact | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomMember | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomRoster | impl | -
@@ -4635,7 +4673,7 @@ mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refu
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
-mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML). Only the observed own-account to peer `lastMessage` form is recognized; every other control returns `None` so the caller can keep it opaque.
+mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes 1, 2 and 5, `lastMessage`) and Moments notice reads (opcode 7, `MomentsUnreadMsgStatus`). Every other control returns `None` so the caller can keep it opaque.
 mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public source/license pins are under vendor/silk; no WeChat codec library is linked or loaded.
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
@@ -4685,6 +4723,7 @@ struct wechat_protocol::LogoutReply | struct { public fields } | MISSING DOC
 struct wechat_protocol::MessageRecall | struct { public fields } | MISSING DOC
 struct wechat_protocol::MessageRecallReply | struct { public fields } | MISSING DOC
 struct wechat_protocol::MetadataReply | struct<T> { public fields } | MISSING DOC
+struct wechat_protocol::MomentNoticesReadNotification | struct { public fields } | Cross-device Moments notice read notification for `statusnotify` (opcode 7).
 struct wechat_protocol::NativeClient | struct { private fields } | Native account client and login bootstrap for supported WeChat operations.
 struct wechat_protocol::NativeOptions | struct { public fields } | MISSING DOC
 struct wechat_protocol::NativeRequestNotSubmitted | struct unit | The operation stopped before business bytes were handed to transport. This marker is never attached to a timeout, rejected reply or post-handoff fence.
@@ -4834,6 +4873,7 @@ struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DO
 struct wechat_protocol::media::CdnLocation | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::ChannelsDownloadFacts | struct { public fields } | What the CDN delivered, kept for checks and failure diagnostics. Holds no address, token or key.
 struct wechat_protocol::media::ChannelsDownloadFailure | struct { public fields } | A downloaded video failed a check. Its message is the stable code `channels_integrity_failed`; `check` names which check and `facts` say what arrived.
+struct wechat_protocol::media::ChannelsRangeHead | struct { public fields } | Metadata parsed from a streaming Channels video response before decoded body bytes are delivered.
 struct wechat_protocol::media::ChannelsVideo | struct { public fields } | A downloaded Channels video: the decoded bytes and what the CDN delivered.
 struct wechat_protocol::media::DownloadReceipt | struct { public fields } | What a download into a writer verified: everything [`DownloadedMedia`] reports except the bytes, which went to the writer.
 struct wechat_protocol::media::DownloadedMedia | struct { public fields } | MISSING DOC
@@ -4917,6 +4957,7 @@ struct wechat_protocol::payments::TransferRef | struct { public fields } | A rec
 struct wechat_protocol::protobuf::Field | struct { public fields } | MISSING DOC
 struct wechat_protocol::push::Notification | struct { public fields } | MISSING DOC
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
+struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.
 struct wechat_protocol::sticker_packs::StickerPackCaption | struct { public fields } | Localized captions supplied for one pack item.
 struct wechat_protocol::sticker_packs::StickerPackCaptions | struct { public fields } | Caption response retained separately from pack content readiness.
@@ -4960,7 +5001,9 @@ struct wechat_protocol::wire::VoiceChunk | struct { public fields } | MISSING DO
 trait wechat_protocol::AccountPersistence | #[cfg(not(target_arch = \"wasm32\"))] trait: core::marker::Send + core::marker::Sync | Persist an accepted account update before it becomes visible to other client operations. Implementations store data only: they must not call back into the client, perform network operations, or implement authentication/retry policy. A failed write leaves in-memory state unchanged and never retries a request.
 trait wechat_protocol::media::AsyncDownloadSink | trait: wechat_protocol::transport::MaybeSend | Asynchronous byte sink for streaming decrypted CDN and Enterprise WeChat media downloads (for example a browser `FileSystemWritableFileStream`, OPFS writable handle, or `tokio::fs::File`) without buffering the whole object in memory.
 trait wechat_protocol::media::AsyncUploadSource | trait: wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync | Random-access asynchronous byte source for streaming encrypted CDN uploads (for example a browser File System Access `File` slice, OPFS handle, or custom object reader) without buffering the whole file in memory.
+trait wechat_protocol::media::ChannelsRangeSink | trait: wechat_protocol::transport::MaybeSend | Streaming consumer for [`stream_channels_video_range_async`].
 trait wechat_protocol::transport::AsyncByteStream | trait: wechat_protocol::transport::MaybeSend | Bidirectional ordered byte stream for MMTLS long-link sessions and plaintext HTTP/1.1-over-TCP exchanges.
+trait wechat_protocol::transport::AsyncHttpBodySink | trait: wechat_protocol::transport::MaybeSend | Asynchronously receives an HTTP response streamed by [`HttpTransport::send_streaming_async`], applying backpressure between pieces.
 trait wechat_protocol::transport::Clock | trait: wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync | Monotonic and wall-clock time source for deadlines, short-link ticket lifetimes, and wire timestamps.
 trait wechat_protocol::transport::HttpBodySink | trait: wechat_protocol::transport::MaybeSend | Receives an HTTP response streamed by [`HttpTransport::send_streaming`].
 trait wechat_protocol::transport::HttpTransport | trait: wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync | Asynchronous HTTP request/response transport.

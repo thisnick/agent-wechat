@@ -10,12 +10,21 @@ export type RouteName =
   | "accounts"
   | "login"
   | "chats"
+  | "minimized-chats"
   | "chat"
   | "message"
   | "media"
   | "info"
   | "contacts"
+  | "contact-labels"
   | "friend-requests"
+  | "favorites"
+  | "favorite-new"
+  | "favorite"
+  | "moments"
+  | "moment-album"
+  | "moment-notices"
+  | "moment-detail"
   | "new-chat"
   | "settings";
 
@@ -24,12 +33,21 @@ export type Route =
   | { name: "accounts"; server: string }
   | { name: "login"; server: string; account: string }
   | { name: "chats"; server: string; account: string }
+  | { name: "minimized-chats"; server: string; account: string }
   | { name: "chat"; server: string; account: string; thread: string }
   | { name: "message"; server: string; account: string; thread: string; message: string }
   | { name: "media"; server: string; account: string; thread: string; message: string }
   | { name: "info"; server: string; account: string; thread: string }
   | { name: "contacts"; server: string; account: string }
+  | { name: "contact-labels"; server: string; account: string }
   | { name: "friend-requests"; server: string; account: string }
+  | { name: "favorites"; server: string; account: string }
+  | { name: "favorite-new"; server: string; account: string }
+  | { name: "favorite"; server: string; account: string; favorite: string }
+  | { name: "moments"; server: string; account: string }
+  | { name: "moment-album"; server: string; account: string; username: string }
+  | { name: "moment-notices"; server: string; account: string }
+  | { name: "moment-detail"; server: string; account: string; postId: string }
   | { name: "new-chat"; server: string; account: string }
   | { name: "settings"; server: string; account: string };
 
@@ -54,6 +72,11 @@ export type RouteEntry = {
 export const routeTable: readonly RouteEntry[] = [
   { pattern: "/{server}/{account}/contacts/requests", name: "friend-requests", description: "Incoming and sent friend-request conversations for one account." },
   {
+    pattern: "/{server}/{account}/contacts/labels",
+    name: "contact-labels",
+    description: "Contact labels for one account, with label editing and member management.",
+  },
+  {
     pattern: "/servers",
     name: "servers",
     description: "Saved hubs in the desktop app, or the hub picker in a browser.",
@@ -72,6 +95,11 @@ export const routeTable: readonly RouteEntry[] = [
     pattern: "/{server}/{account}/chats",
     name: "chats",
     description: "The chat list of an account.",
+  },
+  {
+    pattern: "/{server}/{account}/minimized",
+    name: "minimized-chats",
+    description: "Folded chats inside Minimized Groups for one account.",
   },
   {
     pattern: "/{server}/{account}/chats/{thread}",
@@ -97,6 +125,41 @@ export const routeTable: readonly RouteEntry[] = [
     pattern: "/{server}/{account}/contacts",
     name: "contacts",
     description: "The contact list of an account.",
+  },
+  {
+    pattern: "/{server}/{account}/favorites",
+    name: "favorites",
+    description: "Saved favorites and tags for one account.",
+  },
+  {
+    pattern: "/{server}/{account}/favorites/new",
+    name: "favorite-new",
+    description: "The editor for creating a new favorite note or text snippet.",
+  },
+  {
+    pattern: "/{server}/{account}/favorites/{favorite}",
+    name: "favorite",
+    description: "One saved favorite with its details and tags.",
+  },
+  {
+    pattern: "/{server}/{account}/moments",
+    name: "moments",
+    description: "The Moments feed for an account.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/album/{username}",
+    name: "moment-album",
+    description: "One person's Moments album, including the account's own album.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/notices",
+    name: "moment-notices",
+    description: "Likes, comments, replies, and mentions on Moments posts for one account.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/{postId}",
+    name: "moment-detail",
+    description: "One Moments post with its media, likes and comments.",
   },
   {
     pattern: "/{server}/{account}/new-chat",

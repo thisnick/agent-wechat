@@ -14,12 +14,16 @@ fn safe_save_name(name: &str) -> String {
         .to_owned()
 }
 
+fn has_forbidden_path_encoding(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00")
+}
+
 fn validate_download_content_path(path: &str) -> Result<(), &'static str> {
     if path.len() > 4096 || path.contains(['?', '#', '\\', '\r', '\n']) {
         return Err("Invalid download path");
     }
-    let lower = path.to_ascii_lowercase();
-    if lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") {
+    if has_forbidden_path_encoding(path) {
         return Err("Invalid download path");
     }
     let parts: Vec<&str> = path.split('/').collect();
@@ -36,6 +40,93 @@ fn validate_download_content_path(path: &str) -> Result<(), &'static str> {
         return Err("Invalid download path");
     }
     Ok(())
+}
+
+/// Validate a hub media content path accepted by desktop media streaming and
+/// save-to-disk commands:
+/// - `/v1/accounts/{a}/media/{id}/content` (optional `?representation=original|preview`)
+/// - `/v1/accounts/{a}/favorites/{id}/channels/content` (positive `u32` `id`,
+///   optional `?variant=full|thumb`)
+/// - `/v1/accounts/{a}/moments/{id}/media/{index}/content` (`index` `0..=63`,
+///   optional `?variant=full|thumb`)
+pub(crate) fn validate_media_content_path(path: &str) -> Result<(), &'static str> {
+    if path.len() > 4096
+        || path.contains(['#', '\\'])
+        || path.chars().any(char::is_control)
+        || has_forbidden_path_encoding(path)
+    {
+        return Err("Invalid media path");
+    }
+    let (pathname, query) = match path.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path, None),
+    };
+    if query.is_some_and(|q| q.is_empty() || q.contains('?')) {
+        return Err("Invalid media path");
+    }
+    let parts: Vec<&str> = pathname.split('/').collect();
+    if parts.len() < 7
+        || !parts[0].is_empty()
+        || parts[1] != "v1"
+        || parts[2] != "accounts"
+        || parts[3].is_empty()
+        || parts.iter().any(|part| *part == "." || *part == "..")
+    {
+        return Err("Invalid media path");
+    }
+    if parts.len() == 7 && parts[4] == "media" && !parts[5].is_empty() && parts[6] == "content" {
+        if let Some(q) = query {
+            if !matches!(q, "representation=original" | "representation=preview") {
+                return Err("Invalid media path");
+            }
+        }
+        return Ok(());
+    }
+    if parts.len() == 8
+        && parts[4] == "favorites"
+        && parts[6] == "channels"
+        && parts[7] == "content"
+    {
+        let valid_id = !parts[5].is_empty()
+            && parts[5].len() <= 10
+            && parts[5].bytes().all(|b| b.is_ascii_digit())
+            && !parts[5].starts_with('0')
+            && parts[5].parse::<u32>().is_ok_and(|id| id > 0);
+        if !valid_id {
+            return Err("Invalid media path");
+        }
+        if let Some(q) = query {
+            if !matches!(q, "variant=full" | "variant=thumb") {
+                return Err("Invalid media path");
+            }
+        }
+        return Ok(());
+    }
+    if parts.len() == 9
+        && parts[4] == "moments"
+        && !parts[5].is_empty()
+        && parts[6] == "media"
+        && parts[8] == "content"
+    {
+        let valid_index = !parts[7].is_empty()
+            && parts[7].len() <= 2
+            && parts[7].bytes().all(|b| b.is_ascii_digit())
+            && parts[7].parse::<u8>().is_ok_and(|n| n < 64);
+        if !valid_index {
+            return Err("Invalid media path");
+        }
+        if let Some(q) = query {
+            if !matches!(q, "variant=full" | "variant=thumb") {
+                return Err("Invalid media path");
+            }
+        }
+        return Ok(());
+    }
+    Err("Invalid media path")
+}
+
+fn validate_save_content_path(path: &str) -> Result<(), &'static str> {
+    validate_download_content_path(path).or_else(|_| validate_media_content_path(path))
 }
 
 async fn stream_download_to_path(
@@ -110,7 +201,7 @@ pub async fn desktop_save_download(
     path: String,
     name: String,
 ) -> Result<bool, String> {
-    validate_download_content_path(&path)?;
+    validate_save_content_path(&path)?;
     let active = {
         let inner = state.inner.lock().await;
         let active = inner
@@ -126,6 +217,9 @@ pub async fn desktop_save_download(
     let base =
         crate::config::endpoint(&active.connection.endpoint).map_err(|_| "Invalid hub address")?;
     let url = base.join(&path).map_err(|_| "Invalid download path")?;
+    if url.origin() != base.origin() {
+        return Err("Invalid download path".into());
+    }
     let safe_name = safe_save_name(&name);
     let selected = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
@@ -268,6 +362,53 @@ mod tests {
         assert!(
             validate_download_content_path("/v1/accounts/one/downloads/%2e%2e/content").is_err()
         );
+    }
+
+    #[test]
+    fn validate_media_and_save_content_paths_accept_only_safe_content_routes() {
+        for ok in [
+            "/v1/accounts/one/media/asset_1/content",
+            "/v1/accounts/one/media/asset_1/content?representation=original",
+            "/v1/accounts/one/media/asset_1/content?representation=preview",
+            "/v1/accounts/one/moments/15072954910392160858/media/0/content",
+            "/v1/accounts/one/moments/15072954910392160858/media/63/content?variant=full",
+            "/v1/accounts/one/moments/15072954910392160858/media/1/content?variant=thumb",
+        ] {
+            assert!(validate_media_content_path(ok).is_ok(), "{ok}");
+            assert!(validate_save_content_path(ok).is_ok(), "{ok}");
+        }
+        assert!(validate_save_content_path("/v1/accounts/one/downloads/dl_123/content").is_ok());
+        for bad in [
+            "/v1/accounts/one/downloads/dl_123/content",
+            "/v1/accounts/one/media/asset_1/content?representation=other",
+            "/v1/accounts/one/media/asset_1/content?variant=full",
+            "/v1/accounts/one/media/asset_1/content?ticket=abc",
+            "/v1/accounts/one/media/../other/content",
+            "/v1/accounts/one/media/%2e%2e/content",
+            "/v1/accounts/one/media/a%2fb/content",
+            "/v1/accounts/one/media/a%5cb/content",
+            "/v1/accounts/one/media/a/content#frag",
+            "/v1/accounts/one/media/a/content\nX: 1",
+            "/v1/accounts/one/moments/123/media/64/content",
+            "/v1/accounts/one/moments/123/media/-1/content",
+            "/v1/accounts/one/moments/123/media/x/content",
+            "/v1/accounts/one/moments/123/media/0/content?variant=other",
+            "/v1/accounts/one/moments/123/media/0/content?representation=preview",
+            "/v1/accounts/one/favorites/0/channels/content",
+            "/v1/accounts/one/favorites/016/channels/content",
+            "/v1/accounts/one/favorites/abc/channels/content",
+            "/v1/accounts/one/favorites/16/channels/content?variant=other",
+            "/v1/accounts/one/threads",
+        ] {
+            assert!(validate_media_content_path(bad).is_err(), "{bad}");
+        }
+        for ok in [
+            "/v1/accounts/one/favorites/16/channels/content",
+            "/v1/accounts/one/favorites/16/channels/content?variant=thumb",
+            "/v1/accounts/one/favorites/16/channels/content?variant=full",
+        ] {
+            assert!(validate_media_content_path(ok).is_ok(), "{ok}");
+        }
     }
 
     #[tokio::test]

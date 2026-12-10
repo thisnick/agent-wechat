@@ -77,8 +77,21 @@ test("two private preview hubs keep credentials separate and remain selectable w
     const tokenFile = join(directory, `${id}.key`);
     await writeFile(tokenFile, token, { mode: 0o600 });
     const server = createServer(async (req, res) => {
-      requests.push({ id, path: req.url, auth: req.headers.authorization, key: req.headers["idempotency-key"] });
-      assert.equal(req.headers.authorization, `Bearer ${token}`);
+      requests.push({
+        id,
+        path: req.url,
+        auth: req.headers.authorization,
+        origin: req.headers.origin,
+        cookie: req.headers.cookie,
+        key: req.headers["idempotency-key"],
+      });
+      if (req.url.includes("ticket=")) {
+        assert.equal(req.headers.authorization, undefined);
+        assert.equal(req.headers.origin, undefined);
+        assert.equal(req.headers.cookie, undefined);
+      } else {
+        assert.equal(req.headers.authorization, `Bearer ${token}`);
+      }
       res.setHeader("Content-Type", "application/json");
       if (req.url.includes("events/stream")) {
         res.setHeader("Content-Type", "text/event-stream");
@@ -211,6 +224,38 @@ test("two private preview hubs keep credentials separate and remain selectable w
     assert.equal(res.status, expectedStatus, `expected ${expectedStatus} for ${badPath}`);
   }
   assert.equal(upgrades.length, beforeBlocked);
+
+  // Ticket-authenticated media and Moments content GET/HEAD requests pass through without Authorization, stripping cookies/origin.
+  const mediaTicket = "b".repeat(64);
+  const ticketMedia = await fetch(`${ready.origin}/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, {
+    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: ready.origin },
+  });
+  assert.equal(ticketMedia.status, 206);
+  const ticketMoment = await fetch(`${ready.origin}/__hubs/two/v1/accounts/a/moments/12345/media/0/content?ticket=${mediaTicket}&download=1`, {
+    method: "HEAD",
+    headers: { Cookie: "agentwechat-connect=secret-cookie" },
+  });
+  assert.equal(ticketMoment.status, 200);
+  const ticketFavChannels = await fetch(`${ready.origin}/__hubs/two/v1/accounts/a/favorites/16/channels/content?variant=full&ticket=${mediaTicket}`, {
+    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: ready.origin },
+  });
+  assert.equal(ticketFavChannels.status, 206);
+  const beforeBlockedMedia = requests.length;
+  for (const [badPath, options] of [
+    [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=short`, {}],
+    [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}&ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, { method: "POST" }],
+    [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, { headers: { Origin: "https://untrusted.example" } }],
+    [`/__hubs/one/v1/accounts/a/moments/12345/media/64/content?ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/a/favorites/0/channels/content?ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/a/favorites/abc/channels/content?ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/a/threads?ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/../a/media/asset_1/content?ticket=${mediaTicket}`, {}],
+  ]) {
+    const res = await fetch(`${ready.origin}${badPath}`, options);
+    assert.equal(res.status, 401, `expected 401 for ${badPath}`);
+  }
+  assert.equal(requests.length, beforeBlockedMedia);
 
   servers[1].closeAllConnections();
   await new Promise((resolve) => servers[1].close(resolve));

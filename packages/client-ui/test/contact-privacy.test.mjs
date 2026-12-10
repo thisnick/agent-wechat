@@ -5,6 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   contactDetailActions,
+  contactDiscoveryError,
+  contactSearchRequest,
   contactSearchTransition,
   restoreContactChange,
   sameContactPrivacy,
@@ -257,15 +259,55 @@ test("a remark change replaces the snapshot even though the privacy version is u
   let point = { ...pointContact("v1"), remark: "Old", remarkPending: true };
   const cache = new ContactQueries({ contact: async () => point });
   cache.reset("one");
-  assert.deepEqual(await load(cache, "one", "peer"), { privacy, version: "v1", remark: "Old", remarkPending: true });
+  assert.deepEqual(await load(cache, "one", "peer"), {
+    privacy,
+    version: "v1",
+    remark: "Old",
+    remarkPending: true,
+    starred: false,
+    blocked: false,
+    labels: [],
+  });
   point = { ...pointContact("v1"), remark: "New" };
   await load(cache, "one", "peer");
-  assert.deepEqual(cache.get("one", "peer"), { privacy, version: "v1", remark: "New", remarkPending: false });
+  assert.deepEqual(cache.get("one", "peer"), {
+    privacy,
+    version: "v1",
+    remark: "New",
+    remarkPending: false,
+    starred: false,
+    blocked: false,
+    labels: [],
+  });
   const before = cache.get("one", "peer");
   cache.captureCatalog("one")([{ ...pointContact("v1"), remark: "New" }]);
   assert.equal(cache.get("one", "peer"), before, "an identical catalog row keeps the same snapshot");
   cache.captureCatalog("one")([{ ...pointContact("v1"), remark: null }]);
   assert.equal(cache.get("one", "peer").remark, null);
+});
+
+test("WeCom contact snapshot works without privacy when privacyVersion is present", async () => {
+  const wecom = {
+    id: "sim_wecom@openim",
+    relation: "friend",
+    privacyVersion: "wecom-v1",
+    privacyUnavailable: "ordinary_contact_required",
+    remark: "Lin (Acme)",
+    starred: true,
+    blocked: false,
+    labels: [],
+  };
+  const cache = new ContactQueries({ contact: async () => wecom });
+  cache.reset("one");
+  assert.deepEqual(await load(cache, "one", "sim_wecom@openim"), {
+    privacy: null,
+    version: "wecom-v1",
+    remark: "Lin (Acme)",
+    remarkPending: false,
+    starred: true,
+    blocked: false,
+    labels: [],
+  });
 });
 
 test("missing contact privacy reads as none and pending privacy is retried", async () => {
@@ -372,4 +414,25 @@ test("contactSearchTransition opens request review for actionable or existing-co
   assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: stale }), null);
   assert.deepEqual(contactSearchTransition(discoveryPlain), { discovery: discoveryPlain });
   assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: null }), null);
+});
+
+test("contactSearchRequest passes groupId only for @openim members of ordinary @chatroom groups", () => {
+  assert.deepEqual(contactSearchRequest({ id: "788130@openim", groupId: "12345@chatroom" }, "ignored_alias"), {
+    query: "788130@openim",
+    groupId: "12345@chatroom",
+  });
+  // WeCom @im.chatroom groups must NOT pass groupId (daemon returns ordinary_group_required).
+  assert.equal(contactSearchRequest({ id: "788130@openim", groupId: "999@im.chatroom" }), "788130@openim");
+  assert.equal(contactSearchRequest({ id: "788130@openim", groupId: "@chatroom" }), "788130@openim");
+  assert.equal(contactSearchRequest({ id: "788130@openim" }), "788130@openim");
+  // WeCom customer service (@kefu.openim) must NOT pass groupId (daemon returns wecom_contact_required).
+  assert.equal(contactSearchRequest({ id: "support@kefu.openim", groupId: "12345@chatroom" }), "support@kefu.openim");
+  assert.equal(contactSearchRequest({ id: "support@kefu.openim", groupId: "999@im.chatroom" }), "support@kefu.openim");
+  // Ordinary contacts prefer alias over wxid and omit groupId.
+  assert.equal(contactSearchRequest({ id: "wxid_alice", groupId: "12345@chatroom" }, "alice_id"), "alice_id");
+  assert.equal(contactSearchRequest({ id: "wxid_alice", groupId: "12345@chatroom" }, null), "wxid_alice");
+
+  assert.match(contactDiscoveryError(new NativeApiError(409, "wecom_context_required")), /shared group/i);
+  assert.match(contactDiscoveryError(new NativeApiError(400, "contact_discovery_rejected")), /couldn’t|add|rejected|find/i);
+  assert.match(contactDiscoveryError(new Error("network")), /unavailable|try again|couldn’t/i);
 });

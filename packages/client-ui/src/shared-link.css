@@ -12,8 +12,40 @@
   white-space: normal;
 }
 a.shared-link-card:hover,
-button.shared-link-card:hover {
+button.shared-link-card:hover,
+.article-link-card:hover {
   border-color: var(--muted);
+}
+/* An article card stacks the link above its Read action. */
+.bubble.shared-link-card.article-link-card {
+  display: block;
+}
+.shared-link-main {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  color: inherit;
+  text-decoration: none;
+}
+.shared-link-main:focus-visible,
+.shared-link-read:focus-visible {
+  outline-offset: -2px;
+}
+.shared-link-read {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.shared-link-read:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 button.channels-video-card {
   font: inherit;
@@ -22,6 +54,7 @@ button.channels-video-card {
 }
 .shared-link-play {
   position: relative;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 34px;
@@ -66,12 +99,40 @@ button.channels-video-card {
   color: var(--muted);
   border-right: 1px solid var(--line);
 }
-.shared-link-art img {
+.shared-link-art img,
+.shared-link-art .media-frame {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.channels-video-card .shared-link-art {
+  background: #141517;
+  color: rgb(255 255 255 / 62%);
+}
+.channels-video-card .shared-link-art img {
+  object-fit: contain;
+}
+.shared-link-art-failed {
+  opacity: 0.72;
+}
+.shared-link-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.shared-link-retry:hover {
+  border-color: var(--muted);
 }
 .shared-link-art svg {
   width: 28px;
@@ -117,11 +178,15 @@ button.channels-video-card {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.shared-link-source > .shared-link-unavailable {
+  flex: none;
+}
 .shared-link-source > svg {
   flex: none;
 }
 @media (max-width: 480px) {
-  .bubble.shared-link-card {
+  .bubble.shared-link-card,
+  .shared-link-main {
     grid-template-columns: 56px minmax(0, 1fr);
   }
   .shared-link-copy {
@@ -130,6 +195,7 @@ button.channels-video-card {
 }
 .shared-link-duration {
   position: absolute;
+  z-index: 2;
   right: 4px;
   bottom: 4px;
   padding: 1px 5px;

@@ -374,13 +374,18 @@ struct MomentsServer {
     http: Arc<PngServer>,
     feed: std::sync::Mutex<Option<wechat_protocol::moments::TimelinePage>>,
     album: std::sync::Mutex<Option<wechat_protocol::moments::UserPage>>,
+    detail: std::sync::Mutex<Option<SnsObject>>,
     asked: std::sync::Mutex<Vec<crate::moments_upstream::MomentsRequest>>,
+    channels_video: std::sync::Mutex<Option<Vec<u8>>>,
+    channels_error: std::sync::Mutex<Option<String>>,
+    channels_asked: std::sync::Mutex<Vec<(u64, String)>>,
 }
 
 #[derive(Default)]
 struct PngServer {
     requests: std::sync::atomic::AtomicUsize,
     urls: std::sync::Mutex<Vec<String>>,
+    body_override: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 const PNG: &str =
@@ -406,11 +411,17 @@ impl wechat_protocol::transport::HttpTransport for PngServer {
         self.requests
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.urls.lock().unwrap().push(request.url.to_string());
+        let body = self
+            .body_override
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(png);
         Box::pin(async move {
             Ok(wechat_protocol::transport::HttpResponse {
                 status: 200,
                 headers: vec![],
-                body: png(),
+                body,
             })
         })
     }
@@ -429,12 +440,16 @@ impl crate::upstream::Upstream for MomentsServer {
         self.asked.lock().unwrap().push(request.clone());
         let feed = self.feed.lock().unwrap().clone();
         let album = self.album.lock().unwrap().clone();
-        match (request, feed, album) {
-            (MomentsRequest::Timeline(_), Some(page), _) => {
+        let detail = self.detail.lock().unwrap().clone();
+        match (request, feed, album, detail) {
+            (MomentsRequest::Timeline(_), Some(page), _, _) => {
                 return Ok(MomentsReply::Timeline(page))
             }
-            (MomentsRequest::UserPage(_), _, Some(page)) => {
+            (MomentsRequest::UserPage(_), _, Some(page), _) => {
                 return Ok(MomentsReply::UserPage(page))
+            }
+            (MomentsRequest::ObjectDetail(_), _, _, Some(object)) => {
+                return Ok(MomentsReply::ObjectDetail(Some(Box::new(object))))
             }
             _ => {}
         }
@@ -446,6 +461,33 @@ impl crate::upstream::Upstream for MomentsServer {
     }
     fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
         Some(self.http.clone())
+    }
+    fn fetch_channels_video(
+        &self,
+        _state: &mut AccountState,
+        post: &wechat_protocol::ChannelsPost,
+        _max_bytes: usize,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+        _progress: crate::upstream::media::Progress<'_>,
+    ) -> Result<wechat_protocol::media::ChannelsVideo> {
+        checkpoint()?;
+        self.channels_asked
+            .lock()
+            .unwrap()
+            .push((post.object_id, post.nonce.clone()));
+        if let Some(error) = self.channels_error.lock().unwrap().clone() {
+            anyhow::bail!("{error}");
+        }
+        let bytes = self
+            .channels_video
+            .lock()
+            .unwrap()
+            .clone()
+            .context("channels_video_missing")?;
+        Ok(wechat_protocol::media::ChannelsVideo {
+            bytes,
+            facts: wechat_protocol::media::ChannelsDownloadFacts::default(),
+        })
     }
 }
 
@@ -756,4 +798,286 @@ async fn a_stored_older_page_is_read_from_wechat_only_with_refresh() {
         (request.username.as_str(), request.max_id),
         ("wxid_friend", t(8))
     );
+}
+
+fn minimal_mp4() -> Vec<u8> {
+    fn atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(payload);
+        out
+    }
+    [
+        atom(b"ftyp", b"isom\0\0\0\0"),
+        atom(b"moov", &[0; 8]),
+        atom(b"mdat", &[1; 16]),
+    ]
+    .concat()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn channels_posts_expose_media_and_live_status_across_list_detail_and_refresh() {
+    let t = |n: u64| BIG + 100 + n;
+    let playable_content = concat!(
+        "<contentStyle>28</contentStyle><finderFeed>",
+        "<objectId>18446744073709551000</objectId>",
+        "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId>",
+        "<feedType>4</feedType><nickname>Studio</nickname><desc>Harbor dusk</desc>",
+        "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+        "<coverUrl>https://finder.invalid/playable.jpg</coverUrl>",
+        "<width>1080</width><height>1920</height><videoPlayDuration>96</videoPlayDuration>",
+        "</media></mediaList></finderFeed>",
+    );
+    let cover_only_content = concat!(
+        "<contentStyle>28</contentStyle><finderFeed>",
+        "<feedType>2</feedType><nickname>Gallery</nickname><desc>Photo set</desc>",
+        "<mediaCount>2</mediaCount><mediaList><media><mediaType>2</mediaType>",
+        "<coverUrl>https://finder.invalid/photos.jpg</coverUrl>",
+        "<width>720</width><height>960</height></media></mediaList></finderFeed>",
+    );
+    let live_content = concat!(
+        "<contentStyle>34</contentStyle><finderLive>",
+        "<finderLiveID>14539281726354910283</finderLiveID><nickname>Host</nickname>",
+        "<desc>Evening set</desc><liveStatus>1</liveStatus></finderLive>",
+    );
+    let server = Arc::new(MomentsServer::default());
+    let fresh_xml = format!(
+        "<TimelineObject><username>wxid_friend</username><contentDesc>fresh</contentDesc>\
+         <ContentObject>{playable_content}</ContentObject></TimelineObject>"
+    );
+    *server.detail.lock().unwrap() = Some(server_post(t(10), &fresh_xml));
+    let (_temporary, core) = fixture_with(server);
+
+    // Seed a stored feed page containing playable Channels, cover-only Channels, and Channels live.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core
+        .write_options("one", "moments-channels-fixture")
+        .unwrap();
+    let rows: Vec<_> = [
+        (t(5), "<contentStyle>2</contentStyle>"),
+        (t(4), playable_content),
+        (t(3), cover_only_content),
+        (t(2), live_content),
+    ]
+    .into_iter()
+    .map(|(id, content)| {
+        let xml = format!(
+            "<TimelineObject><username>wxid_friend</username><contentDesc>post</contentDesc>\
+             <ContentObject>{content}</ContentObject></TimelineObject>"
+        );
+        wechat_profile::stage_moment(
+            &MomentObject {
+                id,
+                create_time: 1_790_000_000,
+                object_desc: xml.into_bytes(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap()
+    })
+    .collect();
+    wechat_profile::apply_moments_page(&location, &keys, &MomentTimeline::Feed, 0, &rows, &options)
+        .unwrap();
+
+    let before = t(5).to_string();
+    let page = core
+        .moments_page(
+            "one",
+            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 3);
+
+    // Playable Channels video in list & cached detail.
+    let playable = &page.items[0];
+    assert_eq!(playable.kind, crate::MomentKind::Channels);
+    assert_eq!(playable.media.len(), 1);
+    assert_eq!(playable.media[0].kind, crate::MomentMediaKind::Video);
+    assert!(playable.media[0].full);
+    assert_eq!(
+        (
+            playable.media[0].width,
+            playable.media[0].height,
+            playable.media[0].duration_seconds
+        ),
+        (Some(1080), Some(1920), Some(96.0))
+    );
+    let cached_detail = core.moment("one", &t(4).to_string(), false).await.unwrap();
+    assert_eq!(cached_detail.media.len(), 1);
+    assert_eq!(cached_detail.media[0].kind, crate::MomentMediaKind::Video);
+    assert!(cached_detail.media[0].full);
+
+    // Cover-only Channels post in list.
+    let cover_only = &page.items[1];
+    assert_eq!(cover_only.kind, crate::MomentKind::Channels);
+    assert_eq!(cover_only.media.len(), 1);
+    assert_eq!(cover_only.media[0].kind, crate::MomentMediaKind::Image);
+    assert!(!cover_only.media[0].full);
+
+    // Channels live status in list & detail.
+    let live = &page.items[2];
+    assert_eq!(live.kind, crate::MomentKind::ChannelsLive);
+    assert_eq!(
+        live.share.as_ref().unwrap().live_status,
+        Some(crate::ChannelsLiveStatus::Live)
+    );
+
+    // Fresh server read (`refresh=true`) stages and exposes Channels media identically.
+    let refreshed = core.moment("one", &t(10).to_string(), true).await.unwrap();
+    assert_eq!(refreshed.kind, crate::MomentKind::Channels);
+    assert_eq!(refreshed.media.len(), 1);
+    assert_eq!(refreshed.media[0].kind, crate::MomentMediaKind::Video);
+    assert!(refreshed.media[0].full);
+    assert_eq!(refreshed.media[0].duration_seconds, Some(96.0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn channels_media_serves_cover_and_video_on_demand_without_writing_official_cache() {
+    let server = Arc::new(MomentsServer::default());
+    *server.channels_video.lock().unwrap() = Some(minimal_mp4());
+    let (_temporary, core) = fixture_with(server.clone());
+
+    let (playable, cover_only, private_cover, bad_scheme) =
+        (BIG + 201, BIG + 202, BIG + 203, BIG + 204);
+    store_post(
+        &core,
+        playable,
+        concat!(
+            "<contentStyle>28</contentStyle><finderFeed>",
+            "<objectId>18446744073709551000</objectId>",
+            "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId>",
+            "<feedType>4</feedType><nickname>Studio</nickname><desc>Clip</desc>",
+            "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+            "<coverUrl>http://finder.invalid/playable-cover.png</coverUrl>",
+            "<width>1080</width><height>1920</height><videoPlayDuration>96</videoPlayDuration>",
+            "</media></mediaList></finderFeed>",
+        ),
+    );
+    store_post(
+        &core,
+        cover_only,
+        concat!(
+            "<contentStyle>28</contentStyle><finderFeed>",
+            "<feedType>2</feedType><nickname>Gallery</nickname><desc>Photos</desc>",
+            "<mediaCount>2</mediaCount><mediaList><media><mediaType>2</mediaType>",
+            "<coverUrl>https://finder.invalid/cover-only.png</coverUrl>",
+            "</media></mediaList></finderFeed>",
+        ),
+    );
+    store_post(
+        &core,
+        private_cover,
+        concat!(
+            "<contentStyle>28</contentStyle><finderFeed><nickname>Bad</nickname>",
+            "<desc>Private</desc><mediaList><media>",
+            "<coverUrl>http://127.0.0.1/secret.png</coverUrl></media></mediaList></finderFeed>",
+        ),
+    );
+    store_post(
+        &core,
+        bad_scheme,
+        concat!(
+            "<contentStyle>28</contentStyle><finderFeed><nickname>Bad</nickname>",
+            "<desc>File</desc><mediaList><media>",
+            "<coverUrl>file:///etc/passwd</coverUrl></media></mediaList></finderFeed>",
+        ),
+    );
+
+    // Invalid / private cover URLs fail closed without contacting HTTP.
+    for id in [private_cover, bad_scheme] {
+        let error = core
+            .moment_media("one", &id.to_string(), 0, true)
+            .await
+            .err()
+            .unwrap();
+        assert!(codes::MOMENT_MEDIA_UNAVAILABLE.is(&error), "{error:#}");
+    }
+    assert!(server.http.urls.lock().unwrap().is_empty());
+
+    // Cover-only Channels post refuses full without contacting WeChat or HTTP.
+    let error = core
+        .moment_media("one", &cover_only.to_string(), 0, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENT_MEDIA_FULL_NOT_OFFERED.is(&error), "{error:#}");
+    assert!(server.http.urls.lock().unwrap().is_empty());
+    assert!(server.channels_asked.lock().unwrap().is_empty());
+
+    // Valid cover is upgraded to HTTPS and served as verified image.
+    let cover = core
+        .moment_media("one", &playable.to_string(), 0, true)
+        .await
+        .unwrap();
+    assert_eq!(cover.bytes, png());
+    assert_eq!(cover.media_type, "image/png");
+    assert_eq!(cover.source_database, "download");
+    assert_eq!(cover.source_table, "moments_channels");
+    assert_eq!(
+        *server.http.urls.lock().unwrap(),
+        vec!["https://finder.invalid/playable-cover.png"]
+    );
+
+    // Playable Channels post serves MP4 on demand via `fetch_channels_video`.
+    let video = core
+        .moment_media("one", &playable.to_string(), 0, false)
+        .await
+        .unwrap();
+    assert_eq!(video.bytes, minimal_mp4());
+    assert_eq!(video.media_type, "video/mp4");
+    assert_eq!(video.source_database, "download");
+    assert_eq!(video.source_table, "moments_channels");
+    assert_eq!(
+        *server.channels_asked.lock().unwrap(),
+        vec![(
+            18_446_744_073_709_551_000,
+            "12345678901234567890_0_38_12_4".to_owned()
+        )]
+    );
+
+    // Corrupt or non-image cover bytes map to `moments_media_integrity_failed` (never 500).
+    for bad_bytes in [
+        b"not-a-valid-image".as_slice(),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xae\x42\x60\x82".as_slice(),
+    ] {
+        *server.http.body_override.lock().unwrap() = Some(bad_bytes.to_vec());
+        let bad_cover = core
+            .moment_media("one", &playable.to_string(), 0, true)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            codes::MOMENTS_MEDIA_INTEGRITY_FAILED.is(&bad_cover),
+            "{bad_cover:#}"
+        );
+    }
+    *server.http.body_override.lock().unwrap() = None;
+
+    // Oversized Channels video maps to `moments_media_too_large`.
+    *server.channels_error.lock().unwrap() = Some("channels_media_too_large".into());
+    let too_large = core
+        .moment_media("one", &playable.to_string(), 0, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        codes::MOMENTS_MEDIA_TOO_LARGE.is(&too_large),
+        "{too_large:#}"
+    );
+    *server.channels_error.lock().unwrap() = None;
+
+    // Malformed non-MP4 payload from upstream fails container validation.
+    *server.channels_video.lock().unwrap() = Some(b"not-an-mp4".to_vec());
+    let bad = core
+        .moment_media("one", &playable.to_string(), 0, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENTS_MEDIA_INTEGRITY_FAILED.is(&bad), "{bad:#}");
+
+    // Neither cover nor video writes unknown files into official `cache/Sns/`.
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    assert!(!location.root().join("cache").exists());
 }

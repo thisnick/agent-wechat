@@ -3,6 +3,7 @@ import { formatRoute, parseRoute, type Route } from "./routes.ts";
 
 type Environment = Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">;
 type Entry = { from?: string } | null;
+export type NavigationGuard = (route: Route | null, proceed: () => void) => boolean;
 
 /**
  * The address bar as a small store. `push` adds a history entry, `replace`
@@ -12,50 +13,137 @@ type Entry = { from?: string } | null;
  */
 export function createRouter(win: Environment) {
   const listeners = new Set<() => void>();
+  const guards = new Set<NavigationGuard>();
+  let listening = false;
+  let lastHash = win.location?.hash ?? "";
+  let lastState: unknown = win.history?.state;
+  let bypassExternal = false;
+
   const notify = () => {
     for (const listener of [...listeners]) listener();
   };
   const hash = () => win.location.hash;
   const from = () => (win.history.state as Entry)?.from;
-  function subscribe(listener: () => void): () => void {
-    if (!listeners.size) {
-      win.addEventListener("hashchange", notify);
-      win.addEventListener("popstate", notify);
+  function blocked(route: Route | null, proceed: () => void): boolean {
+    for (const fn of [...guards]) {
+      if (fn(route, proceed)) return true;
     }
+    return false;
+  }
+  const handleExternal = () => {
+    const nextHash = hash();
+    if (nextHash === lastHash) {
+      bypassExternal = false;
+      return;
+    }
+    if (bypassExternal) {
+      bypassExternal = false;
+      lastHash = nextHash;
+      lastState = win.history.state;
+      notify();
+      return;
+    }
+    const nextRoute = parseRoute(nextHash);
+    const proceed = () => {
+      if (listening) bypassExternal = true;
+      win.history.back();
+    };
+    if (blocked(nextRoute, proceed)) {
+      win.history.pushState(lastState, "", lastHash);
+      return;
+    }
+    lastHash = nextHash;
+    lastState = win.history.state;
+    notify();
+  };
+  function syncWindowListeners(): void {
+    const want = listeners.size > 0 || guards.size > 0;
+    if (want === listening) return;
+    listening = want;
+    if (want) {
+      lastHash = hash();
+      lastState = win.history.state;
+      win.addEventListener("hashchange", handleExternal);
+      win.addEventListener("popstate", handleExternal);
+    } else {
+      bypassExternal = false;
+      win.removeEventListener("hashchange", handleExternal);
+      win.removeEventListener("popstate", handleExternal);
+    }
+  }
+  function guard(fn: NavigationGuard): () => void {
+    guards.add(fn);
+    syncWindowListeners();
+    return () => {
+      guards.delete(fn);
+      syncWindowListeners();
+    };
+  }
+  function subscribe(listener: () => void): () => void {
     listeners.add(listener);
+    syncWindowListeners();
     return () => {
       listeners.delete(listener);
-      if (!listeners.size) {
-        win.removeEventListener("hashchange", notify);
-        win.removeEventListener("popstate", notify);
-      }
+      syncWindowListeners();
     };
   }
   function push(route: Route): void {
     const next = formatRoute(route);
     if (next === hash()) return;
-    win.history.pushState({ from: hash() } satisfies Entry, "", next);
-    notify();
+    const commit = () => {
+      if (next === hash()) return;
+      const entry: Entry = { from: hash() };
+      bypassExternal = false;
+      win.history.pushState(entry, "", next);
+      lastHash = next;
+      lastState = entry;
+      notify();
+    };
+    if (blocked(route, commit)) return;
+    commit();
   }
+  /** Rewrites the current entry without invoking user navigation guards (used for forced redirects and post-save updates). */
   function replace(route: Route): void {
     const next = formatRoute(route);
     if (next === hash()) return;
+    bypassExternal = false;
     win.history.replaceState(win.history.state, "", next);
+    lastHash = next;
+    lastState = win.history.state;
     notify();
   }
   /** Leaves a view for `route`: real Back when the previous entry is that route, else a replacement. */
   function up(route: Route): void {
     const target = formatRoute(route);
     if (target === hash()) return;
-    if (from() === target) win.history.back();
-    else replace(route);
+    const commit = () => {
+      if (target === hash()) return;
+      if (from() === target) {
+        if (listening) bypassExternal = true;
+        win.history.back();
+      } else {
+        replace(route);
+      }
+    };
+    if (blocked(route, commit)) return;
+    commit();
   }
   /** Goes back to where this entry was opened from, or to `fallback` for an entry opened directly. */
   function back(fallback: Route): void {
-    if (from() !== undefined) win.history.back();
-    else replace(fallback);
+    const prev = from();
+    const targetRoute = prev !== undefined ? (parseRoute(prev) ?? fallback) : fallback;
+    const commit = () => {
+      if (from() !== undefined) {
+        if (listening) bypassExternal = true;
+        win.history.back();
+      } else {
+        replace(fallback);
+      }
+    };
+    if (blocked(targetRoute, commit)) return;
+    commit();
   }
-  return { subscribe, hash, push, replace, up, back };
+  return { subscribe, guard, hash, push, replace, up, back };
 }
 
 export type Router = ReturnType<typeof createRouter>;

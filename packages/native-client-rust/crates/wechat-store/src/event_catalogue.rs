@@ -108,6 +108,8 @@ event_kinds! {
     MomentNoticeCommitted = "moment_notice.committed", Consumer;
     /// A Moments notice was removed.
     MomentNoticeRemoved = "moment_notice.removed", Consumer;
+    /// Moments notices were marked read, here or on another device.
+    MomentNoticeRead = "moment_notice.read", Consumer;
     /// The persistent connection to WeChat connected or is reconnecting.
     AccountPush = "account.push", Diagnostic;
     /// Sync commands could not be projected into the profile.

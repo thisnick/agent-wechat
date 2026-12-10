@@ -61,6 +61,10 @@ mod moments_album;
 mod moments_comments;
 pub use moments_comments::MomentCommentInput;
 mod moments_media;
+pub use moments_media::{
+    etag_matches, parse_byte_range_u64, MomentMediaRangeRequest, MomentMediaStream,
+    MomentStreamBody,
+};
 mod moments_notices;
 pub use moments_notices::MomentNoticeQuery;
 mod moments_reactions;

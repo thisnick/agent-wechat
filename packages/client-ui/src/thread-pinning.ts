@@ -15,13 +15,17 @@ export type PreferenceState<K extends Field> = Record<K, boolean | null> & {
   announcement: string;
 };
 
-function confirmedPreference(operation: NativeOperation | undefined, field: Field): boolean {
+export function confirmedPreference(operation: NativeOperation | undefined, field: Field | "folded"): boolean {
   const result = operation?.result as Record<string, unknown> | undefined;
-  return (
-    operation?.state === "succeeded" &&
-    result?.remoteOutcome === "accepted" &&
-    (result.profileProjection === "complete" || (field === "muted" && result.profileProjection === "partial"))
-  );
+  if (operation?.state !== "succeeded") return false;
+  if (operation.kind === "contact_mutation") {
+    return (
+      (result?.remoteOutcome === "accepted" || (result?.remoteOutcome === "not_applicable" && result.changed === false)) &&
+      (result?.profileProjection === "complete" || result?.profileProjection === "superseded")
+    );
+  }
+  const remoteSettled = result?.remoteOutcome === "accepted" || (result?.remoteOutcome === "not_applicable" && result.changed === false);
+  return remoteSettled && (result?.profileProjection === "complete" || (field === "muted" && result?.profileProjection === "partial"));
 }
 
 /** One view of canonical state and the shared account/target mutation receipt. */

@@ -179,6 +179,7 @@ export async function startStack({ binary = simulatorBinary(), dataDir } = {}) {
       const { upstream, controlToken } = current();
       const response = await post(`${upstream}/control`, controlToken, body);
       if (!response.ok) throw new Error(`Simulator control ${JSON.stringify(body.op)} failed (${response.status})`);
+      return response.json().catch(() => undefined);
     },
     async clock() {
       const { upstream, controlToken } = current();

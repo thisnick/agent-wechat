@@ -2,7 +2,8 @@
 use super::*;
 
 pub(super) use wechat_protocol::read_control::{
-    parse_remote_thread_entry_read, parse_remote_thread_exit_read, parse_remote_thread_read,
+    parse_remote_moment_notices_read, parse_remote_thread_entry_read,
+    parse_remote_thread_exit_read, parse_remote_thread_read, RemoteMomentNoticesRead,
     RemoteThreadRead,
 };
 
@@ -112,4 +113,55 @@ impl Core {
             .put_runtime(account, &partial, &serde_json::to_vec(&result)?)?;
         Ok(())
     }
+
+    /// Apply a cross-device `MomentsUnreadMsgStatus` control (AddMsg type 51,
+    /// opcode 7) to `sns/sns.db`, emit `moment_notice.read` once per receipt,
+    /// and record the command receipt in the same sidecar transaction.
+    ///
+    /// Returns `Ok(false)` when the optional `sns/sns.db` refuses the write
+    /// (unsupported table layout/trigger, resource limit, or key/open failure)
+    /// so the caller skips the control cleanly instead of holding the NewSync
+    /// message cursor.
+    pub(super) fn apply_remote_moment_notices_read(
+        &self,
+        account: &str,
+        read: &RemoteMomentNoticesRead,
+        receipt: &str,
+    ) -> Result<bool> {
+        let options = self.write_options(account, receipt)?;
+        let (location, keys) = self.profile_location_keys(account)?;
+        let applied =
+            match wechat_profile::apply_moment_notices_read(&location, &keys, read.up_to, &options)
+            {
+                Ok(applied) => applied,
+                Err(error) if sns_read_control_refused(&error) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+        self.store.append_event_once_and_put(
+            account,
+            &format!("remote-moment-notices-read:{receipt}"),
+            &crate::MomentNoticeReadEvent {
+                origin: crate::MomentNoticeReadOrigin::Remote,
+                up_to: read.up_to,
+                updated: applied.updated,
+            },
+            receipt,
+            b"1",
+        )?;
+        Ok(true)
+    }
+}
+
+/// Whether a profile failure on optional `sns/sns.db` should cause an incoming
+/// Moments notice read control to be skipped instead of holding the account's
+/// NewSync batch and message cursor.
+fn sns_read_control_refused(error: &wechat_profile::ProfileError) -> bool {
+    matches!(
+        error,
+        wechat_profile::ProfileError::UnsupportedSchema(_)
+            | wechat_profile::ProfileError::ResourceLimit
+            | wechat_profile::ProfileError::KeyUnavailable(_)
+            | wechat_profile::ProfileError::KeyMismatch(_)
+            | wechat_profile::ProfileError::DatabaseOpen(_)
+    )
 }

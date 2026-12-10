@@ -509,13 +509,13 @@ export const contactScenes = [
         if (path.endsWith("/search/contacts")) lookups++;
         if (request.method() === "GET" && /\/contacts\/[^/]+$/.test(path)) privacyReads++;
       });
-      await page.getByRole("complementary", { name: "Conversation details" }).getByRole("button", { name: "Details", exact: true }).click();
+      await page.getByRole("complementary", { name: "Conversation details" }).getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       const card = page.getByRole("dialog", { name: "Contact details" });
       await expect(card.getByText("Contact", { exact: true })).toHaveCount(0);
       await expect(card.getByText("On WeChat", { exact: true })).toHaveCount(0);
       await expect(card.locator(".contact-detail-identity p")).toHaveCount(name === "non-contact" ? 1 : 0);
       if (name === "non-contact") await expect(card.locator(".contact-detail-identity p")).toHaveText("Not friends yet");
-      await expect(card.getByRole("radio")).toHaveCount(0);
+      await expect(card.getByRole("switch")).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Remove contact", exact: true })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
@@ -523,7 +523,7 @@ export const contactScenes = [
       if (name === "unknown-contact-add") {
         await card.getByRole("button", { name: "Add contact", exact: true }).click();
         await expect(card.getByRole("textbox", { name: "Friend request message" })).toBeVisible();
-        await expect(card.getByRole("radio", { name: "Full access", exact: true })).toBeVisible();
+        await expect(card.getByRole("switch", { name: "Chats only", exact: true })).toBeVisible();
         await expect(card.getByRole("button", { name: "Send request", exact: true })).toBeDisabled();
         expect(lookups).toBe(1);
       }
@@ -854,10 +854,10 @@ export const contactScenes = [
       await hideMine.check();
       await expect(status).toHaveText("Saving…");
       await saved(1);
-      await dialog.getByRole("radio", { name: "Chats Only", exact: true }).check();
+      await dialog.getByRole("switch", { name: "Chats only", exact: true }).check();
       await expect(hideMine).toHaveCount(0);
       await saved(2);
-      await dialog.getByRole("radio", { name: "Full access", exact: true }).check();
+      await dialog.getByRole("switch", { name: "Chats only", exact: true }).uncheck();
       await expect(hideMine).toBeChecked();
       await saved(3);
       await expect(status).toBeEmpty({ timeout: 5_000 });
@@ -924,13 +924,13 @@ export const contactScenes = [
       await page.getByRole("button", { name: "Review request", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Contact details" });
       await dialog.getByRole("switch", { name: "Hide My Posts", exact: true }).check();
-      await dialog.getByRole("radio", { name: "Chats Only", exact: true }).check();
+      await dialog.getByRole("switch", { name: "Chats only", exact: true }).check();
       await dialog.getByRole("button", { name: "Accept request", exact: true }).click();
       await expect(dialog.locator(".contact-change-status")).toContainText("Request accepted");
       await expect(dialog.getByRole("button", { name: "Accept request", exact: true })).toHaveCount(0);
       await expect(dialog.getByRole("button", { name: "Message", exact: true })).toBeVisible();
-      await expect(dialog.getByRole("radio", { name: "Chats Only", exact: true })).toBeChecked();
-      await expect(dialog.getByRole("radio", { name: "Full access", exact: true })).toBeEnabled();
+      await expect(dialog.getByRole("switch", { name: "Chats only", exact: true })).toBeChecked();
+      await expect(dialog.getByRole("switch", { name: "Chats only", exact: true })).toBeEnabled();
     },
   },
   {
@@ -945,7 +945,9 @@ export const contactScenes = [
       await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
     },
     actions: async ({ page, expect }) => {
-      await page.getByRole("complementary", { name: "Conversation details" }).getByRole("button", { name: "Details", exact: true }).click();
+      const panel = page.getByRole("complementary", { name: "Conversation details" });
+      await expect(panel.getByText("sim_mei", { exact: true })).toHaveCount(0);
+      await panel.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Contact details" });
       const hideTheirPosts = dialog.getByRole("switch", { name: "Hide Their Posts", exact: true });
       await expect(hideTheirPosts).toBeVisible();

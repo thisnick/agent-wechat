@@ -1,7 +1,7 @@
 use super::*;
 use crate::favorites_cli::media::{run_media, FavoriteMediaArgs};
 use axum::{
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Query as AxumQuery, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -17,9 +17,10 @@ use std::{
 };
 use wechat_api::contracts::NativeMediaAssets;
 use wechat_core::{
-    downloads::extract_zip_file_to_new_dir, Favorite, FavoriteDataItem, FavoriteDataType,
-    FavoriteMediaTransferRequest, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteType,
-    MediaAsset, MediaJob, MediaKind, MediaVariant, FAVORITE_NOTE_BODY_HTML_ID,
+    downloads::extract_zip_file_to_new_dir, Favorite, FavoriteChannels, FavoriteChannelsKind,
+    FavoriteDataItem, FavoriteDataType, FavoriteMediaTransferRequest, FavoriteSource,
+    FavoriteStatus, FavoriteSummary, FavoriteType, MediaAsset, MediaJob, MediaKind, MediaVariant,
+    FAVORITE_NOTE_BODY_HTML_ID,
 };
 
 #[derive(Clone)]
@@ -48,10 +49,12 @@ struct MockJobState {
 struct MockFavServer {
     favorites: BTreeMap<u32, Favorite>,
     item_assets: BTreeMap<(u32, String), Vec<String>>,
+    channels_content: BTreeMap<(u32, String), (StatusCode, String, Vec<u8>)>,
     assets: Arc<Mutex<BTreeMap<String, MockAssetSpec>>>,
     jobs: Arc<Mutex<BTreeMap<String, MockJobState>>>,
     media_list_calls: Arc<AtomicUsize>,
     transfer_calls: Arc<AtomicUsize>,
+    channels_calls: Arc<AtomicUsize>,
     seen_transfer_requests: Arc<Mutex<Vec<(u32, String, FavoriteMediaTransferRequest)>>>,
 }
 
@@ -122,6 +125,7 @@ fn make_favorite(
         location: None,
         data_items,
         chat_history: None,
+        channels: None,
     }
 }
 
@@ -410,9 +414,45 @@ async fn handle_get_content(
         .into_response()
 }
 
+async fn handle_channels_content(
+    State(s): State<MockFavServer>,
+    AxumPath((_a, id)): AxumPath<(String, u32)>,
+    AxumQuery(params): AxumQuery<BTreeMap<String, String>>,
+) -> Response {
+    s.channels_calls.fetch_add(1, Ordering::SeqCst);
+    let variant = params
+        .get("variant")
+        .cloned()
+        .unwrap_or_else(|| "full".into());
+    match s.channels_content.get(&(id, variant)) {
+        Some((status, mime, bytes)) if status.is_success() => (
+            *status,
+            [
+                (header::CONTENT_TYPE, mime.clone()),
+                (header::CONTENT_LENGTH, bytes.len().to_string()),
+                (header::ETAG, format!("\"{}\"", sha256_hex(bytes))),
+            ],
+            bytes.clone(),
+        )
+            .into_response(),
+        Some((status, code, _)) => {
+            (*status, Json(json!({"error": {"code": code}}))).into_response()
+        }
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": {"code": "moment_media_unavailable"}})),
+        )
+            .into_response(),
+    }
+}
+
 async fn start_mock_server(state: MockFavServer) -> (Remote, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route("/v1/accounts/{a}/favorites/{id}", get(handle_get_favorite))
+        .route(
+            "/v1/accounts/{a}/favorites/{id}/channels/content",
+            get(handle_channels_content),
+        )
         .route(
             "/v1/accounts/{a}/favorites/{id}/items/{data_id}/media",
             get(handle_list_media),
@@ -1233,6 +1273,152 @@ async fn favorites_download_cached_only_exits_9_and_wait_timeout_exits_7() {
     assert_eq!(timed_out["clientWaitExpired"], true);
     assert_eq!(outcome::result_exit(&timed_out), 7);
     assert!(!slow_out.exists());
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn channels_favorites_work_in_media_and_download_commands() {
+    let mut mock = MockFavServer::default();
+    let cover_bytes = b"\xff\xd8\xff\xe0channels-cover".to_vec();
+    let video_bytes = b"\x00\x00\x00\x18ftypisomchannels-mp4".to_vec();
+    let mut video_fav = make_favorite(70, FavoriteType::Channels, Some("Coastal Video"), vec![]);
+    video_fav.channels = Some(FavoriteChannels {
+        kind: FavoriteChannelsKind::Video,
+        object_id: Some("14200000000000000888".into()),
+        author: Some("Coastal Trails".into()),
+        description: Some("Morning fog".into()),
+        duration_seconds: Some(96),
+        width: Some(720),
+        height: Some(1280),
+        live_status: None,
+        has_cover: true,
+        playable: true,
+    });
+    mock.add_favorite(video_fav);
+    mock.channels_content.insert(
+        (70, "thumb".into()),
+        (StatusCode::OK, "image/jpeg".into(), cover_bytes.clone()),
+    );
+    mock.channels_content.insert(
+        (70, "full".into()),
+        (StatusCode::OK, "video/mp4".into(), video_bytes.clone()),
+    );
+    let mut live_fav = make_favorite(71, FavoriteType::Channels, Some("Ended Live"), vec![]);
+    live_fav.channels = Some(FavoriteChannels {
+        kind: FavoriteChannelsKind::Live,
+        object_id: Some("14200000000000000889".into()),
+        author: Some("Studio".into()),
+        description: Some("Acoustic set".into()),
+        duration_seconds: None,
+        width: None,
+        height: None,
+        live_status: Some(wechat_core::ChannelsLiveStatus::Ended),
+        has_cover: false,
+        playable: false,
+    });
+    mock.add_favorite(live_fav);
+
+    let channels_calls = mock.channels_calls.clone();
+    let (remote, server) = start_mock_server(mock).await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    // `wx favorites media` reports availability without downloading when --output is omitted.
+    let info = run_media(
+        &remote,
+        FavoriteMediaArgs {
+            id: 70,
+            item: None,
+            quality: "best".into(),
+            output: None,
+            cached_only: false,
+            detach: false,
+            wait: 20,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(info["state"], "available");
+    assert_eq!(info["variant"], "full");
+    assert_eq!(info["playable"], true);
+    assert_eq!(channels_calls.load(Ordering::SeqCst), 0);
+
+    // Streams cover (`--quality thumbnail`) and video (`--quality original`) to disk.
+    let thumb_path = tmp.path().join("cover.jpg");
+    run_media(
+        &remote,
+        FavoriteMediaArgs {
+            id: 70,
+            item: None,
+            quality: "thumbnail".into(),
+            output: Some(thumb_path.clone()),
+            cached_only: false,
+            detach: false,
+            wait: 20,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&thumb_path).unwrap(), cover_bytes);
+
+    let video_path = tmp.path().join("clip.mp4");
+    run_media(
+        &remote,
+        FavoriteMediaArgs {
+            id: 70,
+            item: None,
+            quality: "original".into(),
+            output: Some(video_path.clone()),
+            cached_only: false,
+            detach: false,
+            wait: 20,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&video_path).unwrap(), video_bytes);
+
+    // Non-playable live favorite without cover fails with exit 9.
+    let err = run_media(
+        &remote,
+        FavoriteMediaArgs {
+            id: 71,
+            item: None,
+            quality: "best".into(),
+            output: None,
+            cached_only: false,
+            detach: false,
+            wait: 20,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(outcome::describe(&err).exit, 9);
+
+    // `wx favorites download --dry-run` previews Channels video + unsupported ended live.
+    let mut preview_args = dl_args(vec![70, 71], None);
+    preview_args.dry_run = true;
+    let preview = run_download(&remote, preview_args).await.unwrap();
+    assert_eq!(preview["summary"]["totalItems"], 2);
+    assert_eq!(preview["summary"]["includedItems"], 1);
+    assert_eq!(preview["summary"]["skippedItems"], 1);
+
+    // `wx favorites download --wait 0` honors the wait bound for Channels favorites without streaming.
+    let before_wait0 = channels_calls.load(Ordering::SeqCst);
+    let mut wait0_args = dl_args(vec![70], Some(tmp.path().join("wait0.mp4")));
+    wait0_args.wait = 0;
+    let wait0_res = run_download(&remote, wait0_args).await.unwrap();
+    assert_eq!(wait0_res["state"], "preparing");
+    assert_eq!(wait0_res["clientWaitExpired"], true);
+    assert_eq!(channels_calls.load(Ordering::SeqCst), before_wait0);
+
+    // `wx favorites download` saves single Channels video to raw MP4 file.
+    let dl_path = tmp.path().join("downloaded.mp4");
+    let res = run_download(&remote, dl_args(vec![70], Some(dl_path.clone())))
+        .await
+        .unwrap();
+    assert_eq!(res["state"], "ready");
+    assert_eq!(std::fs::read(&dl_path).unwrap(), video_bytes);
 
     server.abort();
 }

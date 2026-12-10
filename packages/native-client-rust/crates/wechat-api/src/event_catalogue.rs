@@ -71,6 +71,7 @@ pub(crate) fn payloads() -> Vec<Payload> {
         payload::<wechat_store::MetadataChangedEvent>(),
         declared_elsewhere::<wechat_core::MomentNotice>(),
         declared_elsewhere::<wechat_core::MomentNoticeRemoved>(),
+        payload::<wechat_core::MomentNoticeReadEvent>(),
     ]
 }
 
@@ -97,6 +98,7 @@ pub(crate) fn declarations() -> Vec<String> {
         wechat_core::FavoritesReport::decl(),
         wechat_store::StickerCollectionId::decl(),
         wechat_store::MetadataKind::decl(),
+        wechat_core::MomentNoticeReadOrigin::decl(),
     ];
     declarations.extend(
         payloads()

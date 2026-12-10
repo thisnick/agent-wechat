@@ -158,7 +158,19 @@ async fn capabilities(
                 "voice": wechat_core::MediaKind::Image.max_source_bytes(),
                 "video": wechat_core::MediaKind::Image.max_source_bytes(),
             },
-            "groupMutations": ["create", "rename", "leave", "add_members", "remove_members", "my_name", "clear_announcement"],
+            "groupMutations": [
+                "create",
+                "rename",
+                "leave",
+                "add_members",
+                "remove_members",
+                "my_name",
+                "remark",
+                "save_to_contacts",
+                "set_announcement",
+                "clear_announcement"
+            ],
+            "groupQrCode": true,
             "groupMutationScope": "admin",
             "groupCreateMinSelectedMembers": 2,
             "groupMutationMaxSelectedMembers": 40,
@@ -193,7 +205,19 @@ async fn capabilities(
         "logout": true,
         "savedDeviceLogin": true,
         "profileKeysConfigured": app.core.store.keys_file(&a)?.is_some(),
-        "groupMutations": ["create", "rename", "leave", "add_members", "remove_members", "my_name", "clear_announcement"],
+        "groupMutations": [
+            "create",
+            "rename",
+            "leave",
+            "add_members",
+            "remove_members",
+            "my_name",
+            "remark",
+            "save_to_contacts",
+            "set_announcement",
+            "clear_announcement"
+        ],
+        "groupQrCode": true,
         "groupMutationScope": "admin",
         "groupCreateMinSelectedMembers": 2,
         "groupMutationMaxSelectedMembers": 40,
@@ -231,9 +255,11 @@ async fn logout(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "login")?;
     let key = idempotency_key(&headers)?;
+    let op = app.core.logout(&a, key).await?;
+    app.media_tickets.clear_account(&a);
     Ok((
         StatusCode::ACCEPTED,
-        Json(serde_json::to_value(app.core.logout(&a, key).await?).map_err(anyhow::Error::from)?),
+        Json(serde_json::to_value(op).map_err(anyhow::Error::from)?),
     ))
 }
 async fn forget(
@@ -248,12 +274,11 @@ async fn forget(
         return Err(ApiError(StatusCode::BAD_REQUEST, "confirmation_required"));
     }
     let key = idempotency_key(&headers)?;
+    let op = app.core.forget_credentials(&a, key).await?;
+    app.media_tickets.clear_account(&a);
     Ok((
         StatusCode::ACCEPTED,
-        Json(
-            serde_json::to_value(app.core.forget_credentials(&a, key).await?)
-                .map_err(anyhow::Error::from)?,
-        ),
+        Json(serde_json::to_value(op).map_err(anyhow::Error::from)?),
     ))
 }
 /// Options for finding a send by its idempotency key.

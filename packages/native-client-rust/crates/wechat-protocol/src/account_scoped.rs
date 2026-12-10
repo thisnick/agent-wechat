@@ -449,6 +449,9 @@ impl AsyncAccountRequest {
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(
+        /// Tell other devices of this account that Moments notices were read.
+        notify_moment_notices_read(request: &crate::MomentNoticesReadNotification) -> crate::SessionReadReply);
+    scoped!(
         /// Read the account's Favorites storage usage and configuration.
         favorites_info() -> crate::favorites::FavoritesInfo);
     scoped!(

@@ -10,8 +10,8 @@ use std::{
 use wechat_core::moments_upstream::{MomentsReply, MomentsRequest};
 use wechat_core::upstream::{LoginChallenge, PushConnection, Upstream, UpstreamKind};
 use wechat_protocol::{
-    moments,
-    push::{Notification, SYNC_NOTIFY_COMMAND},
+    favorites, moments,
+    push::{Notification, FAVORITES_NOTIFY_COMMAND, SYNC_NOTIFY_COMMAND},
     wire::{Heartbeat, SyncBatch, TextSendResult},
     AccountState, DeviceProfile, LoginStatus, NativeOptions,
 };
@@ -181,10 +181,36 @@ impl Upstream for SimulatorUpstream {
             service_code: 0,
         })
     }
+    fn notify_moment_notices_read(
+        &self,
+        state: &mut AccountState,
+        notification: &wechat_protocol::MomentNoticesReadNotification,
+    ) -> Result<wechat_protocol::SessionReadReply> {
+        let _: serde_json::Value = self.rpc(&Request::MomentNoticesRead {
+            session: self.session(state)?,
+            notification: notification.clone(),
+        })?;
+        Ok(wechat_protocol::SessionReadReply {
+            accepted: true,
+            service_code: 0,
+        })
+    }
     fn lookup_contacts_raw(&self, state: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
         self.rpc(&Request::Contacts {
             session: self.session(state)?,
             ids: ids.to_vec(),
+        })
+    }
+    fn lookup_openim_contact_raw(
+        &self,
+        state: &mut AccountState,
+        username: &str,
+        _room: Option<&str>,
+        _ticket: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        self.rpc(&Request::OpenImContact {
+            session: self.session(state)?,
+            username: username.into(),
         })
     }
     fn download_avatar(&self, state: &mut AccountState, source: &str) -> Result<Vec<u8>> {
@@ -229,6 +255,152 @@ impl Upstream for SimulatorUpstream {
     fn answers_moments(&self) -> bool {
         true
     }
+    fn answers_openim(&self) -> bool {
+        true
+    }
+    fn answers_favorites(&self) -> bool {
+        true
+    }
+    fn favorites_info(&self, state: &mut AccountState) -> Result<favorites::FavoritesInfo> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Info,
+        })
+    }
+    fn favorites_sync_page(
+        &self,
+        state: &mut AccountState,
+        selector: favorites::FavoriteSyncSelector,
+        key: &[u8],
+        scene: favorites::FavoriteSyncScene,
+    ) -> Result<favorites::FavoriteSyncPage> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::SyncPage {
+                selector,
+                key: key.to_vec(),
+                scene,
+            },
+        })
+    }
+    fn favorites_batch_get(
+        &self,
+        state: &mut AccountState,
+        ids: &[u32],
+    ) -> Result<favorites::FavoriteBatch> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::BatchGet { ids: ids.to_vec() },
+        })
+    }
+    fn favorites_delete(
+        &self,
+        state: &mut AccountState,
+        ids: &[u32],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Delete { ids: ids.to_vec() },
+        })
+    }
+    fn favorites_bind_tags(
+        &self,
+        state: &mut AccountState,
+        bindings: &[favorites::FavoriteTagBinding],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::BindTags {
+                bindings: bindings.to_vec(),
+            },
+        })
+    }
+    fn favorites_rename_tags(
+        &self,
+        state: &mut AccountState,
+        renames: &[favorites::FavoriteTagRename],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::RenameTags {
+                renames: renames.to_vec(),
+            },
+        })
+    }
+    fn favorites_delete_tags(
+        &self,
+        state: &mut AccountState,
+        ids: &[u32],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::DeleteTags { ids: ids.to_vec() },
+        })
+    }
+    fn favorites_add(
+        &self,
+        state: &mut AccountState,
+        request: &favorites::FavoriteAddRequest,
+    ) -> Result<favorites::FavoriteAddReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Add {
+                request: request.clone(),
+            },
+        })
+    }
+    fn favorites_check_fast_upload(
+        &self,
+        state: &mut AccountState,
+        checks: &[favorites::FavoriteFastUploadCheck],
+    ) -> Result<Vec<favorites::FavoriteFastUploadResult>> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::CheckFastUpload {
+                checks: checks.to_vec(),
+            },
+        })
+    }
+    fn favorites_upload(
+        &self,
+        state: &mut AccountState,
+        prepared: &favorites::PreparedFavoriteSource,
+    ) -> Result<favorites::FavoriteCdnFile> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Upload {
+                file_type: prepared.file_type,
+                file_key: prepared.file_key.clone(),
+                aes_key_hex: prepared.key_hex(),
+                digest: prepared.digest.clone(),
+            },
+        })
+    }
+    fn favorites_touch(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        update_time: u32,
+    ) -> Result<favorites::FavoriteTouchReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Touch { id, update_time },
+        })
+    }
+    fn favorites_edit(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        xml: &str,
+    ) -> Result<favorites::FavoriteEditReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Edit {
+                id,
+                xml: xml.to_owned(),
+            },
+        })
+    }
     /// The sync, one post, likes, comments, unlikes and comment deletions,
     /// publishing and deleting the account's own posts, and feed and album
     /// pages; the Moments CDN (upload routes and uploads) is not simulated.
@@ -243,6 +415,8 @@ impl Upstream for SimulatorUpstream {
                 client_id: comment.client_id.clone(),
                 text: (comment.kind == moments::CommentKind::Comment)
                     .then(|| comment.content.clone()),
+                reply_comment_id: comment.reply.as_ref().map(|r| r.comment_id),
+                reply_username: comment.reply.as_ref().map(|r| r.username.clone()),
             },
             MomentsRequest::ObjectOp(id, moments::ObjectOp::Delete) => {
                 MomentsRpc::DeletePost { id: *id }
@@ -292,6 +466,35 @@ impl Upstream for SimulatorUpstream {
                 MomentsReply::ObjectOp
             }
         })
+    }
+    /// Only the synthetic article pages are served: no request leaves the process.
+    fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
+        Some(Arc::new(crate::article_fixture::Pages))
+    }
+    fn resolve_web_a8key(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
+    ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        self.validate_state(state)?;
+        crate::article_fixture::authorize(request)
+    }
+    fn simulator_moment_media(
+        &self,
+        state: &mut AccountState,
+        source: &wechat_protocol::moments::SnsMediaSource,
+        variant: wechat_profile::MomentMediaVariant,
+    ) -> Result<Option<Vec<u8>>> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let encoded: String = self.rpc(&Request::Moments {
+            session: self.session(state)?,
+            request: MomentsRpc::Media {
+                url: source.url.clone(),
+                thumb: variant == wechat_profile::MomentMediaVariant::Thumb,
+                video: variant == wechat_profile::MomentMediaVariant::Video,
+            },
+        })?;
+        Ok(Some(STANDARD.decode(encoded)?))
     }
     fn download_sticker(
         &self,
@@ -661,11 +864,22 @@ impl PushConnection for SimulatorPush {
                 moments::SYNC_SELECTOR
             } else {
                 0
+            }
+            | if reply.openim {
+                wechat_protocol::openim::OPENIM_SELECTOR
+            } else {
+                0
             };
         if selector != 0 {
             return Ok(Some(Notification {
                 command: SYNC_NOTIFY_COMMAND,
                 selector,
+            }));
+        }
+        if reply.favorites {
+            return Ok(Some(Notification {
+                command: FAVORITES_NOTIFY_COMMAND,
+                selector: 0,
             }));
         }
         std::thread::sleep(timeout.min(Duration::from_millis(100)));

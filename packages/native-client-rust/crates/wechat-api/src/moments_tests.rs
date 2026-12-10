@@ -339,3 +339,255 @@ async fn a_post_key_is_optional_but_one_given_must_be_valid() {
         );
     }
 }
+
+async fn send_with_token(app: &Router, token: &str, method: &str, path: &str) -> (u16, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(format!("/v1/accounts/{path}"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mark_moment_notices_read_checks_account_auth_scope_and_updates_profile() {
+    let (_temp, core, app) = setup();
+    let (status, body) = send(&app, "POST", "nobody/moment-notices/read", None, None).await;
+    assert_eq!((status, code(&body)), (404, "account_not_found"));
+
+    // Signed-out account fails with auth_required.
+    let (location, keys) = crate::test_accounts::profile(&core);
+    let (status, body) = send(&app, "POST", "one/moment-notices/read", None, None).await;
+    assert_eq!((status, code(&body)), (409, "auth_required"));
+
+    // Sign in: read-only token is forbidden; read-state token is allowed.
+    crate::test_accounts::sign_in(&core);
+    let identity = core
+        .store
+        .account("one")
+        .unwrap()
+        .profile_path
+        .join("identity");
+    core.enable_profile_writes("one", "profile", &identity, &[9; 16])
+        .unwrap();
+    let read_token = "moment-read-only-token-0123456789abcdef";
+    core.store
+        .issue_token(
+            "read-only",
+            &format!("{:x}", Sha256::digest(read_token.as_bytes())),
+            &["one".into()],
+            &["read".into()],
+            None,
+        )
+        .unwrap();
+    let (status, body) = send_with_token(&app, read_token, "POST", "one/moment-notices/read").await;
+    assert_eq!((status, code(&body)), (403, "forbidden"));
+
+    let read_state_token = "moment-read-state-token-0123456789abcdef";
+    core.store
+        .issue_token(
+            "read-state",
+            &format!("{:x}", Sha256::digest(read_state_token.as_bytes())),
+            &["one".into()],
+            &["read-state".into()],
+            None,
+        )
+        .unwrap();
+    // Empty sns.db: no-op with remoteSync=not_needed and no event.
+    let (status, body) =
+        send_with_token(&app, read_state_token, "POST", "one/moment-notices/read").await;
+    assert_eq!(status, 200, "{body}");
+    let parsed: wechat_core::MomentNoticesRead = serde_json::from_value(body).unwrap();
+    assert_eq!(
+        parsed,
+        wechat_core::MomentNoticesRead {
+            updated: 0,
+            up_to: None,
+            remote_sync: wechat_core::MomentNoticeReadSyncState::NotNeeded,
+            service_code: None,
+        }
+    );
+
+    // Seed unread notices and mark them read without an Idempotency-Key.
+    let notice = |client: &str, time: u32| {
+        let mut staged = wechat_profile::stage_moment_notice(
+            &wechat_profile::MomentActionGroupInput {
+                id: BIG + 1,
+                client_id: client.into(),
+                current: wechat_profile::MomentActionInput {
+                    from_username: "wxid_friend".into(),
+                    kind: wechat_profile::MOMENT_ACTION_LIKE,
+                    create_time: time,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            "profile",
+        );
+        staged.create_time = time;
+        wechat_profile::MomentSyncWrite::Notice(staged)
+    };
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "moments-notices-http-fixture".into(),
+    };
+    wechat_profile::apply_moments_sync(
+        &location,
+        &keys,
+        &[notice("n1", 10), notice("n2", 30)],
+        &options,
+    )
+    .unwrap();
+
+    let (status, body) =
+        send_with_token(&app, read_state_token, "POST", "one/moment-notices/read").await;
+    assert_eq!(status, 200, "{body}");
+    let parsed: wechat_core::MomentNoticesRead = serde_json::from_value(body).unwrap();
+    assert_eq!((parsed.updated, parsed.up_to), (2, Some(30)));
+    let (status, unread) = get(&app, "one/moment-notices?unread=true").await;
+    assert_eq!(status, 200, "{unread}");
+    assert_eq!(unread["items"].as_array().unwrap().len(), 0);
+
+    // Event log carries one local moment_notice.read event.
+    let (status, events) = get(&app, "one/events").await;
+    assert_eq!(status, 200, "{events}");
+    let read_events: Vec<_> = events["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "moment_notice.read")
+        .collect();
+    assert_eq!(read_events.len(), 1);
+    assert_eq!(
+        read_events[0]["data"],
+        json!({"origin": "local", "upTo": 30, "updated": 2})
+    );
+
+    // Repeating without Idempotency-Key updates 0 rows and adds no second event.
+    let (status, body) = send(&app, "POST", "one/moment-notices/read", None, None).await;
+    assert_eq!(status, 200, "{body}");
+    let repeat: wechat_core::MomentNoticesRead = serde_json::from_value(body).unwrap();
+    assert_eq!((repeat.updated, repeat.up_to), (0, Some(30)));
+    let (_, events_after) = get(&app, "one/events").await;
+    let count = events_after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "moment_notice.read")
+        .count();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn channels_moments_payload_and_full_refusal_routes_work() {
+    let (_temp, core, app) = setup();
+    let (location, keys) = attach_profile_with_posts(&core, &[BIG + 50]);
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "moments-channels-http-fixture".into(),
+    };
+    let playable_id = BIG + 51;
+    let cover_only_id = BIG + 52;
+    let live_id = BIG + 53;
+    let rows: Vec<_> = [
+        (
+            playable_id,
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed>",
+                "<objectId>18446744073709551000</objectId>",
+                "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId>",
+                "<feedType>4</feedType><nickname>Studio</nickname><desc>Harbor dusk</desc>",
+                "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+                "<coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+                "<width>1080</width><height>1920</height><videoPlayDuration>96</videoPlayDuration>",
+                "</media></mediaList></finderFeed>",
+            ),
+        ),
+        (
+            cover_only_id,
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed>",
+                "<feedType>2</feedType><nickname>Gallery</nickname><desc>Photos</desc>",
+                "<mediaCount>2</mediaCount><mediaList><media><mediaType>2</mediaType>",
+                "<coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+                "</media></mediaList></finderFeed>",
+            ),
+        ),
+        (
+            live_id,
+            concat!(
+                "<contentStyle>34</contentStyle><finderLive>",
+                "<finderLiveID>14539281726354910283</finderLiveID><nickname>Host</nickname>",
+                "<desc>Evening set</desc><liveStatus>2</liveStatus></finderLive>",
+            ),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, content)| {
+        let xml = format!(
+            "<TimelineObject><username>wxid_friend</username><contentDesc>channels</contentDesc>\
+             <ContentObject>{content}</ContentObject></TimelineObject>"
+        );
+        wechat_profile::stage_moment(
+            &wechat_profile::MomentObject {
+                id,
+                create_time: 1_790_000_000,
+                object_desc: xml.into_bytes(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap()
+    })
+    .collect();
+    wechat_profile::apply_moments_page(
+        &location,
+        &keys,
+        &wechat_profile::MomentTimeline::Feed,
+        0,
+        &rows,
+        &options,
+    )
+    .unwrap();
+
+    let (status, playable) = get(&app, &format!("one/moments/{playable_id}")).await;
+    assert_eq!(status, 200, "{playable}");
+    assert_eq!(playable["kind"], "channels");
+    assert_eq!(playable["media"][0]["kind"], "video");
+    assert_eq!(playable["media"][0]["full"], true);
+    assert_eq!(playable["media"][0]["durationSeconds"], 96.0);
+
+    let (status, live) = get(&app, &format!("one/moments/{live_id}")).await;
+    assert_eq!(status, 200, "{live}");
+    assert_eq!(live["kind"], "channels_live");
+    assert_eq!(live["share"]["liveStatus"], "ended");
+
+    // Cover-only Channels post refuses full content with 404 moment_media_full_not_offered.
+    let (status, body) = get(
+        &app,
+        &format!("one/moments/{cover_only_id}/media/0/content"),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&body)),
+        (404, "moment_media_full_not_offered")
+    );
+
+    // Index > 0 on Channels post returns 404 moment_media_unavailable.
+    let (status, body) = get(&app, &format!("one/moments/{playable_id}/media/1/content")).await;
+    assert_eq!((status, code(&body)), (404, "moment_media_unavailable"));
+}

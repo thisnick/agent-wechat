@@ -44,6 +44,7 @@ export function conversationCategory(thread: NativeThread): ConversationCategory
 export function conversationUnreadCounts(threads: NativeThread[]) {
   const counts = { total: 0, dm: 0, group: 0, official: 0, service: 0 };
   for (const thread of threads) {
+    if (thread.folded === true) continue;
     const unread = Math.max(0, thread.unreadCount ?? 0);
     const category = conversationCategory(thread);
     counts.total += unread;

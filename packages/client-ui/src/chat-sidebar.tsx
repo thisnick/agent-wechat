@@ -1,19 +1,31 @@
+import { useCallback, useRef, useState } from "react";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { RequestSelection, useContactRequests } from "./contact-requests.tsx";
+import { ContactsSidebarList } from "./contacts-sidebar-list.tsx";
 import { ConversationRow } from "./conversation-row.tsx";
 import { ConversationFilterBar } from "./conversation-filter-bar.tsx";
 import type { ConversationCategory } from "./conversation-filters.ts";
 import { t } from "./i18n.ts";
 import type { LocalHubStatus } from "./desktop.ts";
 import type { Connection } from "./connection.ts";
-import type { Account, SessionState } from "./session.ts";
+import { buildChatSidebarItems } from "./minimized-groups.ts";
+import { MinimizedGroupsEmpty, MinimizedGroupsHeader, MinimizedGroupsRow } from "./minimized-groups.tsx";
+import { PullToRefreshIndicator, usePullToRefresh } from "./pull-to-refresh.tsx";
+import { readableError, type Account, type SessionState } from "./session.ts";
 import { Button, Icon, Logo } from "./ui.tsx";
 import { HubAvatar } from "./avatars.tsx";
 import { router } from "./router.ts";
-import type { Route } from "./routes.ts";
+import type { Route, ViewRoute } from "./routes.ts";
 import type { CallControllerState } from "./calls/call-controller.ts";
+import { formatNoticeBadgeCount } from "./moments/moment-notices-store.ts";
 
-/** The narrow navigation rail: chats, contacts, settings and the account button. */
+function threadLiveCall(threadId: string, callState: CallControllerState | null): "active" | "invitation" | undefined {
+  if (callState?.currentCall?.ownedByThisClient && (callState.currentCall.groupId === threadId || callState.activePeerId === threadId)) return "active";
+  if (callState?.conferenceInvitations.some((inv) => inv.groupId === threadId)) return "invitation";
+  return undefined;
+}
+
+/** The narrow navigation rail: chats, contacts, favorites, moments, settings and the account button. */
 export function ChatsRail({
   connection,
   state,
@@ -21,7 +33,10 @@ export function ChatsRail({
   here,
   section,
   listRoute,
+  onOpenChats,
   requests,
+  momentUnreadCount = 0,
+  momentUnreadHasMore = false,
   accountMenu,
   setAccountMenu,
 }: {
@@ -29,9 +44,12 @@ export function ChatsRail({
   state: SessionState;
   account: Account | undefined;
   here: { server: string; account: string };
-  section: "chats" | "contacts";
+  section: "chats" | "contacts" | "favorites" | "moments";
   listRoute: Route;
+  onOpenChats?: () => void;
   requests: ReturnType<typeof useContactRequests>;
+  momentUnreadCount?: number;
+  momentUnreadHasMore?: boolean;
   accountMenu: boolean;
   setAccountMenu: (open: boolean) => void;
 }) {
@@ -40,7 +58,11 @@ export function ChatsRail({
       <div className="brand" title="AgentWechat">
         <Logo />
       </div>
-      <button className={`nav-btn ${section === "chats" ? "active" : ""}`} aria-label={t("main.chats")} onClick={() => router.push(listRoute)}>
+      <button
+        className={`nav-btn ${section === "chats" ? "active" : ""}`}
+        aria-label={t("main.chats")}
+        onClick={() => (onOpenChats ? onOpenChats() : router.push(listRoute))}
+      >
         <Icon name="chat" />
       </button>
       <button
@@ -52,6 +74,33 @@ export function ChatsRail({
         {requests.count > 0 && (
           <span className="contact-request-badge" aria-label={t("contactsUi.needsReview", { count: requests.count })}>
             {requests.count}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        className={`nav-btn ${section === "favorites" ? "active" : ""}`}
+        aria-label={t("main.favorites")}
+        onClick={() => router.push({ name: "favorites", ...here })}
+      >
+        <Icon name="bookmark" />
+      </button>
+      <button
+        type="button"
+        className={`nav-btn ${section === "moments" ? "active" : ""}`}
+        aria-label={
+          momentUnreadCount > 0
+            ? momentUnreadHasMore
+              ? t("moments.navUnreadLabelMore", { count: momentUnreadCount })
+              : t("moments.navUnreadLabel", { count: momentUnreadCount })
+            : t("moments.title")
+        }
+        onClick={() => router.push({ name: "moments", ...here })}
+      >
+        <Icon name="moments" />
+        {momentUnreadCount > 0 && (
+          <span className="contact-request-badge" aria-hidden="true">
+            {formatNoticeBadgeCount(momentUnreadCount, momentUnreadHasMore)}
           </span>
         )}
       </button>
@@ -67,7 +116,7 @@ export function ChatsRail({
   );
 }
 
-/** The list beside the rail: the conversations or contacts, search, filters and the hub status. */
+/** The list beside the rail: the conversations, minimized groups or contacts, search, filters and hub status. */
 export function ChatsSidebar({
   connection,
   state,
@@ -75,6 +124,11 @@ export function ChatsSidebar({
   simulator,
   here,
   section,
+  minimized,
+  openMinimized,
+  closeMinimized,
+  activeView,
+  labelsCount,
   categories,
   setCategories,
   unreadCounts,
@@ -83,10 +137,11 @@ export function ChatsSidebar({
   routeThread,
   requests,
   threads,
-  firstPinned,
+  foldedThreads,
   callState,
   name,
   select,
+  selectMinimized,
   query,
   setOmniScope,
   setRequestSelection,
@@ -100,6 +155,11 @@ export function ChatsSidebar({
   simulator: boolean;
   here: { server: string; account: string };
   section: "chats" | "contacts";
+  minimized: boolean;
+  openMinimized: () => void;
+  closeMinimized: () => void;
+  activeView: ViewRoute["name"];
+  labelsCount: number;
   categories: ConversationCategory[];
   setCategories: (categories: ConversationCategory[]) => void;
   unreadCounts: Record<ConversationCategory | "total", number>;
@@ -108,10 +168,11 @@ export function ChatsSidebar({
   routeThread: string | null;
   requests: ReturnType<typeof useContactRequests>;
   threads: NativeThread[];
-  firstPinned: string | undefined;
+  foldedThreads: NativeThread[];
   callState: CallControllerState | null;
   name: (id: string) => string;
   select: (id: string) => void;
+  selectMinimized: (id: string) => void;
   query: string;
   setOmniScope: (scope: string) => void;
   setRequestSelection: (selection: RequestSelection) => void;
@@ -119,90 +180,139 @@ export function ChatsSidebar({
   localHubStatus: LocalHubStatus | null;
   setFocusTroubleshoot: (focus: boolean) => void;
 }) {
+  const [chatListNode, setChatListNode] = useState<HTMLDivElement | null>(null);
+  const [refreshingChats, setRefreshingChats] = useState(false);
+  const [chatRefreshError, setChatRefreshError] = useState<string | null>(null);
+  const refreshingChatsRef = useRef(false);
+
+  const handleRefreshChats = useCallback(async () => {
+    if (!state.account || refreshingChatsRef.current) return;
+    refreshingChatsRef.current = true;
+    setRefreshingChats(true);
+    setChatRefreshError(null);
+    try {
+      await connection.session.refreshConversations(state.account);
+    } catch (error) {
+      setChatRefreshError(readableError(error));
+    } finally {
+      refreshingChatsRef.current = false;
+      setRefreshingChats(false);
+    }
+  }, [connection.session, state.account]);
+
+  const chatPull = usePullToRefresh({
+    container: chatListNode,
+    refreshing: refreshingChats,
+    disabled: section !== "chats" || !state.account,
+    onRefresh: handleRefreshChats,
+  });
+
+  const sidebarItems = section === "chats" && !minimized ? buildChatSidebarItems(threads) : [];
+  const firstPinned = sidebarItems.find((item) => item.kind === "thread" && item.thread.pinned === true);
+  const firstPinnedId = firstPinned?.kind === "thread" ? firstPinned.thread.id : undefined;
+
   return (
     <aside className="sidebar">
-      <div className="side-head">
-        <div className="eyebrow">{account?.alias || "AgentWechat"}</div>
-        <div className="title-row">
-          <h1>{section === "chats" ? t("main.messages") : t("main.contacts")}</h1>
-          <Button
-            icon="plus"
-            label={section === "contacts" ? t("main.findPerson") : t("main.newConversation")}
-            onClick={() => (section === "contacts" ? setOmniScope("otherPeople") : router.push({ name: "new-chat", ...here }))}
-          />
+      {section === "chats" && minimized ? (
+        <MinimizedGroupsHeader count={foldedThreads.length} onBack={closeMinimized} />
+      ) : (
+        <div className="side-head">
+          <div className="eyebrow">{account?.alias || "AgentWechat"}</div>
+          <div className="title-row">
+            <h1>{section === "chats" ? t("main.messages") : t("main.contacts")}</h1>
+            <Button
+              icon="plus"
+              label={section === "contacts" ? t("main.findPerson") : t("main.newConversation")}
+              onClick={() => (section === "contacts" ? setOmniScope("otherPeople") : router.push({ name: "new-chat", ...here }))}
+            />
+          </div>
+          <button
+            title={section === "contacts" ? t("main.searchContacts") : t("main.searchConversations")}
+            className="search search-trigger"
+            onFocus={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
+            onClick={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
+            aria-label={t("contactsUi.searchEverything")}
+          >
+            <Icon name="search" />
+            <span>{t("contactsUi.searchEverything")}</span>
+          </button>
+          {section === "chats" && <ConversationFilterBar selected={categories} counts={unreadCounts} onChange={setCategories} />}
         </div>
-        <button
-          title={section === "contacts" ? t("main.searchContacts") : t("main.searchConversations")}
-          className="search search-trigger"
-          onFocus={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
-          onClick={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
-          aria-label={t("contactsUi.searchEverything")}
-        >
-          <Icon name="search" />
-          <span>{t("contactsUi.searchEverything")}</span>
-        </button>
-        {section === "chats" && <ConversationFilterBar selected={categories} counts={unreadCounts} onChange={setCategories} />}
-      </div>
+      )}
       {shownNotice && !routeThread && (
         <div className="banner route-notice" role="status">
           {shownNotice}
           <button onClick={dismissNotice}>{t("main.dismiss")}</button>
         </div>
       )}
-      {section === "contacts" && (
-        <button className="friend-request-link" onClick={() => router.push({ name: "friend-requests", ...here })}>
-          <span>{t("contactsUi.requests")}</span>
-          {requests.count > 0 && <span className="contact-request-badge">{requests.count}</span>}
-        </button>
+      {section === "contacts" && state.account ? (
+        <ContactsSidebarList
+          connection={connection}
+          account={state.account}
+          here={here}
+          activeView={activeView}
+          contacts={state.contacts}
+          loading={state.loading}
+          query={query}
+          requestsCount={requests.count}
+          labelsCount={labelsCount}
+          select={select}
+          setRequestSelection={setRequestSelection}
+        />
+      ) : (
+        <div ref={setChatListNode} className="chat-list pull-to-refresh-container">
+          <PullToRefreshIndicator
+            pullDistance={chatPull.pullDistance}
+            phase={chatPull.phase}
+            refreshing={chatPull.refreshing}
+            error={chatRefreshError}
+            onRetry={() => void handleRefreshChats()}
+            compact
+          />
+          {minimized
+            ? foldedThreads.length > 0
+              ? foldedThreads.map((thread) => (
+                  <ConversationRow
+                    key={thread.id}
+                    connection={connection}
+                    account={here.account}
+                    thread={thread}
+                    name={name(thread.id)}
+                    selected={state.selected === thread.id}
+                    select={() => selectMinimized(thread.id)}
+                    liveCall={threadLiveCall(thread.id, callState)}
+                  />
+                ))
+              : !state.loading && <MinimizedGroupsEmpty onBack={closeMinimized} />
+            : sidebarItems.map((item, index) => {
+                const prev = index > 0 ? sidebarItems[index - 1] : undefined;
+                const prevPinned = prev?.kind === "thread" && prev.thread.pinned === true;
+                if (item.kind === "minimized") {
+                  return (
+                    <MinimizedGroupsRow key="__minimized_groups__" entry={item} latestName={name(item.latest.id)} divider={prevPinned} onOpen={openMinimized} />
+                  );
+                }
+                const thread = item.thread;
+                return (
+                  <ConversationRow
+                    key={thread.id}
+                    connection={connection}
+                    account={state.account!}
+                    thread={thread}
+                    name={name(thread.id)}
+                    selected={state.selected === thread.id}
+                    select={() => select(thread.id)}
+                    heading={thread.id === firstPinnedId}
+                    divider={prevPinned && thread.pinned !== true}
+                    liveCall={threadLiveCall(thread.id, callState)}
+                  />
+                );
+              })}
+          {!state.loading && !minimized && sidebarItems.length === 0 && (
+            <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>
+          )}
+        </div>
       )}
-      <div className="chat-list">
-        {section === "chats"
-          ? threads.map((t, index) => {
-              const liveCall =
-                callState?.currentCall?.ownedByThisClient && (callState.currentCall.groupId === t.id || callState.activePeerId === t.id)
-                  ? "active"
-                  : callState?.conferenceInvitations.some((inv) => inv.groupId === t.id)
-                    ? "invitation"
-                    : undefined;
-              return (
-                <ConversationRow
-                  key={t.id}
-                  connection={connection}
-                  account={state.account!}
-                  thread={t}
-                  name={name(t.id)}
-                  selected={state.selected === t.id}
-                  select={() => select(t.id)}
-                  heading={t.id === firstPinned}
-                  divider={index > 0 && threads[index - 1].pinned === true && t.pinned !== true}
-                  liveCall={liveCall}
-                />
-              );
-            })
-          : state.contacts
-              .filter((c) => c.relation === "friend" && (c.displayName || c.id).toLowerCase().includes(query.toLowerCase()))
-              .map((c) => (
-                <div key={c.id} className="contact-list-row">
-                  <button className="chat-row contact-list-main" onClick={() => select(c.id)}>
-                    <HubAvatar connection={connection} account={state.account!} username={c.id} name={c.displayName || c.id} />
-                    <div className="chat-copy">
-                      <strong>{c.displayName || c.id}</strong>
-                      <p className="preview">{c.username}</p>
-                    </div>
-                  </button>
-                  <button
-                    className="contact-list-details icon-btn"
-                    aria-label={t("contactsUi.detailsFor", { name: c.displayName || c.id })}
-                    onClick={() => setRequestSelection({ contact: { id: c.id, displayName: c.displayName || c.id } })}
-                  >
-                    <Icon name="panel" />
-                  </button>
-                </div>
-              ))}
-        {!state.loading && (section === "chats" ? threads.length : state.contacts.length) === 0 && (
-          <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>
-        )}
-      </div>
       <div className="side-footer">
         {localHubBanner ? (
           <button

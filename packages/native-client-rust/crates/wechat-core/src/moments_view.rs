@@ -1,9 +1,11 @@
 //! Turning stored Moments posts into API payloads, and server post objects
 //! into the profile's input.
+use crate::message_summary::ChannelsLiveStatus;
 use crate::moments_types::*;
 use wechat_profile::{
-    MomentCard, MomentCardKind, MomentMediaFiles, MomentObject, MomentObjectComment,
-    MomentObjectEmoji, MomentPost, ProfileReader, MOMENT_CONTENT_LINK, MOMENT_CONTENT_PHOTOS,
+    MomentCard, MomentCardKind, MomentChannelsPost, MomentMediaFiles, MomentObject,
+    MomentObjectComment, MomentObjectEmoji, MomentPost, ProfileReader, MOMENT_CONTENT_CHANNELS,
+    MOMENT_CONTENT_CHANNELS_MEGA_VIDEO, MOMENT_CONTENT_LINK, MOMENT_CONTENT_PHOTOS,
     MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO,
 };
 use wechat_protocol::moments::{SnsCommentInfo, SnsObject};
@@ -153,7 +155,17 @@ impl MomentShare {
             cover_url: None,
             app_id: None,
             item_id: None,
+            live_status: None,
         }
+    }
+}
+
+pub(crate) fn channels_live_status(raw: &str) -> Option<ChannelsLiveStatus> {
+    match raw.trim() {
+        "" => None,
+        "1" => Some(ChannelsLiveStatus::Live),
+        "2" => Some(ChannelsLiveStatus::Ended),
+        _ => Some(ChannelsLiveStatus::Unknown),
     }
 }
 
@@ -188,6 +200,7 @@ fn card_share(post: &MomentPost, card: &MomentCard) -> Option<MomentShare> {
     share.cover_url = web_address(&card.cover_url);
     share.app_id = non_empty(&card.app_id);
     share.item_id = non_empty(&card.item_id);
+    share.live_status = channels_live_status(&card.live_status);
     Some(share)
 }
 
@@ -270,6 +283,27 @@ pub(crate) fn cards<'a>(
     Ok(reader.moment_cards(&tids)?.into_iter().collect())
 }
 
+/// Whether a post's `ContentObject` type is a shared Channels post (28 or 36).
+pub(crate) fn is_channels_content_type(content_type: u32) -> bool {
+    matches!(
+        content_type,
+        MOMENT_CONTENT_CHANNELS | MOMENT_CONTENT_CHANNELS_MEGA_VIDEO
+    )
+}
+
+/// The Channels media metadata of the posts that carry any, by post ID.
+pub(crate) fn channels_posts<'a>(
+    reader: &ProfileReader,
+    posts: impl IntoIterator<Item = (u64, &'a MomentPost)>,
+) -> wechat_profile::Result<std::collections::HashMap<u64, MomentChannelsPost>> {
+    let tids: Vec<u64> = posts
+        .into_iter()
+        .filter(|(_, post)| is_channels_content_type(post.content_type) && post.media.is_empty())
+        .map(|(tid, _)| tid)
+        .collect();
+    Ok(reader.moment_channels_posts(&tids)?.into_iter().collect())
+}
+
 fn positive(value: u32) -> Option<u32> {
     (value > 0).then_some(value)
 }
@@ -280,6 +314,7 @@ fn positive(value: u32) -> Option<u32> {
 pub(crate) fn moment(
     post: &MomentPost,
     card: Option<&MomentCard>,
+    channels: Option<&MomentChannelsPost>,
     files: Option<&MomentMediaFiles>,
     own: Option<&str>,
 ) -> Moment {
@@ -287,7 +322,7 @@ pub(crate) fn moment(
     let share = share(post, card);
     let kind = kind(post, share.as_ref());
     let extra = &post.extra;
-    let media = post
+    let mut media: Vec<MomentMediaItem> = post
         .media
         .iter()
         .enumerate()
@@ -304,6 +339,28 @@ pub(crate) fn moment(
             full,
         })
         .collect();
+    if media.is_empty() && kind == MomentKind::Channels {
+        if let Some(channels) = channels {
+            let has_cover = !channels.cover_url.is_empty()
+                && wechat_protocol::media::validate_link_thumbnail_url(&channels.cover_url).is_ok();
+            let playable = channels.video.is_some();
+            if has_cover || playable {
+                media.push(MomentMediaItem {
+                    index: 0,
+                    kind: if playable {
+                        MomentMediaKind::Video
+                    } else {
+                        MomentMediaKind::Image
+                    },
+                    width: positive(channels.width),
+                    height: positive(channels.height),
+                    duration_seconds: (channels.duration_seconds > 0)
+                        .then_some(f64::from(channels.duration_seconds)),
+                    full: playable,
+                });
+            }
+        }
+    }
     let likes = extra
         .likes
         .iter()
@@ -416,6 +473,7 @@ mod tests {
             &post(1, "<mediaList><media><id>1</id><type>2</type><size width=\"10\" height=\"20\"/></media></mediaList>"),
             None,
             None,
+            None,
             Some("wxid_self"),
         );
         assert_eq!(m.id, "18446744073709551615");
@@ -425,9 +483,9 @@ mod tests {
         assert_eq!(m.comments.len(), 1);
         let reply = m.comments[0].reply_to.as_ref().unwrap();
         assert_eq!((reply.id.as_str(), reply.user.as_str()), ("3", "wxid_c"));
-        assert!(!moment(&post(2, ""), None, None, Some("wxid_other")).liked_by_me);
+        assert!(!moment(&post(2, ""), None, None, None, Some("wxid_other")).liked_by_me);
         assert_eq!(
-            moment(&post(2, ""), None, None, None).kind,
+            moment(&post(2, ""), None, None, None, None).kind,
             MomentKind::Text
         );
         let channels = moment(
@@ -435,6 +493,7 @@ mod tests {
                 28,
                 "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>",
             ),
+            None,
             None,
             None,
             None,
@@ -446,6 +505,7 @@ mod tests {
                 3,
                 "<title>T</title><contentUrl>https://example.invalid/p</contentUrl>",
             ),
+            None,
             None,
             None,
             None,
@@ -475,7 +535,14 @@ mod tests {
             .content
             .unwrap();
         let card = MomentCard::parse(&row).unwrap();
-        moment(&MomentPost::parse(&row).unwrap(), card.as_ref(), None, None)
+        let channels = MomentChannelsPost::parse(&row).unwrap();
+        moment(
+            &MomentPost::parse(&row).unwrap(),
+            card.as_ref(),
+            channels.as_ref(),
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -583,5 +650,76 @@ mod tests {
             source(&format!("<contentStyle>34</contentStyle>{live}")).as_deref(),
             Some("Host")
         );
+    }
+
+    #[test]
+    fn channels_media_and_live_status_map_into_moment_payloads() {
+        let playable = staged(
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed>",
+                "<objectId>18446744073709551000</objectId>",
+                "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId>",
+                "<feedType>4</feedType><nickname>Studio</nickname><desc>Harbor dusk</desc>",
+                "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+                "<coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+                "<width>1080</width><height>1920</height><videoPlayDuration>96</videoPlayDuration>",
+                "</media></mediaList></finderFeed>",
+            ),
+            "",
+        );
+        assert_eq!(playable.kind, MomentKind::Channels);
+        assert_eq!(playable.media.len(), 1);
+        assert_eq!(playable.media[0].index, 0);
+        assert_eq!(playable.media[0].kind, MomentMediaKind::Video);
+        assert_eq!(playable.media[0].width, Some(1080));
+        assert_eq!(playable.media[0].height, Some(1920));
+        assert_eq!(playable.media[0].duration_seconds, Some(96.0));
+        assert!(playable.media[0].full);
+
+        let cover_only = staged(
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed>",
+                "<feedType>2</feedType><nickname>Studio</nickname><desc>Photo set</desc>",
+                "<mediaCount>2</mediaCount><mediaList><media><mediaType>2</mediaType>",
+                "<coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+                "<width>720</width><height>960</height></media></mediaList></finderFeed>",
+            ),
+            "",
+        );
+        assert_eq!(cover_only.media.len(), 1);
+        assert_eq!(cover_only.media[0].kind, MomentMediaKind::Image);
+        assert!(!cover_only.media[0].full);
+
+        let invalid_cover = staged(
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed><nickname>Studio</nickname>",
+                "<desc>Private cover</desc><mediaList><media>",
+                "<coverUrl>http://127.0.0.1/private.jpg</coverUrl></media></mediaList></finderFeed>",
+            ),
+            "",
+        );
+        assert!(invalid_cover.media.is_empty());
+
+        for (raw, expected) in [
+            ("<liveStatus>1</liveStatus>", Some(ChannelsLiveStatus::Live)),
+            (
+                "<liveStatus>2</liveStatus>",
+                Some(ChannelsLiveStatus::Ended),
+            ),
+            (
+                "<liveStatus>9</liveStatus>",
+                Some(ChannelsLiveStatus::Unknown),
+            ),
+            ("", None),
+        ] {
+            let live = staged(
+                &format!(
+                    "<contentStyle>34</contentStyle><finderLive><finderLiveID>42</finderLiveID>\
+                     <nickname>Host</nickname><desc>Live</desc>{raw}</finderLive>"
+                ),
+                "",
+            );
+            assert_eq!(live.share.unwrap().live_status, expected, "{raw}");
+        }
     }
 }

@@ -177,6 +177,16 @@ try {
           }
           server.middlewares.use((req, res, next) => {
             const path = req.url?.split("?")[0] ?? "";
+            const isHtmlDocument =
+              (req.method === "GET" || req.method === "HEAD") &&
+              !path.startsWith("/__dev/") &&
+              !path.startsWith("/__hubs/") &&
+              !path.startsWith("/v1") &&
+              !path.startsWith("/assets/") &&
+              (path === "/" || path === "/index.html" || (req.headers.accept ?? "").includes("text/html"));
+            if (isHtmlDocument) {
+              res.setHeader("Cache-Control", "no-cache");
+            }
             if (path.startsWith("/__dev/")) {
               res.setHeader("Cache-Control", "no-store");
               res.setHeader("Content-Type", "application/json");
@@ -227,17 +237,14 @@ try {
             }
             if (path.startsWith("/v1") || route) {
               const apiPath = route ? route[2] : path;
-              // The browser uses the preview key; the daemon key stays server-side.
-              if (
-                req.headers.host !== new URL(origin).host ||
-                (req.headers.origin && req.headers.origin !== origin) ||
-                !equal(req.headers.authorization?.replace(/^Bearer /, ""))
-              ) {
+              if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) {
                 res.statusCode = 401;
                 return res.end();
               }
+              let parsed;
               let parts;
               try {
+                parsed = new URL(req.url ?? "", origin);
                 parts = apiPath.split("/").map(decodeURIComponent);
               } catch {
                 res.statusCode = 400;
@@ -245,15 +252,57 @@ try {
               }
               const safe = !parts.some((part) => part === "." || part === ".." || /[\\/\u0000]/.test(part));
               const read = req.method === "GET" || req.method === "HEAD";
-              const allowed =
-                (read && (apiPath === "/v1/status" || apiPath === "/v1/accounts")) ||
-                (apiPath === "/v1/accounts" && req.method === "POST") ||
-                (parts[1] === "v1" && parts[2] === "accounts" && !!parts[3]);
-              if (!safe || !allowed) {
-                res.statusCode = 403;
-                return res.end();
+              const isMediaTicketPath =
+                read &&
+                ((parts.length === 7 &&
+                  parts[1] === "v1" &&
+                  parts[2] === "accounts" &&
+                  !!parts[3] &&
+                  parts[4] === "media" &&
+                  !!parts[5] &&
+                  parts[6] === "content") ||
+                  (parts.length === 8 &&
+                    parts[1] === "v1" &&
+                    parts[2] === "accounts" &&
+                    !!parts[3] &&
+                    parts[4] === "favorites" &&
+                    /^[1-9]\d{0,9}$/.test(parts[5]) &&
+                    Number(parts[5]) <= 0xffff_ffff &&
+                    parts[6] === "channels" &&
+                    parts[7] === "content") ||
+                  (parts.length === 9 &&
+                    parts[1] === "v1" &&
+                    parts[2] === "accounts" &&
+                    !!parts[3] &&
+                    parts[4] === "moments" &&
+                    !!parts[5] &&
+                    parts[6] === "media" &&
+                    /^\d{1,2}$/.test(parts[7]) &&
+                    Number(parts[7]) < 64 &&
+                    parts[8] === "content"));
+              const tickets = parsed.searchParams.getAll("ticket");
+              const validTicket = tickets.length === 1 && /^[0-9a-f]{64}$/i.test(tickets[0]);
+              if (!req.headers.authorization && safe && isMediaTicketPath && validTicket) {
+                // Strip browser origin/cookie/auth headers and let the hub validate the ticket directly.
+                delete req.headers.origin;
+                delete req.headers.authorization;
+                delete req.headers.cookie;
+              } else {
+                // The browser uses the preview key; the daemon key stays server-side.
+                if (!equal(req.headers.authorization?.replace(/^Bearer /, ""))) {
+                  res.statusCode = 401;
+                  return res.end();
+                }
+                const allowed =
+                  (read && (apiPath === "/v1/status" || apiPath === "/v1/accounts")) ||
+                  (apiPath === "/v1/accounts" && req.method === "POST") ||
+                  (parts[1] === "v1" && parts[2] === "accounts" && !!parts[3]);
+                if (!safe || !allowed) {
+                  res.statusCode = 403;
+                  return res.end();
+                }
+                req.headers.authorization = `Bearer ${(route ? hubs.get(route[1]) : first).token}`;
               }
-              req.headers.authorization = `Bearer ${(route ? hubs.get(route[1]) : first).token}`;
             }
             next();
           });

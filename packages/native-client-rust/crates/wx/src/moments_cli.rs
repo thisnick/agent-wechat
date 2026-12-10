@@ -1,13 +1,23 @@
-//! `wx moments`: list the feed or one person's album, read one post, save a
-//! post's photo or video, list notices, like, unlike, comment on and delete a
-//! comment of a post, and publish a post and delete your own post.
+//! `wx moments`: list the feed or one person's album, read one post, save or
+//! download a post's photos or videos, list and mark notices read, like,
+//! unlike, comment on and delete a comment of a post, and publish a post and
+//! delete your own post.
 use super::*;
 use moments_share_cli::ShareArgs;
 use sha2::{Digest, Sha256};
 use wechat_store::MomentPostJob;
 
+#[path = "moments_download_cli.rs"]
+pub(crate) mod download;
 #[path = "moments_share_cli.rs"]
 mod moments_share_cli;
+
+/// Subcommands under `wx moments notices`.
+#[derive(Subcommand, Debug, PartialEq, Eq)]
+pub enum MomentNoticesCommand {
+    /// Mark all stored Moments notices read and notify other devices.
+    Read,
+}
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
@@ -35,6 +45,14 @@ pub enum MomentsCommand {
         #[arg(long)]
         refresh: bool,
     },
+    /// Print the Official Account article a Moments post links to, as Markdown.
+    /// The daemon fetches the page with the account's web session; only mp.weixin.qq.com
+    /// links are read.
+    Article {
+        /// Post ID from wx moments list.
+        #[arg(value_name = "POST_ID")]
+        id: String,
+    },
     /// Save one photo or video of a post to a new file.
     Media {
         /// Post ID from wx moments list.
@@ -48,9 +66,15 @@ pub enum MomentsCommand {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Download all photos or videos from one or more Moments posts as a raw
+    /// file, ZIP archive or extracted directory.
+    Download(Box<download::MomentDownloadArgs>),
     /// List the likes, comments, replies and mentions on your posts and
-    /// comments that the Moments sync stored, newest first.
+    /// comments that the Moments sync stored, newest first, or mark all stored
+    /// notices read with `read`.
     Notices {
+        #[command(subcommand)]
+        command: Option<MomentNoticesCommand>,
         /// Only unread notices.
         #[arg(long)]
         unread: bool,
@@ -190,8 +214,137 @@ impl PostArgs {
     }
 }
 
-/// Largest Moments file saved: the daemon's video limit.
-const MAX_MEDIA_BYTES: usize = 512 * 1024 * 1024;
+/// Largest Moments file uploaded when publishing a post: the daemon's upload limit.
+const MAX_UPLOAD_MEDIA_BYTES: usize = wechat_core::MAX_SOURCE_BYTES;
+
+/// Largest Moments file streamed to disk by `wx moments media` / `wx moments download`.
+/// Content streams directly to a private temporary file without buffering in RAM.
+pub(crate) const MAX_DOWNLOAD_MEDIA_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Verified Moments media content streamed directly into a private temporary file.
+pub(crate) struct StreamedMomentMedia {
+    pub temp: tempfile::NamedTempFile,
+    pub byte_length: u64,
+    pub media_type: String,
+}
+
+/// Streams a media content endpoint at `path` (account path + optional query)
+/// directly to a private temporary file in `parent`, verifying content length
+/// and SHA-256 ETag when provided without buffering the payload in memory.
+pub(crate) async fn fetch_media_content_to_tempfile(
+    r: &Remote,
+    path: &str,
+    parent: &Path,
+) -> Result<StreamedMomentMedia> {
+    let response = r
+        .response_with_timeout(
+            reqwest::Method::GET,
+            path,
+            None,
+            None,
+            Duration::from_secs(3600),
+        )
+        .await?;
+    let size = response.content_length();
+    let digest = response
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.strip_prefix("W/")
+                .unwrap_or(v)
+                .trim_matches('"')
+                .to_owned()
+        });
+    let media_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let (temp, byte_length) = stream_moment_media_to_tempfile(
+        parent,
+        response,
+        MAX_DOWNLOAD_MEDIA_BYTES,
+        size,
+        digest.as_deref(),
+    )
+    .await?;
+    Ok(StreamedMomentMedia {
+        temp,
+        byte_length,
+        media_type,
+    })
+}
+
+/// Streams `GET /v1/accounts/{a}/moments/{id}/media/{index}/content` directly
+/// to a private temporary file in `parent`, verifying content length and SHA-256
+/// ETag without buffering the payload in memory.
+pub(crate) async fn fetch_moment_media_to_tempfile(
+    r: &Remote,
+    id: &str,
+    index: u32,
+    thumb: bool,
+    parent: &Path,
+) -> Result<StreamedMomentMedia> {
+    let variant = if thumb { "thumb" } else { "full" };
+    let path = query(
+        r.path(&format!("moments/{}/media/{index}/content", encode(id)))?,
+        &[("variant", Some(variant.to_owned()))],
+    );
+    fetch_media_content_to_tempfile(r, &path, parent).await
+}
+
+/// Streams a Moments media response directly into a private temporary file in `parent`.
+/// Verifies SHA-256 when `etag` is a 64-hex digest; streamed Channels and large cached
+/// videos use opaque ETags (and may omit `Content-Length`), so those still enforce
+/// `0 < size <= limit` and exact `Content-Length` match when provided.
+async fn stream_moment_media_to_tempfile(
+    parent: &Path,
+    response: reqwest::Response,
+    limit: u64,
+    expected_bytes: Option<u64>,
+    etag: Option<&str>,
+) -> Result<(tempfile::NamedTempFile, u64)> {
+    use futures_util::StreamExt;
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let expected = match expected_bytes {
+        Some(n) if n > 0 && n <= limit => Some(n),
+        Some(_) => bail!("invalid media size"),
+        None => None,
+    };
+    let expected_sha256 =
+        etag.filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let mut temp = wechat_platform::private_tempfile_in(parent, ".wx-media-output-")?;
+    let mut stream = response.bytes_stream();
+    let mut hash = expected_sha256.map(|_| Sha256::new());
+    let mut size = 0u64;
+    let max_bytes = expected.unwrap_or(limit);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        size = size
+            .checked_add(chunk.len() as u64)
+            .context("media size overflow")?;
+        if size > max_bytes {
+            bail!("media integrity check failed");
+        }
+        if let Some(hasher) = hash.as_mut() {
+            hasher.update(&chunk);
+        }
+        temp.write_all(&chunk)?;
+    }
+    if size == 0 || expected.is_some_and(|n| size != n) {
+        bail!("media integrity check failed");
+    }
+    if let (Some(expected_hex), Some(hasher)) = (expected_sha256, hash) {
+        if !format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(expected_hex) {
+            bail!("media integrity check failed");
+        }
+    }
+    temp.as_file().sync_all()?;
+    Ok((temp, size))
+}
 
 pub(super) async fn run(
     r: &Remote,
@@ -233,56 +386,27 @@ pub(super) async fn run(
             ))
             .await
         }
+        MomentsCommand::Article { id } => {
+            if id.is_empty() || id.len() > 8192 {
+                bail!("invalid moment ID");
+            }
+            let article =
+                article_cli::fetch_path(r, &format!("moments/{}/article", encode(&id))).await?;
+            Ok(serde_json::to_value(article)?)
+        }
         MomentsCommand::Media {
             id,
             index,
             thumb,
             output,
-        } => {
-            let path = query(
-                r.path(&format!("moments/{}/media/{index}/content", encode(&id)))?,
-                &[("variant", thumb.then(|| "thumb".to_owned()))],
-            );
-            let response = r
-                .response_with_timeout(
-                    reqwest::Method::GET,
-                    &path,
-                    None,
-                    None,
-                    Duration::from_secs(900),
-                )
-                .await?;
-            let size = response.content_length();
-            let digest = response
-                .headers()
-                .get("etag")
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.trim_matches('"').to_owned());
-            let media_type = response
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_owned();
-            private_media_output(&output, response, MAX_MEDIA_BYTES, size, digest.as_deref())
-                .await?;
-            Ok(json!({"output": output, "byteLength": size, "mediaType": media_type}))
-        }
+        } => save_media(r, &id, index, thumb, output).await,
+        MomentsCommand::Download(args) => download::run_download(r, *args).await,
         MomentsCommand::Notices {
+            command,
             unread,
             before,
             limit,
-        } => {
-            r.get(&query(
-                r.path("moment-notices")?,
-                &[
-                    ("unread", unread.then(|| "true".to_owned())),
-                    ("before", before),
-                    ("limit", limit.map(|n| n.to_string())),
-                ],
-            ))
-            .await
-        }
+        } => notices(r, command, unread, before, limit).await,
         MomentsCommand::Like { id } => {
             let path = r.path(&format!("moments/{}/like", encode(&id)))?;
             r.request(reqwest::Method::PUT, &path, None, None).await
@@ -296,32 +420,7 @@ pub(super) async fn run(
             text,
             reply_to,
             options,
-        } => {
-            let key = options
-                .idempotency_key
-                .clone()
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let path = r.path(&format!("moments/{}/comments", encode(&id)))?;
-            let body = json!({"text": text, "replyTo": reply_to});
-            // A retry must reuse this key, or the comment may be posted twice.
-            eprintln!("Idempotency key: {key}");
-            let retry = || {
-                format!("comment outcome unavailable; retry only with --idempotency-key {key} and the same text")
-            };
-            let op = match r
-                .request(reqwest::Method::POST, &path, Some(body), Some(&key))
-                .await
-            {
-                Ok(op) => op,
-                // The daemon refused the request, so no comment job exists.
-                Err(error) if refused_before_job(&error) => return Err(error),
-                Err(error) => return Err(error.context(retry())),
-            };
-            let wait = if options.detach { 0 } else { options.wait };
-            let mut op = wait_operation(r, op, wait).await.with_context(retry)?;
-            op["idempotencyKey"] = key.into();
-            Ok(op)
-        }
+        } => comment(r, &id, text, reply_to, options).await,
         MomentsCommand::Uncomment { id, comment } => {
             let path = r.path(&format!(
                 "moments/{}/comments/{}",
@@ -331,6 +430,101 @@ pub(super) async fn run(
             r.request(reqwest::Method::DELETE, &path, None, None).await
         }
     }
+}
+
+pub(crate) async fn save_media(
+    r: &Remote,
+    id: &str,
+    index: u32,
+    thumb: bool,
+    output: PathBuf,
+) -> Result<Value> {
+    downloads_cli::check_output_noclobber(&output)?;
+    let parent = downloads_cli::parent_dir(&output);
+    let streamed = fetch_moment_media_to_tempfile(r, id, index, thumb, parent).await?;
+    downloads_cli::persist_tempfile_noclobber(streamed.temp, &output, parent)?;
+    Ok(json!({
+        "output": output,
+        "byteLength": streamed.byte_length,
+        "mediaType": streamed.media_type,
+    }))
+}
+
+pub(crate) async fn notices(
+    r: &Remote,
+    command: Option<MomentNoticesCommand>,
+    unread: bool,
+    before: Option<String>,
+    limit: Option<u32>,
+) -> Result<Value> {
+    match command {
+        Some(MomentNoticesCommand::Read) => {
+            if unread || before.is_some() || limit.is_some() {
+                return Err(outcome::failure(
+                    2,
+                    "invalid_configuration_or_input",
+                    "list options (--unread, --before, --limit) cannot be used with `wx moments notices read`",
+                ));
+            }
+            let raw = r
+                .request(
+                    reqwest::Method::POST,
+                    &r.path("moment-notices/read")?,
+                    None,
+                    None,
+                )
+                .await?;
+            let read: wechat_core::MomentNoticesRead =
+                serde_json::from_value(raw).context("invalid moment notices read response")?;
+            Ok(serde_json::to_value(read)?)
+        }
+        None => {
+            r.get(&query(
+                r.path("moment-notices")?,
+                &[
+                    ("unread", unread.then(|| "true".to_owned())),
+                    ("before", before),
+                    ("limit", limit.map(|n| n.to_string())),
+                ],
+            ))
+            .await
+        }
+    }
+}
+
+async fn comment(
+    r: &Remote,
+    id: &str,
+    text: String,
+    reply_to: Option<String>,
+    options: MutationOptions,
+) -> Result<Value> {
+    let key = options
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let path = r.path(&format!("moments/{}/comments", encode(id)))?;
+    let body = json!({"text": text, "replyTo": reply_to});
+    // A retry must reuse this key, or the comment may be posted twice.
+    eprintln!("Idempotency key: {key}");
+    let retry = || {
+        format!(
+            "comment outcome unavailable; retry only with --idempotency-key {key} and the same text"
+        )
+    };
+    let op = match r
+        .request(reqwest::Method::POST, &path, Some(body), Some(&key))
+        .await
+    {
+        Ok(op) => op,
+        // The daemon refused the request, so no comment job exists.
+        Err(error) if refused_before_job(&error) => return Err(error),
+        Err(error) => return Err(error.context(retry())),
+    };
+    let wait = if options.detach { 0 } else { options.wait };
+    let mut op = wait_operation(r, op, wait).await.with_context(retry)?;
+    op["idempotencyKey"] = key.into();
+    Ok(op)
 }
 
 /// Whether the daemon answered a comment request with a refusal: a request,
@@ -356,7 +550,7 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
     let mut contents = Vec::new();
     for file in &files {
         let length = std::fs::metadata(file)?.len();
-        if length == 0 || length > MAX_MEDIA_BYTES as u64 {
+        if length == 0 || length > MAX_UPLOAD_MEDIA_BYTES as u64 {
             bail!("{} is empty or too large", file.display());
         }
         contents.push(std::fs::read(file)?);

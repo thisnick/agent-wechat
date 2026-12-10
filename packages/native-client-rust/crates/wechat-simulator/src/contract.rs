@@ -108,9 +108,19 @@ pub enum Request {
         session: Session,
         notification: wechat_protocol::SessionReadNotification,
     },
+    /// Cross-device Moments notice read notification (`statusnotify`, opcode 7).
+    MomentNoticesRead {
+        session: Session,
+        notification: wechat_protocol::MomentNoticesReadNotification,
+    },
     Contacts {
         session: Session,
         ids: Vec<String>,
+    },
+    /// Exact lookup of a synthetic WeCom (`@openim`) contact (CGI 881).
+    OpenImContact {
+        session: Session,
+        username: String,
     },
     Avatar {
         session: Session,
@@ -142,6 +152,11 @@ pub enum Request {
         session: Session,
         request: MomentsRpc,
     },
+    /// A Favorites request (storage usage, sync streams, details, adds and edits).
+    Favorites {
+        session: Session,
+        request: FavoritesRpc,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -164,7 +179,9 @@ impl Request {
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
+            Self::MomentNoticesRead { .. } => "moment_notices_read",
             Self::Contacts { .. } => "contacts",
+            Self::OpenImContact { .. } => "openim_contact",
             Self::Avatar { .. } => "avatar",
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
@@ -172,6 +189,7 @@ impl Request {
             Self::GroupQrCode { .. } => "group_qr_code",
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
+            Self::Favorites { request, .. } => request.op(),
         }
     }
 }
@@ -218,6 +236,10 @@ pub enum MomentsRpc {
         client_id: String,
         #[serde(default)]
         text: Option<String>,
+        #[serde(default)]
+        reply_comment_id: Option<i32>,
+        #[serde(default)]
+        reply_username: Option<String>,
     },
     /// An unlike, or with `comment` deleting the comment with that 32-bit ID
     /// (CGI 218).
@@ -242,6 +264,12 @@ pub enum MomentsRpc {
     Feed { max_id: u64 },
     /// One person's album page (CGI 212), in the same way.
     Album { username: String, max_id: u64 },
+    /// Synthetic photo, video or thumbnail bytes for a seeded Moments post.
+    Media {
+        url: String,
+        thumb: bool,
+        video: bool,
+    },
 }
 impl MomentsRpc {
     /// The request's name, for counting what the hub asked for.
@@ -257,6 +285,78 @@ impl MomentsRpc {
             Self::DeletePost { .. } => "moments_delete",
             Self::Feed { .. } => "moments_feed",
             Self::Album { .. } => "moments_album",
+            Self::Media { .. } => "moments_media",
+        }
+    }
+}
+
+/// A Favorites request, by the CGI it stands for.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FavoritesRpc {
+    /// Storage usage and note upload config (CGI 438).
+    Info,
+    /// One page of the item or tag sync stream (CGI 400).
+    SyncPage {
+        selector: wechat_protocol::favorites::FavoriteSyncSelector,
+        key: Vec<u8>,
+        scene: wechat_protocol::favorites::FavoriteSyncScene,
+    },
+    /// Item details by ID (CGI 402).
+    BatchGet { ids: Vec<u32> },
+    /// Delete items by ID (CGI 403).
+    Delete { ids: Vec<u32> },
+    /// Add or remove tags on items (CGI 6983).
+    BindTags {
+        bindings: Vec<wechat_protocol::favorites::FavoriteTagBinding>,
+    },
+    /// Rename tags by ID (CGI 6926).
+    RenameTags {
+        renames: Vec<wechat_protocol::favorites::FavoriteTagRename>,
+    },
+    /// Delete tags by ID (CGI 6919).
+    DeleteTags { ids: Vec<u32> },
+    /// Add a favorite item (CGI 401).
+    Add {
+        request: wechat_protocol::favorites::FavoriteAddRequest,
+    },
+    /// Fast-upload check for Favorites files (CGI 8756).
+    CheckFastUpload {
+        checks: Vec<wechat_protocol::favorites::FavoriteFastUploadCheck>,
+    },
+    /// Upload an encrypted Favorites file to synthetic CDN storage.
+    Upload {
+        file_type: wechat_protocol::favorites::FavoriteFileType,
+        file_key: String,
+        aes_key_hex: String,
+        digest: wechat_protocol::favorites::FavoriteFileDigest,
+    },
+    /// Download a Favorites CDN object from synthetic storage.
+    Download {
+        descriptor: wechat_protocol::favorites::FavoriteDownloadDescriptor,
+    },
+    /// Move an existing favorite's update time (CGI 426).
+    Touch { id: u32, update_time: u32 },
+    /// Replace a favorite's whole XML (CGI 426 replace-object, note edit).
+    Edit { id: u32, xml: String },
+}
+impl FavoritesRpc {
+    /// The request's name, for counting what the hub asked for.
+    pub fn op(&self) -> &'static str {
+        match self {
+            Self::Info => "favorites_info",
+            Self::SyncPage { .. } => "favorites_sync",
+            Self::BatchGet { .. } => "favorites_batch_get",
+            Self::Delete { .. } => "favorites_delete",
+            Self::BindTags { .. } => "favorites_bind_tags",
+            Self::RenameTags { .. } => "favorites_rename_tags",
+            Self::DeleteTags { .. } => "favorites_delete_tags",
+            Self::Add { .. } => "favorites_add",
+            Self::CheckFastUpload { .. } => "favorites_check_fast_upload",
+            Self::Upload { .. } => "favorites_upload",
+            Self::Download { .. } => "favorites_download",
+            Self::Touch { .. } => "favorites_touch",
+            Self::Edit { .. } => "favorites_edit",
         }
     }
 }
@@ -297,6 +397,12 @@ pub struct PollReply {
     /// as a push notice is.
     #[serde(default)]
     pub moments: bool,
+    /// A WeCom (OpenIM) sync notice (selector 0x20_0000) is waiting.
+    #[serde(default)]
+    pub openim: bool,
+    /// A Favorites notice (push command 192) is waiting.
+    #[serde(default)]
+    pub favorites: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -398,6 +504,11 @@ pub enum Control {
         account: String,
         count: u32,
     },
+    /// Seed a synthetic WeCom (`@openim`) friend (`sim_wecom@openim`) with
+    /// company wording and custom profile fields via OpenIM sync (CGI 810).
+    SeedWecom {
+        account: String,
+    },
     /// The account's next `count` valid lookups of one metadata kind, for any
     /// group or contact, fail as if the network dropped them. `count` 0 clears
     /// the fault. The state reports what remains.
@@ -467,10 +578,27 @@ pub enum Control {
         account: String,
         #[serde(default)]
         author: Option<String>,
+        #[serde(default)]
         text: String,
         /// Raise a Moments notice (push selector 0x100) now.
         #[serde(default = "yes")]
         notify: bool,
+        #[serde(default)]
+        location: Option<Box<MomentSeedLocation>>,
+        #[serde(default)]
+        media: Vec<MomentSeedMedia>,
+        #[serde(default)]
+        share: Option<Box<MomentSeedShare>>,
+        #[serde(default)]
+        content_style: Option<u32>,
+    },
+    /// Set or clear the album visibility footer (`ret_tips`) returned on the
+    /// final page of `author`'s album (code 2003).
+    MomentAlbumNotice {
+        account: String,
+        author: String,
+        #[serde(default)]
+        notice: Option<String>,
     },
     /// A contact likes or comments on a post, or deletes one of their own
     /// comments. It reaches the account as a Moments action group; a comment's
@@ -486,9 +614,102 @@ pub enum Control {
         /// The comment to delete, as `commentId` named it.
         #[serde(default)]
         comment: Option<i32>,
+        /// The comment ID this comment replies to.
+        #[serde(default)]
+        reply_to: Option<i32>,
+        /// Synthetic photo count on a seeded comment.
+        #[serde(default)]
+        image_count: u32,
+        /// Synthetic sticker count on a seeded comment.
+        #[serde(default)]
+        sticker_count: u32,
         #[serde(default = "yes")]
         notify: bool,
     },
+    /// Another device of this account marked Moments notices read. Delivered
+    /// as incoming `AddMsg` type 51 (`StatusNotify` opcode 7,
+    /// `MomentsUnreadMsgStatus`).
+    MomentNoticesRead {
+        account: String,
+        /// Cutoff in Unix seconds (`<arg>`), or omitted/0 to clear all unread notices.
+        #[serde(default)]
+        up_to: Option<u32>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Seed realistic synthetic Favorites items (note, chat history, link,
+    /// photo, file, location), tags and storage usage for an account. When
+    /// `include_media` is true, also attaches downloadable synthetic CDN blobs
+    /// for image, video, file and rich-note items.
+    SeedFavorites {
+        account: String,
+        #[serde(default = "yes")]
+        notify: bool,
+        #[serde(default)]
+        include_media: bool,
+    },
+}
+
+/// Optional place metadata for [`Control::MomentPost`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentSeedLocation {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub city: Option<String>,
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// One synthetic photo or video item for [`Control::MomentPost`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentSeedMedia {
+    /// `"image"` or `"video"`.
+    pub kind: String,
+    /// Named synthetic illustration (`sunset`, `forest`, `coffee`, `bench`, `harbor`, `editorial`, `autumn`, `live`).
+    #[serde(default)]
+    pub art: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub duration_seconds: Option<u32>,
+}
+
+/// Optional shared card for [`Control::MomentPost`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentSeedShare {
+    /// One of the `MomentShareKind` wire names.
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub cover_art: Option<String>,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub duration_seconds: Option<u32>,
+    #[serde(default)]
+    pub playable: Option<bool>,
+    #[serde(default)]
+    pub live_status: Option<String>,
 }
 /// What a contact does on a Moments post, as [`Control::MomentAction`] sets.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

@@ -35,6 +35,7 @@ struct Web {
     full_url: Option<String>,
     failure: Option<Failure>,
     authorized: Mutex<Vec<String>>,
+    scenes: Mutex<Vec<u32>>,
     pages: Mutex<VecDeque<HttpResponse>>,
     fetched: Mutex<Vec<HttpRequest>>,
 }
@@ -63,7 +64,8 @@ impl Upstream for Account {
         _: &mut AccountState,
         request: &WebA8KeyRequest,
     ) -> Result<WebA8KeyResponse> {
-        assert_eq!((request.scene, request.reason), (1, 0));
+        assert_eq!(request.reason, 0);
+        self.0.scenes.lock().unwrap().push(request.scene);
         self.0.authorized.lock().unwrap().push(request.url.clone());
         match self.0.failure {
             Some(Failure::Refused) => {
@@ -164,6 +166,7 @@ async fn an_article_is_read_through_an_authorized_redirect() {
     );
     // Each hop is authorized, as https, before it is fetched.
     let https = LINK.replacen("http:", "https:", 1);
+    assert_eq!(*web.scenes.lock().unwrap(), [SCENE_CHAT, SCENE_CHAT]);
     assert_eq!(
         *web.authorized.lock().unwrap(),
         [https.clone(), "https://mp.weixin.qq.com/s/moved?x=1".into()]
@@ -307,4 +310,171 @@ fn only_the_article_host_over_https_is_accepted() {
         let error = article_address(refused).unwrap_err();
         assert!(codes::ARTICLE_LINK_REQUIRED.is(&error), "{refused}");
     }
+}
+
+fn seed_favorite(core: &Core, id: u32, item_type: i32, xml: Option<&str>) {
+    core.ensure_profile_database(
+        "one",
+        "article-fixture",
+        wechat_profile::FAVORITE_DATABASE,
+        wechat_profile::apply_initialize_favorites,
+    )
+    .unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "article-fixture").unwrap();
+    let item = wechat_profile::FavoriteItemChange {
+        id,
+        item_type,
+        flag: 0,
+        update_time: 10,
+        update_seq: 10,
+    };
+    wechat_profile::apply_favorite_item_page(&location, &keys, &[item], b"i", &options).unwrap();
+    if let Some(xml) = xml {
+        let detail = wechat_profile::FavoriteDetail {
+            id,
+            flag: 0,
+            update_time: 10,
+            update_seq: 10,
+            edit_count: 1,
+            xml: xml.into(),
+        };
+        wechat_profile::apply_favorite_details(&location, &keys, &[detail], &options).unwrap();
+    }
+}
+
+fn seed_moments(core: &Core, posts: &[(u64, &str)]) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "article-fixture").unwrap();
+    let rows: Vec<_> = posts
+        .iter()
+        .map(|(tid, xml)| {
+            wechat_profile::stage_moment(
+                &wechat_profile::MomentObject {
+                    id: *tid,
+                    nickname: "Friend".into(),
+                    create_time: 1_790_000_000,
+                    object_desc: xml.as_bytes().to_vec(),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap()
+        })
+        .collect();
+    wechat_profile::apply_moments_page(
+        &location,
+        &keys,
+        &wechat_profile::MomentTimeline::Feed,
+        0,
+        &rows,
+        &options,
+    )
+    .unwrap();
+}
+
+fn favorite_link_xml(url: &str) -> String {
+    let escaped = url.replace('&', "&amp;");
+    format!(
+        "<favitem type=\"5\"><weburlitem><pagetitle>Card title</pagetitle>\
+         <clean_url>{escaped}</clean_url></weburlitem>\
+         <source sourcetype=\"1\"><link>{escaped}</link></source></favitem>"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn favorite_article_reads_link_favorites_with_favorites_scene() {
+    let (_temporary, core, web, _) = fixture(1, "hello", Web::default());
+    seed_favorite(&core, 10, 5, Some(&favorite_link_xml(LINK)));
+    seed_favorite(
+        &core,
+        11,
+        5,
+        Some(&favorite_link_xml("https://example.invalid/post")),
+    );
+    seed_favorite(
+        &core,
+        12,
+        1,
+        Some("<favitem type=\"1\"><desc>https://mp.weixin.qq.com/s/abc</desc></favitem>"),
+    );
+    seed_favorite(&core, 13, 5, None);
+
+    queue(&web, [page(200, None, PAGE)]);
+    let article = core.favorite_article("one", 10).await.unwrap();
+    assert_eq!(article.url, LINK);
+    assert_eq!(article.title, "Synthetic title");
+    assert_eq!(article.markdown, "Synthetic body.");
+    assert_eq!(*web.scenes.lock().unwrap(), [SCENE_FAVORITES]);
+
+    let missing = core.favorite_article("one", 999).await.unwrap_err();
+    assert!(codes::FAVORITE_NOT_FOUND.is(&missing), "{missing:#}");
+    for id in [11, 12, 13] {
+        let error = core.favorite_article("one", id).await.unwrap_err();
+        assert!(codes::ARTICLE_LINK_REQUIRED.is(&error), "{id}: {error:#}");
+    }
+    assert_eq!(web.authorized.lock().unwrap().len(), 1);
+    assert_eq!(web.fetched.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moment_article_reads_shared_articles_with_moments_scene() {
+    let (_temporary, core, web, _) = fixture(1, "hello", Web::default());
+    let escaped = LINK.replace('&', "&amp;");
+    let article_xml = format!(
+        "<TimelineObject><username>wxid_friend</username><ContentObject><type>3</type>\
+         <title>Post title</title>\
+         <contentUrl>{escaped}&amp;pass_ticket=drop</contentUrl>\
+         </ContentObject></TimelineObject>"
+    );
+    let deleted_xml = format!(
+        "<TimelineObject><username>wxid_friend</username><ContentObject><type>3</type>\
+         <title>Deleted</title><contentUrl>{escaped}</contentUrl>\
+         </ContentObject></TimelineObject>"
+    );
+    seed_moments(
+        &core,
+        &[
+            (1001, &article_xml),
+            (
+                1002,
+                "<TimelineObject><username>wxid_friend</username><ContentObject><type>3</type>\
+                 <title>External</title><contentUrl>https://example.invalid/post</contentUrl>\
+                 </ContentObject></TimelineObject>",
+            ),
+            (
+                1003,
+                "<TimelineObject><username>wxid_friend</username>\
+                 <contentDesc>Text only</contentDesc>\
+                 <ContentObject><type>2</type></ContentObject></TimelineObject>",
+            ),
+            (1004, &deleted_xml),
+        ],
+    );
+    core.store
+        .put_runtime("one", "moment-deleted:1004", br#"{"deletedAt":1}"#)
+        .unwrap();
+
+    queue(&web, [page(200, None, PAGE)]);
+    let article = core.moment_article("one", "1001").await.unwrap();
+    assert_eq!(article.url, LINK.replacen("http:", "https:", 1));
+    assert_eq!(article.title, "Synthetic title");
+    assert_eq!(article.markdown, "Synthetic body.");
+    assert_eq!(*web.scenes.lock().unwrap(), [SCENE_MOMENTS]);
+
+    for id in ["1002", "1003"] {
+        let error = core.moment_article("one", id).await.unwrap_err();
+        assert!(codes::ARTICLE_LINK_REQUIRED.is(&error), "{id}: {error:#}");
+    }
+    for id in ["9999", "1004"] {
+        let error = core.moment_article("one", id).await.unwrap_err();
+        assert!(codes::MOMENT_NOT_FOUND.is(&error), "{id}: {error:#}");
+    }
+    let bad = core
+        .moment_article("one", "not-a-number")
+        .await
+        .unwrap_err();
+    assert!(codes::INVALID_MOMENTS_REQUEST.is(&bad), "{bad:#}");
+    assert_eq!(web.authorized.lock().unwrap().len(), 1);
+    assert_eq!(web.fetched.lock().unwrap().len(), 1);
 }

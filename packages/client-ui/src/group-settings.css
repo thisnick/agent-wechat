@@ -1,0 +1,360 @@
+/* Group Settings extras: Group remark, Save to contacts, Publish/Edit announcement, Group QR code. */
+
+.group-setting-empty {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.group-announcement {
+  border-bottom: 1px solid var(--line);
+}
+
+.group-announcement-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.group-qr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 16px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink);
+  transition: color 0.12s ease;
+}
+
+.group-qr-row:hover:not(:disabled),
+.group-qr-row:focus-visible {
+  color: var(--accent-ink);
+}
+
+.group-qr-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.group-qr-row-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.group-qr-row-trail .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.group-qr-row:hover:not(:disabled) .group-qr-row-trail,
+.group-qr-row:focus-visible .group-qr-row-trail {
+  color: var(--accent-ink);
+}
+
+.group-save-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Dialogs */
+.group-extras-dialog {
+  width: min(480px, calc(100vw - 32px));
+  overflow: visible;
+}
+
+.group-extras-dialog .contact-request-heading > .icon-btn,
+.group-qr-dialog .contact-request-heading > .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.group-extras-dialog .contact-request-heading > .icon-btn:hover,
+.group-qr-dialog .contact-request-heading > .icon-btn:hover {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.group-field-block {
+  display: grid;
+  gap: 8px;
+}
+
+.group-text-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.group-text-input:focus-visible,
+.group-announcement-textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.group-announcement-textarea {
+  display: block;
+  width: 100%;
+  min-height: 124px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.group-input-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.group-announcement-notify,
+.group-input-hint {
+  min-width: 0;
+}
+
+.group-char-counter {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.group-char-counter.is-over-limit {
+  color: #c2392b;
+  font-weight: 600;
+}
+
+.dark .group-char-counter.is-over-limit {
+  color: #f39d94;
+}
+
+.group-dialog-sim-note {
+  margin: 14px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* Group QR Dialog */
+.group-qr-dialog {
+  width: min(500px, calc(100vw - 32px));
+  min-height: 290px;
+  overflow: visible;
+}
+
+.group-qr-heading {
+  margin-bottom: 18px;
+}
+
+.group-qr-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.group-qr-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 180px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.group-qr-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: group-qr-spin 0.75s linear infinite;
+}
+
+@keyframes group-qr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.group-qr-card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.group-qr-frame {
+  flex: 0 0 auto;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.group-qr-image {
+  display: block;
+  width: 156px;
+  height: 156px;
+  image-rendering: pixelated;
+}
+
+.group-qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.group-qr-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.group-qr-expiry {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.group-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.group-qr-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.group-qr-action:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.group-qr-action .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.group-qr-inline-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #b42318;
+}
+
+.dark .group-qr-inline-error {
+  color: #f39d94;
+}
+
+.group-qr-error-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.group-qr-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #f0c7c0;
+  background: #fdf3f1;
+  color: #8f2a20;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.group-qr-error-banner .icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.dark .group-qr-error-banner {
+  background: #472f29;
+  border-color: #6c4338;
+  color: #f3c1b4;
+}
+
+.group-qr-error-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+  .group-qr-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .group-qr-frame {
+    align-self: center;
+  }
+
+  .group-qr-meta {
+    text-align: center;
+    align-items: center;
+  }
+
+  .group-qr-actions {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-qr-row,
+  .group-qr-action,
+  .group-qr-spinner {
+    transition: none;
+    animation: none;
+  }
+}

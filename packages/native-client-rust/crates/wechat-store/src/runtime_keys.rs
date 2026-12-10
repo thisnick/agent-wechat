@@ -355,6 +355,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:push:", 64),
     event("event:read-thread:", 18 + 64),
     retired_event("event:received:", 15 + RECEIPT),
+    event("event:remote-moment-notices-read:", 33 + RECEIPT),
     event("event:remote-thread-read:", 25 + RECEIPT),
     event("event:thread-fold:", 18 + ID),
     event("event:thread-openim:", 20 + RECEIPT),

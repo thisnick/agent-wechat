@@ -243,12 +243,20 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
-    /// Retrieve one favorite attachment or note body, or report its availability.
+    /// Print the Official Account article a link favorite points to, as Markdown.
+    /// The daemon fetches the page with the account's web session; only mp.weixin.qq.com
+    /// links are read.
+    Article {
+        /// Favorite ID from wx favorites list.
+        #[arg(value_name = "FAVORITE_ID")]
+        id: u32,
+    },
+    /// Retrieve one favorite attachment, note body, or Channels cover/video, or report its availability.
     Media(Box<media::FavoriteMediaArgs>),
-    /// Download all attachments from one or more stored favorites as a raw file, ZIP archive or
-    /// extracted directory (for a note, includes its pictures, videos, files and note body).
-    /// Use wx favorites media for a single attachment; --detach is not available here yet
-    /// (use wx favorites media --detach for one attachment).
+    /// Download all attachments and Channels media from one or more stored favorites as a raw file,
+    /// ZIP archive or extracted directory (for a note, includes its pictures, videos, files and
+    /// note body). Use wx favorites media for a single attachment; --detach is not available here
+    /// yet (use wx favorites media --detach for one attachment).
     Download(Box<download::FavoriteDownloadArgs>),
     /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes). Adding the same message or text again moves its favorite to the top; each note is new.
     Add {
@@ -333,6 +341,11 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
+        FavoriteCommand::Article { id } => {
+            let article =
+                article_cli::fetch_path(remote, &format!("favorites/{id}/article")).await?;
+            Ok(serde_json::to_value(article)?)
+        }
         FavoriteCommand::Media(args) => media::run_media(remote, *args).await,
         FavoriteCommand::Download(args) => download::run_download(remote, *args).await,
         FavoriteCommand::Add {

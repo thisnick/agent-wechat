@@ -142,3 +142,101 @@ test("a replaced entry keeps the place it was opened from", async () => {
   assert.equal(router.hash(), "#/s/a/chats/t");
   assert.equal(win.at, 0);
 });
+
+test("guard intercepts push navigations until proceed is called and never blocks replace", () => {
+  const win = fakeWindow("#/s/a/favorites/1001");
+  const router = createRouter(win);
+  let blockedRoute = null;
+  let resume = null;
+  const unguard = router.guard((route, proceed) => {
+    blockedRoute = route;
+    resume = proceed;
+    return true;
+  });
+
+  router.push({ name: "favorite", server: "s", account: "a", favorite: "1002" });
+  assert.equal(router.hash(), "#/s/a/favorites/1001", "push stays blocked while guard returns true");
+  assert.equal(blockedRoute?.name, "favorite");
+  assert.equal(blockedRoute?.favorite, "1002");
+
+  // Confirming proceeds directly without re-triggering the guard.
+  resume();
+  assert.equal(router.hash(), "#/s/a/favorites/1002");
+
+  // Forced redirects via replace bypass user navigation guards.
+  router.replace({ name: "login", server: "s", account: "a" });
+  assert.equal(router.hash(), "#/s/a/login");
+
+  // Unregistering stops blocking subsequent pushes.
+  unguard();
+  router.push(chats);
+  assert.equal(router.hash(), "#/s/a/chats");
+});
+
+test("guard also intercepts up, back, browser Back (popstate), and manual hashchange", async () => {
+  const win = fakeWindow("#/s/a/favorites");
+  const router = createRouter(win);
+  let notifications = 0;
+  const unsubscribe = router.subscribe(() => notifications++);
+  router.push({ name: "favorite", server: "s", account: "a", favorite: "1001" });
+  notifications = 0;
+
+  let blockedRoute = null;
+  let resume = null;
+  const unguard = router.guard((route, proceed) => {
+    blockedRoute = route;
+    resume = proceed;
+    return true;
+  });
+
+  // 1. router.up() is blocked until proceed() is called.
+  router.up({ name: "favorites", server: "s", account: "a" });
+  assert.equal(router.hash(), "#/s/a/favorites/1001");
+  assert.equal(blockedRoute?.name, "favorites");
+  assert.equal(notifications, 0);
+
+  // 2. router.back() is blocked until proceed() is called.
+  blockedRoute = null;
+  router.back(chats);
+  assert.equal(router.hash(), "#/s/a/favorites/1001");
+  assert.equal(blockedRoute?.name, "favorites");
+  assert.equal(notifications, 0);
+
+  // 3. Browser Back (popstate) restores the guarded hash without notifying subscribers,
+  //    and calling proceed() completes the Back navigation once.
+  blockedRoute = null;
+  resume = null;
+  win.history.back();
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(router.hash(), "#/s/a/favorites/1001", "browser Back is reverted while guard blocks");
+  assert.equal(blockedRoute?.name, "favorites");
+  assert.equal(notifications, 0);
+
+  resume();
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(router.hash(), "#/s/a/favorites", "confirming discard completes browser Back");
+  assert.equal(notifications, 1);
+
+  // 4. Manual hashchange is also blocked and restored until proceed() is called.
+  unguard();
+  router.push({ name: "favorite-new", server: "s", account: "a" });
+  notifications = 0;
+  const unguard2 = router.guard((route, proceed) => {
+    blockedRoute = route;
+    resume = proceed;
+    return true;
+  });
+  win.history.pushState(null, "", "#/s/a/chats");
+  for (const fn of win.listeners.get("hashchange") ?? []) fn();
+  assert.equal(router.hash(), "#/s/a/favorites/new", "manual hashchange is reverted while guard blocks");
+  assert.equal(blockedRoute?.name, "chats");
+  assert.equal(notifications, 0);
+
+  resume();
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(router.hash(), "#/s/a/chats");
+  assert.equal(notifications, 1);
+
+  unguard2();
+  unsubscribe();
+});

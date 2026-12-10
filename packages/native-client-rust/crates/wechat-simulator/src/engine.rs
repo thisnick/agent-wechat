@@ -16,6 +16,8 @@ const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 
 #[path = "contact_engine.rs"]
 mod contacts;
+#[path = "favorites_engine.rs"]
+mod favorites;
 #[path = "group_engine.rs"]
 mod groups;
 #[path = "media_engine.rs"]
@@ -80,6 +82,7 @@ impl Engine {
         db.execute_batch("CREATE TABLE IF NOT EXISTS groups(account TEXT NOT NULL,room TEXT NOT NULL,name TEXT NOT NULL,members TEXT NOT NULL,my_name TEXT NOT NULL DEFAULT '',muted INTEGER NOT NULL DEFAULT 0,joined INTEGER NOT NULL DEFAULT 1,announcement TEXT NOT NULL DEFAULT '',PRIMARY KEY(account,room));
         CREATE TABLE IF NOT EXISTS contact_notifications(account TEXT NOT NULL, username TEXT NOT NULL, muted INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS thread_pins(account TEXT NOT NULL, username TEXT NOT NULL, pinned INTEGER NOT NULL, PRIMARY KEY(account,username));
+        CREATE TABLE IF NOT EXISTS thread_folds(account TEXT NOT NULL, username TEXT NOT NULL, folded INTEGER NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS group_faults(account TEXT PRIMARY KEY, fault TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_login_faults(account TEXT PRIMARY KEY, code INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS contact_settings(account TEXT NOT NULL, username TEXT NOT NULL, remark TEXT NOT NULL DEFAULT '', privacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,username));
@@ -88,6 +91,8 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
+        contacts::openim::create(&db)?;
+        favorites::create(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -248,6 +253,10 @@ impl Engine {
                 )?;
                 Ok(json!({"accepted":true}))
             }
+            Request::MomentNoticesRead {
+                session,
+                notification,
+            } => moments::read_notices(&db, &session, &notification),
             Request::Contacts { session, ids } => {
                 check_session(&db, &session)?;
                 ensure!(!ids.is_empty() && ids.len() <= 200, "invalid_contact_batch");
@@ -268,6 +277,14 @@ impl Engine {
                 }
                 Ok(serde_json::to_value(p::message(&fields)?)?)
             }
+            Request::OpenImContact { session, username } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(contacts::openim::lookup(
+                    &db,
+                    &session.account,
+                    &username,
+                )?)?)
+            }
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &username)?;
@@ -285,6 +302,9 @@ impl Engine {
             }
             Request::Media { session, request } => media::request(&mut db, &session, request),
             Request::Moments { session, request } => moments::request(&mut db, &session, request),
+            Request::Favorites { session, request } => {
+                favorites::request(&mut db, &session, request)
+            }
             Request::StartLogin {
                 account,
                 device,
@@ -383,9 +403,13 @@ impl Engine {
                 check_session(&db, &session)?;
                 let sequence = decode_cursor(&cursor)?;
                 let head = head(&db, &session.account)?;
+                let mut selector = if head > sequence { 1 } else { 0 };
+                if contacts::openim::has_pending(&db, &session.account, &cursor)? {
+                    selector |= wechat_protocol::openim::OPENIM_SELECTOR;
+                }
                 Ok(serde_json::to_value(Heartbeat {
                     next_interval: 30,
-                    selector: if head > sequence { 1 } else { 0 },
+                    selector,
                 })?)
             }
             Request::Sync { session, cursor } => {
@@ -665,10 +689,24 @@ impl Engine {
                     [&session.account],
                     |r| r.get(0),
                 )?;
+                let notified = sequence > after;
+                let moments = moments::take_notice(&db, &session.account)?;
+                let openim = if !notified && !moments {
+                    contacts::openim::take_notice(&db, &session.account)?
+                } else {
+                    false
+                };
+                let favorites = if !notified && !moments && !openim {
+                    favorites::take_notice(&db, &session.account)?
+                } else {
+                    false
+                };
                 Ok(serde_json::to_value(PollReply {
                     sequence,
-                    notified: sequence > after,
-                    moments: moments::take_notice(&db, &session.account)?,
+                    notified,
+                    moments,
+                    openim,
+                    favorites,
                 })?)
             }
         }
@@ -697,7 +735,33 @@ impl Engine {
                 author,
                 text,
                 notify,
-            } => return moments::publish(&mut db, &account, author.as_deref(), &text, notify),
+                location,
+                media,
+                share,
+                content_style,
+            } => {
+                let seed = moments::SeedPost {
+                    location: location.as_deref(),
+                    media: &media,
+                    share: share.as_deref(),
+                    content_style,
+                };
+                return moments::publish(
+                    &mut db,
+                    &account,
+                    author.as_deref(),
+                    &text,
+                    notify,
+                    &seed,
+                );
+            }
+            Control::MomentAlbumNotice {
+                account,
+                author,
+                notice,
+            } => {
+                moments::set_album_notice(&mut db, &account, &author, notice.as_deref())?;
+            }
             Control::MomentAction {
                 account,
                 post,
@@ -705,6 +769,9 @@ impl Engine {
                 kind,
                 text,
                 comment,
+                reply_to,
+                image_count,
+                sticker_count,
                 notify,
             } => {
                 let action = moments::Action {
@@ -713,8 +780,23 @@ impl Engine {
                     kind,
                     text: text.as_deref(),
                     comment,
+                    reply_to,
+                    image_count,
+                    sticker_count,
                 };
                 return moments::act(&mut db, &account, action, notify);
+            }
+            Control::MomentNoticesRead {
+                account,
+                up_to,
+                notify,
+            } => return moments::remote_notices_read(&mut db, &account, up_to, notify),
+            Control::SeedFavorites {
+                account,
+                notify,
+                include_media,
+            } => {
+                return favorites::seed_favorites(&mut db, &account, notify, include_media);
             }
             Control::GroupFault { account, fault } => {
                 seed(&mut db, &account)?;
@@ -789,6 +871,9 @@ impl Engine {
                 notify(&tx, &account, 1)?;
                 tx.commit()?;
                 return Ok(json!({"ok":true,"clock":clock(&db)?,"groups":rooms}));
+            }
+            Control::SeedWecom { account } => {
+                return contacts::openim::seed_contact(&mut db, &account);
             }
             Control::MetadataFault {
                 account,
@@ -1082,7 +1167,7 @@ fn group_envelope(
     Ok(format!("{sender}:\n"))
 }
 fn validate_destination(db: &Connection, account: &str, peer: &str) -> Result<()> {
-    if validate_peer(peer).is_ok() {
+    if validate_peer(peer).is_ok() || contacts::openim::is_contact(db, account, peer)? {
         return Ok(());
     }
     ensure!(
@@ -1175,19 +1260,21 @@ fn seed(db: &mut Connection, account: &str) -> Result<()> {
         ("filehelper".into(), "File Transfer"),
     ] {
         let (initials, quan_pin) = groups::pinyin_fields(name);
+        let mut fields = vec![
+            p::bytes(1, &p::bytes(1, id.as_bytes())),
+            p::bytes(2, &p::bytes(1, name.as_bytes())),
+            p::bytes(3, &p::bytes(1, initials.as_bytes())),
+            p::bytes(4, &p::bytes(1, quan_pin.as_bytes())),
+            p::uint(7, u32::MAX.into()),
+            p::uint(8, if id == "filehelper" { 0 } else { 1 }),
+        ];
+        fields.extend(groups::profile_fields(&id));
         append(
             &tx,
             account,
             &SyncCommand {
                 id: 2,
-                payload: p::message(&[
-                    p::bytes(1, &p::bytes(1, id.as_bytes())),
-                    p::bytes(2, &p::bytes(1, name.as_bytes())),
-                    p::bytes(3, &p::bytes(1, initials.as_bytes())),
-                    p::bytes(4, &p::bytes(1, quan_pin.as_bytes())),
-                    p::uint(7, u32::MAX.into()),
-                    p::uint(8, if id == "filehelper" { 0 } else { 1 }),
-                ])?,
+                payload: p::message(&fields)?,
             },
         )?;
     }
@@ -1306,7 +1393,7 @@ fn decode_cursor(cursor: &[u8]) -> Result<u64> {
     let keys = wechat_protocol::wire::decode_cursor(cursor).context("invalid_simulator_cursor")?;
     ensure!(
         keys.iter()
-            .all(|(id, _)| *id == 1 || *id == moments::KEY_ID),
+            .all(|(id, _)| *id == 1 || *id == moments::KEY_ID || *id == contacts::openim::KEY_ID),
         "invalid_simulator_cursor"
     );
     Ok(keys
@@ -1342,6 +1429,9 @@ fn message(
     })
 }
 
+#[cfg(test)]
+#[path = "openim_engine_tests.rs"]
+mod openim_tests;
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;

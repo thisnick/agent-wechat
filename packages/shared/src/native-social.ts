@@ -5,8 +5,10 @@ import type {
   MomentCommentOperation,
   MomentDeletion,
   MomentMediaQuery,
+  MomentMediaVariant,
   MomentNoticePage,
   MomentNoticesQuery,
+  MomentNoticesRead,
   MomentPage,
   MomentPostJob,
   MomentPostRequest,
@@ -15,6 +17,7 @@ import type {
   NativeContactLabelList,
   NativeOperation,
 } from "./native.generated.js";
+import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -66,13 +69,14 @@ export class NativeSocialMethods extends NativeImageMethods {
     accountId: string,
     postId: string,
     index: number,
-    options: MomentMediaQuery & { maxBytes?: number; signal?: AbortSignal } = {},
+    options: MomentMediaQuery & { maxBytes?: number; range?: string; signal?: AbortSignal } = {},
   ): Promise<NativeBinaryContent> {
-    const { variant, maxBytes = 128 * 1024 * 1024, signal } = options;
+    const { variant, maxBytes = NATIVE_MAX_SOURCE_BYTES, range, signal } = options;
     if (!Number.isInteger(index) || index < 0) throw new Error("Invalid Moments media index");
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
+    if (range !== undefined && /[\r\n]/.test(range)) throw new Error("Invalid Range header");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
-    return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+    return this.binaryContent(path, ["image/", "video/"], maxBytes, signal, range ? { Range: range } : undefined);
   }
   /**
    * Publish a post: text, photos, a video, or a shared link, article, Channels post or live stream, LiteApp page or
@@ -101,6 +105,13 @@ export class NativeSocialMethods extends NativeImageMethods {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return this.request(`v1/accounts/${id(accountId)}/moment-notices${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /**
+   * Mark all unread Moments notices read in the profile and notify other devices when the profile holds at least one
+   * notice. Repeating it is safe.
+   */
+  markMomentNoticesRead(accountId: string, signal?: AbortSignal): Promise<MomentNoticesRead> {
+    return this.request(`v1/accounts/${id(accountId)}/moment-notices/read`, { method: "POST", signal });
   }
   /** Like a post and return it. Repeating it is safe. */
   likeMoment(accountId: string, postId: string): Promise<Moment> {
@@ -134,9 +145,40 @@ export class NativeSocialMethods extends NativeImageMethods {
    * with the account's web session and stores nothing. A message without an `mp.weixin.qq.com` link fails
    * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
    */
-  async messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
+  }
+  /**
+   * Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page
+   * with the account's web session and stores nothing. A favorite without an `mp.weixin.qq.com` link fails
+   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   */
+  favoriteArticle(accountId: string, favoriteId: number, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.readArticle(`v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/article`, signal);
+  }
+  /**
+   * Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page
+   * with the account's web session and stores nothing. A post without an `mp.weixin.qq.com` link fails
+   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   */
+  momentArticle(accountId: string, momentId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.readArticle(`v1/accounts/${id(accountId)}/moments/${id(momentId)}/article`, signal);
+  }
+  /**
+   * Read a Channels favorite's video (`full`, the default) or cover image (`thumb`).
+   */
+  favoriteChannelsMediaContent(
+    accountId: string,
+    favoriteId: number,
+    variant?: MomentMediaVariant,
+    signal?: AbortSignal,
+  ): Promise<{ bytes: Uint8Array; contentType: string | null }> {
+    if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Channels media variant");
+    const path = `v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/channels/content${variant ? `?variant=${variant}` : ""}`;
+    return this.binaryContent(path, ["image/", "video/"], NATIVE_MAX_SOURCE_BYTES, signal);
+  }
+  protected async readArticle(path: string, signal?: AbortSignal): Promise<MessageArticle> {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
-    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`;
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
   }
@@ -145,4 +187,9 @@ export class NativeSocialMethods extends NativeImageMethods {
 function labelPath(labelId: number): string {
   if (!Number.isInteger(labelId) || labelId < 0 || labelId > 0xffffffff) throw new Error("Invalid contact label ID");
   return String(labelId);
+}
+
+function favoritePath(favoriteId: number): string {
+  if (!Number.isInteger(favoriteId) || favoriteId <= 0 || favoriteId > 0xffffffff) throw new Error("Invalid favorite ID");
+  return String(favoriteId);
 }

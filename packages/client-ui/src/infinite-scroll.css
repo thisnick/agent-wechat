@@ -1,0 +1,79 @@
+/* Shared infinite-scroll sentinel, loading row, and inline retry bar. */
+.infinite-scroll-sentinel {
+  width: 100%;
+  min-height: 1px;
+  overflow-anchor: none;
+}
+
+.infinite-scroll-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.infinite-scroll-row.is-compact {
+  padding: 10px 8px;
+  font-size: 12px;
+}
+
+.infinite-scroll-row.is-error {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.infinite-scroll-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--muted) 28%, transparent);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: infinite-scroll-spin 0.85s linear infinite;
+  flex-shrink: 0;
+}
+
+.infinite-scroll-row.is-compact .infinite-scroll-spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 1.75px;
+}
+
+@keyframes infinite-scroll-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.infinite-scroll-error-text {
+  min-width: 0;
+  text-align: center;
+}
+
+.infinite-scroll-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.infinite-scroll-retry:hover {
+  border-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .infinite-scroll-spinner {
+    animation: none;
+  }
+}

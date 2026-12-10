@@ -3,11 +3,17 @@
 //! The address and token come from the authenticated detail reply and are used once. The request
 //! goes only to the Channels video host, pinned to a checked public address, without redirects or
 //! proxies. The first 128 KiB are decoded while bytes arrive; the rest is stored as received.
-use crate::transport::{HttpBodySink, HttpMethod, HttpRequest, HttpResponseHead, HttpTransport};
+use crate::errors::CdnHttpStatus;
+use crate::transport::{
+    AsyncHttpBodySink, HttpBodySink, HttpMethod, HttpRequest, HttpResponseHead, HttpTransport,
+    MaybeSend, TransportFuture,
+};
 use anyhow::{ensure, Result};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-use wechat_media::channels::{apply_channels_prefix, channels_prefix_keystream};
+use wechat_media::channels::{
+    apply_channels_prefix, channels_prefix_keystream, ChannelsPrefixStream, CHANNELS_PREFIX_BYTES,
+};
 
 /// Upper bound on a Channels video download.
 pub const MAX_CHANNELS_VIDEO_BYTES: usize = super::MAX_VIDEO_DOWNLOAD_BYTES;
@@ -16,6 +22,10 @@ const VIDEO_HOST: &str = "finder.video.qq.com";
 const LEGACY_HOST: &str = "wxapp.tc.qq.com";
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 MicroMessenger";
 const REFERER: &str = "https://channels.weixin.qq.com/";
+/// Leading bytes buffered at offset 0 before validating a streamed MP4 header.
+const CONTAINER_PROBE_BYTES: usize = 64 * 1024;
+/// Maximum decoded chunk emitted per [`ChannelsRangeSink::chunk`] call.
+const STREAM_CHUNK_BYTES: usize = 256 * 1024;
 
 /// What the CDN delivered, kept for checks and failure diagnostics. Holds no address, token or
 /// key.
@@ -71,6 +81,33 @@ impl std::fmt::Display for ChannelsDownloadFailure {
 }
 
 impl std::error::Error for ChannelsDownloadFailure {}
+
+/// Metadata parsed from a streaming Channels video response before decoded body
+/// bytes are delivered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelsRangeHead {
+    /// HTTP status returned by the Channels CDN (`200` or `206`).
+    pub status: u16,
+    /// First absolute byte offset delivered by this stream.
+    pub start: u64,
+    /// Inclusive last absolute byte offset delivered by this stream, when known.
+    pub end: Option<u64>,
+    /// Total length of the complete video object, when reported by the CDN.
+    pub total_bytes: Option<u64>,
+    /// Declared byte length of this response body, when reported by the CDN.
+    pub content_length: Option<u64>,
+    /// Canonical media type of the response (for example `video/mp4`).
+    pub content_type: String,
+}
+
+/// Streaming consumer for [`stream_channels_video_range_async`].
+pub trait ChannelsRangeSink: MaybeSend {
+    /// Receive verified response metadata before any decoded body chunks arrive.
+    fn head<'a>(&'a mut self, head: ChannelsRangeHead) -> TransportFuture<'a, Result<()>>;
+
+    /// Receive the next decoded chunk of video bytes in stream order.
+    fn chunk<'a>(&'a mut self, bytes: Vec<u8>) -> TransportFuture<'a, Result<()>>;
+}
 
 /// The four-byte box type at offset 4, when it is printable ASCII.
 pub fn channels_box_type(bytes: &[u8]) -> Option<String> {
@@ -132,6 +169,101 @@ fn split_http_list_unquoted(value: &str) -> Vec<&str> {
     parts
 }
 
+fn validate_channels_headers(head: &HttpResponseHead) -> Result<(Option<String>, Option<u64>)> {
+    ensure!(
+        head.header_values("x-errno")
+            .into_iter()
+            .all(|errno| errno.trim() == "0"),
+        "channels_download_failed"
+    );
+    ensure!(
+        head.header_values("content-encoding")
+            .into_iter()
+            .all(|v| v.trim().eq_ignore_ascii_case("identity")),
+        "channels_download_failed"
+    );
+    let raw_content_types = head.header_values("content-type");
+    let content_type_parts: Vec<&str> = raw_content_types
+        .iter()
+        .flat_map(|value| split_http_list_unquoted(value))
+        .collect();
+    ensure!(
+        content_type_parts.iter().all(|kind| {
+            let trimmed = kind.trim().to_ascii_lowercase();
+            trimmed.starts_with("video/") || trimmed.starts_with("application/octet-stream")
+        }),
+        "channels_download_failed"
+    );
+    let content_type = content_type_parts
+        .first()
+        .map(|kind| {
+            kind.to_ascii_lowercase()
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        })
+        .filter(|kind| {
+            kind.len() <= 64
+                && kind.contains('/')
+                && kind
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/.+-".contains(&b))
+        });
+    let content_length = head
+        .content_length()
+        .map_err(|_| anyhow::anyhow!("channels_download_failed"))?;
+    Ok((content_type, content_length))
+}
+
+fn parse_content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
+    let trimmed = value.trim();
+    let (unit, rest) = trimmed.split_once(char::is_whitespace)?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (bounds, total) = rest.trim().split_once('/')?;
+    let (start, end) = bounds.split_once('-')?;
+    if !start.bytes().all(|b| b.is_ascii_digit()) || !end.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let start: u64 = start.parse().ok()?;
+    let end: u64 = end.parse().ok()?;
+    if end < start {
+        return None;
+    }
+    let total = if total == "*" {
+        None
+    } else {
+        if !total.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: u64 = total.parse().ok()?;
+        if end >= n {
+            return None;
+        }
+        Some(n)
+    };
+    Some((start, end, total))
+}
+
+fn channels_request_headers(range: Option<(u64, Option<u64>)>) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("Accept-Encoding".into(), "identity".into()),
+        ("User-Agent".into(), USER_AGENT.into()),
+        ("Referer".into(), REFERER.into()),
+    ];
+    if let Some((start, end)) = range {
+        let value = match end {
+            Some(end) => format!("bytes={start}-{end}"),
+            None => format!("bytes={start}-"),
+        };
+        headers.push(("Range".into(), value));
+    }
+    headers
+}
+
 /// Asynchronously download one Channels post's video and return the decoded MP4
 /// bytes using a pluggable [`HttpTransport`].
 ///
@@ -168,11 +300,7 @@ pub async fn fetch_channels_video_async(
     let request = HttpRequest {
         method: HttpMethod::Get,
         url,
-        headers: vec![
-            ("Accept-Encoding".into(), "identity".into()),
-            ("User-Agent".into(), USER_AGENT.into()),
-            ("Referer".into(), REFERER.into()),
-        ],
+        headers: channels_request_headers(None),
         body: Vec::new(),
         timeout: timeout_for(media.file_size.or(media.cdn_file_size)),
         max_response_bytes: cap as usize,
@@ -242,6 +370,460 @@ pub async fn fetch_channels_video_async(
     Ok(ChannelsVideo { bytes, facts })
 }
 
+/// Stream one Channels video (or a byte range of it) into `sink`.
+///
+/// Only transports that override [`HttpTransport::send_streaming_async`] (such
+/// as `NativeHttpTransport`) stream without buffering the full object and can
+/// exceed [`MAX_CHANNELS_VIDEO_BYTES`]; transports that fall back to the
+/// trait's buffered [`HttpTransport::send`] implementation cap each response at
+/// [`MAX_CHANNELS_VIDEO_BYTES`]. Only bytes `0..131_072` are XOR-decoded in
+/// flight, and later bytes pass through unchanged in bounded chunks.
+///
+/// When `range` is `Some((start, end))`, an HTTP `Range` header is sent
+/// (`bytes={start}-{end}` or `bytes={start}-`). Both `206 Partial Content` and
+/// `200 OK` (when upstream ignores `Range`) are supported; HTTP 404/410 map to
+/// `channels_post_unavailable`. When streaming from offset `0`, the decoded
+/// leading container header is validated before [`ChannelsRangeSink::head`] is
+/// invoked.
+pub async fn stream_channels_video_range_async(
+    media: &crate::ChannelsMedia,
+    range: Option<(u64, Option<u64>)>,
+    http: &dyn HttpTransport,
+    sink: &mut (impl ChannelsRangeSink + ?Sized),
+) -> Result<ChannelsDownloadFacts> {
+    if let Some((start, Some(end))) = range {
+        ensure!(end >= start, "channels_range_not_satisfiable");
+    }
+    let url = channels_video_url(media)?;
+    let expected_window = match range {
+        Some((start, Some(end))) => Some(end.saturating_sub(start).saturating_add(1)),
+        _ => media.file_size.or(media.cdn_file_size),
+    };
+    let request = HttpRequest {
+        method: HttpMethod::Get,
+        url,
+        headers: channels_request_headers(range),
+        body: Vec::new(),
+        timeout: timeout_for(expected_window),
+        max_response_bytes: usize::MAX,
+    };
+    let mut adapter = ChannelsRangeAdapter {
+        media,
+        requested: range,
+        sink,
+        stream: None,
+        pending_head: None,
+        head_sent: false,
+        start_offset: 0,
+        expected_bytes: None,
+        total_bytes: None,
+        received_bytes: 0,
+        status: 0,
+        raw_content_type: None,
+        encoded_head: Vec::with_capacity(8),
+        decoded_head: Vec::with_capacity(8),
+        leading_buf: Vec::new(),
+        preserve_error: false,
+    };
+    match http.send_streaming_async(request, &mut adapter).await {
+        Ok(_) => adapter.finish().await,
+        Err(error) if adapter.preserve_error => Err(error),
+        Err(error) => Err(super::download_failure(
+            &error,
+            "channels_download_failed",
+            "channels_download_failed",
+            "channels_download_failed",
+        )),
+    }
+}
+
+/// Validate a leading decoded prefix when streaming from byte 0 of a large or
+/// partial MP4/QuickTime object. Uses [`wechat_media::inspect_video_container`]
+/// for complete `ftyp` boxes and validates top-level box framing within `prefix`.
+fn validate_leading_video_container(
+    prefix: &[u8],
+    total_bytes: Option<u64>,
+    allow_short_probe: bool,
+) -> Result<&'static str> {
+    if prefix.len() < 8 {
+        ensure!(
+            allow_short_probe && total_bytes.is_none_or(|t| t >= 8),
+            "invalid_video_source"
+        );
+        return Ok("video/mp4");
+    }
+    let mut offset = 0usize;
+    let mut boxes = 0usize;
+    let mut file_type = false;
+    let mut content_type: Option<&'static str> = None;
+    while offset + 8 <= prefix.len() {
+        boxes += 1;
+        ensure!(boxes <= 65_536, "invalid_video_source");
+        let size32 = u32::from_be_bytes(prefix[offset..offset + 4].try_into().unwrap());
+        let kind: [u8; 4] = prefix[offset + 4..offset + 8].try_into().unwrap();
+        if boxes == 1 {
+            ensure!(
+                matches!(
+                    &kind,
+                    b"ftyp"
+                        | b"moov"
+                        | b"mdat"
+                        | b"free"
+                        | b"skip"
+                        | b"wide"
+                        | b"pnot"
+                        | b"uuid"
+                        | b"meta"
+                ),
+                "invalid_video_source"
+            );
+        }
+        let (size, header) = match size32 {
+            0 => (
+                total_bytes
+                    .map(|total| total.saturating_sub(offset as u64))
+                    .unwrap_or(u64::MAX),
+                8u64,
+            ),
+            1 => {
+                if offset + 16 > prefix.len() {
+                    break;
+                }
+                (
+                    u64::from_be_bytes(prefix[offset + 8..offset + 16].try_into().unwrap()),
+                    16u64,
+                )
+            }
+            n => (u64::from(n), 8u64),
+        };
+        ensure!(size >= header, "invalid_video_source");
+        if let Some(total) = total_bytes {
+            ensure!(
+                (offset as u64)
+                    .checked_add(size)
+                    .is_some_and(|end| end <= total),
+                "invalid_video_source"
+            );
+        }
+        if &kind == b"ftyp" {
+            ensure!(
+                !file_type
+                    && size >= header + 8
+                    && (size - header).is_multiple_of(4)
+                    && size <= CONTAINER_PROBE_BYTES as u64,
+                "invalid_video_source"
+            );
+            file_type = true;
+            if (offset as u64)
+                .checked_add(size)
+                .is_some_and(|end| end <= prefix.len() as u64)
+            {
+                content_type = Some(inspect_ftyp_box(&prefix[offset..offset + size as usize])?);
+            } else {
+                content_type = Some("video/mp4");
+                break;
+            }
+        }
+        if size32 == 0
+            || (offset as u64)
+                .checked_add(size)
+                .is_none_or(|end| end > prefix.len() as u64)
+        {
+            break;
+        }
+        offset += size as usize;
+    }
+    Ok(content_type.unwrap_or("video/quicktime"))
+}
+
+/// Run [`wechat_media::inspect_video_container`] against a real `ftyp` box
+/// paired with minimal synthetic `moov`/`mdat` boxes to validate brand framing
+/// and resolve the canonical container media type.
+fn inspect_ftyp_box(ftyp: &[u8]) -> Result<&'static str> {
+    const SYNTHETIC_MOOV_MDAT: [u8; 32] = [
+        0, 0, 0, 16, b'm', b'o', b'o', b'v', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, b'm', b'd', b'a',
+        b't', 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut sample = Vec::with_capacity(ftyp.len() + SYNTHETIC_MOOV_MDAT.len());
+    sample.extend_from_slice(ftyp);
+    sample.extend_from_slice(&SYNTHETIC_MOOV_MDAT);
+    wechat_media::inspect_video_container(&sample)
+}
+
+async fn emit_bounded_chunks(
+    sink: &mut (impl ChannelsRangeSink + ?Sized),
+    mut data: Vec<u8>,
+) -> Result<()> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    if data.len() <= STREAM_CHUNK_BYTES {
+        return sink.chunk(data).await;
+    }
+    let mut rest = data.split_off(STREAM_CHUNK_BYTES);
+    sink.chunk(data).await?;
+    while rest.len() > STREAM_CHUNK_BYTES {
+        let next = rest.split_off(STREAM_CHUNK_BYTES);
+        sink.chunk(rest).await?;
+        rest = next;
+    }
+    if !rest.is_empty() {
+        sink.chunk(rest).await?;
+    }
+    Ok(())
+}
+
+struct ChannelsRangeAdapter<'a, S: ChannelsRangeSink + ?Sized> {
+    media: &'a crate::ChannelsMedia,
+    requested: Option<(u64, Option<u64>)>,
+    sink: &'a mut S,
+    stream: Option<ChannelsPrefixStream>,
+    pending_head: Option<ChannelsRangeHead>,
+    head_sent: bool,
+    start_offset: u64,
+    expected_bytes: Option<u64>,
+    total_bytes: Option<u64>,
+    received_bytes: u64,
+    status: u16,
+    raw_content_type: Option<String>,
+    encoded_head: Vec<u8>,
+    decoded_head: Vec<u8>,
+    leading_buf: Vec<u8>,
+    preserve_error: bool,
+}
+
+impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
+    fn facts(&self) -> ChannelsDownloadFacts {
+        ChannelsDownloadFacts {
+            advertised_bytes: self.media.file_size,
+            advertised_cdn_bytes: self.media.cdn_file_size,
+            content_length: self.expected_bytes,
+            received_bytes: self.received_bytes,
+            content_type: self.raw_content_type.clone(),
+            encoded_box: channels_box_type(&self.encoded_head),
+            decoded_box: channels_box_type(&self.decoded_head),
+        }
+    }
+
+    fn is_complete_file_response(&self) -> bool {
+        self.start_offset == 0
+            && (self.status == 200
+                || self
+                    .total_bytes
+                    .is_some_and(|total| total == self.received_bytes))
+    }
+
+    fn check_head(&mut self, head: &HttpResponseHead) -> Result<()> {
+        match head.status {
+            404 | 410 => {
+                return Err(anyhow::Error::from(CdnHttpStatus {
+                    status: head.status,
+                })
+                .context("channels_post_unavailable"));
+            }
+            416 => {
+                return Err(anyhow::Error::from(CdnHttpStatus {
+                    status: head.status,
+                })
+                .context("channels_range_not_satisfiable"));
+            }
+            200 | 206 => {}
+            status => return Err(CdnHttpStatus { status }.into()),
+        }
+        let (content_type, content_length) = validate_channels_headers(head)?;
+        let (start, end, total_bytes, expected_bytes) = if head.status == 206 {
+            let Some((req_start, req_end)) = self.requested else {
+                anyhow::bail!("channels_download_failed");
+            };
+            let ranges = head.header_values("content-range");
+            ensure!(ranges.len() == 1, "channels_download_failed");
+            let (r_start, r_end, total) = parse_content_range(ranges[0])
+                .ok_or_else(|| anyhow::anyhow!("channels_download_failed"))?;
+            ensure!(r_start == req_start, "channels_download_failed");
+            if let Some(req_end) = req_end {
+                ensure!(r_end <= req_end, "channels_download_failed");
+            }
+            let expected = r_end
+                .checked_sub(r_start)
+                .and_then(|d| d.checked_add(1))
+                .ok_or_else(|| anyhow::anyhow!("channels_download_failed"))?;
+            if let Some(cl) = content_length {
+                ensure!(cl == expected, "channels_download_failed");
+            }
+            (r_start, Some(r_end), total, Some(expected))
+        } else {
+            (
+                0,
+                content_length.and_then(|n| n.checked_sub(1)),
+                content_length,
+                content_length,
+            )
+        };
+        self.status = head.status;
+        self.start_offset = start;
+        self.expected_bytes = expected_bytes;
+        self.total_bytes = total_bytes;
+        self.raw_content_type = content_type.clone();
+        if expected_bytes == Some(0) {
+            return Err(ChannelsDownloadFailure {
+                check: "empty",
+                facts: self.facts(),
+            }
+            .into());
+        }
+        if start < CHANNELS_PREFIX_BYTES as u64 {
+            self.stream = Some(channels_prefix_keystream(self.media.decode_key()));
+        }
+        self.pending_head = Some(ChannelsRangeHead {
+            status: head.status,
+            start,
+            end,
+            total_bytes,
+            content_length: expected_bytes,
+            content_type: content_type.unwrap_or_else(|| "video/mp4".to_owned()),
+        });
+        Ok(())
+    }
+
+    async fn flush_validated_leading(&mut self, at_eof: bool) -> Result<()> {
+        let detected = if at_eof && self.is_complete_file_response() {
+            wechat_media::inspect_video_container(&self.leading_buf)
+        } else {
+            let allow_short_probe = at_eof
+                && self
+                    .requested
+                    .is_some_and(|(s, e)| s == 0 && e.is_some_and(|end| end < 7));
+            validate_leading_video_container(&self.leading_buf, self.total_bytes, allow_short_probe)
+        };
+        let detected = match detected {
+            Ok(media_type) => media_type,
+            Err(_) => {
+                return Err(ChannelsDownloadFailure {
+                    check: "container",
+                    facts: self.facts(),
+                }
+                .into());
+            }
+        };
+        if let Some(mut head) = self.pending_head.take() {
+            if head.content_type == "application/octet-stream" {
+                head.content_type = detected.to_owned();
+            }
+            self.sink.head(head).await?;
+            self.head_sent = true;
+        }
+        let buffered = std::mem::take(&mut self.leading_buf);
+        emit_bounded_chunks(self.sink, buffered).await
+    }
+
+    async fn accept(&mut self, piece: &[u8]) -> Result<()> {
+        if piece.is_empty() {
+            return Ok(());
+        }
+        let next_received = self
+            .received_bytes
+            .checked_add(piece.len() as u64)
+            .ok_or_else(|| anyhow::anyhow!("channels_download_failed"))?;
+        if self.expected_bytes.is_some_and(|n| next_received > n) {
+            self.received_bytes = next_received;
+            return Err(ChannelsDownloadFailure {
+                check: "length",
+                facts: self.facts(),
+            }
+            .into());
+        }
+        let file_offset = self
+            .start_offset
+            .checked_add(self.received_bytes)
+            .ok_or_else(|| anyhow::anyhow!("channels_download_failed"))?;
+        if file_offset < 8 && self.encoded_head.len() < 8 {
+            let start = usize::try_from(file_offset).unwrap_or(8);
+            if start == self.encoded_head.len() {
+                let wanted = (8 - self.encoded_head.len()).min(piece.len());
+                self.encoded_head.extend_from_slice(&piece[..wanted]);
+            }
+        }
+        let mut decoded = piece.to_vec();
+        if let Some(stream) = &self.stream {
+            apply_channels_prefix(&mut decoded, file_offset, stream);
+        }
+        if file_offset < 8 && self.decoded_head.len() < 8 {
+            let start = usize::try_from(file_offset).unwrap_or(8);
+            if start == self.decoded_head.len() {
+                let wanted = (8 - self.decoded_head.len()).min(decoded.len());
+                self.decoded_head.extend_from_slice(&decoded[..wanted]);
+            }
+        }
+        self.received_bytes = next_received;
+
+        if self.start_offset == 0 && !self.head_sent {
+            self.leading_buf.extend_from_slice(&decoded);
+            let complete_small = self
+                .expected_bytes
+                .is_some_and(|n| n <= CONTAINER_PROBE_BYTES as u64)
+                && (self.status == 200 || self.total_bytes == self.expected_bytes);
+            if !complete_small && self.leading_buf.len() >= CONTAINER_PROBE_BYTES {
+                self.flush_validated_leading(false).await?;
+            }
+            return Ok(());
+        }
+
+        if !self.head_sent {
+            if let Some(head) = self.pending_head.take() {
+                self.sink.head(head).await?;
+                self.head_sent = true;
+            }
+        }
+        emit_bounded_chunks(self.sink, decoded).await
+    }
+
+    async fn finish(mut self) -> Result<ChannelsDownloadFacts> {
+        let facts = self.facts();
+        if self.received_bytes == 0 {
+            return Err(ChannelsDownloadFailure {
+                check: "empty",
+                facts,
+            }
+            .into());
+        }
+        if self
+            .expected_bytes
+            .is_some_and(|n| n != self.received_bytes)
+        {
+            return Err(ChannelsDownloadFailure {
+                check: "length",
+                facts,
+            }
+            .into());
+        }
+        if !self.head_sent {
+            if self.start_offset == 0 {
+                self.flush_validated_leading(true).await?;
+            } else if let Some(head) = self.pending_head.take() {
+                self.sink.head(head).await?;
+            }
+        }
+        Ok(self.facts())
+    }
+}
+
+impl<S: ChannelsRangeSink + ?Sized> AsyncHttpBodySink for ChannelsRangeAdapter<'_, S> {
+    fn head<'a>(&'a mut self, head: &'a HttpResponseHead) -> TransportFuture<'a, Result<()>> {
+        let res = self.check_head(head).inspect_err(|_| {
+            self.preserve_error = true;
+        });
+        Box::pin(std::future::ready(res))
+    }
+
+    fn chunk<'a>(&'a mut self, bytes: &'a [u8]) -> TransportFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.accept(bytes).await.inspect_err(|_| {
+                self.preserve_error = true;
+            })
+        })
+    }
+}
+
 /// Bytes between progress reports for a streamed Channels download.
 const PROGRESS_STEP: u64 = 64 * 1024;
 
@@ -273,7 +855,7 @@ enum Stop {
 /// Checks the response head and decodes the body as it streams in.
 struct ChannelsSink<'c> {
     cap: u64,
-    stream: wechat_media::channels::ChannelsPrefixStream,
+    stream: ChannelsPrefixStream,
     bytes: Vec<u8>,
     encoded_head: Vec<u8>,
     content_type: Option<String>,
@@ -286,52 +868,14 @@ struct ChannelsSink<'c> {
 impl ChannelsSink<'_> {
     fn check_head(&mut self, head: &HttpResponseHead) -> Result<()> {
         if head.status != 200 {
-            anyhow::bail!("CDN HTTP status {}", head.status);
+            return Err(CdnHttpStatus {
+                status: head.status,
+            }
+            .into());
         }
-        ensure!(
-            head.header_values("x-errno")
-                .into_iter()
-                .all(|errno| errno.trim() == "0"),
-            "channels_download_failed"
-        );
-        ensure!(
-            head.header_values("content-encoding")
-                .into_iter()
-                .all(|v| v.trim().eq_ignore_ascii_case("identity")),
-            "channels_download_failed"
-        );
-        let raw_content_types = head.header_values("content-type");
-        let content_type_parts: Vec<&str> = raw_content_types
-            .iter()
-            .flat_map(|value| split_http_list_unquoted(value))
-            .collect();
-        ensure!(
-            content_type_parts.iter().all(|kind| {
-                let trimmed = kind.trim().to_ascii_lowercase();
-                trimmed.starts_with("video/") || trimmed.starts_with("application/octet-stream")
-            }),
-            "channels_download_failed"
-        );
-        self.content_type = content_type_parts
-            .first()
-            .map(|kind| {
-                kind.to_ascii_lowercase()
-                    .split(';')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned()
-            })
-            .filter(|kind| {
-                kind.len() <= 64
-                    && kind.contains('/')
-                    && kind
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"/.+-".contains(&b))
-            });
-        self.total = head
-            .content_length()
-            .map_err(|_| anyhow::anyhow!("channels_download_failed"))?;
+        let (content_type, content_length) = validate_channels_headers(head)?;
+        self.content_type = content_type;
+        self.total = content_length;
         if let Some(length) = self.total {
             ensure!(length <= self.cap, "channels_media_too_large");
             self.counters.total.store(length, Ordering::Release);
@@ -379,423 +923,5 @@ fn timeout_for(expected: Option<u64>) -> Duration {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use wechat_media::channels::CHANNELS_PREFIX_BYTES;
-
-    fn media(url: &str, token: &str, key: u64, size: Option<u64>) -> crate::ChannelsMedia {
-        crate::ChannelsMedia::for_tests(url, token, key, size)
-    }
-
-    #[test]
-    fn download_address_appends_the_token_and_moves_to_the_video_host() {
-        let url = channels_video_url(&media(
-            "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a%2Bb&idx=1",
-            "&token=t%3D1&web=1",
-            1,
-            None,
-        ))
-        .unwrap();
-        assert_eq!(
-            url.as_str(),
-            "https://finder.video.qq.com/251/20302/stodownload?encfilekey=a%2Bb&idx=1&token=t%3D1&web=1"
-        );
-        for bad in [
-            "http://example.invalid/251/stodownload?x=1",
-            "http://wxapp.tc.qq.com:8080/x",
-            "http://user@wxapp.tc.qq.com/x",
-            "ftp://wxapp.tc.qq.com/x",
-            "not a url",
-        ] {
-            assert!(
-                channels_video_url(&media(bad, "", 1, None)).is_err(),
-                "{bad}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn async_channels_video_decodes_prefix_and_checks_headers_and_bounds() {
-        let mut plain: Vec<u8> = (0..CHANNELS_PREFIX_BYTES + 512)
-            .map(|i| (i % 253) as u8)
-            .collect();
-        plain[..8].copy_from_slice(&[0, 0, 0, 32, b'f', b't', b'y', b'p']);
-        let mut encrypted = plain.clone();
-        let stream = channels_prefix_keystream(42);
-        apply_channels_prefix(&mut encrypted, 0, &stream);
-
-        struct StaticHttp(crate::transport::HttpResponse);
-        impl HttpTransport for StaticHttp {
-            fn send<'a>(
-                &'a self,
-                req: HttpRequest,
-            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
-            {
-                assert_eq!(req.url.scheme(), "https");
-                assert_eq!(req.url.host_str(), Some(VIDEO_HOST));
-                assert!(req
-                    .headers
-                    .iter()
-                    .any(|(k, v)| k.eq_ignore_ascii_case("referer") && v == REFERER));
-                let resp = self.0.clone();
-                Box::pin(async move { Ok(resp) })
-            }
-        }
-        let info = media(
-            "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a",
-            "&token=t",
-            42,
-            Some(encrypted.len() as u64),
-        );
-        let ok = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![
-                ("Content-Type".into(), "video/mp4".into()),
-                ("X-ErrNo".into(), "0".into()),
-                ("Content-Length".into(), encrypted.len().to_string()),
-            ],
-            body: encrypted.clone(),
-        });
-        let video = fetch_channels_video_async(&info, usize::MAX, &ok, |_, _| Ok(()))
-            .await
-            .unwrap();
-        assert_eq!(video.bytes, plain);
-        assert_eq!(video.facts.decoded_box.as_deref(), Some("ftyp"));
-        assert_eq!(video.facts.content_type.as_deref(), Some("video/mp4"));
-
-        let bad_type = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![
-                ("Content-Type".into(), "video/mp4".into()),
-                ("Content-Type".into(), "text/html".into()),
-            ],
-            body: encrypted.clone(),
-        });
-        assert_eq!(
-            fetch_channels_video_async(&info, usize::MAX, &bad_type, |_, _| Ok(()))
-                .await
-                .unwrap_err()
-                .to_string(),
-            "channels_download_failed"
-        );
-
-        let folded_bad_type = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![(
-                "Content-Type".into(),
-                "video/mp4; codecs=\"avc1.4d401f, mp4a.40.2\", text/html".into(),
-            )],
-            body: encrypted.clone(),
-        });
-        assert_eq!(
-            fetch_channels_video_async(&info, usize::MAX, &folded_bad_type, |_, _| Ok(()))
-                .await
-                .unwrap_err()
-                .to_string(),
-            "channels_download_failed"
-        );
-
-        let quoted_codecs_ok = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![
-                (
-                    "Content-Type".into(),
-                    "video/mp4; codecs=\"avc1.4d401f, mp4a.40.2\"".into(),
-                ),
-                ("X-ErrNo".into(), "0".into()),
-                ("Content-Length".into(), encrypted.len().to_string()),
-            ],
-            body: encrypted.clone(),
-        });
-        let quoted_video =
-            fetch_channels_video_async(&info, usize::MAX, &quoted_codecs_ok, |_, _| Ok(()))
-                .await
-                .unwrap();
-        assert_eq!(quoted_video.bytes, plain);
-        assert_eq!(
-            quoted_video.facts.content_type.as_deref(),
-            Some("video/mp4")
-        );
-
-        struct TooLargeHttp;
-        impl HttpTransport for TooLargeHttp {
-            fn send<'a>(
-                &'a self,
-                _req: HttpRequest,
-            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
-            {
-                Box::pin(async { Err(crate::transport::TransportError::ResponseTooLarge.into()) })
-            }
-        }
-        assert_eq!(
-            fetch_channels_video_async(&info, usize::MAX, &TooLargeHttp, |_, _| Ok(()))
-                .await
-                .unwrap_err()
-                .to_string(),
-            "channels_media_too_large"
-        );
-
-        let short = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![
-                ("Content-Type".into(), "video/mp4".into()),
-                ("Content-Length".into(), (encrypted.len() + 10).to_string()),
-            ],
-            body: encrypted,
-        });
-        let err = fetch_channels_video_async(&info, usize::MAX, &short, |_, _| Ok(()))
-            .await
-            .unwrap_err();
-        assert_eq!(
-            err.downcast_ref::<ChannelsDownloadFailure>().unwrap().check,
-            "length"
-        );
-    }
-
-    #[tokio::test]
-    async fn async_channels_video_reports_progress_per_piece_and_stops_when_asked() {
-        use std::sync::Arc;
-        let mut plain: Vec<u8> = (0..CHANNELS_PREFIX_BYTES + 200_000)
-            .map(|i| (i % 251) as u8)
-            .collect();
-        plain[..8].copy_from_slice(&[0, 0, 0, 32, b'f', b't', b'y', b'p']);
-        let mut encrypted = plain.clone();
-        apply_channels_prefix(&mut encrypted, 0, &channels_prefix_keystream(7));
-
-        /// Streams the body in 1000-byte pieces, yielding between them, and
-        /// records how many pieces it delivered before it was dropped.
-        struct PiecewiseHttp {
-            body: Vec<u8>,
-            delivered: Arc<AtomicU64>,
-        }
-        impl HttpTransport for PiecewiseHttp {
-            fn send<'a>(
-                &'a self,
-                _: HttpRequest,
-            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
-            {
-                unreachable!("the downloader streams")
-            }
-            fn send_streaming<'a>(
-                &'a self,
-                _: HttpRequest,
-                sink: &'a mut dyn HttpBodySink,
-            ) -> crate::transport::TransportFuture<'a, Result<HttpResponseHead>> {
-                Box::pin(async move {
-                    let head = HttpResponseHead {
-                        status: 200,
-                        headers: vec![
-                            ("Content-Type".into(), "video/mp4".into()),
-                            ("Content-Length".into(), self.body.len().to_string()),
-                        ],
-                    };
-                    sink.head(&head)?;
-                    for piece in self.body.chunks(1000) {
-                        tokio::task::yield_now().await;
-                        sink.chunk(piece)?;
-                        self.delivered.fetch_add(1, Ordering::AcqRel);
-                    }
-                    Ok(head)
-                })
-            }
-        }
-        let info = media(
-            "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a",
-            "&token=t",
-            7,
-            Some(encrypted.len() as u64),
-        );
-        let delivered = Arc::new(AtomicU64::new(0));
-        let http = PiecewiseHttp {
-            body: encrypted.clone(),
-            delivered: delivered.clone(),
-        };
-        let mut reports = Vec::new();
-        let video = fetch_channels_video_async(&info, usize::MAX, &http, |done, total| {
-            reports.push((done, total));
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert_eq!(video.bytes, plain);
-        let pieces = encrypted.len().div_ceil(1000);
-        // A start report, one per 64 KiB received while streaming, and the
-        // final total once.
-        let streaming = &reports[1..reports.len() - 1];
-        assert!(!streaming.is_empty(), "{reports:?}");
-        assert!(streaming
-            .windows(2)
-            .all(|pair| pair[1].0 >= pair[0].0 + PROGRESS_STEP));
-        assert_eq!(
-            reports
-                .iter()
-                .filter(|r| r.0 == encrypted.len() as u64)
-                .count(),
-            1
-        );
-        assert_eq!(
-            reports.last(),
-            Some(&(encrypted.len() as u64, Some(encrypted.len() as u64)))
-        );
-
-        // A progress error stops the transfer and is returned unchanged.
-        delivered.store(0, Ordering::Release);
-        let error = fetch_channels_video_async(&info, usize::MAX, &http, |done, _| {
-            anyhow::ensure!(done < PROGRESS_STEP, "media_cancelled");
-            Ok(())
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(error.to_string(), "media_cancelled");
-        assert!(delivered.load(Ordering::Acquire) < pieces as u64);
-    }
-
-    #[tokio::test]
-    async fn a_different_advertised_size_is_recorded_and_an_empty_body_is_a_failure() {
-        struct StaticHttp(crate::transport::HttpResponse);
-        impl HttpTransport for StaticHttp {
-            fn send<'a>(
-                &'a self,
-                _req: HttpRequest,
-            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
-            {
-                let resp = self.0.clone();
-                Box::pin(async move { Ok(resp) })
-            }
-        }
-        let source = "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a";
-        let sized = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![
-                ("Content-Type".into(), "video/mp4".into()),
-                ("Content-Length".into(), "16".into()),
-            ],
-            body: vec![7; 16],
-        });
-        let video = fetch_channels_video_async(
-            &media(source, "&token=t", 1, Some(99)),
-            usize::MAX,
-            &sized,
-            |_, _| Ok(()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(video.facts.advertised_bytes, Some(99));
-        assert_eq!(video.facts.received_bytes, 16);
-
-        let empty = StaticHttp(crate::transport::HttpResponse {
-            status: 200,
-            headers: vec![("Content-Type".into(), "video/mp4".into())],
-            body: vec![],
-        });
-        let error = fetch_channels_video_async(
-            &media(source, "&token=t", 1, None),
-            usize::MAX,
-            &empty,
-            |_, _| Ok(()),
-        )
-        .await
-        .unwrap_err();
-        let failure = error.downcast_ref::<ChannelsDownloadFailure>().unwrap();
-        assert_eq!(failure.check, "empty");
-        assert_eq!(error.to_string(), "channels_integrity_failed");
-    }
-
-    /// Answers every request with one response and counts the requests.
-    struct CountingHttp {
-        response: crate::transport::HttpResponse,
-        requests: AtomicU64,
-    }
-    impl HttpTransport for CountingHttp {
-        fn send<'a>(
-            &'a self,
-            _req: HttpRequest,
-        ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
-            self.requests.fetch_add(1, Ordering::AcqRel);
-            let response = self.response.clone();
-            Box::pin(async move { Ok(response) })
-        }
-    }
-
-    #[tokio::test]
-    async fn async_channels_video_rejects_a_bad_status_an_error_number_and_sizes_over_the_cap() {
-        const SOURCE: &str = "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a";
-        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        // Each response is otherwise acceptable, so only the named field can refuse it:
-        // (status, headers, body, advertised size, byte cap, expected error).
-        let cases = [
-            // A redirect is not followed.
-            (
-                302,
-                vec![header("Location", "https://finder.video.qq.com/x")],
-                vec![],
-                Some(16),
-                usize::MAX,
-                "CDN HTTP status 302",
-            ),
-            (
-                403,
-                vec![],
-                vec![],
-                Some(16),
-                usize::MAX,
-                "CDN HTTP status 403",
-            ),
-            (
-                200,
-                vec![header("X-ErrNo", "-5103144"), header("Content-Length", "4")],
-                b"abcd".to_vec(),
-                None,
-                usize::MAX,
-                "channels_download_failed",
-            ),
-            // The declared length is over the cap although the bytes sent are not.
-            (
-                200,
-                vec![
-                    header("Content-Type", "video/mp4"),
-                    header("Content-Length", "64"),
-                ],
-                vec![1; 16],
-                Some(32),
-                32,
-                "channels_media_too_large",
-            ),
-        ];
-        for (status, headers, body, advertised, cap, expected) in cases {
-            let http = CountingHttp {
-                response: crate::transport::HttpResponse {
-                    status,
-                    headers,
-                    body,
-                },
-                requests: AtomicU64::new(0),
-            };
-            let info = media(SOURCE, "&token=t", 1, advertised);
-            let error = fetch_channels_video_async(&info, cap, &http, |_, _| Ok(()))
-                .await
-                .unwrap_err();
-            assert_eq!(error.to_string(), expected, "status {status}");
-            assert_eq!(http.requests.load(Ordering::Acquire), 1, "status {status}");
-        }
-
-        // An advertised size over the cap is refused before any request, whichever field has it.
-        let http = CountingHttp {
-            response: crate::transport::HttpResponse {
-                status: 200,
-                headers: vec![header("Content-Type", "video/mp4")],
-                body: vec![7; 16],
-            },
-            requests: AtomicU64::new(0),
-        };
-        let mut by_cdn_size = media(SOURCE, "&token=t", 1, None);
-        by_cdn_size.cdn_file_size = Some(100);
-        for info in [media(SOURCE, "&token=t", 1, Some(100)), by_cdn_size] {
-            let error = fetch_channels_video_async(&info, 99, &http, |_, _| Ok(()))
-                .await
-                .unwrap_err();
-            assert_eq!(error.to_string(), "channels_media_too_large");
-        }
-        assert_eq!(http.requests.load(Ordering::Acquire), 0);
-    }
-}
+#[path = "channels_video_tests.rs"]
+mod tests;
