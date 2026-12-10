@@ -56,13 +56,26 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_details_failed", StatusCode::BAD_GATEWAY),
     // A favorite's stored details are not complete yet, even after refreshing.
     ("favorite_details_incomplete", StatusCode::CONFLICT),
+    // A note attachment fits WeChat's 200 MiB note limit, but exceeds the
+    // 25 MiB single-request Favorites upload limit; chunked upload is not
+    // supported yet.
+    (
+        "favorite_large_upload_unsupported",
+        StatusCode::NOT_IMPLEMENTED,
+    ),
+    // A note attachment exceeds WeChat's 200 MiB per-file limit.
+    ("favorite_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     // A picture's or video's file could not be read before an add.
     ("favorite_media_unavailable", StatusCode::CONFLICT),
     // A picture's or video's upload failed; nothing was added.
     ("favorite_media_upload_failed", StatusCode::BAD_GATEWAY),
-    // Only a note's text can be edited; this favorite is not a note.
+    // Only a note can be edited; this favorite is not a note.
     ("favorite_not_a_note", StatusCode::BAD_REQUEST),
     ("favorite_not_found", StatusCode::NOT_FOUND),
+    // An `existing` block names a data item that does not belong to the note.
+    ("favorite_note_item_not_found", StatusCode::NOT_FOUND),
+    // A note may hold at most 30 media attachments.
+    ("favorite_note_media_limit", StatusCode::BAD_REQUEST),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
     // WeChat asked for a security check on the phone before returning details.
     ("favorites_security_check_required", StatusCode::CONFLICT),
@@ -79,6 +92,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
     ("invalid_contact_snapshot", StatusCode::CONFLICT),
+    ("invalid_favorite_note", StatusCode::BAD_REQUEST),
     ("invalid_favorite_tag", StatusCode::BAD_REQUEST),
     ("invalid_favorite_text", StatusCode::BAD_REQUEST),
     ("invalid_favorite_type", StatusCode::BAD_REQUEST),

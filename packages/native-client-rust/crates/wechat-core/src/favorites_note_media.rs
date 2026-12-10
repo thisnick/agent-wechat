@@ -1,0 +1,391 @@
+//! Media attachments in Favorites notes (create and edit): input contracts,
+//! validation, resolving staged uploads and chat messages outside the account
+//! lock, thumbnail/duration preparation, and batched CGI 8756 + CDN upload.
+use super::*;
+use anyhow::{bail, ensure, Context, Result};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+use wechat_error::{codes, ErrorCode};
+use wechat_protocol::favorites::{
+    favorite_file_key, favorite_note_body_digest, FavoriteFastUploadCheck,
+    FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType, FavoriteNoteMediaItem,
+    FavoriteNoteMediaKind, FavoriteRichNoteItem, PreparedFavoriteUpload, CHECK_LIMIT,
+    FAVORITE_UPLOAD_LIMIT, NOTE_FILE_SIZE_LIMIT, NOTE_LINE_LIMIT, NOTE_MEDIA_LIMIT,
+    NOTE_TEXT_LIMIT,
+};
+
+#[path = "favorites_note_media_prepare.rs"]
+mod prepare;
+
+/// One ordered block in a Favorites note's `blocks` list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[ts(tag = "kind", rename_all = "snake_case")]
+pub enum FavoriteNoteBlock {
+    /// Text paragraphs. Each line becomes a paragraph and empty lines are kept.
+    Text {
+        /// The text to insert. Across all text blocks in the note, at most
+        /// 100,000 characters total and 10,000 characters per line.
+        text: String,
+    },
+    /// A picture staged through `POST /v1/accounts/{account}/uploads`.
+    #[serde(rename_all = "camelCase")]
+    Image {
+        /// Upload ID returned by `POST /v1/accounts/{account}/uploads`.
+        source_id: String,
+    },
+    /// A video staged through `POST /v1/accounts/{account}/uploads`.
+    #[serde(rename_all = "camelCase")]
+    Video {
+        /// Upload ID returned by `POST /v1/accounts/{account}/uploads`.
+        source_id: String,
+    },
+    /// A file staged through `POST /v1/accounts/{account}/uploads`.
+    #[serde(rename_all = "camelCase")]
+    File {
+        /// Upload ID returned by `POST /v1/accounts/{account}/uploads`.
+        source_id: String,
+    },
+    /// A picture, video or file copied from an existing chat message.
+    #[serde(rename_all = "camelCase")]
+    Message {
+        /// Message ID from the message list (picture, video or file message).
+        message_id: String,
+    },
+    /// An existing picture, video or file kept from the note being edited.
+    /// Valid only on `PUT /v1/accounts/{account}/favorites/{id}/note`.
+    #[serde(rename_all = "camelCase")]
+    Existing {
+        /// Stored attachment `dataId`, from `GET /v1/accounts/{account}/favorites/{id}`.
+        data_id: String,
+    },
+}
+
+/// Content for creating a Favorites note (`POST /v1/accounts/{account}/favorites`)
+/// or replacing one (`PUT /v1/accounts/{account}/favorites/{id}/note`).
+/// Give either `text` or `blocks`, not both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct FavoriteNoteInput {
+    /// Plain text for the note. When creating a note, produces a text-only note.
+    /// When editing a note, replaces its text while keeping every stored media
+    /// attachment after the text. Each line becomes a paragraph; empty lines
+    /// are kept. At most 100,000 characters, and 10,000 in one line.
+    #[ts(optional)]
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Ordered text and media blocks for the note (at most 30 media attachments).
+    #[ts(optional)]
+    #[serde(default)]
+    pub blocks: Option<Vec<FavoriteNoteBlock>>,
+}
+
+/// Validated note input: either plain text or an ordered block list.
+pub(super) enum ValidatedNoteInput<'a> {
+    Text(&'a str),
+    Blocks(&'a [FavoriteNoteBlock]),
+}
+
+/// One newly added media attachment whose raw bytes, optional thumbnail and
+/// metadata are prepared and ready to check with CGI 8756 and upload on a miss.
+#[derive(Clone)]
+pub(super) struct PreparedNoteMedia {
+    pub(super) kind: FavoriteNoteMediaKind,
+    pub(super) format: String,
+    pub(super) title: String,
+    pub(super) duration: u32,
+    pub(super) data: Vec<u8>,
+    pub(super) thumb: Option<Vec<u8>>,
+}
+
+/// One ordered block after resolving every staged upload and chat message.
+#[derive(Clone)]
+pub(super) enum PreparedNoteBlock {
+    Text(String),
+    NewMedia(Box<PreparedNoteMedia>),
+}
+
+/// Validate a [`FavoriteNoteInput`] before any I/O or lock acquisition.
+pub(super) fn validate_note_input(
+    input: &FavoriteNoteInput,
+    allow_existing: bool,
+) -> Result<ValidatedNoteInput<'_>> {
+    match (&input.text, &input.blocks) {
+        (Some(text), None) => {
+            super::add::check_note_text(text)?;
+            Ok(ValidatedNoteInput::Text(text))
+        }
+        (None, Some(blocks)) => {
+            check_note_blocks(blocks, allow_existing)?;
+            Ok(ValidatedNoteInput::Blocks(blocks))
+        }
+        _ => bail!(codes::INVALID_FAVORITE_NOTE),
+    }
+}
+
+/// Validate a note's ordered block list against the official editor limits.
+pub(super) fn check_note_blocks(blocks: &[FavoriteNoteBlock], allow_existing: bool) -> Result<()> {
+    let mut total_chars = 0usize;
+    let mut has_text = false;
+    let mut media_count = 0usize;
+    let mut seen_existing = BTreeSet::new();
+    for block in blocks {
+        match block {
+            FavoriteNoteBlock::Text { text } => {
+                ensure!(!text.contains('\0'), codes::INVALID_FAVORITE_TEXT);
+                total_chars = total_chars.saturating_add(text.chars().count());
+                ensure!(total_chars <= NOTE_TEXT_LIMIT, codes::INVALID_FAVORITE_TEXT);
+                for line in text.split(['\r', '\n']) {
+                    ensure!(
+                        line.chars().count() <= NOTE_LINE_LIMIT,
+                        codes::INVALID_FAVORITE_TEXT
+                    );
+                    if !line.is_empty() {
+                        has_text = true;
+                    }
+                }
+            }
+            FavoriteNoteBlock::Image { source_id }
+            | FavoriteNoteBlock::Video { source_id }
+            | FavoriteNoteBlock::File { source_id } => {
+                ensure!(!source_id.trim().is_empty(), codes::INVALID_FAVORITE_NOTE);
+                media_count += 1;
+            }
+            FavoriteNoteBlock::Message { message_id } => {
+                ensure!(!message_id.trim().is_empty(), codes::INVALID_FAVORITE_NOTE);
+                media_count += 1;
+            }
+            FavoriteNoteBlock::Existing { data_id } => {
+                ensure!(
+                    allow_existing
+                        && !data_id.trim().is_empty()
+                        && seen_existing.insert(data_id.as_str()),
+                    codes::INVALID_FAVORITE_NOTE
+                );
+                media_count += 1;
+            }
+        }
+        ensure!(
+            media_count <= NOTE_MEDIA_LIMIT,
+            codes::FAVORITE_NOTE_MEDIA_LIMIT
+        );
+    }
+    ensure!(has_text || media_count > 0, codes::INVALID_FAVORITE_NOTE);
+    Ok(())
+}
+
+/// Enforce the official 0-byte / 200 MiB note limits and the 25 MiB single-request
+/// Favorites upload cap (above which the official client uses `/uploadstoragev4`).
+pub(super) fn check_note_file_size(byte_length: u64, empty_code: ErrorCode) -> Result<()> {
+    ensure!(byte_length > 0, empty_code);
+    ensure!(
+        byte_length <= NOTE_FILE_SIZE_LIMIT,
+        codes::FAVORITE_MEDIA_TOO_LARGE
+    );
+    ensure!(
+        byte_length <= FAVORITE_UPLOAD_LIMIT as u64,
+        codes::FAVORITE_LARGE_UPLOAD_UNSUPPORTED
+    );
+    Ok(())
+}
+
+impl Core {
+    /// Check all unplaced files (body `.htm`, new media data and new thumbnails)
+    /// against the Favorites CDN in batches of [`CHECK_LIMIT`] (CGI 8756) and
+    /// upload only the misses. Carried-over items that already have CDN files
+    /// are left untouched.
+    pub(super) fn attach_favorite_rich_note_files(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        item: &mut FavoriteRichNoteItem,
+        media_bytes: &[Option<PreparedNoteMedia>],
+    ) -> Result<()> {
+        let html = item.html()?;
+        let source_type = item.source_type().code();
+        let source_id = item.source_id.clone();
+        let pending = collect_pending_uploads(item, &html, media_bytes)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let checks: Vec<_> = pending
+            .iter()
+            .map(|entry| FavoriteFastUploadCheck {
+                data_id: format!(
+                    "{}{}",
+                    entry.data_id,
+                    if entry.thumbnail { "1" } else { "0" }
+                ),
+                digest: entry.digest.clone(),
+                source_type,
+                source_id: source_id.clone(),
+            })
+            .collect();
+        let found = self.batch_check_fast_upload(account, call, &checks)?;
+        for (entry, check) in pending.into_iter().zip(&checks) {
+            let mut file = match super::add::found_file(&found, check) {
+                Some(file) => file,
+                None => {
+                    let key =
+                        favorite_file_key(&entry.data_id, &entry.digest.full_md5, entry.thumbnail);
+                    let raw = pending_bytes(&entry.target, &html, media_bytes)?;
+                    let prepared = PreparedFavoriteUpload::prepare(raw, entry.file_type, &key)?;
+                    call.fetch(self, account, |state| {
+                        self.account_upstream(account)?
+                            .favorites_upload(state, &prepared)
+                    })?
+                    .context(codes::FAVORITE_MEDIA_UPLOAD_FAILED)?
+                }
+            };
+            // Keep the body's unpadded head256md5 regardless of upload or fast-hit.
+            file.digest = entry.digest;
+            assign_uploaded_file(item, entry.target, file);
+        }
+        Ok(())
+    }
+
+    fn batch_check_fast_upload(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        checks: &[FavoriteFastUploadCheck],
+    ) -> Result<Vec<FavoriteFastUploadResult>> {
+        let mut found = Vec::new();
+        for chunk in checks.chunks(CHECK_LIMIT) {
+            match call.fetch(self, account, |state| {
+                self.account_upstream(account)?
+                    .favorites_check_fast_upload(state, chunk)
+            })? {
+                Ok(results) => found.extend(results),
+                Err(error) if authentication_required(&error) => return Err(error),
+                // A failed check only means every file in this batch is uploaded.
+                Err(_) => {}
+            }
+        }
+        Ok(found)
+    }
+}
+
+enum UploadTarget {
+    Body,
+    MediaData(usize),
+    MediaThumb(usize),
+}
+
+struct PendingNoteUpload {
+    target: UploadTarget,
+    data_id: String,
+    thumbnail: bool,
+    file_type: FavoriteFileType,
+    digest: FavoriteFileDigest,
+}
+
+fn collect_pending_uploads(
+    item: &FavoriteRichNoteItem,
+    html: &str,
+    media_bytes: &[Option<PreparedNoteMedia>],
+) -> Result<Vec<PendingNoteUpload>> {
+    let mut pending = Vec::new();
+    if item.body.is_none() {
+        pending.push(PendingNoteUpload {
+            target: UploadTarget::Body,
+            data_id: item.body_data_id.clone(),
+            thumbnail: false,
+            file_type: FavoriteFileType::Image,
+            digest: favorite_note_body_digest(html.as_bytes())?,
+        });
+    }
+    for (idx, media) in item.media_items().enumerate() {
+        let prepared = media_bytes.get(idx).and_then(|slot| slot.as_ref());
+        if media.data.is_none() {
+            let bytes = prepared
+                .map(|p| p.data.as_slice())
+                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+            pending.push(PendingNoteUpload {
+                target: UploadTarget::MediaData(idx),
+                data_id: media.data_id.clone(),
+                thumbnail: false,
+                file_type: media.kind.file_type(),
+                digest: FavoriteFileDigest::of(bytes)?,
+            });
+        }
+        if media.thumb.is_none() && media.kind != FavoriteNoteMediaKind::File {
+            if let Some(thumb) = prepared.and_then(|p| p.thumb.as_deref()) {
+                if let Ok(digest) = FavoriteFileDigest::of(thumb) {
+                    pending.push(PendingNoteUpload {
+                        target: UploadTarget::MediaThumb(idx),
+                        data_id: media.data_id.clone(),
+                        thumbnail: true,
+                        file_type: media.kind.file_type(),
+                        digest,
+                    });
+                }
+            }
+        }
+    }
+    Ok(pending)
+}
+
+fn pending_bytes<'a>(
+    target: &UploadTarget,
+    html: &'a str,
+    media_bytes: &'a [Option<PreparedNoteMedia>],
+) -> Result<&'a [u8]> {
+    match target {
+        UploadTarget::Body => Ok(html.as_bytes()),
+        UploadTarget::MediaData(idx) => media_bytes
+            .get(*idx)
+            .and_then(|slot| slot.as_ref())
+            .map(|p| p.data.as_slice())
+            .context(codes::FAVORITE_MEDIA_UNAVAILABLE),
+        UploadTarget::MediaThumb(idx) => media_bytes
+            .get(*idx)
+            .and_then(|slot| slot.as_ref())
+            .and_then(|p| p.thumb.as_deref())
+            .context(codes::FAVORITE_MEDIA_UNAVAILABLE),
+    }
+}
+
+fn assign_uploaded_file(
+    item: &mut FavoriteRichNoteItem,
+    target: UploadTarget,
+    file: wechat_protocol::favorites::FavoriteCdnFile,
+) {
+    match target {
+        UploadTarget::Body => item.body = Some(file),
+        UploadTarget::MediaData(idx) => {
+            if let Some(media) = item.media_items_mut().nth(idx) {
+                media.data = Some(file);
+            }
+        }
+        UploadTarget::MediaThumb(idx) => {
+            if let Some(media) = item.media_items_mut().nth(idx) {
+                media.thumb = Some(file);
+            }
+        }
+    }
+}
+
+/// Build the initial [`FavoriteNoteMediaItem`] shell for a newly prepared
+/// attachment, with fresh `data_id` and `html_id` and empty CDN slots.
+pub(super) fn new_note_media_item(
+    prepared: &PreparedNoteMedia,
+    source_id: &str,
+    data_id: String,
+    html_id: String,
+) -> FavoriteNoteMediaItem {
+    FavoriteNoteMediaItem {
+        kind: prepared.kind,
+        data_id,
+        html_id,
+        data_source_id: source_id.to_owned(),
+        format: prepared.format.clone(),
+        title: prepared.title.clone(),
+        desc: wechat_protocol::favorites::favorite_note_size_desc(prepared.data.len() as u64),
+        duration: prepared.duration,
+        data: None,
+        thumb: None,
+        carried_over: false,
+    }
+}

@@ -7,6 +7,7 @@
 //! `favorites_add.rs`.
 use super::*;
 use axum::routing::{patch, put};
+pub(crate) use wechat_core::FavoriteNoteInput;
 use wechat_core::{
     FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteNoteChange, FavoriteTagName,
     FavoriteTags, FavoriteTagsChange, FavoriteType,
@@ -47,15 +48,6 @@ pub(crate) struct FavoriteAddInput {
     /// note, even with the same text.
     #[serde(default)]
     note: Option<FavoriteNoteInput>,
-}
-
-/// A note's text, to make a note in Favorites or to replace a note's text.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FavoriteNoteInput {
-    /// The note's text. Each line becomes a paragraph; empty lines are kept.
-    /// At most 100,000 characters, and 10,000 in one line.
-    text: String,
 }
 
 /// Tags to add to a favorite and to remove from it, sent to WeChat together.
@@ -131,7 +123,7 @@ async fn add(
     let add = match (input.message_id, input.text, input.note) {
         (Some(message_id), None, None) => app.core.add_favorite(&a, &message_id).await?,
         (None, Some(text), None) => app.core.add_favorite_text(&a, &text).await?,
-        (None, None, Some(note)) => app.core.add_favorite_note(&a, &note.text).await?,
+        (None, None, Some(note)) => app.core.add_favorite_note_input(&a, &note).await?,
         _ => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
     };
     Ok(Json(add))
@@ -189,9 +181,11 @@ async fn set_note(
 ) -> ApiResult<Json<FavoriteNoteChange>> {
     c.require(Some(&a), "admin")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
-    Ok(Json(
-        app.core.edit_favorite_note(&a, id, &input.text).await?,
-    ))
+    let text = match (input.text, input.blocks) {
+        (Some(text), None) => text,
+        _ => return Err(anyhow::Error::from(codes::INVALID_FAVORITE_NOTE).into()),
+    };
+    Ok(Json(app.core.edit_favorite_note(&a, id, &text).await?))
 }
 
 async fn rename_tag(

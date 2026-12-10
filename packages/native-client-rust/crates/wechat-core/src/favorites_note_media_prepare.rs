@@ -1,0 +1,527 @@
+//! Resolving staged uploads and chat messages for Favorites note media blocks
+//! outside the account lock: size checks, container/image validation, and
+//! thumbnail/duration preparation.
+use super::super::*;
+use super::{check_note_file_size, FavoriteNoteBlock, PreparedNoteBlock, PreparedNoteMedia};
+use crate::downloads::{MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_RECALLED_SYS, MSG_TYPE_VIDEO};
+use crate::{MediaAsset, MediaVariant};
+use anyhow::{bail, ensure, Context, Result};
+use std::io::Read;
+use wechat_error::codes;
+use wechat_protocol::favorites::{FavoriteNoteMediaKind, FAVORITE_UPLOAD_LIMIT};
+
+/// Maximum bytes of message XML inspected when reading a file attachment message.
+const MAX_APP_XML: usize = 256 * 1024;
+/// Longest edge in pixels for generated picture thumbnails in notes.
+const IMAGE_THUMB_MAX_EDGE: u32 = 240;
+/// Maximum JPEG byte length for generated picture thumbnails in notes.
+const IMAGE_THUMB_MAX_BYTES: usize = 65_520;
+
+/// Lowercased file extension without a leading dot, or empty when none exists.
+fn extension_from_name(name: &str) -> String {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return String::new();
+    };
+    if stem.is_empty()
+        || ext.is_empty()
+        || ext.len() > 16
+        || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return String::new();
+    }
+    ext.to_ascii_lowercase()
+}
+
+fn image_format_ext(format: image::ImageFormat) -> Option<&'static str> {
+    match format {
+        image::ImageFormat::Jpeg => Some("jpg"),
+        image::ImageFormat::Png => Some("png"),
+        image::ImageFormat::Gif => Some("gif"),
+        image::ImageFormat::WebP => Some("webp"),
+        image::ImageFormat::Bmp => Some("bmp"),
+        _ => None,
+    }
+}
+
+fn container_ext(container: &str) -> &'static str {
+    match container {
+        "video/quicktime" => "mov",
+        "video/3gpp" => "3gp",
+        _ => "mp4",
+    }
+}
+
+/// Build an upright JPEG thumbnail (at most 240 px on the longest side and
+/// 65,520 bytes) from a picture's source bytes without re-encoding the original.
+fn image_thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut decoded = crate::media::decode_send_image(bytes)?;
+    decoded.apply_orientation(crate::media::source_orientation(bytes));
+    crate::media::fit_jpeg(
+        &decoded,
+        IMAGE_THUMB_MAX_EDGE,
+        IMAGE_THUMB_MAX_BYTES,
+        crate::media::ImageVariantSizing::DownscaleOnly,
+    )
+}
+
+/// Metadata extracted from a chat message before downloading its attachment.
+struct ChatNoteMediaInfo {
+    kind: FavoriteNoteMediaKind,
+    duration: u32,
+    title: Option<String>,
+    format: Option<String>,
+}
+
+/// Parse an application file message (`<appmsg><type>6</type>`), returning its
+/// title and lowercased file extension (without dot) when present.
+fn shared_file_info(content: &str) -> Option<(Option<String>, Option<String>)> {
+    if content.len() > MAX_APP_XML {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        content,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 8192,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    let app = if root.has_tag_name("appmsg") {
+        root
+    } else if root.has_tag_name("msg") {
+        crate::quotes::child(root, "appmsg")?
+    } else {
+        return None;
+    };
+    let field = |node, name: &str| {
+        crate::quotes::child(node, name)
+            .and_then(crate::quotes::leaf)
+            .filter(|value| !value.is_empty())
+    };
+    let app_type = field(app, "type")?.trim().parse::<i32>().ok()?;
+    if app_type != crate::app_subtypes::FILE {
+        return None;
+    }
+    let title = field(app, "title");
+    let ext = crate::quotes::child(app, "appattach")
+        .and_then(|attach| field(attach, "fileext"))
+        .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|ext| !ext.is_empty() && ext.len() <= 16);
+    Some((title, ext))
+}
+
+fn usable_name(name: Option<&str>) -> Option<String> {
+    name.map(str::trim)
+        .filter(|n| !n.is_empty() && n.len() <= 255 && !n.contains('\0'))
+        .map(str::to_owned)
+}
+
+impl Core {
+    /// Resolve every block in `blocks` outside the account lock: decrypt staged
+    /// uploads, download/read chat message media, check size limits, and
+    /// generate picture/video thumbnails and video duration where needed.
+    pub(in crate::runtime::favorites) async fn prepare_note_blocks(
+        self: &Arc<Self>,
+        account: &str,
+        blocks: &[FavoriteNoteBlock],
+    ) -> Result<Vec<PreparedNoteBlock>> {
+        let mut prepared = Vec::with_capacity(blocks.len());
+        for block in blocks {
+            match block {
+                FavoriteNoteBlock::Text { text } => {
+                    prepared.push(PreparedNoteBlock::Text(text.clone()));
+                }
+                FavoriteNoteBlock::Image { source_id } => {
+                    let media = self
+                        .prepare_staged_note_media(account, source_id, FavoriteNoteMediaKind::Image)
+                        .await?;
+                    prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
+                }
+                FavoriteNoteBlock::Video { source_id } => {
+                    let media = self
+                        .prepare_staged_note_media(account, source_id, FavoriteNoteMediaKind::Video)
+                        .await?;
+                    prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
+                }
+                FavoriteNoteBlock::File { source_id } => {
+                    let media = self
+                        .prepare_staged_note_media(account, source_id, FavoriteNoteMediaKind::File)
+                        .await?;
+                    prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
+                }
+                FavoriteNoteBlock::Message { message_id } => {
+                    let media = self.prepare_chat_note_media(account, message_id).await?;
+                    prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
+                }
+                FavoriteNoteBlock::Existing { .. } => bail!(codes::INVALID_FAVORITE_NOTE),
+            }
+        }
+        Ok(prepared)
+    }
+
+    async fn prepare_staged_note_media(
+        self: &Arc<Self>,
+        account: &str,
+        source_id: &str,
+        kind: FavoriteNoteMediaKind,
+    ) -> Result<PreparedNoteMedia> {
+        let core = self.clone();
+        let account = account.to_owned();
+        let source_id = source_id.to_owned();
+        blocking(move || core.prepare_staged_note_media_blocking(&account, &source_id, kind)).await
+    }
+
+    fn prepare_staged_note_media_blocking(
+        &self,
+        account: &str,
+        source_id: &str,
+        kind: FavoriteNoteMediaKind,
+    ) -> Result<PreparedNoteMedia> {
+        let meta = self.store.media_source_metadata(account, source_id)?;
+        check_note_file_size(meta.byte_length, codes::INVALID_FAVORITE_NOTE)?;
+        let (meta, file) = self.source_file(account, source_id)?;
+        check_note_file_size(file.byte_length, codes::INVALID_FAVORITE_NOTE)?;
+        let name_ext = extension_from_name(&meta.name);
+        match kind {
+            FavoriteNoteMediaKind::Image => {
+                let data = file.read_bounded(FAVORITE_UPLOAD_LIMIT)?;
+                let detected = image::guess_format(&data)
+                    .ok()
+                    .and_then(image_format_ext)
+                    .context(codes::INVALID_FAVORITE_NOTE)?;
+                let thumb = image_thumbnail(&data)
+                    .map_err(|_| anyhow::anyhow!(codes::INVALID_FAVORITE_NOTE))?;
+                let format = if name_ext.is_empty() {
+                    detected.to_owned()
+                } else {
+                    name_ext
+                };
+                let title =
+                    usable_name(Some(&meta.name)).unwrap_or_else(|| format!("image.{format}"));
+                Ok(PreparedNoteMedia {
+                    kind,
+                    format,
+                    title,
+                    duration: 0,
+                    data,
+                    thumb: Some(thumb),
+                })
+            }
+            FavoriteNoteMediaKind::Video => {
+                let container = file
+                    .video_container()
+                    .map_err(|_| anyhow::anyhow!(codes::INVALID_FAVORITE_NOTE))?;
+                let duration = match crate::media::video_duration_file(&file, || Ok(())) {
+                    Ok(seconds) => seconds,
+                    Err(error)
+                        if codes::MEDIA_ENCODER_UNAVAILABLE.is_in(&error)
+                            || codes::MEDIA_ENCODER_TIMEOUT.is_in(&error) =>
+                    {
+                        return Err(error);
+                    }
+                    Err(_) => bail!(codes::INVALID_FAVORITE_NOTE),
+                };
+                let thumb = match crate::media::video_thumbnail_file(&file, || Ok(())) {
+                    Ok(jpeg) => jpeg,
+                    Err(error)
+                        if codes::MEDIA_ENCODER_UNAVAILABLE.is_in(&error)
+                            || codes::MEDIA_ENCODER_TIMEOUT.is_in(&error) =>
+                    {
+                        return Err(error);
+                    }
+                    Err(_) => bail!(codes::INVALID_FAVORITE_NOTE),
+                };
+                let data = file.read_bounded(FAVORITE_UPLOAD_LIMIT)?;
+                let format = if name_ext.is_empty() {
+                    container_ext(container).to_owned()
+                } else {
+                    name_ext
+                };
+                let title =
+                    usable_name(Some(&meta.name)).unwrap_or_else(|| format!("video.{format}"));
+                Ok(PreparedNoteMedia {
+                    kind,
+                    format,
+                    title,
+                    duration,
+                    data,
+                    thumb: Some(thumb),
+                })
+            }
+            FavoriteNoteMediaKind::File => {
+                let data = file.read_bounded(FAVORITE_UPLOAD_LIMIT)?;
+                let title = usable_name(Some(&meta.name)).unwrap_or_else(|| "file".into());
+                Ok(PreparedNoteMedia {
+                    kind,
+                    format: name_ext,
+                    title,
+                    duration: 0,
+                    data,
+                    thumb: None,
+                })
+            }
+            _ => bail!(codes::INVALID_FAVORITE_NOTE),
+        }
+    }
+
+    async fn prepare_chat_note_media(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+    ) -> Result<PreparedNoteMedia> {
+        let info = self.inspect_chat_note_message(account, message_id).await?;
+        self.check_chat_note_asset_sizes(account, message_id)
+            .await?;
+        let cancel = AtomicBool::new(false);
+        let limit = FAVORITE_UPLOAD_LIMIT as u64;
+        let data_asset = self
+            .resolve_source_media_asset(account, message_id, &cancel, Some(limit))
+            .await
+            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+        let thumb_asset = match info.kind {
+            FavoriteNoteMediaKind::Image | FavoriteNoteMediaKind::Video => self
+                .resolve_source_thumbnail(account, message_id, &cancel, limit)
+                .await
+                .ok()
+                .flatten(),
+            _ => None,
+        };
+        let core = self.clone();
+        let account = account.to_owned();
+        blocking(move || {
+            core.read_chat_note_media_blocking(&account, info, data_asset, thumb_asset)
+        })
+        .await
+    }
+
+    async fn inspect_chat_note_message(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+    ) -> Result<ChatNoteMediaInfo> {
+        let owned = account.to_owned();
+        let id_str = message_id.to_owned();
+        self.read(account, move |core| {
+            let own = core.account_state(&owned)?.own_username.clone();
+            let id = crate::source_message_id(&id_str).context(codes::MESSAGE_NOT_FOUND)?;
+            let msg = match core.profile_reader_owned(&owned)?.message(&id, Some(&own)) {
+                Ok(msg) => msg,
+                Err(
+                    wechat_profile::ProfileError::NotCached
+                    | wechat_profile::ProfileError::InvalidQuery,
+                ) => bail!(codes::MESSAGE_NOT_FOUND),
+                Err(error) => return Err(error.into()),
+            };
+            let peer = msg
+                .peer
+                .clone()
+                .filter(|peer| !peer.is_empty())
+                .context(codes::MESSAGE_NOT_FOUND)?;
+            ensure!(
+                msg.message_type != MSG_TYPE_RECALLED_SYS,
+                codes::MESSAGE_RECALLED
+            );
+            if let Some(server) = msg.server_message_id.as_deref() {
+                ensure!(
+                    core.store.recall_marker(&owned, &peer, server)?.is_none(),
+                    codes::MESSAGE_RECALLED
+                );
+            }
+            let raw = msg.content.text.as_deref().unwrap_or_default();
+            let content = crate::message_summary::strip_group_sender_prefix(
+                Some(&peer),
+                msg.sender.as_deref(),
+                raw,
+            );
+            match msg.message_type {
+                MSG_TYPE_IMAGE => Ok(ChatNoteMediaInfo {
+                    kind: FavoriteNoteMediaKind::Image,
+                    duration: 0,
+                    title: None,
+                    format: None,
+                }),
+                MSG_TYPE_VIDEO => Ok(ChatNoteMediaInfo {
+                    kind: FavoriteNoteMediaKind::Video,
+                    duration: super::super::add::video_seconds(content),
+                    title: None,
+                    format: None,
+                }),
+                MSG_TYPE_APP => {
+                    let (title, format) = shared_file_info(content)
+                        .ok_or_else(|| anyhow::anyhow!(codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE))?;
+                    Ok(ChatNoteMediaInfo {
+                        kind: FavoriteNoteMediaKind::File,
+                        duration: 0,
+                        title,
+                        format,
+                    })
+                }
+                _ => bail!(codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE),
+            }
+        })
+        .await
+    }
+
+    /// Refuse a chat message whose known non-thumbnail copies are all over
+    /// `FAVORITE_UPLOAD_LIMIT` with the exact size code (413 vs 501) before
+    /// attempting any download.
+    async fn check_chat_note_asset_sizes(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        let core = self.clone();
+        let account = account.to_owned();
+        let message_id = message_id.to_owned();
+        let assets = blocking(move || core.media_assets(&account, &message_id)).await?;
+        let candidates: Vec<_> = assets
+            .into_iter()
+            .filter(|a| {
+                a.variant != MediaVariant::Thumbnail
+                    && !matches!(a.state.as_str(), "expired" | "unsupported")
+            })
+            .collect();
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let any_fits = candidates.iter().any(|a| {
+            a.byte_length
+                .or(a.advertised_byte_length)
+                .is_none_or(|n| n <= FAVORITE_UPLOAD_LIMIT as u64)
+        });
+        if !any_fits {
+            if let Some(smallest) = candidates
+                .iter()
+                .filter_map(|a| a.byte_length.or(a.advertised_byte_length))
+                .min()
+            {
+                check_note_file_size(smallest, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_chat_note_media_blocking(
+        &self,
+        account: &str,
+        info: ChatNoteMediaInfo,
+        data_asset: MediaAsset,
+        thumb_asset: Option<MediaAsset>,
+    ) -> Result<PreparedNoteMedia> {
+        let stream = self
+            .media_content_stream(account, &data_asset.id, |_, _| None)
+            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+        let content_type = stream.content_type.clone();
+        let mut data = Vec::new();
+        stream
+            .body
+            .take(FAVORITE_UPLOAD_LIMIT as u64 + 1)
+            .read_to_end(&mut data)
+            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+        if data.len() > FAVORITE_UPLOAD_LIMIT {
+            let known = data_asset
+                .byte_length
+                .or(data_asset.advertised_byte_length)
+                .unwrap_or(data.len() as u64);
+            check_note_file_size(known, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+        }
+        check_note_file_size(data.len() as u64, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+        let read_thumb = |asset: Option<MediaAsset>| -> Option<Vec<u8>> {
+            let asset = asset?;
+            let stream = self
+                .media_content_stream(account, &asset.id, |_, _| None)
+                .ok()?;
+            let mut bytes = Vec::new();
+            stream
+                .body
+                .take(FAVORITE_UPLOAD_LIMIT as u64 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (!bytes.is_empty() && bytes.len() <= FAVORITE_UPLOAD_LIMIT).then_some(bytes)
+        };
+        match info.kind {
+            FavoriteNoteMediaKind::Image => {
+                if content_type == "image/x-wxgf" {
+                    data = wechat_media::wxgf_preview(&data)
+                        .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?
+                        .bytes;
+                    check_note_file_size(data.len() as u64, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                }
+                let thumb = read_thumb(thumb_asset).or_else(|| image_thumbnail(&data).ok());
+                let detected = image::guess_format(&data)
+                    .ok()
+                    .and_then(image_format_ext)
+                    .unwrap_or("jpg");
+                let asset_ext = data_asset
+                    .filename
+                    .as_deref()
+                    .map(extension_from_name)
+                    .unwrap_or_default();
+                let format = if asset_ext.is_empty() {
+                    detected.to_owned()
+                } else {
+                    asset_ext
+                };
+                let title = usable_name(data_asset.filename.as_deref())
+                    .unwrap_or_else(|| format!("image.{format}"));
+                Ok(PreparedNoteMedia {
+                    kind: info.kind,
+                    format,
+                    title,
+                    duration: 0,
+                    data,
+                    thumb,
+                })
+            }
+            FavoriteNoteMediaKind::Video => {
+                let duration = if info.duration != 0 {
+                    info.duration
+                } else {
+                    crate::media::video_duration(&data, || Ok(())).unwrap_or(0)
+                };
+                let thumb = read_thumb(thumb_asset)
+                    .or_else(|| crate::media::video_thumbnail(&data, || Ok(())).ok());
+                let asset_ext = data_asset
+                    .filename
+                    .as_deref()
+                    .map(extension_from_name)
+                    .unwrap_or_default();
+                let format = if asset_ext.is_empty() {
+                    "mp4".to_owned()
+                } else {
+                    asset_ext
+                };
+                let title = usable_name(data_asset.filename.as_deref())
+                    .unwrap_or_else(|| format!("video.{format}"));
+                Ok(PreparedNoteMedia {
+                    kind: info.kind,
+                    format,
+                    title,
+                    duration,
+                    data,
+                    thumb,
+                })
+            }
+            FavoriteNoteMediaKind::File => {
+                let title = usable_name(info.title.as_deref())
+                    .or_else(|| usable_name(data_asset.filename.as_deref()))
+                    .unwrap_or_else(|| "file".into());
+                let format = info
+                    .format
+                    .filter(|ext| !ext.is_empty())
+                    .unwrap_or_else(|| extension_from_name(&title));
+                Ok(PreparedNoteMedia {
+                    kind: info.kind,
+                    format,
+                    title,
+                    duration: 0,
+                    data,
+                    thumb: None,
+                })
+            }
+            _ => bail!(codes::INVALID_FAVORITE_NOTE),
+        }
+    }
+}

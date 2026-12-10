@@ -44,7 +44,7 @@ fn media_content(
 }
 
 /// A video message's length in whole seconds (`<videomsg playlength>`), or 0.
-pub(super) fn video_seconds(content: &str) -> u32 {
+pub(in crate::runtime::favorites) fn video_seconds(content: &str) -> u32 {
     let Ok(doc) = roxmltree::Document::parse_with_options(
         content,
         roxmltree::ParsingOptions {
@@ -293,7 +293,7 @@ fn without_files(item: &FavoriteChatItem) -> Result<String> {
 }
 
 /// The CDN file the fast-upload check found for `check`, if any.
-pub(super) fn found_file(
+pub(in crate::runtime::favorites) fn found_file(
     found: &[FavoriteFastUploadResult],
     check: &FavoriteFastUploadCheck,
 ) -> Option<FavoriteCdnFile> {
@@ -305,4 +305,48 @@ pub(super) fn found_file(
             key: result.aes_key.clone(),
             digest: check.digest.clone(),
         })
+}
+
+/// The fields of a shared link (application message type 5) the official
+/// client copies into a favorite, as the message gives them. None for another
+/// kind of application message.
+pub(super) fn shared_link(content: &str) -> Option<FavoriteLinkContent> {
+    if content.len() > MAX_APP_XML {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        content,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 8192,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    let app = if root.has_tag_name("appmsg") {
+        root
+    } else if root.has_tag_name("msg") {
+        crate::quotes::child(root, "appmsg")?
+    } else {
+        return None;
+    };
+    let field = |name: &str| {
+        crate::quotes::child(app, name)
+            .and_then(crate::quotes::leaf)
+            .unwrap_or_default()
+    };
+    if field("type").trim().parse::<i32>().ok()? != crate::app_subtypes::LINK {
+        return None;
+    }
+    Some(FavoriteLinkContent {
+        app_id: app.attribute("appid").unwrap_or_default().to_owned(),
+        url: field("url"),
+        title: field("title"),
+        description: field("des"),
+        thumb_url: field("thumburl"),
+        source_username: field("sourceusername"),
+        source_display_name: field("sourcedisplayname"),
+        data_id: favorite_data_id(now_ms(), uuid::Uuid::new_v4().as_u128() as u32),
+    })
 }

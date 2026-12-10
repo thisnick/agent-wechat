@@ -284,6 +284,10 @@ pub struct FavoriteLocation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteDataItem {
+    /// WeChat's identifier for this entry (`dataid`). Pass it in an `existing`
+    /// block when editing a note to keep the attachment. Null when the entry
+    /// has none.
+    pub data_id: Option<String>,
     /// What the entry is.
     #[serde(rename = "type")]
     pub data_type: FavoriteDataType,
@@ -368,6 +372,7 @@ struct Parsed {
 }
 
 struct ParsedItem {
+    data_id: Option<String>,
     code: Option<i32>,
     title: Option<String>,
     description: Option<String>,
@@ -450,6 +455,7 @@ fn parse(xml: &str) -> Parsed {
         .filter(|node| node.is_element() && node.has_tag_name("dataitem"))
         .take(MAX_DATA_ITEMS)
         .map(|item| ParsedItem {
+            data_id: item.attribute("dataid").and_then(non_empty),
             code: item
                 .attribute("datatype")
                 .and_then(|v| v.trim().parse().ok()),
@@ -543,6 +549,7 @@ pub(super) fn favorite(
             .items
             .into_iter()
             .map(|entry| FavoriteDataItem {
+                data_id: entry.data_id,
                 data_type: entry
                     .code
                     .map_or(FavoriteDataType::Other, FavoriteDataType::from_code),

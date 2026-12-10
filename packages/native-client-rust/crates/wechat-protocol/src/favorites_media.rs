@@ -31,8 +31,8 @@ const MAX_RESULTS: usize = 1024;
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FavoriteFileType {
-    /// A picture's data or thumbnail (10001). A note's body file is
-    /// uploaded with this type too.
+    /// A picture's data or thumbnail (10001). A note's body file and file
+    /// attachments are uploaded with this type too.
     Image,
     /// A video's data or thumbnail (10002).
     Video,

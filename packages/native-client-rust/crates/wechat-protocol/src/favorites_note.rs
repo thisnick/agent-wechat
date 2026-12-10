@@ -71,30 +71,42 @@ fn note_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// The note body the official editor saves for plain text: a bare HTML
-/// fragment of `<p>{line}</p>` for each line that has text and `<br/>` for
-/// each empty line, with `&`, `'`, `<`, `>` and `"` escaped and no line
-/// breaks. Its UTF-8 bytes are the body file, with no byte order mark.
-pub fn favorite_note_html(text: &str) -> String {
-    let mut html = String::with_capacity(text.len() + 16);
+/// Append the HTML fragments of one plain-text block (`<p>…</p>` per non-empty
+/// line and `<br/>` per empty line) to `html`.
+fn append_note_text_html(html: &mut String, text: &str) {
     for line in note_lines(text) {
         if line.is_empty() {
             html.push_str("<br/>");
             continue;
         }
         html.push_str("<p>");
-        for c in line.chars() {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '\'' => html.push_str("&apos;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '"' => html.push_str("&quot;"),
-                c => html.push(c),
-            }
-        }
+        append_html_escaped(html, line);
         html.push_str("</p>");
     }
+}
+
+/// Escape `&`, `'`, `<`, `>` and `"` for note HTML text or double-quoted
+/// attributes.
+fn append_html_escaped(html: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => html.push_str("&amp;"),
+            '\'' => html.push_str("&apos;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            c => html.push(c),
+        }
+    }
+}
+
+/// The note body the official editor saves for plain text: a bare HTML
+/// fragment of `<p>{line}</p>` for each line that has text and `<br/>` for
+/// each empty line, with `&`, `'`, `<`, `>` and `"` escaped and no line
+/// breaks. Its UTF-8 bytes are the body file, with no byte order mark.
+pub fn favorite_note_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len() + 16);
+    append_note_text_html(&mut html, text);
     html
 }
 
@@ -318,6 +330,10 @@ impl FavoriteNoteItem {
         Ok(xml.0)
     }
 }
+
+#[path = "favorites_note_media.rs"]
+mod media;
+pub use media::*;
 
 #[path = "favorites_note_edit.rs"]
 mod edit;

@@ -2912,7 +2912,7 @@ fn original_image_variant(bytes: &[u8], decoded: &image::DynamicImage) -> Result
     bail!(codes::UNSUPPORTED_IMAGE_SIZE)
 }
 /// EXIF orientation of the source, or upright when it records none.
-fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
+pub(crate) fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
     use image::ImageDecoder;
     image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -2929,7 +2929,7 @@ fn image_decode_error(error: image::ImageError) -> anyhow::Error {
     })
 }
 
-fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
+pub(crate) fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_ORDINARY_SOURCE_BYTES,
         codes::SOURCE_SIZE_LIMIT
@@ -2990,7 +2990,7 @@ fn decode_large_send_jpeg(bytes: &[u8]) -> Result<image::DynamicImage> {
     }
     .context(codes::IMAGE_DECODE_FAILED)
 }
-fn fit_jpeg(
+pub(crate) fn fit_jpeg(
     image: &image::DynamicImage,
     max_edge: u32,
     max_bytes: usize,
@@ -3203,8 +3203,7 @@ fn audio_pcm(bytes: &[u8], cancelled: impl FnMut() -> Result<()>) -> Result<Vec<
         .map(|s| i16::from_le_bytes([s[0], s[1]]))
         .collect())
 }
-#[cfg(test)]
-fn video_duration(input: &[u8], mut cancelled: impl FnMut() -> Result<()>) -> Result<u32> {
+pub(crate) fn video_duration(input: &[u8], mut cancelled: impl FnMut() -> Result<()>) -> Result<u32> {
     use std::io::Write;
     cancelled()?;
     wechat_media::inspect_video_container(input)?;
@@ -3220,7 +3219,7 @@ fn video_duration(input: &[u8], mut cancelled: impl FnMut() -> Result<()>) -> Re
     probe_duration(&input_path, cancelled)
 }
 /// The duration of a video in a private file, which FFprobe reads directly.
-fn video_duration_file(
+pub(crate) fn video_duration_file(
     source: &PlainFile,
     mut cancelled: impl FnMut() -> Result<()>,
 ) -> Result<u32> {
@@ -3325,7 +3324,7 @@ pub(crate) fn video_thumbnail(bytes: &[u8], stop: impl FnMut() -> Result<()>) ->
     Ok(jpeg)
 }
 /// [`video_thumbnail`] for a video in a private file.
-fn video_thumbnail_file(
+pub(crate) fn video_thumbnail_file(
     source: &PlainFile,
     cancelled: impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
