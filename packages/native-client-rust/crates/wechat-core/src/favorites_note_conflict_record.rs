@@ -297,7 +297,11 @@ pub(in super::super) fn clear(
 
 /// Remove every conflict-copy dedup note of the note `original_id`, after an
 /// edit of that note was applied. Takes no write lock when there is none.
-pub(in super::super) fn clear_for_note(store: &Store, account: &str, original_id: u32) -> Result<()> {
+pub(in super::super) fn clear_for_note(
+    store: &Store,
+    account: &str,
+    original_id: u32,
+) -> Result<()> {
     let prefix = format!("{FAVORITE_NOTE_CONFLICT_PREFIX}{original_id}:");
     for (entry_key, _) in store.runtime_prefix(account, &prefix, RUNTIME_PREFIX_LIMIT)? {
         store.clear_runtime(account, &entry_key)?;

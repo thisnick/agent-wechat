@@ -289,12 +289,12 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_media_upload_failed",
     ),
     (codes::FAVORITE_NOT_A_NOTE, 400, "favorite_not_a_note"),
+    (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_NOTE_CONFLICT_UNSAVED,
         409,
         "favorite_note_conflict_unsaved",
     ),
-    (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
         500,
