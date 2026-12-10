@@ -975,6 +975,40 @@ async fn editing_original_with_different_text_after_conflict_works_normally() {
     assert!(stored(&core).content.contains("conflicting draft"));
 }
 
+/// The X -> Y -> X case when the reply to the edit to Y is lost: the edit
+/// is confirmed by the sync that follows, and that too ends the earlier
+/// conflict, so editing back to X changes the note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_confirmed_edit_after_a_lost_reply_ends_the_earlier_conflict() {
+    let (_temporary, core, server) = fixture(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer(), Answer::LostAfterStoring],
+    )
+    .await;
+    let first = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap();
+    assert_eq!(first.outcome, FavoriteNoteChangeOutcome::ConflictCopy);
+    let second = core
+        .edit_favorite_note("one", NOTE_ID, "merged text")
+        .await
+        .unwrap();
+    assert_eq!(second.outcome, FavoriteNoteChangeOutcome::Applied);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+    let third = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap();
+    assert_eq!(
+        (third.outcome, third.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::Applied, None)
+    );
+    assert_eq!(server.edits().len(), 3);
+    assert!(stored(&core).content.contains("conflicting draft"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn conflict_copy_dedup_does_not_collide_across_notes() {
     const SECOND_NOTE_ID: u32 = 8;

@@ -402,13 +402,18 @@ impl Core {
         write: ProfileWrite<'_>,
         sent: &AtomicBool,
     ) -> Result<EditStep> {
+        // Until the copy's row and dedup record exist, a failure says that
+        // the note changed elsewhere and nothing was saved: a blind retry
+        // would refresh the note and overwrite that change. After that, a
+        // repeat of the same edit resumes or returns the copy.
+        let unsaved = |error: anyhow::Error| error.context(codes::FAVORITE_NOTE_CONFLICT_UNSAVED);
         let note_type = super::super::view::item_type::NOTE;
         let source_type = FavoriteSourceType::Note.code();
         let source_id = favorite_note_source_id(now_ms(), random());
-        let title = local_conflict_title(original_title)?;
-        let copy = edit.conflict_copy(&source_id, &title)?;
-        let xml = copy.xml()?;
-        let update_time = wechat_protocol::wire::unix_time()?;
+        let title = local_conflict_title(original_title).map_err(unsaved)?;
+        let copy = edit.conflict_copy(&source_id, &title).map_err(unsaved)?;
+        let xml = copy.xml().map_err(unsaved)?;
+        let update_time = wechat_protocol::wire::unix_time().map_err(unsaved)?;
         let new = wechat_profile::FavoriteNewItem {
             item_type: note_type,
             source_id: source_id.clone(),
@@ -422,7 +427,8 @@ impl Core {
             write.keys,
             &new,
             write.options,
-        )?;
+        )
+        .map_err(|error| unsaved(error.into()))?;
         let client_id = format!("{local_id}{update_time}");
         // Persist the temporary operational dedup note before sending CGI 401
         // so a repeat after a lost, refused or unsent 401 (or a lost HTTP
@@ -444,7 +450,7 @@ impl Core {
                 local_id,
                 write.options,
             );
-            return Err(error);
+            return Err(unsaved(error));
         }
         let request = FavoriteAddRequest {
             client_id,
