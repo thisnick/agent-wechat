@@ -158,7 +158,7 @@ test("saveMediaToDisk uses desktop_save_download on desktop, ticketed ?download=
   assert.deepEqual(ticketRequests, [{ accountId: "acc1", input: { kind: "asset", assetId: "asset_7", representation: "original" } }]);
   assert.deepEqual(anchorDownloads, [
     {
-      href: "https://ui.example:8444/__hubs/home/v1/accounts/acc1/media/asset_7/content?ticket=t_1&download=1",
+      href: "https://ui.example:8444/__hubs/home/v1/accounts/acc1/media/asset_7/content?ticket=t_1&download=1&filename=video-asset_7.mp4",
       filename: "video-asset_7.mp4",
     },
   ]);

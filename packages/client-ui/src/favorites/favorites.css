@@ -444,6 +444,24 @@
   }
 }
 
+@media (max-width: 440px) {
+  .fav-detail-topbar {
+    gap: 6px;
+  }
+
+  .fav-detail-topbar-left {
+    gap: 6px;
+  }
+
+  .fav-type-pill {
+    padding: 4px 7px;
+  }
+
+  .fav-type-pill span {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fav-shimmer-row,
   .fav-row-shimmer,

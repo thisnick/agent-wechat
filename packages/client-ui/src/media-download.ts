@@ -76,6 +76,7 @@ export function sanitizeFilename(raw: string): string {
   const cleaned = leaf
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .replace(/[<>:"|?*]+/g, "_")
+    .replace(/\.{2,}/g, ".")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^\.+/, "")
@@ -238,7 +239,7 @@ export async function saveMediaToDisk(options: SaveMediaToDiskOptions): Promise<
     try {
       const ticket = await requestMediaTicket(connection.session.client, accountId, target, signal);
       const baseHref = resolveBrowserMediaUrl(connection, ticket.url);
-      const downloadHref = appendQueryParam(baseHref, "download", "1");
+      const downloadHref = appendQueryParam(appendQueryParam(baseHref, "download", "1"), "filename", safeName);
       triggerWebDownload(downloadHref, safeName);
       return true;
     } catch (error) {

@@ -341,14 +341,22 @@ async fn download_planned_items(
     thumb: bool,
     stage_dir: &Path,
 ) -> Result<bool> {
+    let mut ctrl_c = crate::ctrl_c::CtrlC::register()?;
     for group in groups {
         let post_id = group.moment.id.clone();
         for item in &mut group.items {
+            if ctrl_c.check()? {
+                return Ok(true);
+            }
             if item.state != MomentDownloadItemState::Pending {
                 continue;
             }
             let fetched = tokio::select! {
-                _ = tokio::signal::ctrl_c() => return Ok(true),
+                biased;
+                result = &mut ctrl_c => {
+                    result?;
+                    return Ok(true);
+                }
                 res = fetch_moment_media_to_tempfile(r, &post_id, item.media.index, thumb, stage_dir) => res,
             };
             match fetched {
