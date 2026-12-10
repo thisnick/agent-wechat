@@ -9,9 +9,13 @@ use wechat_protocol::ContactRpc;
 
 #[path = "label_engine.rs"]
 pub(super) mod labels;
+#[path = "openim_engine.rs"]
+pub(super) mod openim;
 
 /// Chats Only, Hide My Posts and Hide Their Posts, as contact flag bits.
 pub(super) const PRIVACY_MASKS: u64 = 0x800000 | 0x100 | 0x10000;
+/// Star and Block, as contact flag bits.
+const MARK_MASKS: u64 = 0x40 | 0x08;
 /// The synthetic friends whose remark and privacy can change.
 const FRIENDS: [&str; 2] = ["sim_mei", "sim_daniel"];
 
@@ -39,7 +43,8 @@ pub(super) fn settings(db: &Connection, account: &str, username: &str) -> Result
 }
 fn save(db: &Connection, account: &str, username: &str, remark: &str, privacy: u64) -> Result<()> {
     db.execute(
-        "INSERT INTO contact_settings VALUES(?1,?2,?3,?4) ON CONFLICT(account,username) DO UPDATE SET remark=excluded.remark,privacy=excluded.privacy",
+        "INSERT INTO contact_settings(account, username, remark, privacy) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(account,username) DO UPDATE SET remark=excluded.remark,privacy=excluded.privacy",
         params![account, username, remark, privacy],
     )?;
     Ok(())
@@ -50,7 +55,10 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     let fields = p::decode(&rpc.body)?;
     let tx = db.transaction()?;
     let reply = match rpc.cgi {
-        681 => remark(&tx, &session.account, &fields)?,
+        453 => openim::resource(&fields)?,
+        681 => mod_contact(&tx, &session.account, &fields)?,
+        806 => openim::oplog(&tx, &session.account, &fields)?,
+        810 => openim::sync(&tx, &session.account, &fields)?,
         3990 => privacy(&tx, &session.account, &fields)?,
         635..=639 => labels::mutate(&tx, &session.account, rpc.cgi, &fields)?,
         _ => bail!("unsupported_simulator_contact_operation"),
@@ -59,8 +67,9 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     Ok(reply)
 }
 
-/// Operation-log opcode 2: a copy of the current record with fields 10–12 replaced.
-fn remark(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Vec<u8>> {
+/// Operation-log opcode 2: a full `ModContact` replacing the personal remark
+/// (fields 10–12) or toggling one mark bit (Star `0x40` or Block `0x08`) in field 8.
+fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Vec<u8>> {
     let list = p::decode(p::data(fields, 1)?)?;
     ensure!(
         p::scalar(&list, 1)? == 1,
@@ -80,20 +89,37 @@ fn remark(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Vec<u8>
             "incomplete_simulator_contact"
         );
     }
-    // The hub copies the record from a fresh lookup, so everything but the remark matches.
+    // The hub copies the record from a fresh lookup, so only the remark or one
+    // mark bit in field 8 may differ from the current record.
     let current = p::decode(&groups::contact(db, account, &username)?)?;
     ensure!(
-        p::scalar(&payload, 7)? == p::scalar(&current, 7)?
-            && p::scalar(&payload, 8)? == p::scalar(&current, 8)?,
+        p::scalar(&payload, 7)? == p::scalar(&current, 7)?,
         "invalid_simulator_contact_flags"
     );
-    ensure!(
-        sk(&payload, 11)?.is_empty() && sk(&payload, 12)?.is_empty(),
-        "invalid_simulator_contact_request"
-    );
-    let (_, privacy) = settings(db, account, &username)?;
-    save(db, account, &username, &sk(&payload, 10)?, privacy)?;
-    // No push: the hub confirms the remark with its own exact lookup, as with WeChat.
+    let current_flag = p::scalar(&current, 8)?;
+    let new_flag = p::scalar(&payload, 8)?;
+    let diff = current_flag ^ new_flag;
+    let (current_remark, current_bits) = settings(db, account, &username)?;
+    if diff == 0 {
+        ensure!(
+            sk(&payload, 11)?.is_empty() && sk(&payload, 12)?.is_empty(),
+            "invalid_simulator_contact_request"
+        );
+        save(db, account, &username, &sk(&payload, 10)?, current_bits)?;
+    } else {
+        ensure!(
+            diff.count_ones() == 1 && diff & MARK_MASKS == diff,
+            "invalid_simulator_contact_flags"
+        );
+        ensure!(
+            sk(&payload, 10)? == current_remark,
+            "invalid_simulator_contact_request"
+        );
+        let next_bits = (current_bits & !diff) | (new_flag & diff);
+        save(db, account, &username, &current_remark, next_bits)?;
+    }
+    // No push: the hub confirms remarks with an exact lookup and applies
+    // accepted star/block flags directly to the profile, as with WeChat.
     p::message(&[
         p::int32(1, 0),
         p::bytes(

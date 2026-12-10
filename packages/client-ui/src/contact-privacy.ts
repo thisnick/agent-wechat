@@ -1,5 +1,6 @@
 import {
   NativeApiError,
+  type NativeContactLabelRef,
   type NativeContactPrivacySettings,
   type NativeContactRequest,
   type NativeContactSearch,
@@ -10,13 +11,17 @@ import type { Connection } from "./connection.ts";
 export type ContactPrivacy = NativeContactPrivacySettings;
 /**
  * Settings and the account-bound version read from a contact's `privacy` and `privacyVersion`,
- * with the remark read alongside them. The version also guards remark edits.
+ * with the remark, star/block flags and labels read alongside them. The version guards all
+ * `PATCH /contacts/{id}` edits, including WeCom contacts (where `privacy` is `null`).
  */
 export type ContactPrivacySnapshot = {
-  privacy: ContactPrivacy;
+  privacy: ContactPrivacy | null;
   version: string;
   remark: string | null;
   remarkPending: boolean;
+  starred: boolean;
+  blocked: boolean;
+  labels: NativeContactLabelRef[];
 };
 /** The daemon's limit for a remark, in UTF-8 bytes after trimming. */
 export const MAX_CONTACT_REMARK_BYTES = 256;
@@ -64,6 +69,21 @@ export type ContactChange = { key: string; operation?: NativeOperation } & (
       /** `null` clears the remark. */
       input: { remark: string | null; expectedVersion: string };
     }
+  | {
+      action: "labels";
+      contactId: string;
+      input: { labelIds: number[]; expectedVersion: string };
+    }
+  | {
+      action: "star";
+      contactId: string;
+      input: { starred: boolean; expectedVersion: string };
+    }
+  | {
+      action: "block";
+      contactId: string;
+      input: { blocked: boolean; expectedVersion: string };
+    }
 );
 /** Older pending receipts predate frozen targets and privacy choices. Keep their wire inputs unchanged. */
 export function restoreContactChange(
@@ -95,6 +115,9 @@ export const contactChangeActions = {
   remove: "remove_contact",
   privacy: "update_privacy",
   remark: "update_remark",
+  labels: "set_labels",
+  star: "star",
+  block: "block",
 } as const;
 /** Whether a change is sent with its key, so a lost reply can be looked up by it. The others are safe to send again. */
 export const keyedContactChange = (action: ContactChange["action"]) => action === "send" || action === "accept";
@@ -119,6 +142,9 @@ export function contactDetailActions(connection: Connection, account: string): C
           return client.removeContact(account, change.contactId);
         case "privacy":
         case "remark":
+        case "labels":
+        case "star":
+        case "block":
           return client.updateContact(account, change.contactId, change.input);
       }
     },

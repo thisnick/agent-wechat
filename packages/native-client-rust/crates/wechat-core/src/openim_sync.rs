@@ -70,7 +70,7 @@ impl Core {
         fence: &SessionFence,
         trigger: OpenImTrigger,
     ) -> Result<()> {
-        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+        if !self.upstream.answers_openim() {
             return Ok(());
         }
         let replay = self.lock_sync_replay(account).await?;

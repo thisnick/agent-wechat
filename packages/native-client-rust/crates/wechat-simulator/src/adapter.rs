@@ -187,6 +187,18 @@ impl Upstream for SimulatorUpstream {
             ids: ids.to_vec(),
         })
     }
+    fn lookup_openim_contact_raw(
+        &self,
+        state: &mut AccountState,
+        username: &str,
+        _room: Option<&str>,
+        _ticket: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        self.rpc(&Request::OpenImContact {
+            session: self.session(state)?,
+            username: username.into(),
+        })
+    }
     fn download_avatar(&self, state: &mut AccountState, source: &str) -> Result<Vec<u8>> {
         let username = source
             .strip_prefix("agentwechat-simulator://avatar/")
@@ -227,6 +239,9 @@ impl Upstream for SimulatorUpstream {
         UpstreamKind::Simulator
     }
     fn answers_moments(&self) -> bool {
+        true
+    }
+    fn answers_openim(&self) -> bool {
         true
     }
     /// The sync, one post, likes, comments, unlikes and comment deletions,
@@ -659,6 +674,11 @@ impl PushConnection for SimulatorPush {
         let selector = u32::from(reply.notified)
             | if reply.moments {
                 moments::SYNC_SELECTOR
+            } else {
+                0
+            }
+            | if reply.openim {
+                wechat_protocol::openim::OPENIM_SELECTOR
             } else {
                 0
             };

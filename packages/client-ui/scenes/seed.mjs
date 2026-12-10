@@ -250,6 +250,58 @@ export function seeder(stack, { templates } = {}) {
       const page = await client.messages(ACCOUNT.id, thread, { limit: 100 });
       return [...page.items].reverse();
     },
+    /** Seed the synthetic WeCom contact (`sim_wecom@openim`) and wait until its company wording resolves. */
+    async seedWecom(account = ACCOUNT) {
+      await stack.control({ op: "seed_wecom", account: account.id });
+      return until(
+        "the WeCom contact and company wording to sync",
+        async () => (await client.contacts(account.id)).items.find((item) => item.id === "sim_wecom@openim"),
+        (contact) => Boolean(contact?.classification?.openIm?.wordings?.some((w) => w.text === "Acme Corp")),
+      );
+    },
+    /** Create one contact label via the daemon and wait until the operation succeeds. */
+    async createLabel(name, account = ACCOUNT) {
+      const op = await client.createContactLabel(account.id, name);
+      const done = await until(
+        `contact label ${name}`,
+        () => client.operation(account.id, op.id),
+        (current) => ["succeeded", "failed", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded" || !done.result?.label) throw new Error(`Create label ${name} ${done.state}`);
+      return done.result.label;
+    },
+    /** Assign a contact's full label set and wait until contact sync reflects it. */
+    async setContactLabels(contactId, labelIds, account = ACCOUNT) {
+      const before = await client.contact(account.id, contactId);
+      const op = await client.updateContact(account.id, contactId, { labelIds, expectedVersion: before.privacyVersion });
+      const done = await until(
+        `labels on ${contactId}`,
+        () => client.operation(account.id, op.id),
+        (current) => ["succeeded", "failed", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded") throw new Error(`Set labels on ${contactId} ${done.state}`);
+      await until(
+        `synced labels on ${contactId}`,
+        () => client.contact(account.id, contactId),
+        (current) => labelIds.every((id) => (current.labels ?? []).some((ref) => ref.id === id)),
+      );
+    },
+    /** Star or unstar a contact and wait until the contact reflects it. */
+    async starContact(contactId, starred, account = ACCOUNT) {
+      const before = await client.contact(account.id, contactId);
+      const op = await client.updateContact(account.id, contactId, { starred, expectedVersion: before.privacyVersion });
+      const done = await until(
+        `star=${starred} on ${contactId}`,
+        () => client.operation(account.id, op.id),
+        (current) => ["succeeded", "failed", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded") throw new Error(`Star ${contactId} ${done.state}`);
+      await until(
+        `starred=${starred} on ${contactId}`,
+        () => client.contact(account.id, contactId),
+        (current) => current.starred === starred,
+      );
+    },
   };
   return sim;
 }

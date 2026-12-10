@@ -69,7 +69,7 @@ fn label(username: &str) -> &str {
 /// Synthetic profile details for the seeded friends: gender (5), "What's Up"
 /// (21), country code (38), province (19), city (20), source (27) and added
 /// time (87).
-fn profile_fields(username: &str) -> Vec<Vec<u8>> {
+pub(super) fn profile_fields(username: &str) -> Vec<Vec<u8>> {
     let (sex, signature, region, source) = match username {
         "sim_mei" => (2, "Coffee first.", ["US", "California", "San Francisco"], 3),
         "sim_daniel" => (1, "", ["CN", "Shanghai", ""], 30),

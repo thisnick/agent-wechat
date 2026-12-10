@@ -12,6 +12,7 @@ const samples = {
   media: { server: "hub-1", account: "account-1", thread: "123@chatroom", message: "msg_9" },
   info: { server: "hub-1", account: "account-1", thread: "123@chatroom" },
   contacts: { server: "hub-1", account: "account-1" },
+  "contact-labels": { server: "hub-1", account: "account-1" },
   "friend-requests": { server: "hub-1", account: "account-1" },
   "new-chat": { server: "hub-1", account: "account-1" },
   settings: { server: "hub-1", account: "account-1" },
@@ -38,6 +39,7 @@ test("addresses follow the published patterns", () => {
   assert.equal(formatRoute({ name: "media", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/media/m");
   assert.equal(formatRoute({ name: "info", server: "s", account: "a", thread: "t" }), "#/s/a/chats/t/info");
   assert.equal(formatRoute({ name: "contacts", server: "s", account: "a" }), "#/s/a/contacts");
+  assert.equal(formatRoute({ name: "contact-labels", server: "s", account: "a" }), "#/s/a/contacts/labels");
   assert.equal(formatRoute({ name: "new-chat", server: "s", account: "a" }), "#/s/a/new-chat");
   assert.equal(formatRoute({ name: "settings", server: "s", account: "a" }), "#/s/a/settings");
 });

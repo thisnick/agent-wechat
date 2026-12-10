@@ -112,6 +112,11 @@ pub enum Request {
         session: Session,
         ids: Vec<String>,
     },
+    /// Exact lookup of a synthetic WeCom (`@openim`) contact (CGI 881).
+    OpenImContact {
+        session: Session,
+        username: String,
+    },
     Avatar {
         session: Session,
         username: String,
@@ -165,6 +170,7 @@ impl Request {
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
             Self::Contacts { .. } => "contacts",
+            Self::OpenImContact { .. } => "openim_contact",
             Self::Avatar { .. } => "avatar",
             Self::GroupMutation { .. } => "group_mutation",
             Self::ContactMutation { .. } => "contact_mutation",
@@ -297,6 +303,9 @@ pub struct PollReply {
     /// as a push notice is.
     #[serde(default)]
     pub moments: bool,
+    /// A WeCom (OpenIM) sync notice (selector 0x20_0000) is waiting.
+    #[serde(default)]
+    pub openim: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -397,6 +406,11 @@ pub enum Control {
     SeedGroups {
         account: String,
         count: u32,
+    },
+    /// Seed a synthetic WeCom (`@openim`) friend (`sim_wecom@openim`) with
+    /// company wording and custom profile fields via OpenIM sync (CGI 810).
+    SeedWecom {
+        account: String,
     },
     /// The account's next `count` valid lookups of one metadata kind, for any
     /// group or contact, fail as if the network dropped them. `count` 0 clears

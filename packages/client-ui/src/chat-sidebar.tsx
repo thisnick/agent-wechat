@@ -1,5 +1,6 @@
 import type { NativeThread } from "@agent-wechat/shared";
 import type { RequestSelection, useContactRequests } from "./contact-requests.tsx";
+import { ContactsSidebarList } from "./contacts-sidebar-list.tsx";
 import { ConversationRow } from "./conversation-row.tsx";
 import { ConversationFilterBar } from "./conversation-filter-bar.tsx";
 import type { ConversationCategory } from "./conversation-filters.ts";
@@ -10,7 +11,7 @@ import type { Account, SessionState } from "./session.ts";
 import { Button, Icon, Logo } from "./ui.tsx";
 import { HubAvatar } from "./avatars.tsx";
 import { router } from "./router.ts";
-import type { Route } from "./routes.ts";
+import type { Route, ViewRoute } from "./routes.ts";
 import type { CallControllerState } from "./calls/call-controller.ts";
 
 /** The narrow navigation rail: chats, contacts, settings and the account button. */
@@ -75,6 +76,8 @@ export function ChatsSidebar({
   simulator,
   here,
   section,
+  activeView,
+  labelsCount,
   categories,
   setCategories,
   unreadCounts,
@@ -100,6 +103,8 @@ export function ChatsSidebar({
   simulator: boolean;
   here: { server: string; account: string };
   section: "chats" | "contacts";
+  activeView: ViewRoute["name"];
+  labelsCount: number;
   categories: ConversationCategory[];
   setCategories: (categories: ConversationCategory[]) => void;
   unreadCounts: Record<ConversationCategory | "total", number>;
@@ -149,60 +154,47 @@ export function ChatsSidebar({
           <button onClick={dismissNotice}>{t("main.dismiss")}</button>
         </div>
       )}
-      {section === "contacts" && (
-        <button className="friend-request-link" onClick={() => router.push({ name: "friend-requests", ...here })}>
-          <span>{t("contactsUi.requests")}</span>
-          {requests.count > 0 && <span className="contact-request-badge">{requests.count}</span>}
-        </button>
+      {section === "contacts" && state.account ? (
+        <ContactsSidebarList
+          connection={connection}
+          account={state.account}
+          here={here}
+          activeView={activeView}
+          contacts={state.contacts}
+          loading={state.loading}
+          query={query}
+          requestsCount={requests.count}
+          labelsCount={labelsCount}
+          select={select}
+          setRequestSelection={setRequestSelection}
+        />
+      ) : (
+        <div className="chat-list">
+          {threads.map((t, index) => {
+            const liveCall =
+              callState?.currentCall?.ownedByThisClient && (callState.currentCall.groupId === t.id || callState.activePeerId === t.id)
+                ? "active"
+                : callState?.conferenceInvitations.some((inv) => inv.groupId === t.id)
+                  ? "invitation"
+                  : undefined;
+            return (
+              <ConversationRow
+                key={t.id}
+                connection={connection}
+                account={state.account!}
+                thread={t}
+                name={name(t.id)}
+                selected={state.selected === t.id}
+                select={() => select(t.id)}
+                heading={t.id === firstPinned}
+                divider={index > 0 && threads[index - 1].pinned === true && t.pinned !== true}
+                liveCall={liveCall}
+              />
+            );
+          })}
+          {!state.loading && threads.length === 0 && <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>}
+        </div>
       )}
-      <div className="chat-list">
-        {section === "chats"
-          ? threads.map((t, index) => {
-              const liveCall =
-                callState?.currentCall?.ownedByThisClient && (callState.currentCall.groupId === t.id || callState.activePeerId === t.id)
-                  ? "active"
-                  : callState?.conferenceInvitations.some((inv) => inv.groupId === t.id)
-                    ? "invitation"
-                    : undefined;
-              return (
-                <ConversationRow
-                  key={t.id}
-                  connection={connection}
-                  account={state.account!}
-                  thread={t}
-                  name={name(t.id)}
-                  selected={state.selected === t.id}
-                  select={() => select(t.id)}
-                  heading={t.id === firstPinned}
-                  divider={index > 0 && threads[index - 1].pinned === true && t.pinned !== true}
-                  liveCall={liveCall}
-                />
-              );
-            })
-          : state.contacts
-              .filter((c) => c.relation === "friend" && (c.displayName || c.id).toLowerCase().includes(query.toLowerCase()))
-              .map((c) => (
-                <div key={c.id} className="contact-list-row">
-                  <button className="chat-row contact-list-main" onClick={() => select(c.id)}>
-                    <HubAvatar connection={connection} account={state.account!} username={c.id} name={c.displayName || c.id} />
-                    <div className="chat-copy">
-                      <strong>{c.displayName || c.id}</strong>
-                      <p className="preview">{c.username}</p>
-                    </div>
-                  </button>
-                  <button
-                    className="contact-list-details icon-btn"
-                    aria-label={t("contactsUi.detailsFor", { name: c.displayName || c.id })}
-                    onClick={() => setRequestSelection({ contact: { id: c.id, displayName: c.displayName || c.id } })}
-                  >
-                    <Icon name="panel" />
-                  </button>
-                </div>
-              ))}
-        {!state.loading && (section === "chats" ? threads.length : state.contacts.length) === 0 && (
-          <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>
-        )}
-      </div>
       <div className="side-footer">
         {localHubBanner ? (
           <button

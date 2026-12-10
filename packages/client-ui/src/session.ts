@@ -151,6 +151,17 @@ export function readableError(error: unknown): string {
           operation_cannot_cancel: t("session.changeHasStartedCanNo"),
           invalid_group_text: t("session.useNameMost512Utf"),
           pagination_cursor_expired: t("session.historyViewExpiredReopenConversation"),
+          contact_label_name_empty: t("session.contactLabelNameEmpty"),
+          contact_label_name_too_long: t("session.contactLabelNameTooLong"),
+          contact_label_name_invalid_character: t("session.contactLabelNameInvalidChar"),
+          contact_label_name_taken: t("session.contactLabelNameTaken"),
+          contact_label_not_found: t("session.contactLabelNotFound"),
+          contact_label_id_invalid: t("session.contactLabelInvalid"),
+          contact_label_id_repeated: t("session.contactLabelInvalid"),
+          wecom_contact_required: t("session.wecomContactRequired"),
+          wecom_context_required: t("session.wecomContextRequired"),
+          wecom_labels_unsupported: t("session.wecomLabelsUnsupported"),
+          wecom_privacy_unsupported: t("session.wecomPrivacyUnsupported"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );
@@ -1126,7 +1137,9 @@ export class HubSession {
       this.contactQueries.invalidate(account, id);
     }
     const contactsMayHaveChanged =
-      (event.kind === "metadata.changed" && event.data.kind === "contacts") || (event.kind === "projection.blocked" && event.data.stream === "contact");
+      (event.kind === "metadata.changed" && event.data.kind === "contacts") ||
+      (event.kind === "projection.blocked" && event.data.stream === "contact") ||
+      isEventKind(event, "contacts.labels.updated");
     if (contactsMayHaveChanged && !this.contactQueries.denied(account)) {
       this.contactQueries.invalidateAccount(account);
       this.detailsRequest++;
@@ -1169,7 +1182,11 @@ export class HubSession {
       void this.refreshConversations(account, true).catch((error) => {
         if (this.current(account, generation)) this.publish({ error: readableError(error) });
       });
-    } else if (event.kind === "contact.updated" || (event.kind === "metadata.changed" && event.data.kind !== "avatar")) {
+    } else if (
+      event.kind === "contact.updated" ||
+      isEventKind(event, "contacts.labels.updated") ||
+      (event.kind === "metadata.changed" && event.data.kind !== "avatar")
+    ) {
       await this.refreshConversations(account, true);
     }
     // Push hints and control diagnostics carry no conversation content.

@@ -402,7 +402,7 @@ impl Core {
         jobs: Vec<(String, Vec<u8>)>,
         mut permit: Option<&mut crate::account_network::AccountNetworkPermit>,
     ) -> Result<usize> {
-        if jobs.is_empty() || self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+        if jobs.is_empty() || !self.upstream.answers_openim() {
             return Ok(0);
         }
         let now = chrono::Utc::now().timestamp();

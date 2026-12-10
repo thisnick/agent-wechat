@@ -257,15 +257,55 @@ test("a remark change replaces the snapshot even though the privacy version is u
   let point = { ...pointContact("v1"), remark: "Old", remarkPending: true };
   const cache = new ContactQueries({ contact: async () => point });
   cache.reset("one");
-  assert.deepEqual(await load(cache, "one", "peer"), { privacy, version: "v1", remark: "Old", remarkPending: true });
+  assert.deepEqual(await load(cache, "one", "peer"), {
+    privacy,
+    version: "v1",
+    remark: "Old",
+    remarkPending: true,
+    starred: false,
+    blocked: false,
+    labels: [],
+  });
   point = { ...pointContact("v1"), remark: "New" };
   await load(cache, "one", "peer");
-  assert.deepEqual(cache.get("one", "peer"), { privacy, version: "v1", remark: "New", remarkPending: false });
+  assert.deepEqual(cache.get("one", "peer"), {
+    privacy,
+    version: "v1",
+    remark: "New",
+    remarkPending: false,
+    starred: false,
+    blocked: false,
+    labels: [],
+  });
   const before = cache.get("one", "peer");
   cache.captureCatalog("one")([{ ...pointContact("v1"), remark: "New" }]);
   assert.equal(cache.get("one", "peer"), before, "an identical catalog row keeps the same snapshot");
   cache.captureCatalog("one")([{ ...pointContact("v1"), remark: null }]);
   assert.equal(cache.get("one", "peer").remark, null);
+});
+
+test("WeCom contact snapshot works without privacy when privacyVersion is present", async () => {
+  const wecom = {
+    id: "sim_wecom@openim",
+    relation: "friend",
+    privacyVersion: "wecom-v1",
+    privacyUnavailable: "ordinary_contact_required",
+    remark: "Lin (Acme)",
+    starred: true,
+    blocked: false,
+    labels: [],
+  };
+  const cache = new ContactQueries({ contact: async () => wecom });
+  cache.reset("one");
+  assert.deepEqual(await load(cache, "one", "sim_wecom@openim"), {
+    privacy: null,
+    version: "wecom-v1",
+    remark: "Lin (Acme)",
+    remarkPending: false,
+    starred: true,
+    blocked: false,
+    labels: [],
+  });
 });
 
 test("missing contact privacy reads as none and pending privacy is retried", async () => {

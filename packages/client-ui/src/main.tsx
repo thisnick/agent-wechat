@@ -1,7 +1,11 @@
 import { FriendRequests, contactSelectionKey, useContactRequests, type ContactCardTarget, type RequestSelection } from "./contact-requests.tsx";
 import { ContactDetailDialog } from "./contact-detail-dialog.tsx";
+import { ContactLabelsView } from "./contact-labels-view.tsx";
+import { useContactLabels } from "./contact-labels-queries.ts";
 import { OmniSearch } from "./omni-search.tsx";
 import "./contact-requests.css";
+import "./contact-details.css";
+import "./contact-labels.css";
 import { ChatsRail, ChatsSidebar } from "./chat-sidebar.tsx";
 import { conversationCategory, conversationUnreadCounts, savedConversationCategories } from "./conversation-filters.ts";
 import { useThreadPinPreview } from "./thread-pinning.tsx";
@@ -521,10 +525,11 @@ function Chats({
   const lastView = useRef<ViewRoute>({ name: "chats", ...here });
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
-  const callSplitActive = callStageOpen && callSplitChat && view.name !== "friend-requests";
-  const section = view.name === "contacts" || view.name === "friend-requests" ? "contacts" : "chats";
+  const callSplitActive = callStageOpen && callSplitChat && view.name !== "friend-requests" && view.name !== "contact-labels";
+  const section = view.name === "contacts" || view.name === "friend-requests" || view.name === "contact-labels" ? "contacts" : "chats";
+  const contactLabels = useContactLabels(connection, state.account, section === "contacts");
   const routeThread = "thread" in view ? view.thread : null;
-  const mobile = routeThread !== null || view.name === "friend-requests";
+  const mobile = routeThread !== null || view.name === "friend-requests" || view.name === "contact-labels";
   const details = view.name === "info";
   const settings = route.name === "settings";
   useEffect(() => {
@@ -897,7 +902,7 @@ function Chats({
   const effectiveCallSplitWidth = clampSplitChatWidth(callSplitWidth, typeof window !== "undefined" ? window.innerWidth : 1280);
   const toggleCallSplitChat = () => {
     if (!callSplitActive && callTargetThreadId) {
-      if (state.selected !== callTargetThreadId || view.name === "friend-requests") {
+      if (state.selected !== callTargetThreadId || view.name === "friend-requests" || view.name === "contact-labels") {
         select(callTargetThreadId);
       }
       setCallSplitChat(true);
@@ -928,6 +933,8 @@ function Chats({
         simulator={simulator}
         here={here}
         section={section}
+        activeView={view.name}
+        labelsCount={contactLabels.items.length}
         categories={categories}
         setCategories={setCategories}
         unreadCounts={unreadCounts}
@@ -981,6 +988,15 @@ function Chats({
           review={setRequestSelection}
           back={() => router.push({ name: "contacts", ...here })}
         />
+      ) : view.name === "contact-labels" && state.account ? (
+        <ContactLabelsView
+          connection={connection}
+          account={state.account}
+          contacts={state.contacts}
+          labelsState={contactLabels}
+          onOpenContact={openContactCard}
+          back={() => router.push({ name: "contacts", ...here })}
+        />
       ) : (
         <main className="workspace">
           <ChatHeader
@@ -998,6 +1014,7 @@ function Chats({
             callSplitActive={callSplitActive}
             closeCallSplitChat={closeCallSplitChat}
             setGroupCallPicker={setGroupCallPicker}
+            onOpenContact={openContactCard}
             find={find}
             setFind={setFind}
             inChat={inChat}
@@ -1140,7 +1157,6 @@ function Chats({
                         connection={connection}
                         threadId={state.selected}
                         name={selectedName}
-                        onShareCard={(target) => setShareCardTarget(target)}
                         onOpenContact={openContactCard}
                         onOpenGroupCallPicker={(callType) =>
                           setGroupCallPicker({
@@ -1202,6 +1218,7 @@ function Chats({
           close={() => setRequestSelection(null)}
           changed={() => {
             requests.refresh();
+            if (section === "contacts") void contactLabels.reload();
             void session.refresh().catch(() => {});
           }}
           open={(id) => select(id, "push", false)}
