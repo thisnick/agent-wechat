@@ -469,7 +469,7 @@ export function GroupEditDialog({
   }, []);
 
   async function submit() {
-    if (mode === "result" || mode === "create" || mode === "pin" || mode === "set_announcement") return;
+    if (mode === "result" || mode === "create" || mode === "pin" || mode === "fold" || mode === "set_announcement") return;
     let input: GroupAction;
     if (mode === "rename") input = { action: mode, groupId, name: draft };
     else if (mode === "my_name") input = { action: mode, groupId, displayName: draft };

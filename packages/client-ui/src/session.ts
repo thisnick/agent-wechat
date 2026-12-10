@@ -154,6 +154,9 @@ export function readableError(error: unknown): string {
           invalid_group_operation: t("session.invalidGroupOperation"),
           operation_cannot_cancel: t("session.changeHasStartedCanNo"),
           invalid_group_text: t("session.useNameMost512Utf"),
+          fold_requires_mute: t("threadFold.muteBeforeMinimizing"),
+          thread_folding_unavailable: t("threadFold.unavailableRefreshCheck"),
+          wecom_unpin_rejected: t("threadFold.wecomUnpinRejected"),
           pagination_cursor_expired: t("session.historyViewExpiredReopenConversation"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
@@ -588,7 +591,8 @@ export class HubSession {
       this.replayReady = true;
       this.restoring = false;
       const previous = preferred && this.value.threads.some((thread) => thread.id === preferred) ? preferred : this.cache?.view(account).thread;
-      const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : this.value.threads[0]?.id;
+      const firstActive = this.value.threads.find((thread) => thread.folded !== true)?.id ?? this.value.threads[0]?.id;
+      const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : firstActive;
       if (target) await this.select(target);
       else this.publish({ loading: false });
     } catch (error) {

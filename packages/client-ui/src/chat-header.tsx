@@ -18,6 +18,7 @@ export function ChatHeader({
   chatRoute,
   view,
   details,
+  minimized,
   selectedName,
   name,
   callController,
@@ -37,6 +38,7 @@ export function ChatHeader({
   chatRoute: (thread: string) => Route;
   view: ViewRoute;
   details: boolean;
+  minimized?: boolean;
   selectedName: string;
   name: (id: string) => string;
   callController: CallController | null;
@@ -61,7 +63,14 @@ export function ChatHeader({
         />
       )}
       <div className="chat-heading">
-        <h2>{selectedName || "AgentWechat"}</h2>
+        {minimized ? (
+          <div className="chat-heading-title">
+            <h2>{selectedName || "AgentWechat"}</h2>
+            <span className="chat-minimized-badge">{t("threadFold.minimizedBadge")}</span>
+          </div>
+        ) : (
+          <h2>{selectedName || "AgentWechat"}</h2>
+        )}
         <p>
           {state.selected === "filehelper"
             ? t("main.notesYourself")

@@ -1,0 +1,178 @@
+/* Conversation Details: Minimize switch & feedback. */
+.fold-detail-setting {
+  justify-content: space-between;
+}
+.fold-setting-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.fold-label-disabled {
+  color: var(--muted);
+}
+.fold-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  min-height: 24px;
+}
+.fold-saving-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.fold-notice-wrap {
+  margin-top: 10px;
+}
+.thread-list-item .fold-notice-wrap {
+  margin: 4px 10px 6px;
+}
+
+/* Synthetic "Minimized Groups" row in Chats sidebar. */
+.minimized-row-tile {
+  display: inline-grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  flex-shrink: 0;
+  border-radius: 13px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.minimized-row-tile .icon {
+  width: 20px;
+  height: 20px;
+}
+.minimized-unread-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.minimized-row-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--muted);
+  opacity: 0.7;
+}
+.minimized-row-chevron .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* Drilled-in Minimized Groups sidebar view. */
+.minimized-sidebar-head {
+  padding: 20px 18px 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.minimized-sidebar-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.minimized-sidebar-bar .icon-btn {
+  width: 34px;
+  height: 34px;
+  margin-left: -6px;
+}
+.minimized-sidebar-title {
+  flex: 1;
+  min-width: 0;
+  font:
+    700 16px "Manrope",
+    var(--font);
+  letter-spacing: -0.4px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.minimized-sidebar-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.minimized-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 44px 20px;
+  color: var(--muted);
+}
+.minimized-empty .icon {
+  width: 28px;
+  height: 28px;
+  opacity: 0.65;
+}
+.minimized-empty p {
+  margin: 0;
+  font-size: 13px;
+}
+.minimized-empty-back {
+  margin-top: 4px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+}
+.minimized-empty-back:hover {
+  background: var(--canvas);
+}
+
+/* Quiet badge in ChatHeader when viewing a minimized chat. */
+.chat-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 5px;
+}
+.chat-heading-title h2 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-minimized-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* Folded rows show Move out of Minimized Groups beside Pin and Mute on desktop hover. */
+.chat-row-frame.has-three-actions:hover .chat-top,
+.chat-row-frame.has-three-actions:focus-within .chat-top,
+.chat-row-frame.has-three-actions[data-menu-open="true"] .chat-top {
+  padding-right: 88px;
+}
+
+@media (max-width: 720px), (pointer: coarse), (hover: none) {
+  /* Keep two 44px quick actions on touch rows; Pin remains in the menu and Details. */
+  .chat-row-frame.has-three-actions .thread-row-pin {
+    display: none;
+  }
+}

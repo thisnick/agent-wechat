@@ -197,7 +197,7 @@ export function GroupSettings({
   const savedKnown = typeof group?.savedToContacts === "boolean";
   const savedDisplayed = savedPreview ?? (savedKnown ? group.savedToContacts : null);
   const canOpenQr = state.connected && group?.isInGroup === true && state.capabilities.groupQrCode === true && !refreshing;
-  const hasGroupReceipt = !!operation.receipt && !["pin", "mute"].includes(operation.receipt.input.action);
+  const hasGroupReceipt = !!operation.receipt && !["pin", "mute", "fold"].includes(operation.receipt.input.action);
 
   return (
     <>

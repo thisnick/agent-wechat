@@ -32,6 +32,8 @@ import {
   ListOrdered,
   QrCode,
   Copy,
+  Folder,
+  FolderOutput,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
@@ -99,6 +101,8 @@ export function Icon({ name }: { name: string }) {
       "list-ordered": ListOrdered,
       "qr-code": QrCode,
       copy: Copy,
+      folder: Folder,
+      "folder-output": FolderOutput,
     } as Record<string, typeof MessageSquareX>
   )[name];
   if (component) {

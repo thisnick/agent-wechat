@@ -1,0 +1,159 @@
+import { ACCOUNT } from "./accounts.mjs";
+import { row, standardWorld } from "./shared.mjs";
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function until(what, read, done, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await read();
+    if (done(value)) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await wait(50);
+  }
+}
+
+async function finishOperation(sim, label, operation) {
+  const done = await until(
+    label,
+    () => sim.client.operation(ACCOUNT.id, operation.id),
+    (current) =>
+      ["succeeded", "failed", "rejected", "cancelled", "needs_review"].includes(current.state) &&
+      (current.state !== "succeeded" || ["complete", "partial", "superseded"].includes(current.result?.profileProjection)),
+  );
+  if (done.state !== "succeeded") throw new Error(`${label} ended ${done.state}`);
+}
+
+async function waitForThread(sim, threadId, check, label) {
+  await until(
+    label,
+    async () => (await sim.client.threads(ACCOUNT.id)).items.find((item) => item.id === threadId),
+    (thread) => Boolean(thread && check(thread)),
+  );
+}
+
+/**
+ * Account with one pinned chat, one active unpinned chat, and two muted & folded groups
+ * (one with an unread message so Minimized Groups shows a quiet muted dot and preview).
+ */
+function foldedWorld(sim) {
+  return sim.snapshot("folded-groups", async () => {
+    await sim.addAccount(ACCOUNT);
+    await sim.signIn(ACCOUNT);
+    await sim.warmAvatars(["sim_mei", "sim_daniel"], ["MC", "DP"]);
+
+    await sim.advance(120);
+    await sim.inbound("sim_mei", "Are we still on for lunch tomorrow?");
+    await sim.advance(30);
+    await sim.inbound("sim_mei", "Yes, noon works great.", { self: true });
+    await sim.settled("sim_mei", 2);
+
+    const weekend = await sim.createGroup("Weekend trip", ["sim_mei", "sim_daniel"]);
+    const bookClub = await sim.createGroup("Book club", ["sim_mei", "sim_daniel"]);
+    await sim.warmAvatars([weekend, bookClub], []);
+
+    await sim.advance(60);
+    await sim.inbound(weekend, "Who is driving on Saturday?", { sender: "sim_mei" });
+    await sim.advance(20);
+    await sim.inbound(weekend, "I can bring the cooler.", { sender: "sim_daniel" });
+    await sim.settled(weekend, 3);
+
+    await sim.advance(60);
+    await sim.inbound("sim_daniel", "The draft is ready for review");
+    await sim.settled("sim_daniel", 1);
+
+    await finishOperation(sim, "pin sim_mei", await sim.client.setThreadPinned(ACCOUNT.id, "sim_mei", true, "scene-pin-mei"));
+    await waitForThread(sim, "sim_mei", (thread) => thread.pinned === true, "sim_mei pinned");
+
+    for (const [label, id] of [
+      ["weekend", weekend],
+      ["book-club", bookClub],
+    ]) {
+      await finishOperation(sim, `mute ${label}`, await sim.client.setThreadMuted(ACCOUNT.id, id, true, `scene-mute-${label}`));
+      await waitForThread(sim, id, (thread) => thread.muted === true, `${label} muted`);
+      await finishOperation(sim, `fold ${label}`, await sim.client.setThreadFolded(ACCOUNT.id, id, true));
+      await waitForThread(sim, id, (thread) => thread.folded === true, `${label} folded`);
+    }
+
+    await sim.advance(90);
+    await sim.inbound(bookClub, "I brought snacks for Thursday", { sender: "sim_mei" });
+    await sim.settled(bookClub, 2);
+
+    return { mei: "sim_mei", daniel: "sim_daniel", weekend, bookClub };
+  });
+}
+
+export const foldScenes = [
+  {
+    name: "minimized-groups-row",
+    route: "chats",
+    description: "The chat list with pinned chats above a collapsed Minimized Groups row showing the latest folded preview and quiet unread dot.",
+    viewports: ["desktop", "narrow"],
+    setup: foldedWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      const minimizedRow = page.locator("[data-minimized-groups-row]");
+      await expect(minimizedRow).toBeVisible();
+      await expect(minimizedRow).toContainText("Minimized Groups");
+      await expect(minimizedRow).toContainText("Book club:");
+      await expect(minimizedRow.locator(".minimized-unread-dot")).toBeVisible();
+      await expect(row(page, "Mei Chen")).toBeVisible();
+      await expect(row(page, "Daniel Park")).toBeVisible();
+      await expect(row(page, "Book club")).toHaveCount(0);
+      await expect(row(page, "Weekend trip")).toHaveCount(0);
+    },
+  },
+  {
+    name: "minimized-groups-list",
+    route: "minimized-chats",
+    description: "The Minimized Groups drill-in view listing folded chats with a back header and count badge.",
+    viewports: ["desktop", "narrow"],
+    setup: foldedWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Minimized Groups" })).toBeVisible();
+      await expect(page.locator(".minimized-sidebar-count")).toHaveText("2");
+      await expect(row(page, "Book club")).toBeVisible();
+      await expect(row(page, "Weekend trip")).toBeVisible();
+      await expect(row(page, "Mei Chen")).toHaveCount(0);
+    },
+  },
+  {
+    name: "minimized-group-info-popover",
+    route: "info",
+    description: "Group details side panel at narrow and compact phone sizes with the Minimize group info popover open and unclipped inside the viewport.",
+    viewports: ["narrow", "compact"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    ready: async ({ page, expect }) => {
+      const panel = page.getByRole("complementary", { name: "Conversation details" });
+      await expect(panel).toBeVisible();
+      await expect(panel.getByRole("button", { name: "Why minimize is unavailable" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const panel = page.getByRole("complementary", { name: "Conversation details" });
+      const trigger = panel.getByRole("button", { name: "Why minimize is unavailable" });
+      const viewport = page.viewportSize();
+      if (viewport && viewport.width <= 320) {
+        await trigger.tap();
+      } else {
+        await trigger.click();
+      }
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("Mute this group before minimizing.");
+      const box = await tooltip.boundingBox();
+      const panelBox = await panel.boundingBox();
+      expect(box, "popover bounding box").not.toBeNull();
+      expect(panelBox, "side panel bounding box").not.toBeNull();
+      if (viewport && box && panelBox) {
+        expect(box.x, "popover stays inside left viewport edge").toBeGreaterThanOrEqual(8);
+        expect(box.x + box.width, "popover stays inside right viewport edge").toBeLessThanOrEqual(viewport.width - 8);
+        expect(box.y, "popover stays inside top viewport edge").toBeGreaterThanOrEqual(8);
+        expect(box.y + box.height, "popover stays inside bottom viewport edge").toBeLessThanOrEqual(viewport.height - 8);
+        expect(box.width, "popover renders unclipped full width").toBeGreaterThanOrEqual(180);
+        expect(box.x, "popover escapes the narrow right side panel without horizontal clipping").toBeLessThan(panelBox.x);
+      }
+    },
+  },
+];

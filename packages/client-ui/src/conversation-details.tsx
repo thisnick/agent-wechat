@@ -6,6 +6,7 @@ import { ContactDetails } from "./contact-detail-dialog.tsx";
 import type { ContactCardTarget } from "./contact-requests.tsx";
 import { GroupSettings } from "./group-settings.tsx";
 import { t } from "./i18n.ts";
+import { ThreadFoldSwitch } from "./thread-folding.tsx";
 import { ThreadNotifications } from "./thread-notifications.tsx";
 import { ThreadPinSwitch } from "./thread-pinning.tsx";
 
@@ -57,6 +58,7 @@ export function Details({
       </div>
       {state.account && <ThreadPinSwitch key={`pin:${state.account}:${threadId}`} connection={connection} account={state.account} threadId={threadId} />}
       {state.account && <ThreadNotifications key={state.account + threadId} connection={connection} account={state.account} threadId={threadId} />}
+      {state.account && <ThreadFoldSwitch key={`fold:${state.account}:${threadId}`} connection={connection} account={state.account} threadId={threadId} />}
       {state.account &&
         !threadId.endsWith("@chatroom") &&
         threadId !== "filehelper" &&

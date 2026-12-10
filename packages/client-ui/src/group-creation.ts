@@ -69,13 +69,15 @@ export type GroupAction =
     }
   | { action: "my_name"; groupId: string; displayName: string }
   | { action: "mute"; groupId: string; muted: boolean }
-  | { action: "pin"; groupId: string; pinned: boolean };
+  | { action: "pin"; groupId: string; pinned: boolean }
+  | { action: "fold"; groupId: string; folded: boolean };
 export type GroupReceipt = {
   key: string;
   input: GroupAction;
   operation?: NativeOperation;
   notAdmitted?: boolean;
   admissionStatus?: number;
+  admissionCode?: string;
 };
 export function validGroupReceipt(value: unknown, target: string): value is GroupReceipt {
   if (!value || typeof value !== "object") return false;
@@ -84,7 +86,9 @@ export function validGroupReceipt(value: unknown, target: string): value is Grou
   if (typeof receipt.key !== "string" || !receipt.key || receipt.key.length > 200 || /[\r\n]/.test(receipt.key) || !input || typeof input !== "object")
     return false;
   if (
-    !["create", "rename", "leave", "add_members", "remove_members", "my_name", "set_announcement", "clear_announcement", "mute", "pin"].includes(input.action)
+    !["create", "rename", "leave", "add_members", "remove_members", "my_name", "set_announcement", "clear_announcement", "mute", "pin", "fold"].includes(
+      input.action,
+    )
   )
     return false;
   if (input.action === "create" ? target !== "create" : input.groupId !== target) return false;
@@ -100,7 +104,8 @@ export function validGroupReceipt(value: unknown, target: string): value is Grou
     (input.action === "my_name" && typeof input.displayName !== "string") ||
     (input.action === "set_announcement" && typeof input.text !== "string") ||
     (input.action === "mute" && typeof input.muted !== "boolean") ||
-    (input.action === "pin" && typeof input.pinned !== "boolean")
+    (input.action === "pin" && typeof input.pinned !== "boolean") ||
+    (input.action === "fold" && typeof input.folded !== "boolean")
   )
     return false;
   return true;
@@ -110,25 +115,31 @@ type Storage = {
   write(value: GroupReceipt | null): void;
 };
 type Snapshot = { receipt: GroupReceipt | null; busy: boolean; error: string };
-const THREAD_PREFERENCE_ACTIONS = new Set<GroupAction["action"]>(["pin", "mute"]);
 const isUnchangedContactMutation = (result: Record<string, unknown> | undefined): boolean =>
   result?.remoteOutcome === "not_applicable" && result.changed === false;
 
 export const groupEnded = (operation?: NativeOperation): boolean => {
   const result = operation?.result as Record<string, unknown> | undefined;
-  if (
-    result?.action === "mute" &&
-    operation?.state === "succeeded" &&
-    (result.profileProjection === "pending" || result.profileProjection === "awaiting_contact_sync")
-  )
-    return false;
-  if (
-    result?.action === "pin" &&
-    operation?.state === "succeeded" &&
-    result.profileProjection !== "superseded" &&
-    ((result.remoteOutcome !== "accepted" && !isUnchangedContactMutation(result)) || result.profileProjection !== "complete")
-  )
-    return false;
+  if (operation?.kind === "contact_mutation") {
+    const waitingProjection = result?.profileProjection === "pending" || result?.profileProjection === "awaiting_contact_sync";
+    if (waitingProjection && (operation.state === "succeeded" || (operation.state === "failed" && result?.code === "wecom_unpin_rejected"))) {
+      return false;
+    }
+  } else {
+    if (
+      result?.action === "mute" &&
+      operation?.state === "succeeded" &&
+      (result.profileProjection === "pending" || result.profileProjection === "awaiting_contact_sync")
+    )
+      return false;
+    if (
+      (result?.action === "pin" || result?.action === "fold") &&
+      operation?.state === "succeeded" &&
+      result.profileProjection !== "superseded" &&
+      ((result.remoteOutcome !== "accepted" && !isUnchangedContactMutation(result)) || result.profileProjection !== "complete")
+    )
+      return false;
+  }
   return !!operation && ["succeeded", "failed", "needs_review", "cancelled", "rejected"].includes(operation.state);
 };
 /** These admission errors prove the change was never submitted to WeChat, so
@@ -142,9 +153,11 @@ const admissionCodes = [
   "contact_snapshot_unavailable",
 ];
 const pinAdmissionCodes = [...admissionCodes, "ordinary_thread_required", "thread_session_unavailable", "thread_pinning_unavailable"];
+const foldAdmissionCodes = [...admissionCodes, "fold_requires_mute", "thread_folding_unavailable", "contact_not_found"];
 const refusedBeforeAdmission = (error: unknown, action: GroupAction["action"]): boolean =>
   error instanceof NativeApiError &&
-  ([400, 401, 403, 404, 422].includes(error.status) || (error.status === 409 && (action === "pin" ? pinAdmissionCodes : admissionCodes).includes(error.code)));
+  ([400, 401, 403, 404, 422].includes(error.status) ||
+    (error.status === 409 && (action === "pin" ? pinAdmissionCodes : action === "fold" ? foldAdmissionCodes : admissionCodes).includes(error.code)));
 export const groupTarget = (input: GroupAction): string | null => (input.action === "create" ? null : input.groupId);
 /** Each account/target retains its admission key. Reopening only reads the
  * status of a known operation; resending a change whose reply was lost waits
@@ -167,7 +180,7 @@ export class GroupMutations {
     if (receipt?.operation && !this.matches(receipt.operation, receipt)) delete receipt.operation;
     this.value = { receipt, busy: false, error: "" };
     const settledPreference =
-      ["pin", "mute"].includes(receipt?.input.action ?? "") && receipt?.operation?.state === "succeeded" && groupEnded(receipt?.operation);
+      ["pin", "mute", "fold"].includes(receipt?.input.action ?? "") && receipt?.operation?.state === "succeeded" && groupEnded(receipt?.operation);
     // Never resend on load: a change the user made long ago could undo a later
     // choice made elsewhere. Only an operation the daemon already knows is read.
     if (this.value.receipt?.operation && !this.value.receipt.notAdmitted && !settledPreference) queueMicrotask(() => void this.check());
@@ -187,27 +200,30 @@ export class GroupMutations {
   }
   private matches(operation: NativeOperation, receipt: GroupReceipt): boolean {
     const result = operation?.result as Record<string, unknown> | null;
-    // A WeCom chat's pin or mute is a contact mutation with the same action and targetId.
-    const allowedKinds = THREAD_PREFERENCE_ACTIONS.has(receipt.input.action) ? ["group_mutation", "contact_mutation"] : ["group_mutation"];
-    const pinMatches =
-      receipt.input.action !== "pin" ||
-      (operation?.kind === "group_mutation"
-        ? result?.pinned === receipt.input.pinned
-        : (result?.pinned === undefined || result.pinned === receipt.input.pinned) && (result?.on === undefined || result.on === receipt.input.pinned));
-    const muteMatches =
-      receipt.input.action !== "mute" || operation?.kind !== "contact_mutation" || result?.on === undefined || result.on === receipt.input.muted;
-    return (
-      !!operation &&
-      operation.accountId === this.account &&
-      allowedKinds.includes(operation.kind) &&
-      typeof operation.id === "string" &&
-      !!operation.id &&
-      !!result &&
-      result.action === receipt.input.action &&
-      result.targetId === groupTarget(receipt.input) &&
-      pinMatches &&
-      muteMatches
-    );
+    const action = receipt.input.action;
+    const isThreadSetting = action === "pin" || action === "mute" || action === "fold";
+    const allowedKind = operation?.kind === "group_mutation" || (isThreadSetting && operation?.kind === "contact_mutation");
+    if (
+      !operation ||
+      operation.accountId !== this.account ||
+      !allowedKind ||
+      typeof operation.id !== "string" ||
+      !operation.id ||
+      !result ||
+      result.action !== action ||
+      result.targetId !== groupTarget(receipt.input)
+    )
+      return false;
+    if (operation.kind === "contact_mutation") {
+      if (action === "pin")
+        return (result.pinned === undefined || result.pinned === receipt.input.pinned) && (result.on === undefined || result.on === receipt.input.pinned);
+      if (action === "mute") return result.on === undefined || result.on === receipt.input.muted;
+      if (action === "fold") return result.on === undefined || result.on === receipt.input.folded;
+      return false;
+    }
+    if (action === "pin") return result.pinned === receipt.input.pinned;
+    if (action === "fold") return result.folded === receipt.input.folded;
+    return true;
   }
   private accept(operation: NativeOperation, key: string): void {
     const receipt = this.value.receipt;
@@ -234,7 +250,7 @@ export class GroupMutations {
         receipt: {
           ...this.value.receipt!,
           notAdmitted,
-          ...(error instanceof NativeApiError ? { admissionStatus: error.status } : {}),
+          ...(error instanceof NativeApiError ? { admissionStatus: error.status, admissionCode: error.code } : {}),
         },
         error: readableError(error),
       });
@@ -278,6 +294,8 @@ export class GroupMutations {
         return await client.setThreadMuted(account, request.groupId, request.muted, key, signal);
       case "pin":
         return await client.setThreadPinned(account, request.groupId, request.pinned, key, signal);
+      case "fold":
+        return await client.setThreadFolded(account, request.groupId, request.folded, signal);
     }
   }
   async check(): Promise<void> {
@@ -299,7 +317,15 @@ export class GroupMutations {
       // can be cleared like one refused on the first try.
       const refused = !receipt.operation && refusedBeforeAdmission(error, receipt.input.action);
       this.publish({
-        ...(refused ? { receipt: { ...receipt, notAdmitted: true, ...(error instanceof NativeApiError ? { admissionStatus: error.status } : {}) } } : {}),
+        ...(refused
+          ? {
+              receipt: {
+                ...receipt,
+                notAdmitted: true,
+                ...(error instanceof NativeApiError ? { admissionStatus: error.status, admissionCode: error.code } : {}),
+              },
+            }
+          : {}),
         error: readableError(error),
       });
     } finally {
