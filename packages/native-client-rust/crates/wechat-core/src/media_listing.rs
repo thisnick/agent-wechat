@@ -352,26 +352,33 @@ impl Core {
             && !sidecar_only
             && restore_profile_voice
         {
-            if let Some(encoded) = plan_compaction::profile_voice(reader, msg) {
+            if let Some(encoded) = plan_compaction::profile_voice(reader, msg)
+                .filter(|v| v.len() > 1 && v.len() <= 16 * 1024 * 1024)
+            {
                 let voice_format = msg
                     .content
                     .text
                     .as_deref()
                     .and_then(|t| voice::parse_voice_xml(t, msg.peer.as_deref()))
                     .and_then(|v| v.voice_format);
-                let restored = match variant {
-                    MediaVariant::Encoded => {
-                        let mime =
-                            voice::detect_voice_format(&encoded, voice_format).content_type();
-                        Some((encoded, mime))
-                    }
-                    MediaVariant::Normal => {
-                        voice::decode_voice_to_wav(&encoded, voice_format, || Ok(()))
-                            .ok()
-                            .map(|wav| (wav, "audio/wav"))
-                    }
-                    _ => None,
-                };
+                let restored =
+                    if voice::validate_encoded_voice(&encoded, voice_format, false, true).is_ok() {
+                        match variant {
+                            MediaVariant::Encoded => {
+                                let mime = voice::detect_voice_format(&encoded, voice_format)
+                                    .content_type();
+                                Some((encoded, mime))
+                            }
+                            MediaVariant::Normal => {
+                                voice::decode_voice_to_wav(&encoded, voice_format, || Ok(()))
+                                    .ok()
+                                    .map(|wav| (wav, "audio/wav"))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                 if let Some((bytes, mime)) = restored {
                     asset = self.restore_profile_backed_asset(
                         account,

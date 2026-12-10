@@ -446,11 +446,12 @@ fn retire_mutation_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Res
     Ok(retired)
 }
 
-/// Remove finished download jobs older than [`IDLE_ASSET_DAYS`], along with
-/// their `job-event:` runtime note, once no newer renewal link
-/// (`download:{asset_id}:after:{id}`) points past them. Neither the key nor
-/// the job ID is added to `retired_keys`, so the attachment can always be
-/// fetched again cleanly.
+/// Remove finished download jobs older than [`IDLE_ASSET_DAYS`] (and retryable
+/// failed, cancelled, expired or unsupported download jobs older than
+/// [`RECEIPT_DAYS`]), along with their `job-event:` runtime note, once no newer
+/// renewal link (`download:{asset_id}:after:{id}`) points past them. Neither
+/// the key nor the job ID is added to `retired_keys`, so the attachment can
+/// always be fetched again cleanly.
 pub(super) fn remove_download_jobs(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
     if *budget <= 0 {
         return Ok(0);
@@ -460,15 +461,23 @@ pub(super) fn remove_download_jobs(tx: &Transaction, now: i64, budget: &mut i64)
         tx,
         "SELECT id FROM media_jobs \
          WHERE state IN ('available','failed','cancelled','expired','unsupported') \
-           AND kind='download' AND retryable=0 AND updated_at<=?1 \
+           AND kind='download' \
+           AND ( \
+             (retryable=0 AND updated_at<=?1) \
+             OR (retryable=1 AND state!='available' AND updated_at<=?2) \
+           ) \
            AND NOT EXISTS( \
              SELECT 1 FROM media_jobs s \
              WHERE s.idempotency_key='download:' \
                ||coalesce(json_extract(media_jobs.data_json,'$.assetId'),'') \
                ||':after:'||media_jobs.id \
            ) \
-         LIMIT ?2",
-        params![cutoff(now, IDLE_ASSET_DAYS), (*budget).max(0)],
+         LIMIT ?3",
+        params![
+            cutoff(now, IDLE_ASSET_DAYS),
+            cutoff(now, RECEIPT_DAYS),
+            (*budget).max(0)
+        ],
     )? {
         tx.execute("DELETE FROM runtime WHERE key='job-event:'||?1", [&id])?;
         tx.execute("DELETE FROM media_jobs WHERE id=?1", [&id])?;

@@ -855,3 +855,84 @@ fn download_renewal_chain_keeps_predecessor_until_tail_ages_out_and_keeps_sent_s
         "sent sticker asset must remain even after 20 days"
     );
 }
+
+#[test]
+fn retryable_failed_download_jobs_age_out_after_thirty_days_with_their_assets() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let now = unix_seconds();
+    {
+        let store = Store::open(&hub).unwrap();
+        store.create_account("a").unwrap();
+        store.put_runtime("a", "desired", b"connected").unwrap();
+        store.close().unwrap();
+    }
+    let db_path = hub.join("accounts/a/agent/control.sqlite");
+    let ts = chrono::DateTime::from_timestamp(now, 0)
+        .unwrap()
+        .to_rfc3339();
+    {
+        let db = Connection::open(&db_path).unwrap();
+        db.execute(
+            "INSERT INTO media_assets(\
+                id,message_id,variant,kind,metadata_json,plan,payload,\
+                updated_at,payload_file,profile_key\
+             ) VALUES(\
+                'asset_retry_fail','msg_rf','original','image',\
+                '{\"id\":\"asset_retry_fail\",\"state\":\"failed\",\"retryable\":true}',\
+                x'01',NULL,?1,NULL,NULL\
+             )",
+            params![ts],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO media_jobs(\
+                id,idempotency_key,request_hash,kind,state,phase,attempts,\
+                cancel_requested,retryable,error_code,data_json,payload,created_at,updated_at\
+             ) VALUES(\
+                'dl_retry_fail','download:asset_retry_fail','h1','download',\
+                'failed','downloading',1,0,1,'transport_unavailable',\
+                '{\"assetId\":\"asset_retry_fail\"}',x'',?1,?1\
+             )",
+            params![ts],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO runtime(key,value) VALUES('job-event:dl_retry_fail',x'01')",
+            [],
+        )
+        .unwrap();
+    }
+    // After 10 days (> 7d IDLE_ASSET_DAYS, < 30d RECEIPT_DAYS), retryable failed
+    // download and its asset both stay so manual retry remains possible.
+    {
+        let store = Store::open_existing(&hub).unwrap();
+        let _ = run_retention_to_completion(&store, "a", now + 10 * DAY);
+        store.close().unwrap();
+    }
+    {
+        let db = Connection::open(&db_path).unwrap();
+        assert_eq!(table_rows(&db, "media_jobs"), 1);
+        assert_eq!(table_rows(&db, "media_assets"), 1);
+    }
+    // After 31 days (> 30d RECEIPT_DAYS), the retryable download job, its
+    // job-event note, and its orphaned asset all prune cleanly without retiring.
+    {
+        let store = Store::open_existing(&hub).unwrap();
+        let _ = run_retention_to_completion(&store, "a", now + 31 * DAY);
+        let _ = run_retention_to_completion(&store, "a", now + 31 * DAY);
+        store.close().unwrap();
+    }
+    let db = Connection::open(&db_path).unwrap();
+    assert_eq!(table_rows(&db, "media_jobs"), 0);
+    assert_eq!(table_rows(&db, "media_assets"), 0);
+    assert_eq!(table_rows(&db, "retired_keys"), 0);
+    let job_event: i64 = db
+        .query_row(
+            "SELECT count(*) FROM runtime WHERE key='job-event:dl_retry_fail'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(job_event, 0);
+}

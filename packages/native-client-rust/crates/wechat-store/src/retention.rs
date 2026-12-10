@@ -15,7 +15,7 @@
 //! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
 //! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 7 days after creation whatever their state, unlike the other jobs (owner decision 2026-12-08); a stuck queued or submitting job is ended first; ID retired, key not, so a reused key starts a new comment |
 //! | Moments posts (`moment_posts`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |
-//! | Downloads (`media_jobs`, `kind='download'`) | unfinished or retryable; for [`IDLE_ASSET_DAYS`] (7 days) | - | after 7 days, without retiring the key or ID so the attachment can be fetched again |
+//! | Downloads (`media_jobs`, `kind='download'`) | unfinished; for [`IDLE_ASSET_DAYS`] (7 days) when finished, or [`RECEIPT_DAYS`] (30 days) when retryable | - | after 7 days (30 days if retryable), without retiring the key or ID so the attachment can be fetched again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
 //! | Sync, metadata and media writeback operations | unfinished | - | 7 days after finishing; ID retired |

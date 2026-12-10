@@ -73,8 +73,8 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
         .unwrap();
 
     // Logout path
-    store.put_runtime("a", "logout-fence", b"1").unwrap();
-    let _ = store.forget_authorization("a");
+    store.put_runtime("a", "logged-out", b"1").unwrap();
+    store.forget_authorization("a").unwrap();
 
     let executed = store.executed_sql();
     assert!(

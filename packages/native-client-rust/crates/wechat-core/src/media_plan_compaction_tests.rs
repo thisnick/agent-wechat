@@ -680,3 +680,74 @@ fn short_inline_voice_and_md5less_hardlink_assets_stay_while_verified_recreatabl
     assert!(core.media_asset("one", &voice_assets[1].id).is_err());
     assert!(core.media_asset("one", "asset_file_with_md5").is_err());
 }
+
+#[test]
+fn truncated_profile_voice_stays_pending_and_fails_download_with_integrity_error() {
+    let (_dir, core, upstream) = counting_core();
+    let pcm: Vec<i16> = (0..16_000)
+        .map(|n| ((n % 80) * 200 - 8000) as i16)
+        .collect();
+    let encoded = wechat_protocol::silk::encode(&pcm).unwrap();
+    let truncated = encoded[..encoded.len() / 2].to_vec();
+    assert!(truncated.len() > 16);
+    let content = wechat_protocol::media_send::local_voice_xml(encoded.len(), 1000).unwrap();
+    let receipt = "truncated-voice-test";
+    let source = core
+        .project_accepted_media(
+            "one",
+            "filehelper",
+            34,
+            &content,
+            "",
+            1_700_000_010,
+            "9000000000000000099",
+            receipt,
+        )
+        .unwrap();
+    let options = core.write_options("one", receipt).unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::cache_voice_projection(
+        &location,
+        &keys,
+        &source,
+        "filehelper",
+        &truncated,
+        &options,
+    )
+    .unwrap();
+
+    let message = crate::message_id(&source).unwrap();
+    let assets = core.media_assets("one", &message).unwrap();
+    assert_eq!(assets.len(), 2);
+    for asset in &assets {
+        assert_eq!(
+            asset.state, "pending",
+            "truncated profile voice must not restore as available ({:?})",
+            asset.variant
+        );
+    }
+
+    let encoded_asset = assets
+        .iter()
+        .find(|a| a.variant == MediaVariant::Encoded)
+        .unwrap();
+    core.store
+        .create_media_job(
+            "one",
+            "dl-truncated-voice",
+            &format!("download:{}", encoded_asset.id),
+            &digest(b"dl-truncated-voice"),
+            "download",
+            &json!({"assetId": encoded_asset.id}),
+            b"",
+        )
+        .unwrap();
+    let err = core
+        .perform_download("one", "dl-truncated-voice")
+        .unwrap_err();
+    assert!(
+        codes::MEDIA_INTEGRITY_FAILED.is_in(&err),
+        "expected media_integrity_failed, got: {err:#}"
+    );
+    assert_eq!(upstream.voice_transfers.load(Ordering::SeqCst), 0);
+}

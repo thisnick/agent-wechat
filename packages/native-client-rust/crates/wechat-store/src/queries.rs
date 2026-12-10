@@ -74,7 +74,7 @@ pub(crate) const SEND_JOBS_FOR_SOURCE_RELEASE: &str =
             json_extract(j.data_json,'$.sourceId') AS source \
         FROM media_jobs j \
         WHERE j.kind='send' \
-          AND j.state IN ('queued','running','accepted','failed','cancelled','needs_review')\
+          AND j.state IN ('queued','running','accepted','available','failed','cancelled','needs_review','expired','unsupported')\
      ) WHERE finished=0 OR EXISTS(SELECT 1 FROM media_sources s WHERE s.id=source) \
      ORDER BY id";
 
