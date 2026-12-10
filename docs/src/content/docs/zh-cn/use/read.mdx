@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "dd6551ed6740"
+sourceHash: "9f5cea31c37c"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -94,6 +94,11 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 当消息中包含公众号文章（`mp.weixin.qq.com`）的链接时，你可以以 Markdown 格式阅读文章本身。使用 `wx messages list --json` 输出中的消息 ID。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+选择文章卡片下方的**阅读**。文章会在应用中打开，并显示标题、公众号、作者和发布时间。**打开原文**会像点击卡片一样，在浏览器中打开该页面。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -130,6 +135,7 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_I
 - **只读取文章链接。** 不含链接的消息，或指向其他网站的链接，会返回 `article_link_required`（HTTP 409）。
 - **页面不是文章时返回 `article_unavailable`（HTTP 502）：** 文章已被删除、页面要求验证，或网站无法访问。`article_upstream_rejected` 表示微信拒绝为该账号打开此页面。
 - **每次读取都会向微信请求每个页面一次**，与你在应用中点击链接时发出的请求相同。
+- **在应用中，图片会直接通过 HTTPS 从微信的图片服务器（`mmbiz.qpic.cn`、`mmbiz.qlogo.cn`）加载**，且不发送 Referer。桌面应用中其他服务器的图片，或任何无法加载的图片，会显示为可在浏览器中打开的链接。
 </Aside>
 
 ## 置顶聊天 \{#pin-chats}
@@ -426,5 +432,13 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices?unr
 
 每条通知会说明它是 `like`（赞）、`comment`（评论）、`reply`（回复）还是 `mention`（@ 提醒），显示发送者、动态 ID 以及是否未读。若要查看更早的通知，请将 `next` 作为 `--before` 传入（HTTP API 中为 `before=`）。已静音的动态所产生的通知会直接以已读状态到达；已删除评论的通知会消失。
 
-若要在通知到达时立即处理，而不是反复列出，请关注[事件流](#follow-new-messages)。每条保存的通知都会以 `moment_notice.committed` 事件的形式到达一次，其 `data` 与列表中显示的通知相同，`id` 也相同。当被删除的评论使一条通知从列表中移除时，`moment_notice.removed` 事件会给出其 `id`、`momentId` 和 `commentId`；请忽略你未见过的 `id`。若要回复评论，请参见[朋友圈点赞与评论](/use/send/#react-to-moments)。
+要将所有未读的朋友圈通知标为已读，并将该已读状态同步到你的其他设备（需要 `read-state` 权限范围）：
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moment-notices/read"
+```
+
+重复发送该请求是安全的，且无需幂等键。当其他设备将朋友圈通知标为已读时，守护进程也会更新 Profile。
+
+若要在通知到达时立即处理，而不是反复列出，请关注[事件流](#follow-new-messages)。每条保存的通知都会以 `moment_notice.committed` 事件的形式到达一次，其 `data` 与列表中显示的通知相同，`id` 也相同。当被删除的评论使一条通知从列表中移除时，`moment_notice.removed` 事件会给出其 `id`、`momentId` 和 `commentId`；请忽略你未见过的 `id`。当朋友圈通知在本地（同时更新未读通知）或其他设备上被标为已读时，`moment_notice.read` 会携带 `origin`、`upTo` 和 `updated`。若要回复评论，请参见[朋友圈点赞与评论](/use/send/#react-to-moments)。
 
