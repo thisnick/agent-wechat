@@ -20,6 +20,8 @@ import { ComposerHelp } from "./composer-help.tsx";
 import {
   contactDetailActions,
   contactChangeActions,
+  contactDiscoveryError,
+  contactSearchRequest,
   keyedContactChange,
   contactSearchTransition,
   restoreContactChange,
@@ -378,18 +380,13 @@ export function ContactDetailDialog({
     setBusy(true);
     setError("");
     try {
-      const result = await connection.session.client.searchContacts(account, alias || contact.id, abort.signal);
+      const result = await connection.session.client.searchContacts(account, contactSearchRequest(contact, alias), abort.signal);
       if (abort.signal.aborted || connection.session.snapshot().account !== account) return;
       const next = contactSearchTransition(result);
       if (next) review(next);
       else setError(t("contactsUi.requestUnavailable"));
     } catch (error) {
-      if (!abort.signal.aborted)
-        setError(
-          error instanceof NativeApiError && error.code === "contact_discovery_rejected"
-            ? t("contactsUi.discoveryRejected")
-            : t("contactsUi.discoveryUnavailable"),
-        );
+      if (!abort.signal.aborted) setError(contactDiscoveryError(error));
     } finally {
       if (!abort.signal.aborted) setBusy(false);
     }
@@ -577,7 +574,7 @@ export function ContactDetailDialog({
   const showPrivacy =
     !removal &&
     (friendId
-      ? !!(editor.snapshot || editor.privacyEdited || editor.loading || editor.readError || editor.status("privacy"))
+      ? !!(editor.snapshot?.privacy || editor.privacyEdited || editor.loading || editor.readError || editor.status("privacy"))
       : !!(discovery?.recipientRef || showCardAddForm || request?.actionable));
   const shownAlias = alias ?? cardSummary?.alias ?? null;
   return (
@@ -722,12 +719,12 @@ export function ContactDetailDialog({
               <p>{t("contactsUi.privacyUnavailable")}</p>
             </div>
           )}
-          {(!friendId || (!editor.denied && (editor.snapshot || editor.status("privacy")))) && (
+          {(!friendId || (!editor.denied && (editor.snapshot?.privacy || editor.status("privacy")))) && (
             <PrivacyFields
               hint={t(friendId ? "contactsUi.privacyForContact" : "contactsUi.privacyBeforeRequest")}
               status={friendId ? statusFor("privacy") : null}
               value={privacy}
-              disabled={friendId ? editor.locked : locked || permissionDenied}
+              disabled={friendId ? editor.locked || !editor.snapshot?.privacy : locked || permissionDenied}
               change={friendId ? editor.setPrivacy : setInitialPrivacy}
             />
           )}

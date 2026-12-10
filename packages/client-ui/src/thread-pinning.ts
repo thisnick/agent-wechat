@@ -17,10 +17,11 @@ export type PreferenceState<K extends Field> = Record<K, boolean | null> & {
 
 function confirmedPreference(operation: NativeOperation | undefined, field: Field): boolean {
   const result = operation?.result as Record<string, unknown> | undefined;
+  const remoteSettled = result?.remoteOutcome === "accepted" || (result?.remoteOutcome === "not_applicable" && result.changed === false);
   return (
     operation?.state === "succeeded" &&
-    result?.remoteOutcome === "accepted" &&
-    (result.profileProjection === "complete" || (field === "muted" && result.profileProjection === "partial"))
+    remoteSettled &&
+    (result?.profileProjection === "complete" || (field === "muted" && result?.profileProjection === "partial"))
   );
 }
 

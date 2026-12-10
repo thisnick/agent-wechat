@@ -106,3 +106,116 @@ test("unknown mute is not treated as unmuted", (t) => {
   assert.equal(mute.snapshot().muted, null);
   assert.equal(mute.snapshot().disabled, true);
 });
+
+test("WeCom direct-chat mute accepts contact_mutation receipts across awaiting_contact_sync to complete", async (t) => {
+  const target = "ann@openim";
+  let saved = null;
+  let polls = 0;
+  let reads = 0;
+  let state = {
+    account: "a",
+    connected: true,
+    threads: [{ id: target, pinned: false, muted: false }],
+    capabilities: { threadNotificationTargets: ["direct", "group"] },
+  };
+  const listeners = new Set();
+  const publish = () => {
+    for (const fn of listeners) fn();
+  };
+  const session = {
+    snapshot: () => state,
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    refreshConversations: async () => {
+      reads++;
+      state = { ...state, threads: [{ ...state.threads[0], muted: true }] };
+      publish();
+    },
+  };
+  const muteOp = (profileProjection, extra = {}) => ({
+    id: "wecom-mute-op",
+    accountId: "a",
+    kind: "contact_mutation",
+    state: "succeeded",
+    result: {
+      action: "mute",
+      targetId: target,
+      peerId: target,
+      setting: "mute",
+      on: true,
+      changed: true,
+      remoteOutcome: "accepted",
+      profileProjection,
+      retryable: false,
+      ...extra,
+    },
+  });
+  const mutations = new GroupMutations(
+    {
+      setThreadMuted: async () => muteOp("awaiting_contact_sync"),
+      operation: async () => (++polls === 1 ? muteOp("awaiting_contact_sync") : muteOp("complete")),
+    },
+    "a",
+    { read: () => saved, write: (value) => (saved = value) },
+  );
+  const mute = new ThreadMuting(session, mutations, "a", target);
+  t.after(() => {
+    mute.close();
+    mutations.close();
+  });
+  await mute.toggle();
+  assert.equal(mute.snapshot().error, "");
+  assert.equal(mute.snapshot().saving, true, "awaiting_contact_sync keeps mute saving until sync settles");
+  assert.equal(reads, 0);
+  await mutations.check();
+  assert.equal(mute.snapshot().saving, true);
+  assert.equal(reads, 0);
+  await mutations.check();
+  for (let i = 0; i < 100 && mute.snapshot().saving; i++) await new Promise((done) => setTimeout(done, 5));
+  assert.equal(mute.snapshot().muted, true);
+  assert.equal(mute.snapshot().saving, false);
+  assert.equal(reads, 1);
+
+  // Already-muted WeCom chat (`changed: false`, `remoteOutcome: "not_applicable"`) reconciles immediately.
+  let noopReads = 0;
+  const noopSession = {
+    snapshot: () => state,
+    subscribe: () => () => {},
+    refreshConversations: async () => {
+      noopReads++;
+    },
+  };
+  state = { ...state, threads: [{ id: target, pinned: false, muted: false }] };
+  const noopMutations = new GroupMutations(
+    {
+      setThreadMuted: async () => muteOp("complete", { changed: false, remoteOutcome: "not_applicable" }),
+    },
+    "a",
+    { read: () => null, write: () => {} },
+  );
+  const noopMute = new ThreadMuting(noopSession, noopMutations, "a", target);
+  t.after(() => {
+    noopMute.close();
+    noopMutations.close();
+  });
+  await noopMute.toggle();
+  assert.equal(noopMute.snapshot().saving, false);
+  assert.equal(noopMute.snapshot().error, "");
+  assert.equal(noopReads, 1);
+
+  // Wrong `on` value on a WeCom contact_mutation mute receipt is rejected.
+  let badSaved = null;
+  const badMutations = new GroupMutations(
+    {
+      setThreadMuted: async () => muteOp("complete", { on: false }),
+    },
+    "a",
+    { read: () => badSaved, write: (value) => (badSaved = value) },
+  );
+  t.after(() => badMutations.close());
+  await badMutations.run({ action: "mute", groupId: target, muted: true });
+  assert.equal(badSaved.operation, undefined);
+  assert.ok(badMutations.snapshot().error);
+});

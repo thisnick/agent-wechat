@@ -1,7 +1,6 @@
 import { Command } from "cmdk";
 import { useEffect, useRef, useState } from "react";
 import {
-  NativeApiError,
   isNativeTombstone,
   type NativeContact,
   type NativeGroup,
@@ -10,6 +9,7 @@ import {
   type NativeContactSearch,
 } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
+import { contactDiscoveryError } from "./contact-privacy.ts";
 import { t, formatLocale } from "./i18n.ts";
 import { readableError } from "./session.ts";
 import { Icon } from "./ui.tsx";
@@ -194,10 +194,7 @@ export function OmniSearch({
           if (!abort.signal.aborted) setRemote(r);
         })
         .catch((e) => {
-          if (!abort.signal.aborted)
-            setRemoteError(
-              e instanceof NativeApiError && e.code === "contact_discovery_rejected" ? t("contactsUi.discoveryRejected") : t("contactsUi.discoveryUnavailable"),
-            );
+          if (!abort.signal.aborted) setRemoteError(contactDiscoveryError(e));
         })
         .finally(() => {
           if (abort.signal.aborted) return;

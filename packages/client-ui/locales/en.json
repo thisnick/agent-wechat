@@ -1094,6 +1094,7 @@
     "moreActions": "More contact actions",
     "privacyReadFailed": "We couldn’t read privacy settings for this person.",
     "discoveryRejected": "WeChat couldn’t look up this query. Try an exact WeChat ID.",
+    "wecomContextRequired": "This WeCom person can’t be looked up by ID alone. Open their contact card from a shared group.",
     "nicknameValue": "Nickname: {{name}}",
     "wechatIdValue": "WeChat ID: {{id}}",
     "remark": "Remark",

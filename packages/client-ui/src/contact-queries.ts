@@ -127,9 +127,9 @@ export class ContactQueries {
 }
 
 function snapshotFromContact(contact: NativeContact): ContactPrivacySnapshot | undefined {
-  if (!contact.privacy || !contact.privacyVersion) return undefined;
+  if (!contact.privacyVersion) return undefined;
   return {
-    privacy: contact.privacy,
+    privacy: contact.privacy ?? null,
     version: contact.privacyVersion,
     remark: contact.remark ?? null,
     remarkPending: contact.remarkPending === true,

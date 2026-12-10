@@ -25,6 +25,36 @@ import { contactKey, type ContactSnapshot } from "./contact-queries.ts";
 export type EditField = "privacy" | "remark";
 export type SaveState = "saving" | "syncing" | "unsynced" | "saved" | "failed" | "uncertain";
 type EditChange = Extract<ContactChange, { action: EditField }>;
+export type RemarkConfirmation = {
+  value: string | null;
+  after: number;
+  awaitingSync: boolean;
+};
+
+/** Whether a contact mutation succeeded remotely but still waits for contact sync to show the new value. */
+export function isAwaitingContactSync(operation: NativeOperation | undefined): boolean {
+  return (operation?.result as { profileProjection?: unknown } | null)?.profileProjection === "awaiting_contact_sync";
+}
+
+/**
+ * Whether an accepted remark edit is still waiting for the contact row to show it.
+ * Ordinary contacts clear `remarkPending` after a lookup; WeCom contacts never set
+ * `remarkPending` and instead wait for contact sync to deliver the remark.
+ */
+export function isRemarkConfirming(confirm: RemarkConfirmation | null, data: ContactSnapshot | undefined, dataReads: number): boolean {
+  if (!confirm) return false;
+  if (!data || dataReads <= confirm.after) return true;
+  if (data.remarkPending) return true;
+  return confirm.awaitingSync && (data.remark || null) !== (confirm.value || null);
+}
+
+/** Whether a remark edit already matches the saved snapshot and can be skipped. */
+export function shouldSkipRemarkEdit(snapshot: ContactPrivacySnapshot, remark: string | null, confirm: RemarkConfirmation | null): boolean {
+  const desired = remark || null;
+  if ((snapshot.remark || null) !== desired) return false;
+  if (snapshot.remarkPending) return false;
+  return !(confirm?.awaitingSync && (confirm.value || null) !== desired);
+}
 
 /** The submission's outcome is unknown: only Check (or Retry with the same key) may continue it. */
 class EditUncertain extends Error {
@@ -130,17 +160,22 @@ export function useContactEditor({
       pending: () => setWaiting(true),
     }).finally(() => setWaiting(false));
 
-  // Remark confirmation: WeChat's own lookup saves the new remark a moment after
-  // the write, and no event announces it, so the card re-reads (up to a limit) until
-  // a read taken after the save no longer reports it pending. Reads are counted, not
-  // timed, so a paused or frozen clock can't confirm or expire it.
-  const [confirm, setConfirm] = useState<{ value: string | null; after: number } | null>(null);
+  // Remark confirmation: ordinary contacts save the new remark via a follow-up lookup
+  // (`remarkPending`), while WeCom contacts settle on contact sync (`awaiting_contact_sync`).
+  // The card re-reads (up to a limit) until a read after the save confirms it; reads are
+  // counted, not timed, so a paused or frozen clock can't confirm or expire it.
+  const [confirm, setConfirmState] = useState<RemarkConfirmation | null>(null);
+  const confirmRef = useRef<RemarkConfirmation | null>(null);
+  const setConfirm = (next: RemarkConfirmation | null) => {
+    confirmRef.current = next;
+    setConfirmState(next);
+  };
   const pollBase = useRef<number | null>(null);
   const reads = () => {
     const state = queryClient.getQueryState(key);
     return { data: state?.dataUpdateCount ?? 0, all: (state?.dataUpdateCount ?? 0) + (state?.errorUpdateCount ?? 0) };
   };
-  const confirmingAt = (data: ContactSnapshot | undefined, dataReads: number) => !!confirm && (!data || dataReads <= confirm.after || data.remarkPending);
+  const confirmingAt = (data: ContactSnapshot | undefined, dataReads: number) => isRemarkConfirming(confirm, data, dataReads);
   const query = useQuery(
     {
       queryKey: key,
@@ -149,7 +184,7 @@ export function useContactEditor({
       refetchInterval: (current) => {
         const data = current.state.data;
         const done = current.state.dataUpdateCount + current.state.errorUpdateCount;
-        if (!data?.remarkPending && !confirmingAt(data, current.state.dataUpdateCount)) {
+        if (!data?.remarkPending && !isRemarkConfirming(confirmRef.current, data, current.state.dataUpdateCount)) {
           pollBase.current = null;
           return false;
         }
@@ -169,7 +204,10 @@ export function useContactEditor({
   const pollExpired = remarkConfirming && pollBase.current !== null && reads().all - pollBase.current >= REMARK_POLL_LIMIT;
   // Once confirmed, forget the submitted value so a later edit elsewhere shows as itself.
   useEffect(() => {
-    if (confirm && !remarkConfirming) setConfirm(null);
+    if (confirm && !remarkConfirming) {
+      confirmRef.current = null;
+      setConfirmState(null);
+    }
   }, [confirm, remarkConfirming]);
 
   // A submission whose outcome is unknown, kept across reopening the card.
@@ -289,6 +327,7 @@ export function useContactEditor({
       scope,
       mutationFn: async (edits: Partial<ContactPrivacy>) => {
         const operation = await attempt((snapshot) => {
+          if (!snapshot.privacy) return null;
           const privacy = { ...snapshot.privacy, ...edits };
           return sameContactPrivacy(privacy, snapshot.privacy)
             ? null
@@ -317,7 +356,7 @@ export function useContactEditor({
       scope,
       mutationFn: async (remark: string | null) => {
         const operation = await attempt((snapshot) =>
-          (snapshot.remark ?? null) === remark && !snapshot.remarkPending
+          shouldSkipRemarkEdit(snapshot, remark, confirmRef.current)
             ? null
             : {
                 key: crypto.randomUUID(),
@@ -328,7 +367,7 @@ export function useContactEditor({
         );
         if (!operation) return;
         pollBase.current = null;
-        setConfirm({ value: remark, after: reads().data });
+        setConfirm({ value: remark, after: reads().data, awaitingSync: isAwaitingContactSync(operation) });
         refresh();
       },
       onMutate: () => setFlashDone((done) => ({ ...done, remark: false })),
@@ -372,7 +411,7 @@ export function useContactEditor({
       if (change.action === "privacy") await readBack().catch(() => undefined);
       else {
         pollBase.current = null;
-        setConfirm({ value: change.input.remark, after: reads().data });
+        setConfirm({ value: change.input.remark, after: reads().data, awaitingSync: isAwaitingContactSync(operation) });
       }
       setUncertain(null);
       setFlashDone((done) => ({ ...done, [change.action]: false }));
@@ -407,8 +446,9 @@ export function useContactEditor({
     ...(uncertain?.action === "privacy" ? uncertain.input.privacy : {}),
     ...savingPrivacy,
   };
+  const hasPrivacy = !!saved?.privacy;
   const privacy = { ...privacyBase, ...privacyEdits };
-  const privacyEdited = !sameContactPrivacy(privacy, privacyBase);
+  const privacyEdited = hasPrivacy && !sameContactPrivacy(privacy, privacyBase);
   // Drop changes the saved or submitted settings already have.
   useEffect(() => {
     setPrivacyEdits((edits) => {
@@ -435,7 +475,7 @@ export function useContactEditor({
   // Autosave once the contact is current and nothing is unresolved: privacy first
   // (a burst of changes becomes one save), then the remark after a typing pause.
   const ready = !!friendId && !!saved && !query.isFetching && !uncertain && !checking && !permissionDenied && !readError && !paused;
-  const privacyQueued = privacyEdited && !privacyMutation.isPending && fieldError?.field !== "privacy";
+  const privacyQueued = hasPrivacy && privacyEdited && !privacyMutation.isPending && fieldError?.field !== "privacy";
   const remarkQueued = remarkEdited && !remarkTooLong && !remarkMutation.isPending && fieldError?.field !== "remark";
   useEffect(() => {
     if (!ready || (!privacyQueued && !remarkQueued)) return;
@@ -486,6 +526,7 @@ export function useContactEditor({
     privacy,
     privacyEdited,
     setPrivacy(value: ContactPrivacy) {
+      if (!saved?.privacy) return;
       const keys = Object.keys(value) as (keyof ContactPrivacy)[];
       setPrivacyEdits(Object.fromEntries(keys.filter((field) => value[field] !== privacyBase[field]).map((field) => [field, value[field]])));
       if (fieldError?.field === "privacy" && fieldError.retry) setFieldError(null);
