@@ -274,11 +274,17 @@ export const momentsScenes = [
     viewports: ["desktop", "narrow"],
     setup: momentsWorld,
     target: () => ({ account: ACCOUNT.id }),
-    ready: async ({ page, expect }) => {
+    ready: async ({ page, expect, world }) => {
       await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
       await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
       await expect(page.getByText("Morning light through the redwoods after yesterday's rain.", { exact: false })).toBeVisible();
       await expect(page.getByRole("button", { name: "View all 3 comments" })).toBeVisible();
+      const heroImg = page.locator(`[data-moment-id="${world.heroPost}"] .moments-photos-single img`);
+      await expect(heroImg).toBeVisible();
+      expect(await heroImg.evaluate((el) => getComputedStyle(el).objectFit)).toBe("contain");
+      const videoCard = page.locator(`[data-moment-id="${world.videoPost}"] .moments-video`);
+      await expect(videoCard.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(videoCard.getByRole("button", { name: "Open video in lightbox" })).toBeVisible();
     },
   },
   {
@@ -433,9 +439,13 @@ export const momentsScenes = [
       const lightbox = page.getByRole("dialog");
       await expect(lightbox).toBeVisible();
       await expect(lightbox.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Full screen" })).toBeVisible();
+      await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
+      await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
       const videoEl = lightbox.locator("video.moments-lightbox-video");
       await expect(videoEl).toBeVisible();
       await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await assertCenteredBelowHeader(lightbox, videoEl, expect);
       await page.keyboard.press("Escape");
       await expect(lightbox).toBeHidden();
       await page.evaluate(() => {
@@ -443,4 +453,100 @@ export const momentsScenes = [
       });
     },
   },
+  {
+    name: "moments-viewer-portrait-video",
+    route: "moments",
+    description:
+      "Phone-width full-screen viewer playing a single portrait Channels video: centered, clear of the header, with Download and Full screen and no filmstrip or arrows.",
+    viewports: ["narrow"],
+    setup: momentsChannelsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`[data-moment-id="${world.channelsVideoPost}"]`)).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const videoPost = page.locator(`[data-moment-id="${world.channelsVideoPost}"]`);
+      await videoPost.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" }).click();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Full screen" })).toBeVisible();
+      await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
+      await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
+      const videoEl = lightbox.locator("video.moments-lightbox-video");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await assertCenteredBelowHeader(lightbox, videoEl, expect);
+    },
+  },
+  {
+    name: "moments-viewer-landscape-video",
+    route: "moments",
+    description:
+      "Phone-width full-screen viewer playing a single landscape Moments video: centered, clear of the header, with Download and Full screen and no filmstrip or arrows.",
+    viewports: ["narrow"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`[data-moment-id="${world.videoPost}"]`)).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const videoPost = page.locator(`[data-moment-id="${world.videoPost}"]`);
+      await videoPost.scrollIntoViewIfNeeded();
+      await videoPost.getByRole("button", { name: "Open video in lightbox" }).click();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Full screen" })).toBeVisible();
+      await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
+      await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
+      const videoEl = lightbox.locator("video.moments-lightbox-video");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await assertCenteredBelowHeader(lightbox, videoEl, expect);
+    },
+  },
+  {
+    name: "moments-viewer-photo",
+    route: "moments",
+    description:
+      "Phone-width full-screen viewer showing a single Moments photo: centered, clear of the header, with zoom and Download controls and no filmstrip or arrows.",
+    viewports: ["narrow"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`[data-moment-id="${world.heroPost}"] .moments-photos-single img`)).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const heroPost = page.locator(`[data-moment-id="${world.heroPost}"]`);
+      await heroPost.locator(".moments-photo-tile").click();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
+      await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
+      const img = lightbox.locator(".photo-viewer-body img.media-preview");
+      await expect(img).toBeVisible();
+      await expect(img).toHaveJSProperty("complete", true);
+      await assertCenteredBelowHeader(lightbox, img, expect);
+    },
+  },
 ];
+
+async function assertCenteredBelowHeader(lightbox, media, expect) {
+  const headBox = await lightbox.locator(".photo-viewer-head").boundingBox();
+  const bodyBox = await lightbox.locator(".photo-viewer-body").boundingBox();
+  const mediaBox = await media.boundingBox();
+  expect(headBox).not.toBeNull();
+  expect(bodyBox).not.toBeNull();
+  expect(mediaBox).not.toBeNull();
+  expect(mediaBox.width).toBeGreaterThan(240);
+  expect(mediaBox.y).toBeGreaterThanOrEqual(headBox.y + headBox.height - 1);
+  expect(mediaBox.y + mediaBox.height).toBeLessThanOrEqual(bodyBox.y + bodyBox.height + 1);
+  const bodyCenterX = bodyBox.x + bodyBox.width / 2;
+  const mediaCenterX = mediaBox.x + mediaBox.width / 2;
+  const bodyCenterY = bodyBox.y + bodyBox.height / 2;
+  const mediaCenterY = mediaBox.y + mediaBox.height / 2;
+  expect(Math.abs(mediaCenterX - bodyCenterX)).toBeLessThanOrEqual(3);
+  expect(Math.abs(mediaCenterY - bodyCenterY)).toBeLessThanOrEqual(3);
+}

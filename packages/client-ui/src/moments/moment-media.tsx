@@ -83,6 +83,8 @@ export function MomentMediaTile({
   variant,
   previewVariant,
   aspectRatio,
+  fit = "cover",
+  backdrop = false,
   alt,
   className = "",
   eager = false,
@@ -96,6 +98,8 @@ export function MomentMediaTile({
   /** Optional low-res preview variant (e.g. `"thumb"`) shown immediately while `"full"` loads. */
   previewVariant?: MomentMediaVariant;
   aspectRatio?: number;
+  fit?: "cover" | "contain";
+  backdrop?: boolean;
   alt: string;
   className?: string;
   eager?: boolean;
@@ -118,6 +122,8 @@ export function MomentMediaTile({
       retryable={target.retryable}
       onRetry={() => setRetryNonce((value) => value + 1)}
       aspectRatio={aspectRatio}
+      fit={fit}
+      backdrop={backdrop}
       compact={compact}
       alt={alt}
       loadingLabel={t("moments.loadingMedia")}
@@ -153,9 +159,10 @@ export function MomentPhotoGrid({
     <div className={`moments-photos moments-photos-${layout}${detail ? " is-detail" : ""}`}>
       {visibleItems.map((item, position) => {
         const isLastWithOverflow = overflow > 0 && position === visibleItems.length - 1;
-        const variant: MomentMediaVariant = layout === "single" && item.full ? "full" : "thumb";
+        const isSingle = layout === "single";
+        const variant: MomentMediaVariant = isSingle && item.full ? "full" : "thumb";
         const previewVariant: MomentMediaVariant | undefined = variant === "full" ? "thumb" : undefined;
-        const ratio = layout === "single" ? positiveAspectRatio(item.width, item.height) : undefined;
+        const ratio = isSingle ? positiveAspectRatio(item.width, item.height) : undefined;
         const label = isLastWithOverflow
           ? t("moments.openMorePhotos", { count: overflow, total: media.length })
           : t("moments.openPhoto", { index: position + 1, total: media.length });
@@ -163,7 +170,8 @@ export function MomentPhotoGrid({
           <button
             key={item.index}
             type="button"
-            className={`moments-photo-tile${layout === "three" || layout === "more" ? ` tile-${position}` : ""}`}
+            className={`moments-photo-tile${isSingle ? " is-single" : ""}${layout === "three" || layout === "more" ? ` tile-${position}` : ""}`}
+            style={isSingle && ratio ? { aspectRatio: String(ratio) } : undefined}
             aria-label={label}
             onClick={() => onOpenLightbox(position)}
           >
@@ -174,7 +182,8 @@ export function MomentPhotoGrid({
               index={item.index}
               variant={variant}
               previewVariant={previewVariant}
-              aspectRatio={ratio}
+              fit={isSingle ? "contain" : "cover"}
+              backdrop={isSingle}
               alt=""
             />
             {isLastWithOverflow && (
@@ -182,7 +191,7 @@ export function MomentPhotoGrid({
                 +{overflow}
               </span>
             )}
-            {detail && layout === "single" && (
+            {detail && isSingle && (
               <span className="moments-lightbox-cue" aria-hidden="true">
                 <Maximize2 size={12} strokeWidth={1.9} />
                 {t("moments.lightbox")}
@@ -195,7 +204,7 @@ export function MomentPhotoGrid({
   );
 }
 
-/** Inline 16:9 Moments video player with progressive poster preview, Range-streamed playback, and lightbox expand. */
+/** Inline Moments video player with uncropped cover preview, Range-streamed playback, Download, and lightbox expand. */
 export function MomentVideoPlayer({
   connection,
   account,
@@ -217,22 +226,38 @@ export function MomentVideoPlayer({
   const ratio = positiveAspectRatio(item.width, item.height);
 
   return (
-    <div ref={element} className="moments-video">
+    <div ref={element} className="moments-video" style={{ aspectRatio: String(ratio ?? 16 / 9) }}>
       {playing ? (
-        <StreamingVideo
-          connection={connection}
-          accountId={account}
-          target={{ kind: "moment", postId, index: item.index, variant: "full" }}
-          poster={thumb.url || undefined}
-          aspectRatio={ratio}
-          unavailableError={item.full ? undefined : t("moments.errorMediaFullNotOffered")}
-          formatError={momentErrorMessage}
-          isRetryable={isRetryableMediaError}
-          autoPlay
-          controls
-          playsInline
-          videoClassName="moments-video-el"
-        />
+        <>
+          <StreamingVideo
+            connection={connection}
+            accountId={account}
+            target={{ kind: "moment", postId, index: item.index, variant: "full" }}
+            poster={thumb.url || undefined}
+            fillStage
+            unavailableError={item.full ? undefined : t("moments.errorMediaFullNotOffered")}
+            formatError={momentErrorMessage}
+            isRetryable={isRetryableMediaError}
+            autoPlay
+            controls
+            playsInline
+            videoClassName="moments-video-el"
+          />
+          <div className="moments-video-playing-hud">
+            <MomentMediaDownloadButton
+              connection={connection}
+              account={account}
+              postId={postId}
+              totalMedia={1}
+              item={item}
+              position={0}
+              className="moments-video-download"
+            />
+            <button type="button" className="moments-video-expand" aria-label={t("moments.expandVideo")} onClick={onOpenLightbox}>
+              <Maximize2 size={14} strokeWidth={1.8} />
+            </button>
+          </div>
+        </>
       ) : (
         <div className="moments-video-poster-wrap">
           <ProgressiveImage
@@ -241,8 +266,9 @@ export function MomentVideoPlayer({
             error={thumb.error}
             retryable={thumb.retryable}
             onRetry={() => setRetryNonce((value) => value + 1)}
-            aspectRatio={ratio}
             dark
+            fit="contain"
+            backdrop
             alt=""
             loadingLabel={t("moments.loadingMedia")}
             className="moments-video-poster"
@@ -255,9 +281,20 @@ export function MomentVideoPlayer({
           )}
           <div className="moments-video-hud">
             <span className="moments-video-duration">{duration}</span>
-            <button type="button" className="moments-video-expand" aria-label={t("moments.expandVideo")} onClick={onOpenLightbox}>
-              <Maximize2 size={14} strokeWidth={1.8} />
-            </button>
+            <div className="moments-video-hud-actions">
+              <MomentMediaDownloadButton
+                connection={connection}
+                account={account}
+                postId={postId}
+                totalMedia={1}
+                item={item}
+                position={0}
+                className="moments-video-download"
+              />
+              <button type="button" className="moments-video-expand" aria-label={t("moments.expandVideo")} onClick={onOpenLightbox}>
+                <Maximize2 size={14} strokeWidth={1.8} />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -307,11 +344,12 @@ export function MomentLightbox({
       }
       headerTools={
         current ? (
-          <MomentLightboxDownload
+          <MomentMediaDownloadButton
             key={`${post.id}:${current.index}`}
             connection={connection}
             account={account}
-            post={post}
+            postId={post.id}
+            totalMedia={post.media.length}
             item={current}
             position={activeIndex}
           />
@@ -333,18 +371,22 @@ export function MomentLightbox({
   );
 }
 
-function MomentLightboxDownload({
+function MomentMediaDownloadButton({
   connection,
   account,
-  post,
+  postId,
+  totalMedia,
   item,
   position,
+  className = "",
 }: {
   connection: Connection;
   account: string;
-  post: Moment;
+  postId: string;
+  totalMedia: number;
   item: MomentMediaItem;
   position: number;
+  className?: string;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -357,17 +399,17 @@ function MomentLightboxDownload({
     try {
       const filename = suggestMediaFilename({
         kind: "moment",
-        postId: post.id,
+        postId,
         mediaKind: item.kind,
         position,
-        total: post.media.length,
+        total: totalMedia,
       });
       await saveMediaToDisk({
         connection,
         accountId: account,
         target: {
           kind: "moment",
-          postId: post.id,
+          postId,
           index: item.index,
           variant: momentMediaDownloadVariant(item),
         },
@@ -380,7 +422,14 @@ function MomentLightboxDownload({
     }
   }
 
-  return <MediaDownloadButton state={unavailable ? "unavailable" : saving ? "saving" : "ready"} error={error} onClick={() => void handleSave()} />;
+  return (
+    <MediaDownloadButton
+      state={unavailable ? "unavailable" : saving ? "saving" : "ready"}
+      error={error}
+      className={className}
+      onClick={() => void handleSave()}
+    />
+  );
 }
 
 function MomentLightboxStage({ connection, account, postId, item }: { connection: Connection; account: string; postId: string; item: MomentMediaItem }) {
@@ -388,7 +437,6 @@ function MomentLightboxStage({ connection, account, postId, item }: { connection
   const isVideo = item.kind === "video";
   const thumb = useMomentMedia(connection, account, postId, item.index, "thumb", true, retryNonce);
   const fullImage = useMomentMedia(connection, account, postId, item.index, "full", !isVideo && item.full, retryNonce);
-  const ratio = positiveAspectRatio(item.width, item.height);
 
   if (isVideo) {
     return (
@@ -397,7 +445,7 @@ function MomentLightboxStage({ connection, account, postId, item }: { connection
         accountId={account}
         target={{ kind: "moment", postId, index: item.index, variant: "full" }}
         poster={thumb.url || undefined}
-        aspectRatio={ratio}
+        fillStage
         unavailableError={item.full ? undefined : t("moments.errorMediaFullNotOffered")}
         formatError={momentErrorMessage}
         isRetryable={isRetryableMediaError}
@@ -418,7 +466,6 @@ function MomentLightboxStage({ connection, account, postId, item }: { connection
       error={target.error}
       retryable={target.retryable}
       onRetry={() => setRetryNonce((value) => value + 1)}
-      aspectRatio={ratio}
       dark
       fit="contain"
       alt=""

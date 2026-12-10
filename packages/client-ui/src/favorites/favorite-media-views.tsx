@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, Download, Play, RotateCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, Download, Maximize2, Play, RotateCw, X } from "lucide-react";
 import type { FavoriteDataItem, MediaAsset } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
@@ -7,7 +7,7 @@ import { t } from "../i18n.ts";
 import { MediaDownloadButton } from "../media-download-button.tsx";
 import { saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
 import { MediaFrame, ProgressiveImage } from "../media-frame.tsx";
-import { StreamingVideo } from "../streaming-video.tsx";
+import { requestVideoFullscreen, StreamingVideo } from "../streaming-video.tsx";
 import {
   classifyFavoriteMediaError,
   isFavoriteAssetCached,
@@ -419,6 +419,7 @@ export function FavoriteVideoCard({
     autoDownload: true,
   });
   const [wantsPlay, setWantsPlay] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const originalAsset = media.original;
   const posterBlob = useFavoriteAssetBlob(connection.favoriteMedia, media.thumbnail, isFavoriteAssetCached(media.thumbnail));
@@ -441,6 +442,14 @@ export function FavoriteVideoCard({
     }
   }
 
+  function handleFullscreenClick() {
+    if (wantsPlay && videoReady && videoRef.current) {
+      requestVideoFullscreen(videoRef.current);
+      return;
+    }
+    handlePlayClick();
+  }
+
   const terminalError: FavoriteAssetView | null =
     !videoReady &&
     (media.originalView.kind === "expired" ||
@@ -459,6 +468,8 @@ export function FavoriteVideoCard({
             accountId={account}
             target={{ kind: "asset", assetId: originalAsset.id, representation: "original" }}
             poster={posterBlob.url || undefined}
+            fillStage
+            videoRef={videoRef}
             autoPlay
             controls
             playsInline
@@ -490,16 +501,28 @@ export function FavoriteVideoCard({
           <strong className="fav-meta-name">{label}</strong>
           {sizeBytes != null && sizeBytes > 0 && <span className="fav-meta-sub">{fileSize(sizeBytes)}</span>}
         </div>
-        <FavoriteDownloadControl
-          connection={connection}
-          account={account}
-          asset={originalAsset}
-          view={media.originalView}
-          mediaKind={item.type}
-          fallbackName={label}
-          onDownload={media.download}
-          onCancel={media.cancel}
-        />
+        <div className="fav-video-actions">
+          <button
+            type="button"
+            className="fav-media-pill-btn fav-video-fullscreen-btn"
+            aria-label={t("media.fullscreen")}
+            disabled={!originalAsset && media.state.loaded}
+            onClick={handleFullscreenClick}
+          >
+            <Maximize2 size={12} aria-hidden="true" />
+            <span>{t("media.fullscreen")}</span>
+          </button>
+          <FavoriteDownloadControl
+            connection={connection}
+            account={account}
+            asset={originalAsset}
+            view={media.originalView}
+            mediaKind={item.type}
+            fallbackName={label}
+            onDownload={media.download}
+            onCancel={media.cancel}
+          />
+        </div>
       </div>
     </div>
   );

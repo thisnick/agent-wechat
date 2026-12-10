@@ -107,6 +107,12 @@ button.channels-video-card {
   height: 100%;
   object-fit: cover;
 }
+.channels-video-card .shared-link-art {
+  background: #141517;
+}
+.channels-video-card .shared-link-art img {
+  object-fit: contain;
+}
 .shared-link-art svg {
   width: 28px;
   height: 28px;

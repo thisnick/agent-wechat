@@ -44,6 +44,18 @@ export function positiveAspectRatio(width: number | null | undefined, height: nu
   return width / height;
 }
 
+/**
+ * Return `url` only when it is safe to interpolate into a CSS `url("...")`
+ * backdrop value (same-origin relative paths, `blob:`, or `http(s):` URLs with
+ * no quotes, parens, backslashes, or whitespace).
+ */
+export function safeCssBackdropUrl(url: string): string {
+  if (!url) return "";
+  if (!/^(?:blob:|https?:\/\/|\/)/.test(url)) return "";
+  if (/["'()\\\s\u0000-\u001f]/.test(url)) return "";
+  return url;
+}
+
 export type PreloadImageElement = {
   src: string;
   complete?: boolean;

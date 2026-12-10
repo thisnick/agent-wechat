@@ -10,6 +10,7 @@ import {
 } from "react-zoom-pan-pinch";
 import { t } from "./i18n.ts";
 import { mediaSwipeDirection } from "./media-swipe.ts";
+import { requestVideoFullscreen } from "./streaming-video.tsx";
 import { Button } from "./ui.tsx";
 
 export type MediaLightboxProps<T> = {
@@ -66,6 +67,8 @@ export function MediaLightbox<T>({
   const isOpen = Boolean(current);
   const currentKey = current ? getKey(current) : "";
   const image = current ? isImage(current) : false;
+  const showArrows = items.length > 1 || canPrevious || canNext;
+  const showFilmstrip = items.length > 1 || Boolean(filmstripLeading);
 
   useEffect(() => {
     if (!currentKey) return;
@@ -134,33 +137,43 @@ export function MediaLightbox<T>({
         <div className="photo-viewer-head">
           <div className="photo-viewer-info">{headerInfo}</div>
           <div className="photo-viewer-tools">
-            {image && <PhotoZoomControls animationTime={animationTime} />}
+            {image ? (
+              <PhotoZoomControls animationTime={animationTime} />
+            ) : (
+              <Button icon="maximize" label={t("media.fullscreen")} onClick={() => requestVideoFullscreen(dialog.current?.querySelector("video") ?? null)} />
+            )}
             {headerTools}
             <Button icon="close" label={t("photoViewer.closeViewer")} onClick={onClose} />
           </div>
         </div>
-        <div className="photo-viewer-body">
+        <div className={`photo-viewer-body${showArrows ? " has-arrows" : ""}`}>
           <PhotoCanvas image={image} animationTime={animationTime} navigate={onMove}>
             {renderStage(current)}
           </PhotoCanvas>
-          <Button icon="back" label={t("photoViewer.previousItem")} disabled={!canPrevious || busy} onClick={() => onMove(-1)} className="photo-previous" />
-          <Button icon="chevron" label={t("photoViewer.nextItem")} disabled={!canNext || busy} onClick={() => onMove(1)} className="photo-next" />
+          {showArrows && (
+            <>
+              <Button icon="back" label={t("photoViewer.previousItem")} disabled={!canPrevious || busy} onClick={() => onMove(-1)} className="photo-previous" />
+              <Button icon="chevron" label={t("photoViewer.nextItem")} disabled={!canNext || busy} onClick={() => onMove(1)} className="photo-next" />
+            </>
+          )}
         </div>
-        <div ref={thumbnails} className="photo-thumbnails" aria-label={t("photoViewer.mediaThumbnails")}>
-          {filmstripLeading}
-          {items.map((item, position) => (
-            <button
-              key={getKey(item)}
-              type="button"
-              className="photo-thumbnail"
-              aria-label={getItemLabel(item, position)}
-              aria-current={position === index ? "true" : undefined}
-              onClick={() => onSelect(position)}
-            >
-              {renderThumbnail(item, position)}
-            </button>
-          ))}
-        </div>
+        {showFilmstrip && (
+          <div ref={thumbnails} className="photo-thumbnails" aria-label={t("photoViewer.mediaThumbnails")}>
+            {filmstripLeading}
+            {items.map((item, position) => (
+              <button
+                key={getKey(item)}
+                type="button"
+                className="photo-thumbnail"
+                aria-label={getItemLabel(item, position)}
+                aria-current={position === index ? "true" : undefined}
+                onClick={() => onSelect(position)}
+              >
+                {renderThumbnail(item, position)}
+              </button>
+            ))}
+          </div>
+        )}
         {error && (
           <p className="photo-viewer-error" role="status">
             {error}

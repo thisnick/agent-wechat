@@ -16,6 +16,7 @@ import {
   preloadImage,
   resolveProgressiveImageState,
   resolveStreamingVideoState,
+  safeCssBackdropUrl,
 } from "../src/media-frame-state.ts";
 import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
 
@@ -740,4 +741,33 @@ test("MomentPostCard renders overflow menu button in detail mode for media posts
   await channelsView.flush(async () => clickNode(findByClass(channelsView.container, "moments-more-btn")[0]));
   assert.match(collectDomText(findByClass(channelsView.container, "moments-card-menu")[0]), /Download video/);
   await channelsView.unmount();
+});
+
+test("safeCssBackdropUrl accepts safe image URLs and rejects CSS-injection strings", () => {
+  assert.equal(safeCssBackdropUrl("blob:https://example.ts.net/abc-123"), "blob:https://example.ts.net/abc-123");
+  assert.equal(safeCssBackdropUrl("/v1/accounts/a/media/m1/content"), "/v1/accounts/a/media/m1/content");
+  assert.equal(safeCssBackdropUrl("https://cdn.example.com/p.jpg"), "https://cdn.example.com/p.jpg");
+  assert.equal(safeCssBackdropUrl('blob:x") ; background: red'), "");
+  assert.equal(safeCssBackdropUrl("javascript:alert(1)"), "");
+  assert.equal(safeCssBackdropUrl(""), "");
+});
+
+test("requestVideoFullscreen uses standard requestFullscreen or WebKit fallback", async () => {
+  const { requestVideoFullscreen } = await import("../src/streaming-video.tsx");
+  let standardCalled = 0;
+  requestVideoFullscreen({
+    requestFullscreen: async () => {
+      standardCalled += 1;
+    },
+  });
+  assert.equal(standardCalled, 1);
+
+  let webkitCalled = 0;
+  requestVideoFullscreen({
+    webkitEnterFullscreen: () => {
+      webkitCalled += 1;
+    },
+  });
+  assert.equal(webkitCalled, 1);
+  requestVideoFullscreen(null);
 });

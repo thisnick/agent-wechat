@@ -207,7 +207,7 @@ export const favoritesScenes = [
   {
     name: "favorites-photo-lightbox",
     route: "favorite",
-    description: "Full-screen Favorites photo lightbox with loaded stage image, filmstrip thumbnail and Download action.",
+    description: "Full-screen Favorites photo lightbox with centered stage image, Download action, and no single-item filmstrip or arrows.",
     viewports: ["desktop"],
     setup: favoritesMediaWorld,
     target: (world) => ({ account: ACCOUNT.id, favorite: world.photoFavoriteId }),
@@ -226,7 +226,8 @@ export const favoritesScenes = [
       await expect(viewer.getByText("marin-headlands-sunset.jpg")).toBeVisible();
       await expect(viewer.getByRole("button", { name: "Download" })).toBeVisible();
       await waitForLoadedImages(page, "dialog.photo-viewer .photo-viewer-body img.media-preview", 1, expect);
-      await waitForLoadedImages(page, "dialog.photo-viewer .photo-thumbnail img.media-preview", 1, expect);
+      await expect(viewer.locator(".photo-thumbnails")).toHaveCount(0);
+      await expect(viewer.locator(".photo-previous, .photo-next")).toHaveCount(0);
     },
   },
   {
@@ -290,6 +291,7 @@ export const favoritesScenes = [
       await expect(detail.getByRole("heading", { name: "Harbor Ferry Dusk" })).toBeVisible();
       await waitForLoadedImages(page, ".fav-detail-card img.fav-video-poster-img", 1, expect);
       await expect(detail.getByRole("button", { name: "Play video" })).toBeVisible();
+      await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Full screen" })).toBeVisible();
       await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Download" })).toBeVisible();
       await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Save" })).toHaveCount(0);
       await waitForDesktopSidebarThumbs(page, expect);

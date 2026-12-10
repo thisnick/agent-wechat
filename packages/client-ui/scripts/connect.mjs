@@ -177,6 +177,16 @@ try {
           }
           server.middlewares.use((req, res, next) => {
             const path = req.url?.split("?")[0] ?? "";
+            const isHtmlDocument =
+              (req.method === "GET" || req.method === "HEAD") &&
+              !path.startsWith("/__dev/") &&
+              !path.startsWith("/__hubs/") &&
+              !path.startsWith("/v1") &&
+              !path.startsWith("/assets/") &&
+              (path === "/" || path === "/index.html" || (req.headers.accept ?? "").includes("text/html"));
+            if (isHtmlDocument) {
+              res.setHeader("Cache-Control", "no-cache");
+            }
             if (path.startsWith("/__dev/")) {
               res.setHeader("Cache-Control", "no-store");
               res.setHeader("Content-Type", "application/json");

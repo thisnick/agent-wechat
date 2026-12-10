@@ -641,6 +641,7 @@ export function AssetContent({
           representation: asset.preview ? "preview" : "original",
         }}
         poster={posterUrl || undefined}
+        fillStage
         autoPlay={autoPlay}
         controls
         playsInline

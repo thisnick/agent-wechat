@@ -260,6 +260,13 @@
   gap: 2px;
 }
 
+.fav-video-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .fav-file-card {
   display: flex;
   flex-direction: column;

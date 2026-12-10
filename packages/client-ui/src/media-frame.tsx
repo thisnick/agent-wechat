@@ -1,7 +1,14 @@
 import { ImageOff, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { t } from "./i18n.ts";
-import { forgetDecodedImage, IMAGE_DECODE_FAILED_SENTINEL, isImageDecoded, preloadImage, resolveProgressiveImageState } from "./media-frame-state.ts";
+import {
+  forgetDecodedImage,
+  IMAGE_DECODE_FAILED_SENTINEL,
+  isImageDecoded,
+  preloadImage,
+  resolveProgressiveImageState,
+  safeCssBackdropUrl,
+} from "./media-frame-state.ts";
 import "./media-frame.css";
 
 export type MediaFrameProps = {
@@ -121,6 +128,8 @@ export type ProgressiveImageProps = {
   intrinsic?: boolean;
   /** How the rendered image fits its container (`cover` for tiles, `contain` for chat bubbles & lightboxes). */
   fit?: "cover" | "contain";
+  /** Render a subtle blurred backdrop behind `fit="contain"` letterboxed images without adding a second `<img>`. */
+  backdrop?: boolean;
   alt: string;
   className?: string;
   imgClassName?: string;
@@ -153,6 +162,7 @@ export function ProgressiveImage({
   dark = false,
   intrinsic = false,
   fit = "cover",
+  backdrop = false,
   alt,
   className = "",
   imgClassName = "",
@@ -254,13 +264,15 @@ export function ProgressiveImage({
   }
 
   const upgradeMessage = view.upgradeError === IMAGE_DECODE_FAILED_SENTINEL ? t("media.imageUnavailable") : view.upgradeError;
+  const backdropUrl = backdrop && fit === "contain" ? safeCssBackdropUrl(view.displayUrl) : "";
   const imgClasses = `${imgClassName ? `${imgClassName} ` : ""}media-frame-img${view.blurred ? " is-preview-blur" : ""}`;
   const stateClasses = `media-frame${view.kind === "preview" ? " is-preview" : " is-ready"}${compact ? " is-compact" : ""}${dark ? " is-dark" : ""}${
     intrinsic ? " is-intrinsic" : ""
-  }${fit === "contain" ? " is-contain" : ""}${className ? ` ${className}` : ""}`;
+  }${fit === "contain" ? " is-contain" : ""}${backdropUrl ? " has-backdrop" : ""}${className ? ` ${className}` : ""}`;
 
   return (
     <div ref={frameRef} className={stateClasses} style={aspectRatioStyle(aspectRatio)}>
+      {backdropUrl && <span className="media-frame-backdrop" style={{ backgroundImage: `url("${backdropUrl}")` }} aria-hidden="true" />}
       <img
         className={imgClasses}
         src={view.displayUrl}
