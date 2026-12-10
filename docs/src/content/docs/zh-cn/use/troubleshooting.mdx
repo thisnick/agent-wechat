@@ -1,7 +1,7 @@
 ---
 title: 故障排查
 description: 查找常见的安装、登录、Profile、媒体和 OpenClaw 问题的解决办法。
-sourceHash: "4a953b38c38e"
+sourceHash: "b3b5c427a6b0"
 ---
 
 如果 Daemon 无法启动，或者你不确定哪个本地 Daemon 拥有某个数据文件夹，请先执行 `wx daemon doctor`。如果 Daemon 正在运行，请先执行 `wx accounts status`。它会显示你是否已登录（`authenticated`）、是否已连接（`connection`），以及是否有任务卡住。
@@ -17,7 +17,7 @@ sourceHash: "4a953b38c38e"
 
 ### 用 `wx daemon doctor` 检查数据文件夹 \{#check-the-data-folder-with-wx-daemon-doctor}
 
-请在保存数据文件夹的机器上运行它。当 Daemon 处于停止状态时，它只读取文件：绝不会以写入方式打开数据库，绝不会启动 Daemon，也绝不会联系微信。
+请在保存数据文件夹的机器上运行它。不加 `--fix` 时，它只读取文件：绝不会以写入方式打开数据库，绝不会启动 Daemon，也绝不会联系微信。当 Daemon 已停止时，它还会预览 `--fix` 能从每个账号的 `control.sqlite` 中回收多少行和多少空间。
 
 ```bash
 wx daemon doctor
@@ -38,7 +38,7 @@ OK      media_tools      FFmpeg and FFprobe available
 | 参数 | 作用 |
 | --- | --- |
 | `--all` | 检查本机每个 Daemon 数据文件夹（`wx daemon`、systemd、桌面端 Hub 以及正在运行的 `wx serve` 进程）。 |
-| `--fix` | 仅执行安全的清理操作，例如为已终止的进程删除残留的 `daemon/process.json`。绝不会修改、移动或删除数据库文件。 |
+| `--fix` | 在 Daemon 停止时运行离线修复（如果 Daemon 正在运行则拒绝执行）：删除已终止进程遗留的 `daemon/process.json`，一次性执行所有保留期清理规则（对状态正常的账号 `control.sqlite` 文件不设每小时的次数限制），并运行 `VACUUM` 将空闲空间归还磁盘。绝不会删除 `.sqlite-recovery-*` 备份、官方 Profile 文件或已损坏的数据库。 |
 
 使用 `--data-dir PATH` 或 `--server-config FILE` 可检查非默认的文件夹，使用 `--json` 可获得机器可读的输出。对于在 Docker 中运行的 Daemon，请运行 `docker exec CONTAINER wx daemon doctor`。如果 `wx` 本身似乎有问题，`wx feedback` 会输出一个已预填内容的问题反馈链接。
 

@@ -1,7 +1,7 @@
 ---
 title: 数据存储与备份
 description: agent-wechat 的文件存放位置，以及需要备份哪些内容。
-sourceHash: "8794ec4f2d9d"
+sourceHash: "97496473f97d"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -57,13 +57,15 @@ $TMPDIR                             离线检查用的快照
 
 结果未知（`needs_review`）的请求会完整保留 7 天，或直到之后累积了 100 条更新的记录。之后，发送和媒体任务保持 `needs_review`，群聊和联系人变更以及撤回变为 `expired`，错误码为 `review_expired`。无论哪种情况，都无法再自动修复。参见[发送与故障恢复](/how-it-works/sends/#how-long-a-key-works)。
 
-释放的空间会归还给磁盘。要查看哪些内容占用了空间，请先停止 Daemon，然后运行：
+释放的空间会归还给磁盘。要查看哪些内容占用了空间，或缩小已经变得很大的 `control.sqlite` 文件，请先停止 Daemon，然后运行：
 
 ```bash
 wx store usage --account ID
+wx daemon doctor
+wx daemon doctor --fix
 ```
 
-它会列出文件大小、体积最大的数据表和 `runtime` 键组，以及清理必须保留的未完成工作。
+`wx store usage` 会列出文件大小、体积最大的数据表和 `runtime` 键组，以及清理必须保留的未完成工作。不带参数的 `wx daemon doctor` 只读取、不做修改，它会预览 `--fix` 能回收多少行和多少空间；`wx daemon doctor --fix` 会一次性执行所有清理规则，并在 Daemon 停止时运行 `VACUUM`。
 
 备份的方法参见[备份与维护](/use/maintain/#back-up)。
 
