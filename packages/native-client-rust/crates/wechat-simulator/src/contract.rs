@@ -331,6 +331,10 @@ pub enum FavoritesRpc {
         aes_key_hex: String,
         digest: wechat_protocol::favorites::FavoriteFileDigest,
     },
+    /// Download a Favorites CDN object from synthetic storage.
+    Download {
+        descriptor: wechat_protocol::favorites::FavoriteDownloadDescriptor,
+    },
     /// Move an existing favorite's update time (CGI 426).
     Touch { id: u32, update_time: u32 },
     /// Replace a favorite's whole XML (CGI 426 replace-object, note edit).
@@ -350,6 +354,7 @@ impl FavoritesRpc {
             Self::Add { .. } => "favorites_add",
             Self::CheckFastUpload { .. } => "favorites_check_fast_upload",
             Self::Upload { .. } => "favorites_upload",
+            Self::Download { .. } => "favorites_download",
             Self::Touch { .. } => "favorites_touch",
             Self::Edit { .. } => "favorites_edit",
         }
@@ -633,11 +638,15 @@ pub enum Control {
         notify: bool,
     },
     /// Seed realistic synthetic Favorites items (note, chat history, link,
-    /// photo, file, location), tags and storage usage for an account.
+    /// photo, file, location), tags and storage usage for an account. When
+    /// `include_media` is true, also attaches downloadable synthetic CDN blobs
+    /// for image, video, file and rich-note items.
     SeedFavorites {
         account: String,
         #[serde(default = "yes")]
         notify: bool,
+        #[serde(default)]
+        include_media: bool,
     },
 }
 

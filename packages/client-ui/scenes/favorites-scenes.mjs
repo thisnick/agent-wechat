@@ -13,6 +13,44 @@ async function favoritesWorld(sim) {
   });
 }
 
+async function favoritesMediaWorld(sim) {
+  return sim.snapshot("favorites-media", async () => {
+    const base = await standardWorld(sim);
+    const { items } = await sim.seedFavorites({ includeMedia: true });
+    const photo = items.find((item) => item.type === "image");
+    const video = items.find((item) => item.type === "video");
+    const file = items.find((item) => item.type === "file");
+    const richNote = items.find((item) => item.type === "note" && item.source?.sourceId === "sim_seed_rich_note_1");
+    if (!photo) throw new Error("Seeded media favorites did not include an image item");
+    if (!video) throw new Error("Seeded media favorites did not include a video item");
+    if (!file) throw new Error("Seeded media favorites did not include a file item");
+    if (!richNote) throw new Error("Seeded media favorites did not include the rich note item");
+    return {
+      ...base,
+      photoFavoriteId: String(photo.id),
+      videoFavoriteId: String(video.id),
+      fileFavoriteId: String(file.id),
+      richNoteFavoriteId: String(richNote.id),
+    };
+  });
+}
+
+async function waitForLoadedImages(page, selector, expectedCount, expect) {
+  const images = page.locator(selector);
+  await expect(images).toHaveCount(expectedCount);
+  await expect
+    .poll(() => images.evaluateAll((nodes) => nodes.every((node) => node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0)))
+    .toBe(true);
+}
+
+async function waitForDesktopSidebarThumbs(page, expect) {
+  const viewport = page.viewportSize();
+  if (!viewport || viewport.width > 720) {
+    await expect(page.getByText("128 MB of 2 GB")).toBeVisible();
+    await waitForLoadedImages(page, ".fav-row-thumb img", 3, expect);
+  }
+}
+
 export const favoritesScenes = [
   {
     name: "favorites-list-detail",
@@ -148,6 +186,113 @@ export const favoritesScenes = [
     ready: async ({ page, expect }) => {
       await expect(page.getByRole("heading", { name: "No saved favorites yet" })).toBeVisible();
       await expect(page.getByText("Use a message’s More menu in Chats to save it here.")).toBeVisible();
+    },
+  },
+  {
+    name: "favorites-photo-detail",
+    route: "favorite",
+    description: "Photo favorite detail showing the loaded image preview alongside sidebar thumbnails on desktop.",
+    viewports: ["desktop", "narrow"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.photoFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Marin Headlands Sunset" })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Open photo" })).toBeVisible();
+      await waitForLoadedImages(page, ".fav-detail-card .fav-photo-card img", 1, expect);
+      await expect(detail.locator(".fav-photo-bar")).toHaveCount(0);
+      await waitForDesktopSidebarThumbs(page, expect);
+    },
+  },
+  {
+    name: "favorites-photo-lightbox",
+    route: "favorite",
+    description: "Full-screen Favorites photo lightbox with loaded stage image, filmstrip thumbnail and Save action.",
+    viewports: ["desktop"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.photoFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Marin Headlands Sunset" })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Open photo" })).toBeVisible();
+      await waitForLoadedImages(page, ".fav-detail-card .fav-photo-card img", 1, expect);
+      await expect(detail.locator(".fav-photo-bar")).toHaveCount(0);
+      await waitForDesktopSidebarThumbs(page, expect);
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Open photo" }).click();
+      const viewer = page.locator("dialog.photo-viewer");
+      await expect(viewer).toBeVisible();
+      await expect(viewer.getByText("marin-headlands-sunset.jpg")).toBeVisible();
+      await expect(viewer.getByRole("button", { name: "Save" })).toBeVisible();
+      await waitForLoadedImages(page, "dialog.photo-viewer .photo-viewer-body img.media-preview", 1, expect);
+      await waitForLoadedImages(page, "dialog.photo-viewer .photo-thumbnail img.media-preview", 1, expect);
+    },
+  },
+  {
+    name: "favorites-rich-note",
+    route: "favorite",
+    description: "Rich Favorites note rendered from WeNoteHtmlFile HTML with an inline photo preview, file download card and Edit action.",
+    viewports: ["desktop", "narrow"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.richNoteFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Marin Headlands Field Notes" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+      const rich = detail.locator(".fav-note-rich");
+      await expect(rich).toBeVisible();
+      await expect(rich.getByText("Attached the printable ridge route sheet for next weekend.")).toBeVisible();
+      await waitForLoadedImages(page, ".fav-note-rich .fav-note-inline-attachment .fav-photo-card img", 1, expect);
+      await expect(rich.locator(".fav-photo-bar")).toHaveCount(0);
+      const fileCard = rich.locator(".fav-note-inline-attachment .fav-file-card");
+      await expect(fileCard).toBeVisible();
+      await expect(fileCard.getByText("ridge-route-notes.pdf")).toBeVisible();
+      await expect(fileCard.getByRole("button", { name: "Download" })).toBeVisible();
+      await waitForDesktopSidebarThumbs(page, expect);
+    },
+  },
+  {
+    name: "favorites-rich-note-editor",
+    route: "favorite",
+    description: "Rich Favorites note editor displaying existing attachment chips alongside photo, video and file attachment controls.",
+    viewports: ["desktop"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.richNoteFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Marin Headlands Field Notes" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+      await expect(detail.locator(".fav-note-rich")).toBeVisible();
+      await waitForLoadedImages(page, ".fav-note-rich .fav-note-inline-attachment .fav-photo-card img", 1, expect);
+      await waitForDesktopSidebarThumbs(page, expect);
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Edit" }).click();
+      await expect(page.locator(".fav-editor")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Add photos or videos" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Add file" })).toBeVisible();
+      await expect(page.locator(".fav-note-att-row")).toHaveCount(2);
+      await expect(page.locator(".fav-note-att-list").getByText("trail-overlook.png")).toBeVisible();
+      await expect(page.locator(".fav-note-att-list").getByText("ridge-route-notes.pdf")).toBeVisible();
+      await waitForLoadedImages(page, ".fav-note-att-thumb img", 1, expect);
+    },
+  },
+  {
+    name: "favorites-video-detail",
+    route: "favorite",
+    description: "Video favorite detail with auto-loaded cover poster, play overlay and on-demand Download button.",
+    viewports: ["desktop"],
+    setup: favoritesMediaWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.videoFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Harbor Ferry Dusk" })).toBeVisible();
+      await waitForLoadedImages(page, ".fav-detail-card img.fav-video-poster-img", 1, expect);
+      await expect(detail.getByRole("button", { name: "Play video" })).toBeVisible();
+      await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Download" })).toBeVisible();
+      await expect(detail.locator(".fav-video-foot").getByRole("button", { name: "Save" })).toHaveCount(0);
+      await waitForDesktopSidebarThumbs(page, expect);
     },
   },
 ];

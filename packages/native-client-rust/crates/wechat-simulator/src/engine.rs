@@ -791,8 +791,12 @@ impl Engine {
                 up_to,
                 notify,
             } => return moments::remote_notices_read(&mut db, &account, up_to, notify),
-            Control::SeedFavorites { account, notify } => {
-                return favorites::seed_favorites(&mut db, &account, notify);
+            Control::SeedFavorites {
+                account,
+                notify,
+                include_media,
+            } => {
+                return favorites::seed_favorites(&mut db, &account, notify, include_media);
             }
             Control::GroupFault { account, fault } => {
                 seed(&mut db, &account)?;

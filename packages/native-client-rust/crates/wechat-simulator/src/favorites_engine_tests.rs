@@ -1,6 +1,9 @@
 use super::*;
 use crate::engine::tests::login;
-use wechat_protocol::favorites::{FavoriteTagBinding, FavoriteTagOperation, FavoriteTagRename};
+use wechat_protocol::favorites::{
+    FavoriteCdnFile, FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileDigest,
+    FavoriteFileType, FavoriteTagBinding, FavoriteTagOperation, FavoriteTagRename,
+};
 
 fn rpc<T: serde::de::DeserializeOwned>(
     engine: &Engine,
@@ -33,6 +36,7 @@ fn seeded_favorites_sync_tags_items_details_and_quota() {
         .control(Control::SeedFavorites {
             account: "personal".into(),
             notify: true,
+            include_media: false,
         })
         .unwrap();
     assert_eq!(seeded["itemIds"].as_array().unwrap().len(), 6);
@@ -258,6 +262,7 @@ fn edit_note_updates_stored_xml_version_tags_and_enforces_conflicts() {
         .control(Control::SeedFavorites {
             account: "personal".into(),
             notify: false,
+            include_media: false,
         })
         .unwrap();
     let items_page: FavoriteSyncPage = rpc(

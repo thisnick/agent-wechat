@@ -390,14 +390,14 @@ fn paint_image(art: &str, width: u32, height: u32) -> image::RgbImage {
     })
 }
 
-fn render_png(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
+pub(in crate::engine) fn render_png(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
     let img = paint_image(art, width, height);
     let mut out = Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png)?;
     Ok(out.into_inner())
 }
 
-fn render_jpeg(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
+pub(in crate::engine) fn render_jpeg(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
     let img = paint_image(art, width, height);
     let mut out = Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Jpeg)?;

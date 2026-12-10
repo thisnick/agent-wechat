@@ -3,13 +3,14 @@
 //! All data is synthetic and runs through the real hub profile and sync path.
 use super::*;
 use wechat_protocol::favorites::{
-    parse_favorite_note, FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
-    FavoriteChangeReply, FavoriteChangeResult, FavoriteEditReply, FavoriteFastUploadCheck,
-    FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType, FavoriteItemChange,
-    FavoriteObject, FavoriteSyncPage, FavoriteSyncScene, FavoriteSyncSelector, FavoriteTagChange,
-    FavoriteTouchReply, FavoritesInfo, EDIT_VERSION_CONFLICT,
+    parse_favorite_note, FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteChangeReply,
+    FavoriteChangeResult, FavoriteEditReply, FavoriteItemChange, FavoriteObject, FavoriteSyncPage,
+    FavoriteSyncScene, FavoriteSyncSelector, FavoriteTagChange, FavoriteTouchReply, FavoritesInfo,
+    EDIT_VERSION_CONFLICT,
 };
 
+#[path = "favorites_media.rs"]
+mod media;
 #[path = "favorites_seed.rs"]
 mod seed;
 #[path = "favorites_tags.rs"]
@@ -27,6 +28,8 @@ const PAGE: u32 = 32;
 const FIRST_ITEM_ID: u32 = 1001;
 /// Flag bit marking a deleted favorite item.
 const FLAG_DELETED: u32 = 1;
+/// `MM_FAV_ITEM_TYPE` for a Favorites note.
+pub(super) const ITEM_TYPE_NOTE: i32 = 18;
 
 pub(super) fn create(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -76,15 +79,6 @@ pub(super) fn create(db: &Connection) -> Result<()> {
             update_seq INTEGER NOT NULL,
             PRIMARY KEY(account, sequence)
         );
-        CREATE TABLE IF NOT EXISTS favorite_uploads(
-            account TEXT NOT NULL,
-            file_key TEXT NOT NULL,
-            file_id TEXT NOT NULL,
-            aes_key TEXT NOT NULL,
-            full_md5 TEXT NOT NULL,
-            size INTEGER NOT NULL,
-            PRIMARY KEY(account, file_key)
-        );
         CREATE TABLE IF NOT EXISTS favorite_streams(
             account TEXT PRIMARY KEY,
             waiting INTEGER NOT NULL DEFAULT 0,
@@ -92,6 +86,7 @@ pub(super) fn create(db: &Connection) -> Result<()> {
             total_bytes INTEGER NOT NULL DEFAULT 2147483648
         );",
     )?;
+    media::create(db)?;
     Ok(())
 }
 
@@ -122,15 +117,15 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: FavoritesRpc)
         FavoritesRpc::Add { request } => {
             Ok(serde_json::to_value(add_item(db, account, &request)?)?)
         }
-        FavoritesRpc::CheckFastUpload { checks } => Ok(serde_json::to_value(check_fast_upload(
-            db, account, &checks,
-        )?)?),
+        FavoritesRpc::CheckFastUpload { checks } => Ok(serde_json::to_value(
+            media::check_fast_upload(db, account, &checks)?,
+        )?),
         FavoritesRpc::Upload {
             file_type,
             file_key,
             aes_key_hex,
             digest,
-        } => Ok(serde_json::to_value(upload_file(
+        } => Ok(serde_json::to_value(media::upload_file(
             db,
             account,
             file_type,
@@ -138,6 +133,7 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: FavoritesRpc)
             &aes_key_hex,
             digest,
         )?)?),
+        FavoritesRpc::Download { descriptor } => media::download(db, account, &descriptor),
         FavoritesRpc::Touch { id, update_time } => Ok(serde_json::to_value(touch_item(
             db,
             account,
@@ -532,7 +528,7 @@ fn add_item(
             request.xml,
         ],
     )?;
-    if request.item_type == 18 {
+    if request.item_type as i32 == ITEM_TYPE_NOTE {
         if let Ok(note) = parse_favorite_note(&request.xml) {
             for tag_id in note.tag_ids {
                 tx.execute(
@@ -542,6 +538,7 @@ fn add_item(
                 )?;
             }
         }
+        media::maybe_store_note_body_from_xml(&tx, account, &request.xml);
     }
     let added_bytes = (request.xml.len() as i64).max(1024);
     tx.execute(
@@ -673,6 +670,9 @@ fn edit_item(db: &mut Connection, account: &str, id: u32, xml: &str) -> Result<F
             i64::from(next_seq),
         ],
     )?;
+    if item_type == ITEM_TYPE_NOTE {
+        media::maybe_store_note_body_from_xml(&tx, account, xml);
+    }
     append_item_change(&tx, account, id, item_type, 0, update_time, next_seq)?;
     let server_xml = with_tag_list(xml, &tags);
     let device_id = incoming_note.map_or_else(String::new, |note| note.device_id);
@@ -738,61 +738,10 @@ fn delete_items(db: &mut Connection, account: &str, ids: &[u32]) -> Result<Favor
     })
 }
 
-fn check_fast_upload(
-    db: &Connection,
-    account: &str,
-    checks: &[FavoriteFastUploadCheck],
-) -> Result<Vec<FavoriteFastUploadResult>> {
-    let mut results = Vec::with_capacity(checks.len());
-    for check in checks {
-        let found: Option<(String, String)> = db
-            .query_row(
-                "SELECT file_id, aes_key FROM favorite_uploads \
-                 WHERE account=?1 AND full_md5=?2 AND size=?3 LIMIT 1",
-                params![account, check.digest.full_md5, i64::from(check.digest.size)],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let (file_id, aes_key) = found.unwrap_or_default();
-        results.push(FavoriteFastUploadResult {
-            data_id: check.data_id.clone(),
-            file_id,
-            aes_key,
-            status: 0,
-        });
-    }
-    Ok(results)
-}
-
-fn upload_file(
-    db: &Connection,
-    account: &str,
-    file_type: FavoriteFileType,
-    file_key: &str,
-    aes_key_hex: &str,
-    digest: FavoriteFileDigest,
-) -> Result<FavoriteCdnFile> {
-    let file_id = format!("simfav_{}_{file_key}", file_type.code());
-    db.execute(
-        "INSERT OR REPLACE INTO favorite_uploads(\
-             account, file_key, file_id, aes_key, full_md5, size\
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            account,
-            file_key,
-            file_id,
-            aes_key_hex,
-            digest.full_md5,
-            i64::from(digest.size),
-        ],
-    )?;
-    Ok(FavoriteCdnFile {
-        url: file_id,
-        key: aes_key_hex.to_owned(),
-        digest,
-    })
-}
-
 #[cfg(test)]
 #[path = "favorites_engine_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "favorites_media_tests.rs"]
+mod media_tests;

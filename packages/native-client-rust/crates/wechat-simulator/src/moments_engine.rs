@@ -14,7 +14,7 @@ use wechat_protocol::moments::{SnsActionKind, SyncItem, SYNC_CMD_ACTION_GROUP, S
 #[path = "moments_media_fixture.rs"]
 mod media_fixture;
 
-pub(super) use media_fixture::SeedPost;
+pub(super) use media_fixture::{render_jpeg, render_png, SeedPost};
 
 /// The Moments stream's ID in the shared sync key. WeChat assigns Moments key
 /// IDs; this one is synthetic.

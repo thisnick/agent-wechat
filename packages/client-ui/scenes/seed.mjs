@@ -306,9 +306,14 @@ export function seeder(stack, { templates } = {}) {
       );
     },
     /** Populates synthetic Favorites items, tags and quota and waits for the hub to sync them. */
-    async seedFavorites() {
-      const seeded = await stack.control({ op: "seed_favorites", account: ACCOUNT.id, notify: true });
-      const expectedItems = Array.isArray(seeded?.itemIds) ? seeded.itemIds.length : 6;
+    async seedFavorites({ includeMedia = false } = {}) {
+      const seeded = await stack.control({
+        op: "seed_favorites",
+        account: ACCOUNT.id,
+        notify: true,
+        ...(includeMedia ? { include_media: true } : {}),
+      });
+      const expectedItems = Array.isArray(seeded?.itemIds) ? seeded.itemIds.length : includeMedia ? 8 : 6;
       const expectedTags = Array.isArray(seeded?.tagIds) ? seeded.tagIds.length : 3;
       const page = await until(
         "seeded favorites to sync",
