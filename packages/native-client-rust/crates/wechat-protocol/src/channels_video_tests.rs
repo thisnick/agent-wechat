@@ -723,3 +723,20 @@ async fn stream_range_maps_404_410_to_unavailable_rejects_bad_container_and_hand
     assert_eq!(ok_sink.bytes, small_mp4);
     assert_eq!(ok_sink.head.unwrap().status, 200);
 }
+
+#[test]
+fn validate_leading_video_container_handles_u64_max_largesize_without_overflow() {
+    // Valid 24-byte ftyp box followed by a 64-bit largesize box whose size would wrap u64.
+    let mut prefix = Vec::new();
+    prefix.extend_from_slice(&24u32.to_be_bytes());
+    prefix.extend_from_slice(b"ftyp");
+    prefix.extend_from_slice(b"isom");
+    prefix.extend_from_slice(&0u32.to_be_bytes());
+    prefix.extend_from_slice(b"isommp41");
+    prefix.extend_from_slice(&1u32.to_be_bytes());
+    prefix.extend_from_slice(b"mdat");
+    prefix.extend_from_slice(&(u64::MAX - 4).to_be_bytes());
+    let media_type = validate_leading_video_container(&prefix, None, false).unwrap();
+    assert_eq!(media_type, "video/mp4");
+    assert!(validate_leading_video_container(&prefix, Some(1024), false).is_err());
+}

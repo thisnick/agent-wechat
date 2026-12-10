@@ -200,14 +200,14 @@ export const favoritesScenes = [
       await expect(detail.getByRole("heading", { name: "Marin Headlands Sunset" })).toBeVisible();
       await expect(detail.getByRole("button", { name: "Open photo" })).toBeVisible();
       await waitForLoadedImages(page, ".fav-detail-card .fav-photo-card img", 1, expect);
-      await expect(detail.locator(".fav-photo-bar")).toHaveCount(0);
+      await expect(detail.locator(".fav-photo-bar").getByRole("button", { name: "Download" })).toBeVisible();
       await waitForDesktopSidebarThumbs(page, expect);
     },
   },
   {
     name: "favorites-photo-lightbox",
     route: "favorite",
-    description: "Full-screen Favorites photo lightbox with loaded stage image, filmstrip thumbnail and Save action.",
+    description: "Full-screen Favorites photo lightbox with loaded stage image, filmstrip thumbnail and Download action.",
     viewports: ["desktop"],
     setup: favoritesMediaWorld,
     target: (world) => ({ account: ACCOUNT.id, favorite: world.photoFavoriteId }),
@@ -216,7 +216,7 @@ export const favoritesScenes = [
       await expect(detail.getByRole("heading", { name: "Marin Headlands Sunset" })).toBeVisible();
       await expect(detail.getByRole("button", { name: "Open photo" })).toBeVisible();
       await waitForLoadedImages(page, ".fav-detail-card .fav-photo-card img", 1, expect);
-      await expect(detail.locator(".fav-photo-bar")).toHaveCount(0);
+      await expect(detail.locator(".fav-photo-bar").getByRole("button", { name: "Download" })).toBeVisible();
       await waitForDesktopSidebarThumbs(page, expect);
     },
     actions: async ({ page, expect }) => {
@@ -224,7 +224,7 @@ export const favoritesScenes = [
       const viewer = page.locator("dialog.photo-viewer");
       await expect(viewer).toBeVisible();
       await expect(viewer.getByText("marin-headlands-sunset.jpg")).toBeVisible();
-      await expect(viewer.getByRole("button", { name: "Save" })).toBeVisible();
+      await expect(viewer.getByRole("button", { name: "Download" })).toBeVisible();
       await waitForLoadedImages(page, "dialog.photo-viewer .photo-viewer-body img.media-preview", 1, expect);
       await waitForLoadedImages(page, "dialog.photo-viewer .photo-thumbnail img.media-preview", 1, expect);
     },
@@ -244,7 +244,7 @@ export const favoritesScenes = [
       await expect(rich).toBeVisible();
       await expect(rich.getByText("Attached the printable ridge route sheet for next weekend.")).toBeVisible();
       await waitForLoadedImages(page, ".fav-note-rich .fav-note-inline-attachment .fav-photo-card img", 1, expect);
-      await expect(rich.locator(".fav-photo-bar")).toHaveCount(0);
+      await expect(rich.locator(".fav-photo-bar").getByRole("button", { name: "Download" })).toBeVisible();
       const fileCard = rich.locator(".fav-note-inline-attachment .fav-file-card");
       await expect(fileCard).toBeVisible();
       await expect(fileCard.getByText("ridge-route-notes.pdf")).toBeVisible();

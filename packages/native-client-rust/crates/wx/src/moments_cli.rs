@@ -261,7 +261,7 @@ pub(crate) async fn fetch_moment_media_to_tempfile(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    let (temp, byte_length) = media_cli::stream_asset_to_tempfile(
+    let (temp, byte_length) = stream_moment_media_to_tempfile(
         parent,
         response,
         MAX_DOWNLOAD_MEDIA_BYTES,
@@ -274,6 +274,57 @@ pub(crate) async fn fetch_moment_media_to_tempfile(
         byte_length,
         media_type,
     })
+}
+
+/// Streams a Moments media response directly into a private temporary file in `parent`.
+/// Verifies SHA-256 when `etag` is a 64-hex digest; streamed Channels and large cached
+/// videos use opaque ETags (and may omit `Content-Length`), so those still enforce
+/// `0 < size <= limit` and exact `Content-Length` match when provided.
+async fn stream_moment_media_to_tempfile(
+    parent: &Path,
+    response: reqwest::Response,
+    limit: u64,
+    expected_bytes: Option<u64>,
+    etag: Option<&str>,
+) -> Result<(tempfile::NamedTempFile, u64)> {
+    use futures_util::StreamExt;
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let expected = match expected_bytes {
+        Some(n) if n > 0 && n <= limit => Some(n),
+        Some(_) => bail!("invalid media size"),
+        None => None,
+    };
+    let expected_sha256 =
+        etag.filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let mut temp = wechat_platform::private_tempfile_in(parent, ".wx-media-output-")?;
+    let mut stream = response.bytes_stream();
+    let mut hash = expected_sha256.map(|_| Sha256::new());
+    let mut size = 0u64;
+    let max_bytes = expected.unwrap_or(limit);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        size = size
+            .checked_add(chunk.len() as u64)
+            .context("media size overflow")?;
+        if size > max_bytes {
+            bail!("media integrity check failed");
+        }
+        if let Some(hasher) = hash.as_mut() {
+            hasher.update(&chunk);
+        }
+        temp.write_all(&chunk)?;
+    }
+    if size == 0 || expected.is_some_and(|n| size != n) {
+        bail!("media integrity check failed");
+    }
+    if let (Some(expected_hex), Some(hasher)) = (expected_sha256, hash) {
+        if !format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(expected_hex) {
+            bail!("media integrity check failed");
+        }
+    }
+    temp.as_file().sync_all()?;
+    Ok((temp, size))
 }
 
 pub(super) async fn run(

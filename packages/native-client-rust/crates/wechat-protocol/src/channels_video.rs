@@ -512,14 +512,21 @@ fn validate_leading_video_container(
                 "invalid_video_source"
             );
             file_type = true;
-            if (offset as u64) + size <= prefix.len() as u64 {
+            if (offset as u64)
+                .checked_add(size)
+                .is_some_and(|end| end <= prefix.len() as u64)
+            {
                 content_type = Some(inspect_ftyp_box(&prefix[offset..offset + size as usize])?);
             } else {
                 content_type = Some("video/mp4");
                 break;
             }
         }
-        if size32 == 0 || (offset as u64) + size > prefix.len() as u64 {
+        if size32 == 0
+            || (offset as u64)
+                .checked_add(size)
+                .is_none_or(|end| end > prefix.len() as u64)
+        {
             break;
         }
         offset += size as usize;

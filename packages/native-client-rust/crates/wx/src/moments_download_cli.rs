@@ -203,6 +203,11 @@ pub async fn run_download(r: &Remote, args: MomentDownloadArgs) -> Result<Value>
     let stage_dir = downloads_cli::create_staging_dir(&initial_dest)?;
     let interrupted = download_planned_items(r, &mut groups, args.thumb, stage_dir.path()).await?;
     if interrupted {
+        for group in &mut groups {
+            for item in &mut group.items {
+                item.staged_temp = None;
+            }
+        }
         drop(stage_dir);
         outcome::set_exit(130);
         let result = MomentDownloadResult {

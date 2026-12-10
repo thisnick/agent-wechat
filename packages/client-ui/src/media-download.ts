@@ -53,7 +53,21 @@ const CONTENT_TYPE_EXTENSIONS: Record<string, string> = {
   "text/html": ".html",
 };
 
-const MAX_FILENAME_LENGTH = 180;
+const MAX_FILENAME_BYTES = 180;
+const UTF8_ENCODER = new TextEncoder();
+
+function truncateUtf8Bytes(input: string, maxBytes: number): string {
+  if (UTF8_ENCODER.encode(input).length <= maxBytes) return input;
+  let result = "";
+  let bytes = 0;
+  for (const ch of input) {
+    const chBytes = UTF8_ENCODER.encode(ch).length;
+    if (bytes + chBytes > maxBytes) break;
+    result += ch;
+    bytes += chBytes;
+  }
+  return result.trim();
+}
 const DEFAULT_REVOKE_DELAY_MS = 30_000;
 const DEFAULT_MULTI_DOWNLOAD_DELAY_MS = 250;
 
@@ -83,13 +97,17 @@ export function sanitizeFilename(raw: string): string {
     .replace(/\.+$/, "")
     .trim();
   if (!cleaned || cleaned === "." || cleaned === "..") return "";
-  if (cleaned.length <= MAX_FILENAME_LENGTH) return cleaned;
+  if (UTF8_ENCODER.encode(cleaned).length <= MAX_FILENAME_BYTES) return cleaned;
   const dot = cleaned.lastIndexOf(".");
-  if (dot > 0 && cleaned.length - dot <= 10) {
+  if (dot > 0) {
     const ext = cleaned.slice(dot);
-    return `${cleaned.slice(0, MAX_FILENAME_LENGTH - ext.length)}${ext}`;
+    const extBytes = UTF8_ENCODER.encode(ext).length;
+    if (extBytes <= 10 && extBytes < MAX_FILENAME_BYTES) {
+      const stem = truncateUtf8Bytes(cleaned.slice(0, dot), MAX_FILENAME_BYTES - extBytes);
+      return stem ? `${stem}${ext}` : truncateUtf8Bytes(cleaned, MAX_FILENAME_BYTES);
+    }
   }
-  return cleaned.slice(0, MAX_FILENAME_LENGTH);
+  return truncateUtf8Bytes(cleaned, MAX_FILENAME_BYTES);
 }
 
 function sanitizeIdFragment(raw: string): string {
@@ -292,6 +310,11 @@ export async function saveMediaToDisk(options: SaveMediaToDiskOptions): Promise<
   return true;
 }
 
+/** Whether a Moments media item offers downloadable bytes (excludes videos whose full copy is not offered). */
+export function isMomentMediaDownloadable(item: Pick<MomentMediaItem, "kind" | "full">): boolean {
+  return item.kind !== "video" || item.full !== false;
+}
+
 /** Choose the download variant for a Moments media item without asking for an unoffered full copy on share-card thumbnails. */
 export function momentMediaDownloadVariant(item: Pick<MomentMediaItem, "kind" | "full">): "full" | "thumb" {
   return item.kind === "image" && item.full === false ? "thumb" : "full";
@@ -299,17 +322,18 @@ export function momentMediaDownloadVariant(item: Pick<MomentMediaItem, "kind" | 
 
 export type MomentPostDownloadAction = { kind: "all"; count: number } | { kind: "single"; mediaKind: "image" | "video" };
 
-/** Describe the overflow-menu download action for a Moments post (`null` when the post has no media). */
+/** Describe the overflow-menu download action for a Moments post (`null` when the post has no downloadable media). */
 export function momentPostDownloadAction(post: Pick<Moment, "media">): MomentPostDownloadAction | null {
-  if (post.media.length === 0) return null;
-  if (post.media.length > 1) return { kind: "all", count: post.media.length };
-  const first = post.media[0];
+  const downloadable = post.media.filter(isMomentMediaDownloadable);
+  if (downloadable.length === 0) return null;
+  if (downloadable.length > 1) return { kind: "all", count: downloadable.length };
+  const first = downloadable[0];
   return first ? { kind: "single", mediaKind: first.kind } : null;
 }
 
 /** Whether a `MomentPostCard` should render its `...` overflow menu button. */
 export function momentPostHasOverflowMenu(post: Pick<Moment, "media">, mode: "feed" | "detail", isOwnPost: boolean): boolean {
-  return mode === "feed" || isOwnPost || post.media.length > 0;
+  return mode === "feed" || isOwnPost || post.media.some(isMomentMediaDownloadable);
 }
 
 export type DownloadAllProgress = {
@@ -353,7 +377,7 @@ export async function downloadAllMomentMedia(options: DownloadAllMomentOptions):
     isDesktop: desktopOverride,
     saveFn = saveMediaToDisk,
   } = options;
-  const items = post.media;
+  const items = post.media.filter(isMomentMediaDownloadable);
   const useDesktop = desktopOverride ?? desktop;
   let saved = 0;
   let cancelled = 0;

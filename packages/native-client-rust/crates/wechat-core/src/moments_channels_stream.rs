@@ -510,7 +510,11 @@ impl Core {
         if source.total_bytes.is_none() {
             match probe_channels_head(&source.media, &**http).await {
                 Ok(head) => {
-                    let discovered = head.total_bytes.or(head.content_length);
+                    let discovered = head.total_bytes.or_else(|| {
+                        (head.status == 200)
+                            .then_some(head.content_length)
+                            .flatten()
+                    });
                     self.update_channels_source_meta(
                         account,
                         object_id,
@@ -582,7 +586,10 @@ impl Core {
                     );
                     let final_range = if head.status == 206 {
                         match trim_if_partial {
-                            Some(trimmed) => Some((0, trimmed.saturating_sub(1))),
+                            Some(trimmed) => Some((
+                                0,
+                                trimmed.saturating_sub(1).min(head.end.unwrap_or(u64::MAX)),
+                            )),
                             None => Some((head.start, head.end.unwrap_or(head.start))),
                         }
                     } else {

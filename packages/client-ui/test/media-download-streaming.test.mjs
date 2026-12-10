@@ -407,4 +407,17 @@ test("MomentPostCard overflow menu model exposes Download photo, Download video,
   assert.equal(momentMediaDownloadVariant(singlePhoto.media[0]), "full");
   assert.equal(momentMediaDownloadVariant(shareCardCover.media[0]), "thumb");
   assert.equal(momentMediaDownloadVariant(videoPost.media[0]), "full");
+
+  // Unoffered full video (`full: false`) is never offered for overflow-menu download or Download all.
+  const unofferedVideo = { media: [{ index: 0, kind: "video", full: false }] };
+  assert.equal(momentPostDownloadAction(unofferedVideo), null);
+  assert.equal(momentPostHasOverflowMenu(unofferedVideo, "detail", false), false);
+});
+
+test("sanitizeFilename caps UTF-8 byte length for CJK filenames and collapses double dots", () => {
+  const longCjk = `${"中文文件名测试".repeat(25)}..backup.mp4`;
+  const cleaned = sanitizeFilename(longCjk);
+  assert.ok(cleaned.endsWith(".mp4"), `expected .mp4 suffix, got ${cleaned}`);
+  assert.ok(!cleaned.includes(".."), `unexpected .. in ${cleaned}`);
+  assert.ok(new TextEncoder().encode(cleaned).length <= 180);
 });

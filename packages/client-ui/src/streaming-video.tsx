@@ -131,11 +131,16 @@ export function StreamingVideo({
         autoPlay={autoPlay}
         preload={preload}
         aria-label={ariaLabel}
-        onLoadStart={() => setBufferingKey(instanceKey)}
+        onLoadStart={() => {
+          if (autoPlay) setBufferingKey(instanceKey);
+        }}
         onWaiting={() => setBufferingKey(instanceKey)}
+        onLoadedMetadata={() => setBufferingKey("")}
         onLoadedData={() => setBufferingKey("")}
         onCanPlay={() => setBufferingKey("")}
         onPlaying={() => setBufferingKey("")}
+        onSuspend={() => setBufferingKey("")}
+        onPause={() => setBufferingKey("")}
         onError={() => {
           setBufferingKey("");
           setErrorKey(instanceKey);

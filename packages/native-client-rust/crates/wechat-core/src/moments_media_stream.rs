@@ -223,28 +223,13 @@ impl Core {
         let located = self
             .read(account, move |core| {
                 let (location, _) = core.profile_location_keys(&a)?;
-                let full = location.root().join(&rel);
-                let Ok(meta) = std::fs::symlink_metadata(&full) else {
-                    return Ok(None);
-                };
-                if !meta.file_type().is_file() {
-                    return Ok(None);
-                }
-                let len = meta.len();
-                if len <= DISK_STREAM_THRESHOLD_BYTES
-                    || len > wechat_profile::MAX_MOMENT_VIDEO_BYTES as u64
-                {
-                    return Ok(None);
-                }
-                let mtime_nanos = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0u128, |d| d.as_nanos());
-                Ok(Some((full, len, mtime_nanos)))
+                Ok(open_cached_moment_video_file(
+                    location.root(),
+                    std::path::Path::new(&rel),
+                ))
             })
             .await?;
-        let Some((path, total, mtime_nanos)) = located else {
+        let Some((file, total, mtime_nanos)) = located else {
             return Ok(None);
         };
         let etag = format!("\"sns-video-{}-{}-{total}-{mtime_nanos}\"", post.id, index);
@@ -279,7 +264,7 @@ impl Core {
                 Some((start, end)) => (start, end - start + 1),
                 None => (0, total),
             };
-            spawn_disk_range_reader(path, start, len_to_read, tx);
+            spawn_disk_range_reader(tokio::fs::File::from_std(file), start, len_to_read, tx);
         }
         Ok(Some(MomentMediaStream::Stream(MomentStreamBody {
             content_type: "video/mp4".to_owned(),
@@ -291,20 +276,61 @@ impl Core {
     }
 }
 
+/// Open a cached Moments video file safely under `root`: rejects any symlink along
+/// intermediate or leaf path components, opens once with `O_NOFOLLOW | O_CLOEXEC`,
+/// and checks size/type against the opened descriptor to avoid TOCTOU re-opens.
+fn open_cached_moment_video_file(
+    root: &std::path::Path,
+    relative: &std::path::Path,
+) -> Option<(std::fs::File, u64, u128)> {
+    let mut here = root.to_path_buf();
+    let components: Vec<_> = relative.components().collect();
+    if components.is_empty() {
+        return None;
+    }
+    for (idx, component) in components.iter().enumerate() {
+        let std::path::Component::Normal(part) = component else {
+            return None;
+        };
+        here.push(part);
+        let meta = std::fs::symlink_metadata(&here).ok()?;
+        let is_leaf = idx + 1 == components.len();
+        if wechat_platform::is_link(&meta)
+            || if is_leaf {
+                !meta.is_file()
+            } else {
+                !meta.is_dir()
+            }
+        {
+            return None;
+        }
+    }
+    let mut options = wechat_platform::OpenOptions::new();
+    options.read(true).custom_flags(wechat_platform::NOFOLLOW);
+    let file = options.open(&here).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let len = meta.len();
+    if len <= DISK_STREAM_THRESHOLD_BYTES || len > wechat_profile::MAX_MOMENT_VIDEO_BYTES as u64 {
+        return None;
+    }
+    let mtime_nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0u128, |d| d.as_nanos());
+    Some((file, len, mtime_nanos))
+}
+
 fn spawn_disk_range_reader(
-    path: std::path::PathBuf,
+    mut file: tokio::fs::File,
     start: u64,
     len_to_read: u64,
     tx: tokio::sync::mpsc::Sender<std::io::Result<Vec<u8>>>,
 ) {
     tokio::spawn(async move {
-        let mut file = match tokio::fs::File::open(&path).await {
-            Ok(file) => file,
-            Err(error) => {
-                let _ = tx.send(Err(error)).await;
-                return;
-            }
-        };
         if start > 0 {
             if let Err(error) = file.seek(std::io::SeekFrom::Start(start)).await {
                 let _ = tx.send(Err(error)).await;

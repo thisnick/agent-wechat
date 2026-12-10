@@ -30,6 +30,11 @@ enum MockMediaReply {
         body: Vec<u8>,
         etag_override: Option<String>,
     },
+    Chunked {
+        content_type: String,
+        body: Vec<u8>,
+        etag: String,
+    },
     Error {
         status: StatusCode,
         code: &'static str,
@@ -205,6 +210,20 @@ async fn handle_get_moment_media(
                 body.clone(),
             )
                 .into_response()
+        }
+        Some(MockMediaReply::Chunked {
+            content_type,
+            body,
+            etag,
+        }) => {
+            let chunk = axum::body::Bytes::from(body.clone());
+            let stream = futures_util::stream::once(async move { Ok::<_, std::io::Error>(chunk) });
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, content_type.clone())
+                .header(header::ETAG, etag.clone())
+                .body(axum::body::Body::from_stream(stream))
+                .unwrap()
         }
         Some(MockMediaReply::Error { status, code }) => {
             (*status, Json(json!({"error": {"code": code}}))).into_response()
@@ -1005,6 +1024,65 @@ async fn moments_download_aborts_immediately_on_auth_errors() {
     assert_eq!(outcome::classify(&err).0, 5);
     assert_eq!(content_calls.load(Ordering::SeqCst), 1);
     assert!(!out.exists());
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn moments_media_and_download_accept_streaming_etags_and_chunked_responses() {
+    let mut mock = MockMomentsServer::default();
+    let channels_bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp41channels-stream";
+    let chunked_bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp41chunked-stream";
+    mock.add_moment(make_moment(
+        "401",
+        "wxid_ch",
+        Some("Creator"),
+        MomentKind::Channels,
+        vec![media_item(0, MomentMediaKind::Video, true)],
+        false,
+    ));
+    mock.media.insert(
+        ("401".into(), 0, "full".into()),
+        MockMediaReply::Bytes {
+            content_type: "video/mp4".into(),
+            body: channels_bytes.to_vec(),
+            etag_override: Some(format!("\"channels-401-{}\"", channels_bytes.len())),
+        },
+    );
+    mock.add_moment(make_moment(
+        "402",
+        "wxid_ch2",
+        Some("Chunked"),
+        MomentKind::Channels,
+        vec![media_item(0, MomentMediaKind::Video, true)],
+        false,
+    ));
+    mock.media.insert(
+        ("402".into(), 0, "full".into()),
+        MockMediaReply::Chunked {
+            content_type: "video/mp4".into(),
+            body: chunked_bytes.to_vec(),
+            etag: "\"channels-402\"".into(),
+        },
+    );
+    let (remote, server) = start_mock_server(mock).await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    // `wx moments media` succeeds with non-SHA-256 Channels ETag + Content-Length.
+    let single_out = tmp.path().join("channels-401.mp4");
+    save_media(&remote, "401", 0, false, single_out.clone())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&single_out).unwrap(), channels_bytes);
+
+    // `wx moments download` succeeds on chunked response with no Content-Length and opaque ETag.
+    let chunked_out = tmp.path().join("channels-402.mp4");
+    let dl_res = run_download(&remote, dl_args(&["402"], Some(chunked_out.clone())))
+        .await
+        .unwrap();
+    assert_eq!(dl_res["state"], "ready");
+    assert_eq!(outcome::result_exit(&dl_res), 0);
+    assert_eq!(std::fs::read(&chunked_out).unwrap(), chunked_bytes);
 
     server.abort();
 }
