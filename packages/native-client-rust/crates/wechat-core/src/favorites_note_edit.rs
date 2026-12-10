@@ -494,28 +494,29 @@ impl Core {
             _ => {}
         }
         let owned = account.to_owned();
-        let change = self.read(account, move |view| {
-            let stored = view.profile_reader_owned(&owned)?.favorite_item(id)?;
-            let applied = stored
-                .and_then(|item| parse_favorite_note(&item.content).ok())
-                .is_some_and(|note| {
-                    note.matches_edit(
-                        &identity.device_id,
-                        identity.version,
-                        &identity.body_data_id,
-                        &identity.body_full_md5,
-                    )
-                });
-            Ok(note_outcome(
-                id,
-                if applied {
-                    FavoriteNoteChangeOutcome::Applied
-                } else {
-                    FavoriteNoteChangeOutcome::Unconfirmed
-                },
-            ))
-        })
-        .await?;
+        let change = self
+            .read(account, move |view| {
+                let stored = view.profile_reader_owned(&owned)?.favorite_item(id)?;
+                let applied = stored
+                    .and_then(|item| parse_favorite_note(&item.content).ok())
+                    .is_some_and(|note| {
+                        note.matches_edit(
+                            &identity.device_id,
+                            identity.version,
+                            &identity.body_data_id,
+                            &identity.body_full_md5,
+                        )
+                    });
+                Ok(note_outcome(
+                    id,
+                    if applied {
+                        FavoriteNoteChangeOutcome::Applied
+                    } else {
+                        FavoriteNoteChangeOutcome::Unconfirmed
+                    },
+                ))
+            })
+            .await?;
         // As for an answered edit: an applied edit ends the note's earlier
         // conflicts (cleanup only).
         if change.outcome == FavoriteNoteChangeOutcome::Applied {
