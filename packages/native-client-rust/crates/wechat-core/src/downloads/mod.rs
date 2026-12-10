@@ -4,7 +4,7 @@
 //! in a bounded, TTL-evicted in-memory registry on [`CoreShared`], invalidated on logout
 //! or ownership-generation changes, and `/content` streams verified media bytes directly
 //! in 64 KiB chunks.
-mod candidates;
+pub(crate) mod candidates;
 mod finalize;
 mod plan;
 mod registry;

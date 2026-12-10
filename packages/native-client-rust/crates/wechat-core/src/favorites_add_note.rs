@@ -20,16 +20,35 @@
 //! never handed to transport, or the session was refused), the note's row
 //! is removed: no later add finds it by its random source ID, so it would
 //! only wait to be sent as a second copy of a note the caller adds again.
+use super::super::note_media::{
+    new_note_media_item, validate_note_input, PreparedNoteBlock, PreparedNoteMedia,
+    ValidatedNoteInput,
+};
 use super::*;
+use std::collections::BTreeSet;
 use wechat_protocol::favorites::{
     favorite_file_key, favorite_note_body_digest, favorite_note_device_id, favorite_note_source_id,
-    FavoriteFastUploadCheck, FavoriteFileType, FavoriteNoteItem, PreparedFavoriteUpload,
-    NOTE_LINE_LIMIT, NOTE_TEXT_LIMIT,
+    next_favorite_note_html_id, FavoriteFastUploadCheck, FavoriteFileType, FavoriteNoteItem,
+    FavoriteNotePart, FavoriteRichNoteItem, PreparedFavoriteSource, NOTE_LINE_LIMIT,
+    NOTE_TEXT_LIMIT,
 };
 
 /// A random number for an ID.
 fn random() -> u32 {
     uuid::Uuid::new_v4().as_u128() as u32
+}
+
+/// Generate a data item ID distinct from every ID in `used`.
+pub(in crate::runtime::favorites) fn unique_data_id(
+    now: u64,
+    used: &mut BTreeSet<String>,
+) -> String {
+    loop {
+        let id = favorite_data_id(now, random());
+        if used.insert(id.clone()) {
+            return id;
+        }
+    }
 }
 
 /// Refuse a note's text the official editor would not hold: no line with
@@ -83,17 +102,74 @@ pub(super) fn note_draft(text: &str, state: &AccountState) -> Result<AddDraft> {
     })
 }
 
+/// The draft of a new rich note (ordered text and media blocks): its IDs,
+/// device, time and unplaced media shells, paired with the prepared media bytes
+/// in body order.
+pub(super) fn rich_note_draft(
+    prepared: &[PreparedNoteBlock],
+    state: &AccountState,
+) -> Result<(AddDraft, Vec<Option<PreparedNoteMedia>>)> {
+    let now = now_ms();
+    let source_id = favorite_note_source_id(now, random());
+    let mut used_data_ids = BTreeSet::new();
+    let body_data_id = unique_data_id(now, &mut used_data_ids);
+    let text_data_id = unique_data_id(now, &mut used_data_ids);
+    let mut used_html_ids = BTreeSet::new();
+    let mut parts = Vec::with_capacity(prepared.len());
+    let mut media_bytes = Vec::new();
+    for block in prepared {
+        match block {
+            PreparedNoteBlock::Text(text) => parts.push(FavoriteNotePart::Text(text.clone())),
+            PreparedNoteBlock::NewMedia(media) => {
+                let data_id = unique_data_id(now, &mut used_data_ids);
+                let html_id = next_favorite_note_html_id(used_html_ids.iter().map(String::as_str));
+                used_html_ids.insert(html_id.clone());
+                let item = new_note_media_item(media, data_id, html_id);
+                parts.push(FavoriteNotePart::Media(Box::new(item)));
+                media_bytes.push(Some(media.as_ref().clone()));
+            }
+            PreparedNoteBlock::Existing(_) => bail!(codes::INVALID_FAVORITE_NOTE),
+        }
+    }
+    let item = FavoriteRichNoteItem {
+        parts,
+        own_username: state.own_username.clone(),
+        device_id: favorite_note_device_id(&state.device.device_id)?,
+        source_id: source_id.clone(),
+        created_at: wechat_protocol::wire::unix_time()?,
+        version: 1,
+        body_data_id,
+        body: None,
+        text_data_id,
+    };
+    Ok((
+        AddDraft {
+            item: AddItem::RichNote(Box::new(item)),
+            source_id,
+        },
+        media_bytes,
+    ))
+}
+
 impl Core {
-    /// Make a note of plain text in Favorites, as the official client's note
-    /// editor does. Each call makes a new note, even for the same text.
-    pub async fn add_favorite_note(
+    /// Make a note in Favorites from either plain `text` or an ordered `blocks`
+    /// list (text, pictures, videos and files), as the official client's note
+    /// editor does. Each call makes a new note.
+    pub async fn add_favorite_note_input(
         self: &Arc<Self>,
         account: &str,
-        text: &str,
+        input: &FavoriteNoteInput,
     ) -> Result<FavoriteAdd> {
-        check_note_text(text)?;
-        self.add_favorite_from(account, AddSource::Note(text.to_owned()))
-            .await
+        match validate_note_input(input, false)? {
+            ValidatedNoteInput::Text(text) => {
+                self.add_favorite_from(account, AddSource::Note(text.to_owned()))
+                    .await
+            }
+            ValidatedNoteInput::Blocks(blocks) => {
+                self.add_favorite_from(account, AddSource::RichNote(blocks.to_vec()))
+                    .await
+            }
+        }
     }
 
     /// Put a note's body file on the Favorites CDN and name it in the note,
@@ -129,7 +205,7 @@ impl Core {
             Some(file) => file,
             None => {
                 let key = favorite_file_key(&item.body_data_id, &digest.full_md5, false);
-                let prepared = PreparedFavoriteUpload::prepare(
+                let prepared = PreparedFavoriteSource::from_bytes(
                     html.as_bytes(),
                     FavoriteFileType::Image,
                     &key,

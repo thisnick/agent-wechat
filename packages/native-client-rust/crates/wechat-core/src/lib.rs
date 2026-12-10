@@ -75,6 +75,8 @@ pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
 pub use mention_send::{TextMentionPosition, TextMentions};
+/// Official per-file size limit for Favorites notes (200 MiB).
+pub use wechat_protocol::favorites::NOTE_FILE_SIZE_LIMIT as FAVORITE_NOTE_FILE_SIZE_LIMIT;
 /// What to do with a received transfer, for [`Core::act_on_transfer`].
 pub use wechat_protocol::payments::TransferAction;
 mod transfer_result;

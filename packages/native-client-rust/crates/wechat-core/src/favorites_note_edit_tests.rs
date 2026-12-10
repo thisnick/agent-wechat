@@ -11,13 +11,40 @@ use wechat_protocol::{
         favorite_note_body_digest, favorite_note_html, parse_favorite_note, FavoriteAddReply,
         FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile, FavoriteEditReply,
         FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteItemChange, FavoriteObject,
-        FavoriteTagChange, FavoritesInfo, PreparedFavoriteUpload, ADD_MISSING_FILES,
+        FavoriteTagChange, FavoritesInfo, PreparedFavoriteSource, ADD_MISSING_FILES,
         EDIT_VERSION_CONFLICT,
     },
     protobuf as p,
 };
 
 const NOTE_ID: u32 = 7;
+
+/// Edits a note's plain text through the entry point the API uses, so tests
+/// exercise the same path as `PUT /favorites/{id}/note` with `{"text": ...}`.
+trait EditNoteText {
+    async fn edit_favorite_note(
+        &self,
+        account: &str,
+        id: u32,
+        text: &str,
+    ) -> Result<FavoriteNoteChange>;
+}
+
+impl EditNoteText for Arc<Core> {
+    async fn edit_favorite_note(
+        &self,
+        account: &str,
+        id: u32,
+        text: &str,
+    ) -> Result<FavoriteNoteChange> {
+        let input = crate::FavoriteNoteInput {
+            text: Some(text.to_owned()),
+            blocks: None,
+        };
+        self.edit_favorite_note_input(account, id, &input).await
+    }
+}
+
 const SOURCE: &str = "65a89896fc06f30051299549562a4c70";
 const OTHER_DEVICE: &str = "b3RoZXItZGV2aWNlLWlkLTE=";
 
@@ -90,6 +117,9 @@ struct Server {
     /// Optional hook run during `favorites_upload`, while the account lock is
     /// released.
     on_upload: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// Optional queue of one-shot hooks run on successive `favorites_upload`
+    /// calls while the account lock is released.
+    on_uploads: Mutex<VecDeque<Box<dyn FnOnce() + Send>>>,
     /// Optional hook run during a tag-stream `favorites_sync_page`, while the
     /// account lock is released.
     on_tag_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -112,6 +142,7 @@ impl Default for Server {
             fast_upload_hit: Mutex::default(),
             omit_details: Mutex::default(),
             on_upload: Mutex::default(),
+            on_uploads: Mutex::default(),
             on_tag_sync: Mutex::default(),
             on_add: Mutex::default(),
             next_seq: Mutex::new(60),
@@ -199,8 +230,18 @@ impl Server {
 }
 
 /// The server's copy of a client's XML: the same with the elements the
-/// server adds, without duplicating tag lists already carried by the client.
+/// server adds (`<recommendtaglist>`, tag lists, `<startype>`, `<starbizkey>`),
+/// without duplicating lists already carried by the client.
 fn server_copy(xml: &str) -> String {
+    let xml = if !xml.contains("<recommendtaglist") && xml.contains("</datalist>") {
+        xml.replacen(
+            "</datalist>",
+            "</datalist><recommendtaglist></recommendtaglist>",
+            1,
+        )
+    } else {
+        xml.to_owned()
+    };
     let mut suffix = String::new();
     if !xml.contains("<taglist>") && !xml.contains("<taglist/>") {
         suffix.push_str("<taglist></taglist>");
@@ -373,13 +414,15 @@ impl crate::upstream::Upstream for Server {
     fn favorites_upload(
         &self,
         _: &mut AccountState,
-        prepared: &PreparedFavoriteUpload,
+        prepared: &PreparedFavoriteSource,
     ) -> Result<FavoriteCdnFile> {
         self.sent
             .lock()
             .unwrap()
             .push(Sent::Upload(prepared.digest.size));
         if let Some(hook) = self.on_upload.lock().unwrap().take() {
+            hook();
+        } else if let Some(hook) = self.on_uploads.lock().unwrap().pop_front() {
             hook();
         }
         Ok(FavoriteCdnFile {
@@ -1430,3 +1473,6 @@ async fn only_a_stored_note_of_plain_text_is_edited() {
 
 #[path = "favorites_note_conflict_tests.rs"]
 mod conflict_tests;
+
+#[path = "favorites_note_edit_media_tests.rs"]
+mod media_tests;

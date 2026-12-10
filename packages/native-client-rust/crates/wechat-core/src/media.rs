@@ -23,7 +23,7 @@ use wechat_store::{MediaAssetRecord, MediaJobRecord, OwnedMediaSource};
 #[path = "media_auto.rs"]
 mod automatic;
 #[path = "media_plain.rs"]
-mod plain;
+pub(crate) mod plain;
 #[path = "media_readback.rs"]
 mod readback;
 use plain::{OwnedPayload, Payload, PlainFile};
@@ -2991,7 +2991,7 @@ fn decode_large_send_jpeg(bytes: &[u8]) -> Result<image::DynamicImage> {
     }
     .context(codes::IMAGE_DECODE_FAILED)
 }
-fn fit_jpeg(
+pub(crate) fn fit_jpeg(
     image: &image::DynamicImage,
     max_edge: u32,
     max_bytes: usize,
@@ -3204,24 +3204,8 @@ fn audio_pcm(bytes: &[u8], cancelled: impl FnMut() -> Result<()>) -> Result<Vec<
         .map(|s| i16::from_le_bytes([s[0], s[1]]))
         .collect())
 }
-#[cfg(test)]
-fn video_duration(input: &[u8], mut cancelled: impl FnMut() -> Result<()>) -> Result<u32> {
-    use std::io::Write;
-    cancelled()?;
-    wechat_media::inspect_video_container(input)?;
-    let dir = wechat_platform::private_tempdir("wechat-media-")?;
-    let input_path = dir.path().join("input.bin");
-    let mut source = wechat_platform::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&input_path)?;
-    source.write_all(input)?;
-    drop(source);
-    probe_duration(&input_path, cancelled)
-}
 /// The duration of a video in a private file, which FFprobe reads directly.
-fn video_duration_file(
+pub(crate) fn video_duration_file(
     source: &PlainFile,
     mut cancelled: impl FnMut() -> Result<()>,
 ) -> Result<u32> {
@@ -3326,7 +3310,7 @@ pub(crate) fn video_thumbnail(bytes: &[u8], stop: impl FnMut() -> Result<()>) ->
     Ok(jpeg)
 }
 /// [`video_thumbnail`] for a video in a private file.
-fn video_thumbnail_file(
+pub(crate) fn video_thumbnail_file(
     source: &PlainFile,
     cancelled: impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {

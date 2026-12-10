@@ -374,7 +374,7 @@ pub trait Upstream: Send + Sync {
     fn favorites_upload(
         &self,
         state: &mut AccountState,
-        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         self.media_transport_route(state, None)?
             .upload_favorite(prepared)

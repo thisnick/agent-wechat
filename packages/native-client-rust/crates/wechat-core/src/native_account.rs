@@ -297,6 +297,47 @@ fn mirror<T>(
     }
 }
 
+/// Fetch a fresh [`wechat_protocol::media::CdnConfig`] asynchronously on
+/// `client`, renewing the session once on a media auth rejection.
+async fn load_cdn_config_async(client: &NativeClient) -> Result<wechat_protocol::media::CdnConfig> {
+    let request_once = || async {
+        let mut response = None;
+        let committed = client
+            .request(async |request| {
+                response = Some(request.cdn_config().await);
+                Ok(())
+            })
+            .await;
+        if committed
+            .as_ref()
+            .is_err_and(|error| error.is::<wechat_protocol::AccountPersistenceFailed>())
+        {
+            client.stop()?;
+            return Err(committed.unwrap_err());
+        }
+        match response {
+            Some(result) => result,
+            None => {
+                committed?;
+                bail!("Account request produced no outcome")
+            }
+        }
+    };
+    match request_once().await {
+        Ok(config) => Ok(config),
+        Err(error) if crate::media::is_media_auth_rejected(&error) => {
+            if let Err(renew_error) = client.renew_session("agent-wechat media").await {
+                if renew_error.is::<wechat_protocol::AccountPersistenceFailed>() {
+                    client.stop()?;
+                }
+                return Err(renew_error);
+            }
+            request_once().await
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Name the Channels lookup step for a failure that has no more specific media code, so a
 /// failed job says where it stopped. The code is static; error details stay out of it.
 fn channels_stage(error: anyhow::Error, stage: &'static str) -> anyhow::Error {
@@ -396,6 +437,31 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(favorites_touch(id: u32, update_time: u32) -> wechat_protocol::favorites::FavoriteTouchReply => favorites_touch);
     forward!(favorites_edit(id: u32, xml: &str) -> wechat_protocol::favorites::FavoriteEditReply => favorites_edit);
     forward!(favorites_check_fast_upload(checks: &[wechat_protocol::favorites::FavoriteFastUploadCheck]) -> Vec<wechat_protocol::favorites::FavoriteFastUploadResult> => favorites_check_fast_upload);
+    fn favorites_upload(
+        &self,
+        state: &mut AccountState,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
+    ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
+        let outcome = block_on(async {
+            let mut configuration = load_cdn_config_async(&self.client).await?;
+            let cdn = wechat_protocol::media::CdnClient::new(
+                configuration.clone(),
+                crate::upstream::media::CDN_TIMEOUT,
+            )?;
+            configuration.auth_key.fill(0);
+            cdn.upload_favorite_source_with_refresh_async(
+                prepared,
+                &*self.transport.http,
+                &*self.transport.clock,
+                || load_cdn_config_async(&self.client),
+            )
+            .await
+        });
+        if let Ok(accepted) = self.client.export_account_state() {
+            *state = accepted;
+        }
+        outcome
+    }
     forward!(download_voice(server_id: u64, length: u32, offset: u32) -> wechat_protocol::VoiceChunk => download_voice_chunk);
     forward!(download_app_attach(request: &wechat_protocol::AppAttachRequest) -> wechat_protocol::AppAttachChunk => download_app_attach_chunk);
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);

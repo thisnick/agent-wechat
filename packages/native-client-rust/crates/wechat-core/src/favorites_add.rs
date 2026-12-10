@@ -57,10 +57,12 @@ use wechat_protocol::favorites::{
 #[path = "favorites_add_media.rs"]
 mod media;
 use media::FavoriteMediaBytes;
+pub(super) use media::{found_file, video_seconds};
 
 #[path = "favorites_add_note.rs"]
 mod note;
-pub(super) use note::check_note_text;
+use super::note_media::{PreparedNoteBlock, PreparedNoteMedia};
+pub(super) use note::{check_note_text, unique_data_id};
 
 /// Durable intent of the profile writes an add makes.
 const ADD_INTENT: &str = "favorites-add";
@@ -136,6 +138,15 @@ enum AddSource {
     Text(String),
     /// A note of plain text.
     Note(String),
+    /// A note with ordered text and media blocks.
+    RichNote(Vec<FavoriteNoteBlock>),
+}
+
+/// Prepared media resolved outside the account lock for an add.
+enum PreparedAddMedia {
+    None,
+    Chat(Option<FavoriteMediaBytes>),
+    Note(Vec<PreparedNoteBlock>),
 }
 
 /// The favorite one add builds.
@@ -143,6 +154,7 @@ enum AddItem {
     Chat(Box<FavoriteChatItem>),
     Text(FavoriteTextItem),
     Note(Box<wechat_protocol::favorites::FavoriteNoteItem>),
+    RichNote(Box<wechat_protocol::favorites::FavoriteRichNoteItem>),
 }
 
 impl AddItem {
@@ -151,6 +163,7 @@ impl AddItem {
             Self::Chat(item) => item.xml(),
             Self::Text(item) => item.xml(),
             Self::Note(item) => item.xml(),
+            Self::RichNote(item) => item.xml(),
         }
     }
 
@@ -159,6 +172,7 @@ impl AddItem {
             Self::Chat(item) => item.item_type(),
             Self::Text(item) => item.item_type(),
             Self::Note(item) => item.item_type(),
+            Self::RichNote(item) => item.item_type(),
         }
     }
 
@@ -167,6 +181,7 @@ impl AddItem {
             Self::Chat(item) => item.source.source_type().code(),
             Self::Text(item) => item.source_type().code(),
             Self::Note(item) => item.source_type().code(),
+            Self::RichNote(item) => item.source_type().code(),
         }
     }
 
@@ -176,6 +191,7 @@ impl AddItem {
             Self::Chat(item) => item.source.chat_names(),
             Self::Text(item) => (&item.own_username, ""),
             Self::Note(item) => (&item.own_username, ""),
+            Self::RichNote(item) => (&item.own_username, ""),
         }
     }
 
@@ -184,6 +200,7 @@ impl AddItem {
             Self::Chat(item) => item.created_at,
             Self::Text(item) => item.created_at,
             Self::Note(item) => item.created_at,
+            Self::RichNote(item) => item.created_at,
         }
     }
 
@@ -191,7 +208,7 @@ impl AddItem {
     fn message_source(&self) -> Option<FavoriteMessageSource> {
         match self {
             Self::Chat(item) => Some(item.source.clone()),
-            Self::Text(_) | Self::Note(_) => None,
+            Self::Text(_) | Self::Note(_) | Self::RichNote(_) => None,
         }
     }
 }
@@ -301,8 +318,13 @@ impl Core {
         let synced = Arc::new(AtomicBool::new(false));
         let (marker, sync_marker) = (sent.clone(), synced.clone());
         let media = match &source {
-            AddSource::Message(id) => self.favorite_media_bytes(account, id).await?,
-            AddSource::Text(_) | AddSource::Note(_) => None,
+            AddSource::Message(id) => {
+                PreparedAddMedia::Chat(self.favorite_media_bytes(account, id).await?)
+            }
+            AddSource::RichNote(blocks) => {
+                PreparedAddMedia::Note(self.prepare_note_blocks(account, blocks).await?)
+            }
+            AddSource::Text(_) | AddSource::Note(_) => PreparedAddMedia::None,
         };
         let source = Arc::new(source);
         let result = self
@@ -335,13 +357,51 @@ impl Core {
         Ok(add)
     }
 
+    fn build_add_draft(
+        &self,
+        account: &str,
+        state: &AccountState,
+        source: &AddSource,
+        media: PreparedAddMedia,
+    ) -> Result<(
+        AddDraft,
+        Option<FavoriteMediaBytes>,
+        Vec<Option<PreparedNoteMedia>>,
+    )> {
+        match (source, media) {
+            (AddSource::Message(id), PreparedAddMedia::Chat(bytes)) => Ok((
+                self.favorite_draft(account, id, &state.own_username)?,
+                bytes,
+                vec![],
+            )),
+            (AddSource::Text(text), _) => {
+                let item = FavoriteTextItem {
+                    text: text.clone(),
+                    own_username: state.own_username.clone(),
+                    created_at: wechat_protocol::wire::unix_time()?,
+                };
+                let draft = AddDraft {
+                    source_id: item.source_id(),
+                    item: AddItem::Text(item),
+                };
+                Ok((draft, None, vec![]))
+            }
+            (AddSource::Note(text), _) => Ok((note::note_draft(text, state)?, None, vec![])),
+            (AddSource::RichNote(_), PreparedAddMedia::Note(prepared)) => {
+                let (draft, media_bytes) = note::rich_note_draft(&prepared, state)?;
+                Ok((draft, None, media_bytes))
+            }
+            _ => bail!(codes::INVALID_FAVORITE_NOTE),
+        }
+    }
+
     /// Plan, send and store one add within a step.
     fn add_favorite_step(
         &self,
         account: &str,
         call: &mut FavoritesCall,
         source: &AddSource,
-        media: Option<FavoriteMediaBytes>,
+        media: PreparedAddMedia,
         sent: &AtomicBool,
     ) -> Result<AddStep> {
         self.ensure_profile_database(
@@ -354,25 +414,11 @@ impl Core {
         // written or sent.
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
-        let own = call.state.own_username.clone();
-        let draft = match source {
-            AddSource::Message(id) => self.favorite_draft(account, id, &own)?,
-            AddSource::Text(text) => {
-                let item = FavoriteTextItem {
-                    text: text.clone(),
-                    own_username: own,
-                    created_at: wechat_protocol::wire::unix_time()?,
-                };
-                AddDraft {
-                    source_id: item.source_id(),
-                    item: AddItem::Text(item),
-                }
-            }
-            AddSource::Note(text) => note::note_draft(text, &call.state)?,
-        };
+        let (draft, chat_media, note_media) =
+            self.build_add_draft(account, &call.state, source, media)?;
         let source = draft.item.message_source();
-        let note = matches!(draft.item, AddItem::Note(_));
-        let plan = self.plan_favorite_add(account, call, draft, media)?;
+        let note = matches!(draft.item, AddItem::Note(_) | AddItem::RichNote(_));
+        let plan = self.plan_favorite_add(account, call, draft, chat_media, &note_media)?;
         let (local_id, update_time) = match &plan {
             AddPlan::Wait { id } => {
                 let id = Some(*id).filter(|id| *id != 0);
@@ -499,6 +545,7 @@ impl Core {
         call: &mut FavoritesCall,
         mut draft: AddDraft,
         media: Option<FavoriteMediaBytes>,
+        note_media: &[Option<PreparedNoteMedia>],
     ) -> Result<AddPlan> {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
@@ -534,7 +581,7 @@ impl Core {
             }
             let stored = match &draft.item {
                 AddItem::Chat(_) => media::stored_for_upload(row),
-                AddItem::Text(_) | AddItem::Note(_) => None,
+                AddItem::Text(_) | AddItem::Note(_) | AddItem::RichNote(_) => None,
             };
             let xml = match (stored, &mut draft.item) {
                 // Files the server did not find go up again first.
@@ -569,6 +616,9 @@ impl Core {
         match &mut draft.item {
             AddItem::Chat(item) => self.attach_favorite_media(account, call, item, media)?,
             AddItem::Note(item) => self.attach_favorite_note_body(account, call, item)?,
+            AddItem::RichNote(item) => {
+                self.attach_favorite_rich_note_files(account, call, item, note_media)?;
+            }
             AddItem::Text(_) => {}
         }
         let xml = draft.item.xml()?;
@@ -690,7 +740,7 @@ impl Core {
                 })
             }
             MSG_TYPE_APP => {
-                FavoriteMessageContent::Link(shared_link(content).ok_or_else(unsupported)?)
+                FavoriteMessageContent::Link(media::shared_link(content).ok_or_else(unsupported)?)
             }
             // The files are named once they are on the Favorites CDN. A
             // picture's format is left out: when the official client writes
@@ -726,50 +776,6 @@ impl Core {
             item: AddItem::Chat(Box::new(item)),
         })
     }
-}
-
-/// The fields of a shared link (application message type 5) the official
-/// client copies into a favorite, as the message gives them. None for another
-/// kind of application message.
-fn shared_link(content: &str) -> Option<FavoriteLinkContent> {
-    if content.len() > MAX_APP_XML {
-        return None;
-    }
-    let doc = roxmltree::Document::parse_with_options(
-        content,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 8192,
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    let root = doc.root_element();
-    let app = if root.has_tag_name("appmsg") {
-        root
-    } else if root.has_tag_name("msg") {
-        crate::quotes::child(root, "appmsg")?
-    } else {
-        return None;
-    };
-    let field = |name: &str| {
-        crate::quotes::child(app, name)
-            .and_then(crate::quotes::leaf)
-            .unwrap_or_default()
-    };
-    if field("type").trim().parse::<i32>().ok()? != crate::app_subtypes::LINK {
-        return None;
-    }
-    Some(FavoriteLinkContent {
-        app_id: app.attribute("appid").unwrap_or_default().to_owned(),
-        url: field("url"),
-        title: field("title"),
-        description: field("des"),
-        thumb_url: field("thumburl"),
-        source_username: field("sourceusername"),
-        source_display_name: field("sourcedisplayname"),
-        data_id: favorite_data_id(now_ms(), uuid::Uuid::new_v4().as_u128() as u32),
-    })
 }
 
 #[cfg(test)]

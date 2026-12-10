@@ -279,6 +279,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_details_incomplete",
     ),
     (
+        codes::FAVORITE_MEDIA_TOO_LARGE,
+        413,
+        "favorite_media_too_large",
+    ),
+    (
         codes::FAVORITE_MEDIA_UNAVAILABLE,
         409,
         "favorite_media_unavailable",
@@ -290,10 +295,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::FAVORITE_NOT_A_NOTE, 400, "favorite_not_a_note"),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
+    (codes::FAVORITE_NOTE_CHANGED, 409, "favorite_note_changed"),
     (
         codes::FAVORITE_NOTE_CONFLICT_UNSAVED,
         409,
         "favorite_note_conflict_unsaved",
+    ),
+    (
+        codes::FAVORITE_NOTE_ITEM_NOT_FOUND,
+        404,
+        "favorite_note_item_not_found",
+    ),
+    (
+        codes::FAVORITE_NOTE_MEDIA_LIMIT,
+        400,
+        "favorite_note_media_limit",
     ),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
@@ -464,6 +480,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_request",
     ),
+    (codes::INVALID_FAVORITE_NOTE, 400, "invalid_favorite_note"),
     (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
     (codes::INVALID_FAVORITE_TEXT, 400, "invalid_favorite_text"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
