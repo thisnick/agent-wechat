@@ -16,6 +16,8 @@ const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 
 #[path = "contact_engine.rs"]
 mod contacts;
+#[path = "favorites_engine.rs"]
+mod favorites;
 #[path = "group_engine.rs"]
 mod groups;
 #[path = "media_engine.rs"]
@@ -88,6 +90,7 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
+        favorites::create(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -285,6 +288,9 @@ impl Engine {
             }
             Request::Media { session, request } => media::request(&mut db, &session, request),
             Request::Moments { session, request } => moments::request(&mut db, &session, request),
+            Request::Favorites { session, request } => {
+                favorites::request(&mut db, &session, request)
+            }
             Request::StartLogin {
                 account,
                 device,
@@ -665,10 +671,18 @@ impl Engine {
                     [&session.account],
                     |r| r.get(0),
                 )?;
+                let notified = sequence > after;
+                let moments = moments::take_notice(&db, &session.account)?;
+                let favorites = if notified || moments {
+                    false
+                } else {
+                    favorites::take_notice(&db, &session.account)?
+                };
                 Ok(serde_json::to_value(PollReply {
                     sequence,
-                    notified: sequence > after,
-                    moments: moments::take_notice(&db, &session.account)?,
+                    notified,
+                    moments,
+                    favorites,
                 })?)
             }
         }
@@ -715,6 +729,9 @@ impl Engine {
                     comment,
                 };
                 return moments::act(&mut db, &account, action, notify);
+            }
+            Control::SeedFavorites { account, notify } => {
+                return favorites::seed_favorites(&mut db, &account, notify);
             }
             Control::GroupFault { account, fault } => {
                 seed(&mut db, &account)?;

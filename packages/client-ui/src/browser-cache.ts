@@ -21,7 +21,7 @@ export type AccountSnapshot = {
 };
 export type ViewState = {
   thread?: string;
-  section?: "chats" | "contacts";
+  section?: "chats" | "contacts" | "favorites";
   categories?: ConversationCategory[];
   filter?: "all" | "unread" | "groups";
 };
@@ -578,6 +578,15 @@ export class BrowserCache {
   }
   saveView(account: string, patch: ViewState) {
     this.setPreference(`view:${account}`, { ...this.view(account), ...patch });
+  }
+  isTipDismissed(tipId: string): boolean {
+    const dismissed = this.preference<unknown>("dismissedTips");
+    return Array.isArray(dismissed) && dismissed.includes(tipId);
+  }
+  dismissTip(tipId: string) {
+    const existing = this.preference<unknown>("dismissedTips");
+    const list = Array.isArray(existing) ? existing.filter((item): item is string => typeof item === "string") : [];
+    if (!list.includes(tipId)) this.setPreference("dismissedTips", [...list, tipId]);
   }
   async close() {
     this.closing = true;

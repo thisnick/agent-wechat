@@ -320,6 +320,12 @@ pub trait Upstream: Send + Sync {
     fn answers_moments(&self) -> bool {
         self.kind() == UpstreamKind::Native
     }
+    /// Whether [`Self::favorites_info`] and the other Favorites methods answer
+    /// Favorites requests. The native upstream does; a simulator that
+    /// implements them says so.
+    fn answers_favorites(&self) -> bool {
+        self.kind() == UpstreamKind::Native
+    }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
     fn favorites_delete(

@@ -67,6 +67,28 @@ export function isDownloadableMessage(message: Pick<NativeMessage, "type" | "rec
   return !isSystemMessageType(message.type);
 }
 
+/**
+ * Whether a stored chat message can be saved to Favorites via `POST /favorites`.
+ * Matches the backend's 5 supported kinds (non-empty text, link, location, image, video)
+ * for non-recalled messages that WeChat has assigned a positive server ID.
+ */
+export function isFavoritableMessage(message: Pick<NativeMessage, "type" | "appMessageType" | "body" | "recall" | "serverId">): boolean {
+  if (message.recall) return false;
+  if (!message.serverId || !/^[1-9]\d*$/.test(message.serverId)) return false;
+  switch (message.type) {
+    case WECHAT_MESSAGE_TYPE.TEXT:
+      return typeof message.body === "string" && message.body.length > 0;
+    case WECHAT_MESSAGE_TYPE.APP:
+      return message.appMessageType === WECHAT_APP_SUBTYPE.LINK;
+    case WECHAT_MESSAGE_TYPE.LOCATION:
+    case WECHAT_MESSAGE_TYPE.IMAGE:
+    case WECHAT_MESSAGE_TYPE.VIDEO:
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** Why a saved message changed, sent as `change` in the data of a `message.updated` event. */
 export const NATIVE_MESSAGE_CHANGE = {
   /** An upload notice became the file it announced; the message ID stays the same. */

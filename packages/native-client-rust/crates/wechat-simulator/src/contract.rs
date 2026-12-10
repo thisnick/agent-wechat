@@ -142,6 +142,11 @@ pub enum Request {
         session: Session,
         request: MomentsRpc,
     },
+    /// A Favorites request (storage usage, sync streams, details, adds and edits).
+    Favorites {
+        session: Session,
+        request: FavoritesRpc,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -172,6 +177,7 @@ impl Request {
             Self::GroupQrCode { .. } => "group_qr_code",
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
+            Self::Favorites { request, .. } => request.op(),
         }
     }
 }
@@ -261,6 +267,69 @@ impl MomentsRpc {
     }
 }
 
+/// A Favorites request, by the CGI it stands for.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FavoritesRpc {
+    /// Storage usage and note upload config (CGI 438).
+    Info,
+    /// One page of the item or tag sync stream (CGI 400).
+    SyncPage {
+        selector: wechat_protocol::favorites::FavoriteSyncSelector,
+        key: Vec<u8>,
+        scene: wechat_protocol::favorites::FavoriteSyncScene,
+    },
+    /// Item details by ID (CGI 402).
+    BatchGet { ids: Vec<u32> },
+    /// Delete items by ID (CGI 403).
+    Delete { ids: Vec<u32> },
+    /// Add or remove tags on items (CGI 6983).
+    BindTags {
+        bindings: Vec<wechat_protocol::favorites::FavoriteTagBinding>,
+    },
+    /// Rename tags by ID (CGI 6926).
+    RenameTags {
+        renames: Vec<wechat_protocol::favorites::FavoriteTagRename>,
+    },
+    /// Delete tags by ID (CGI 6919).
+    DeleteTags { ids: Vec<u32> },
+    /// Add a favorite item (CGI 401).
+    Add {
+        request: wechat_protocol::favorites::FavoriteAddRequest,
+    },
+    /// Fast-upload check for Favorites files (CGI 8756).
+    CheckFastUpload {
+        checks: Vec<wechat_protocol::favorites::FavoriteFastUploadCheck>,
+    },
+    /// Upload an encrypted Favorites file to synthetic CDN storage.
+    Upload {
+        file_type: wechat_protocol::favorites::FavoriteFileType,
+        file_key: String,
+        aes_key_hex: String,
+        digest: wechat_protocol::favorites::FavoriteFileDigest,
+    },
+    /// Move an existing favorite's update time (CGI 426).
+    Touch { id: u32, update_time: u32 },
+}
+impl FavoritesRpc {
+    /// The request's name, for counting what the hub asked for.
+    pub fn op(&self) -> &'static str {
+        match self {
+            Self::Info => "favorites_info",
+            Self::SyncPage { .. } => "favorites_sync",
+            Self::BatchGet { .. } => "favorites_batch_get",
+            Self::Delete { .. } => "favorites_delete",
+            Self::BindTags { .. } => "favorites_bind_tags",
+            Self::RenameTags { .. } => "favorites_rename_tags",
+            Self::DeleteTags { .. } => "favorites_delete_tags",
+            Self::Add { .. } => "favorites_add",
+            Self::CheckFastUpload { .. } => "favorites_check_fast_upload",
+            Self::Upload { .. } => "favorites_upload",
+            Self::Touch { .. } => "favorites_touch",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Challenge {
     pub id: String,
@@ -297,6 +366,9 @@ pub struct PollReply {
     /// as a push notice is.
     #[serde(default)]
     pub moments: bool,
+    /// A Favorites notice (push command 192) is waiting.
+    #[serde(default)]
+    pub favorites: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -486,6 +558,13 @@ pub enum Control {
         /// The comment to delete, as `commentId` named it.
         #[serde(default)]
         comment: Option<i32>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Seed realistic synthetic Favorites items (note, chat history, link,
+    /// photo, file, location), tags and storage usage for an account.
+    SeedFavorites {
+        account: String,
         #[serde(default = "yes")]
         notify: bool,
     },
