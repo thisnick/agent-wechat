@@ -600,7 +600,7 @@ async fn stream_range_past_prefix_allows_videos_above_512_mib_without_xor() {
             &'a self,
             req: HttpRequest,
         ) -> TransportFuture<'a, Result<crate::transport::HttpResponse>> {
-            assert_eq!(req.max_response_bytes, usize::MAX);
+            assert_eq!(req.max_response_bytes, MAX_CHANNELS_VIDEO_BYTES);
             assert!(req.headers.iter().any(|(k, v)| {
                 k.eq_ignore_ascii_case("range")
                     && v == &format!("bytes={}-{}", self.start, self.end)
