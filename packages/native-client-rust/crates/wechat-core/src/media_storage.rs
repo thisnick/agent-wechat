@@ -15,6 +15,7 @@
 use super::*;
 use std::collections::BTreeSet;
 use wechat_error::codes;
+use wechat_store::Store;
 
 /// A finished send keeps its upload this long, so a client that reuses the
 /// source ID shortly after a send still finds it.
@@ -470,54 +471,7 @@ impl Core {
         account: &str,
         grace: i64,
     ) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>> {
-        let jobs = self.store.send_jobs_for_source_release(account, grace)?;
-        let mut needed = BTreeSet::new();
-        let mut finished = BTreeSet::new();
-        for (id, done) in jobs {
-            let row = self.store.media_job(account, &id)?;
-            let plan = self
-                .vault
-                .open_record(account, &format!("media-job:{id}"), &row.payload)
-                .ok()
-                .and_then(|plain| serde_json::from_slice::<SendPlan>(&plain).ok());
-            let Some(plan) = plan else {
-                // Without its plan a job's uploads are unknown. Keep everything
-                // when that job may still need them; a finished one still
-                // releases the upload its record names.
-                if done {
-                    finished.extend(row.data["sourceId"].as_str().map(str::to_owned));
-                    continue;
-                }
-                return Ok(None);
-            };
-            let ids = [
-                Some(plan.request.source_id.clone()),
-                row.data["sourceId"].as_str().map(str::to_owned),
-                plan.request.standard_source_id.clone(),
-                plan.request.thumbnail_source_id.clone(),
-                plan.prepared_video_thumbnail_source_id.clone(),
-                plan.prepared_video_source_id.clone(),
-            ];
-            let set = if done { &mut finished } else { &mut needed };
-            set.extend(ids.into_iter().flatten());
-        }
-        // A Moments post job's uploads, as its record names them.
-        for (source, done) in self
-            .store
-            .moment_post_sources_for_release(account, grace)?
-            .into_iter()
-            .chain(
-                self.store
-                    .sticker_preparation_sources_for_release(account, grace)?,
-            )
-        {
-            if done {
-                finished.insert(source);
-            } else {
-                needed.insert(source);
-            }
-        }
-        Ok(Some((needed, finished)))
+        upload_use_with(&self.store, &self.vault, account, grace)
     }
     /// Delete one upload now, for a caller that has finished with it, such as
     /// after adding the sticker it was prepared into. An upload that an
@@ -534,16 +488,7 @@ impl Core {
     /// nothing left to retry, review or write to the profile. An upload that no
     /// job has used yet is kept.
     fn release_finished_uploads(&self, account: &str) -> Result<usize> {
-        let Some((needed, finished)) = self.upload_use(account, UPLOAD_GRACE_SECONDS)? else {
-            return Ok(0);
-        };
-        let mut removed = 0;
-        for id in finished.difference(&needed) {
-            if self.store.delete_media_source(account, id)? {
-                removed += 1;
-            }
-        }
-        Ok(removed)
+        release_finished_uploads_with(&self.store, &self.vault, account)
     }
     /// Run the storage pass for every account in the background, once per
     /// process. The account's mutation guard is taken for one small batch at a
@@ -660,4 +605,69 @@ impl Core {
             .ok()?
             .ok()
     }
+}
+
+fn upload_use_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    grace: i64,
+) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>> {
+    let jobs = store.send_jobs_for_source_release(account, grace)?;
+    let mut needed = BTreeSet::new();
+    let mut finished = BTreeSet::new();
+    for (id, done) in jobs {
+        let row = store.media_job(account, &id)?;
+        let plan = vault
+            .open_record(account, &format!("media-job:{id}"), &row.payload)
+            .ok()
+            .and_then(|plain| serde_json::from_slice::<SendPlan>(&plain).ok());
+        let Some(plan) = plan else {
+            if done {
+                finished.extend(row.data["sourceId"].as_str().map(str::to_owned));
+                continue;
+            }
+            return Ok(None);
+        };
+        let ids = [
+            Some(plan.request.source_id.clone()),
+            row.data["sourceId"].as_str().map(str::to_owned),
+            plan.request.standard_source_id.clone(),
+            plan.request.thumbnail_source_id.clone(),
+            plan.prepared_video_thumbnail_source_id.clone(),
+            plan.prepared_video_source_id.clone(),
+        ];
+        let set = if done { &mut finished } else { &mut needed };
+        set.extend(ids.into_iter().flatten());
+    }
+    for (source, done) in store
+        .moment_post_sources_for_release(account, grace)?
+        .into_iter()
+        .chain(store.sticker_preparation_sources_for_release(account, grace)?)
+    {
+        if done {
+            finished.insert(source);
+        } else {
+            needed.insert(source);
+        }
+    }
+    Ok(Some((needed, finished)))
+}
+
+pub(super) fn release_finished_uploads_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+) -> Result<usize> {
+    let Some((needed, finished)) = upload_use_with(store, vault, account, UPLOAD_GRACE_SECONDS)?
+    else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for id in finished.difference(&needed) {
+        if store.delete_media_source(account, id)? {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }

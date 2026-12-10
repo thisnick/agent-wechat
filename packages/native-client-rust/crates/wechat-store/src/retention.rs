@@ -66,7 +66,10 @@ use steps::{
 
 #[path = "retention_steps.rs"]
 mod steps;
+#[path = "retention_trim.rs"]
+mod trim;
 pub use steps::RecreatableAssetCandidate;
+pub use trim::{AccountTrimReport, PreviewAccountStore, TrimCount, TrimOutcome};
 
 /// Message batches whose payloads are kept for recall evidence and the voice
 /// fallback. Both readers look at no more than these.
@@ -499,7 +502,12 @@ fn marker_before(tx: &Connection, now: i64, days: i64) -> Result<Option<i64>> {
 /// Scan runtime rows old enough for the shortest window, in row ID order.
 /// Returns rows removed, the last row ID examined and whether a full chunk was
 /// read.
-fn age_runtime(tx: &Transaction, now: i64, after: i64) -> Result<(usize, i64, bool)> {
+pub(super) fn age_runtime(
+    tx: &Transaction,
+    now: i64,
+    after: i64,
+    scan_limit: i64,
+) -> Result<(usize, i64, bool)> {
     let windows: BTreeMap<i64, i64> = [PHASE_MARKER_DAYS, RAW_DAYS, RECEIPT_DAYS]
         .into_iter()
         .filter_map(|days| {
@@ -517,12 +525,12 @@ fn age_runtime(tx: &Transaction, now: i64, after: i64) -> Result<(usize, i64, bo
         let mut query = tx.prepare(
             "SELECT rowid,key FROM runtime WHERE rowid>?1 AND rowid<?2 ORDER BY rowid LIMIT ?3",
         )?;
-        let rows = query.query_map(params![after, limit, RUNTIME_SCAN], |r| {
+        let rows = query.query_map(params![after, limit, scan_limit], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let full = rows.len() as i64 == RUNTIME_SCAN;
+    let full = rows.len() as i64 == scan_limit;
     let last = rows.last().map_or(after, |(rowid, _)| *rowid);
     let mut removed = 0;
     for (rowid, key) in rows {
@@ -572,38 +580,8 @@ impl Store {
         now: i64,
         runtime_after: i64,
     ) -> Result<RetentionStep> {
-        if self.is_read_snapshot() {
-            return Ok(RetentionStep::default());
-        }
-        let files_dir = self.media_directory(account)?;
-        let (step, evicted_files) = self.control(account, |db| {
-            let tx = db.transaction()?;
-            mark_day(&tx, now)?;
-            let mut budget = STEP_ROWS;
-            let mut step = RetentionStep {
-                expired_reviews: expire_reviews(&tx, account, now, &mut budget)?,
-                ..Default::default()
-            };
-            step.compacted = compact(&tx, now, &mut budget)?;
-            step.retired = retire_receipts(&tx, now, &mut budget)?
-                + remove_download_jobs(&tx, now, &mut budget)?;
-            step.idle_assets = remove_idle_assets(&tx, now, &mut budget)?;
-            let (sidecar_removed, evicted_files) =
-                prune_sidecar_media_assets(&tx, now, &mut budget)?;
-            step.idle_assets += sidecar_removed;
-            step.expired_previews = remove_expired_previews(&tx, now, &mut budget)?;
-            let finished =
-                remove_finished(&tx, now, &mut budget)? + prune_skipped_controls(&tx, &mut budget)?;
-            let (removed, last, full) = age_runtime(&tx, now, runtime_after)?;
-            step.runtime_removed = removed + finished;
-            step.runtime_after = last;
-            step.more = budget <= 0 || full;
-            tx.commit()?;
-            Ok((step, evicted_files))
-        })?;
-        for file in evicted_files {
-            media_files::remove(&files_dir, &file);
-        }
+        let (step, _) =
+            self.retention_step_with_budget(account, now, runtime_after, STEP_ROWS, RUNTIME_SCAN)?;
         Ok(step)
     }
     /// Voice asset plans of at least `min_bytes`, after `after` in ID order.

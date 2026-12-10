@@ -751,3 +751,266 @@ fn truncated_profile_voice_stays_pending_and_fails_download_with_integrity_error
     );
     assert_eq!(upstream.voice_transfers.load(Ordering::SeqCst), 0);
 }
+
+fn seed_recreatable_file_asset(
+    core: &Core,
+    voice_msg: String,
+    msg_identity: Option<identity::MessageIdentity>,
+) {
+    let md5_hex = "0123456789abcdef0123456789abcdef";
+    let plan = DownloadPlan::Cdn {
+        descriptor: wechat_protocol::media::MediaDescriptor {
+            file_id: "3050020100044930470201000204".into(),
+            aes_key: vec![1; 16],
+            quality: wechat_protocol::media::MediaQuality::File,
+            expected_bytes: Some(128),
+            strict_size: false,
+            expected_md5: Some(md5_hex.into()),
+            expires_at: None,
+        },
+    };
+    let sealed = core
+        .vault
+        .seal(
+            "one",
+            "plan:asset_trim_file",
+            &serde_json::to_vec(&identity::AuthorizedPlan {
+                identity: msg_identity,
+                favorite: None,
+                plan,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let meta = serde_json::to_value(MediaAsset {
+        id: "asset_trim_file".into(),
+        account_id: "one".into(),
+        message_id: Some(voice_msg.clone()),
+        favorite_id: None,
+        item_id: None,
+        kind: MediaKind::File,
+        variant: MediaVariant::Original,
+        actual_variant: Some(MediaVariant::Original),
+        state: "available".into(),
+        content_type: Some("application/octet-stream".into()),
+        byte_length: Some(128),
+        advertised_byte_length: Some(128),
+        auto_download_allowed: Some(false),
+        sha256: Some("a".repeat(64)),
+        filename: Some("doc.bin".into()),
+        expires_at: None,
+        reason: None,
+        retryable: false,
+        job_id: None,
+        content_url: Some("/v1/accounts/one/media/asset_trim_file/content".into()),
+        animation_frames: None,
+        preview: None,
+        official_writeback: "complete".into(),
+    })
+    .unwrap();
+    core.store
+        .put_media_asset(
+            "one",
+            &MediaAssetRecord {
+                id: "asset_trim_file".into(),
+                message_id: Some(voice_msg),
+                variant: "original".into(),
+                kind: "file".into(),
+                metadata: meta.clone(),
+                plan: sealed,
+                payload: None,
+            },
+        )
+        .unwrap();
+    core.store
+        .save_media_asset_in_profile("one", "asset_trim_file", &meta, md5_hex)
+        .unwrap();
+}
+
+fn seed_finished_upload_and_sticker_prep(core: &Core, dir: &tempfile::TempDir, now: i64) {
+    // Seed a finished send upload (requires vault in upload_use_with) and an
+    // aged sticker preparation asset with a payload file.
+    core.store
+        .create_media_source(
+            "one",
+            "src_done",
+            "doc.bin",
+            "application/octet-stream",
+            64,
+            &"b".repeat(64),
+            &[b'u'; 64],
+        )
+        .unwrap();
+    let (mut send_job, _) = core
+        .store
+        .create_media_job(
+            "one",
+            "job_send_done",
+            "send:done",
+            &"c".repeat(64),
+            "send",
+            &serde_json::json!({
+                "sourceId": "src_done",
+                "result": {
+                    "profileProjection": "complete",
+                    "officialMediaWriteback": "complete"
+                }
+            }),
+            b"",
+        )
+        .unwrap();
+    send_job.state = "accepted".into();
+    core.store.save_media_job("one", &send_job).unwrap();
+
+    let prep_meta = serde_json::json!({
+        "id": "sticker_prep_old",
+        "accountId": "one",
+        "kind": "sticker",
+        "variant": "original",
+        "state": "available",
+        "jobId": "prep_job_done",
+        "preparationExpiresAt": now - 3600
+    });
+    core.store
+        .put_media_asset(
+            "one",
+            &MediaAssetRecord {
+                id: "sticker_prep_old".into(),
+                message_id: None,
+                variant: "original".into(),
+                kind: "sticker".into(),
+                metadata: prep_meta.clone(),
+                plan: vec![],
+                payload: None,
+            },
+        )
+        .unwrap();
+    core.store
+        .save_media_asset("one", "sticker_prep_old", &prep_meta, Some(&[b'p'; 64]))
+        .unwrap();
+
+    let old = chrono::DateTime::from_timestamp(now - 20 * 86_400, 0)
+        .unwrap()
+        .to_rfc3339();
+    let db = control(dir);
+    db.execute(
+        "UPDATE media_assets SET updated_at=?1",
+        rusqlite::params![old],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE media_jobs SET updated_at=?1 WHERE id='job_send_done'",
+        rusqlite::params![old],
+    )
+    .unwrap();
+}
+
+#[test]
+fn core_trim_account_store_prunes_sealed_plans_and_vacuums() {
+    let (dir, core, _) = counting_core();
+    // Voice note NOT in media_0.db: variant 0 carries usable inline audio
+    // (must stay), variant 1 has inline: None (must prune).
+    let short_inline = b"#!AMR\n\x3c\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    let voice_xml = wechat_protocol::media_send::local_voice_xml(short_inline.len(), 1000).unwrap();
+    let voice_src = core
+        .project_accepted_media(
+            "one",
+            "filehelper",
+            34,
+            &voice_xml,
+            "",
+            1_700_000_250,
+            "9000000000000000098",
+            "trim-voice-test",
+        )
+        .unwrap();
+    let voice_msg = crate::message_id(&voice_src).unwrap();
+    let voice_assets = core.media_assets("one", &voice_msg).unwrap();
+    assert_eq!(voice_assets.len(), 2);
+    with_audio(&core, &voice_assets[0].id, short_inline.clone());
+
+    let msg_identity = core
+        .asset_plan(
+            "one",
+            &core.store.media_asset("one", &voice_assets[0].id).unwrap(),
+        )
+        .unwrap()
+        .identity;
+    let now = chrono::Utc::now().timestamp();
+    seed_recreatable_file_asset(&core, voice_msg, msg_identity);
+    seed_finished_upload_and_sticker_prep(&core, &dir, now);
+
+    let data_dir = dir.path().join("data");
+    let agent_dir = data_dir.join("accounts/one/agent");
+    let db_path = agent_dir.join("control.sqlite");
+    let media_dir = agent_dir.join("media");
+    let storage_key = data_dir.join("storage-key");
+    std::fs::write(media_dir.join(format!("{}.bin", "0".repeat(32))), b"orphan").unwrap();
+    std::fs::write(media_dir.join(".tmp-unfinished"), b"partial").unwrap();
+
+    // Stop the core's store cleanly so preview sees a stopped database.
+    core.store.close().unwrap();
+    drop(core);
+
+    let db_before = std::fs::read(&db_path).unwrap();
+    let media_count_before = std::fs::read_dir(&media_dir).unwrap().count();
+    let preview =
+        crate::preview_account_trim_offline(&db_path, &media_dir, &storage_key, "one", now)
+            .unwrap()
+            .expect("preview must produce a report");
+    assert_eq!(
+        db_before,
+        std::fs::read(&db_path).unwrap(),
+        "preview_account_trim_offline must leave control.sqlite untouched"
+    );
+    assert_eq!(
+        media_count_before,
+        std::fs::read_dir(&media_dir).unwrap().count(),
+        "preview_account_trim_offline must leave agent/media untouched"
+    );
+    assert!(!preview.vacuumed);
+    assert!(preview.vault_warning.is_none());
+    assert!(
+        preview
+            .tables
+            .iter()
+            .any(|t| t.name == "media_sources" && t.rows_removed == 1),
+        "preview must include released upload rows in media_sources: {:?}",
+        preview.tables
+    );
+    assert_eq!(
+        preview.media_files_removed, 4,
+        "preview must count upload + sticker prep + orphan + tmp files"
+    );
+
+    let store = wechat_store::Store::open_existing(&data_dir).unwrap();
+    let report = crate::trim_account_store_offline(&store, "one", None, now).unwrap();
+    assert!(report.vacuumed);
+    assert!(report.vault_warning.is_none());
+    assert_eq!(report.free_bytes_after, 0);
+    assert_eq!(report.total_rows_removed, preview.total_rows_removed);
+    assert_eq!(report.media_files_removed, preview.media_files_removed);
+    assert_eq!(report.tables, preview.tables);
+    assert_eq!(report.runtime_families, preview.runtime_families);
+    assert!(store.media_asset("one", "asset_trim_file").is_err());
+    assert!(store.media_asset("one", &voice_assets[1].id).is_err());
+    assert!(store.media_asset("one", &voice_assets[0].id).is_ok());
+    assert!(store.media_source("one", "src_done").is_err());
+    assert_eq!(
+        store
+            .media_asset("one", "sticker_prep_old")
+            .unwrap()
+            .metadata["state"],
+        "expired"
+    );
+    let vault = wechat_store::vault::Vault::open(&storage_key, false).unwrap();
+    let kept = store.media_asset("one", &voice_assets[0].id).unwrap();
+    let DownloadPlan::Voice { inline, .. } = identity::open_asset_plan(&vault, "one", &kept)
+        .unwrap()
+        .plan
+    else {
+        panic!("not a voice plan");
+    };
+    assert_eq!(inline, Some(short_inline));
+    store.close().unwrap();
+}

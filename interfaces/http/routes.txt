@@ -2830,7 +2830,7 @@ response StorageUsage.runtimeFamilies[] | object | Row count and stored bytes of
 response StorageUsage.runtimeFamilies[].bytes | integer, required, format int64 | Stored payload bytes across those rows.
 response StorageUsage.runtimeFamilies[].name | string, required | Table name or runtime key family prefix.
 response StorageUsage.runtimeFamilies[].rows | integer, required, format int64 | Number of stored rows in this table or family.
-response StorageUsage.skippedControls | array of object, required | Commands this build couldn't apply and skipped as handled, by form. The labels are kept for good, like the commands' raw bytes, so a later version can find and apply them.
+response StorageUsage.skippedControls | array of object, required | Commands this build couldn't apply and skipped as handled, by form. Retained samples are capped at the 32 newest per command form, 512 total, and 30 days (owner decision 2026-12-10).
 response StorageUsage.skippedControls[] | object | Commands of one form that were skipped as handled because this build can't apply them. Labels only: never a peer's identity or the command's contents.
 response StorageUsage.skippedControls[].batches | integer, required, format int64 | Number of distinct sync batches containing this skipped form.
 response StorageUsage.skippedControls[].classification | string, required, nullable | What kind of command it was, such as `status_notification`.

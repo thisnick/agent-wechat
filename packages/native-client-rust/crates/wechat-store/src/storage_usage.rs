@@ -41,8 +41,8 @@ pub struct StorageUsage {
     /// as a group refresh, aren't listed.
     pub blocked_controls: Vec<BlockedControlCount>,
     /// Commands this build couldn't apply and skipped as handled, by form.
-    /// The labels are kept for good, like the commands' raw bytes, so a later
-    /// version can find and apply them.
+    /// Retained samples are capped at the 32 newest per command form, 512 total,
+    /// and 30 days (owner decision 2026-12-10).
     pub skipped_controls: Vec<SkippedControlCount>,
     /// Number of retired idempotency key and operation ID digests kept to prevent replay.
     #[ts(type = "number")]
@@ -119,6 +119,16 @@ pub fn runtime_family_name(key: &str) -> String {
 /// Read row counts, stored bytes, runtime families and unresolved-work counts
 /// from an account `control.sqlite` connection without modifying it.
 pub fn read_storage_usage(db: &Connection) -> Result<StorageUsage> {
+    read_storage_usage_with_limit(db, 30)
+}
+
+/// Same as [`read_storage_usage`], returning every `runtime` key family rather
+/// than truncating to the top 30. Used for full trim diffs.
+pub(crate) fn read_all_storage_usage(db: &Connection) -> Result<StorageUsage> {
+    read_storage_usage_with_limit(db, i64::MAX as usize)
+}
+
+fn read_storage_usage_with_limit(db: &Connection, family_limit: usize) -> Result<StorageUsage> {
     let pragma =
         |name: &str| -> Result<i64> { Ok(db.pragma_query_value(None, name, |r| r.get(0))?) };
     let page = pragma("page_size")?;
@@ -126,7 +136,7 @@ pub fn read_storage_usage(db: &Connection) -> Result<StorageUsage> {
         file_bytes: pragma("page_count")? * page,
         free_bytes: pragma("freelist_count")? * page,
         tables: table_counts(db)?,
-        runtime_families: runtime_family_counts(db, 30)?,
+        runtime_families: runtime_family_counts(db, family_limit)?,
         unresolved: unresolved_counts(db)?,
         blocked_controls: blocked_control_counts(db)?,
         skipped_controls: skipped_control_counts(db)?,

@@ -186,7 +186,7 @@ fn job_changed(old: &MediaJobRecord, new: &MediaJobRecord) -> bool {
 /// Copy a WAL sidecar's log back into the database and truncate it, so a
 /// rewrite does not leave a log as large as the database. An open read
 /// snapshot can keep the log in use; the next pass tries again.
-fn checkpoint(db: &Connection) -> Result<()> {
+pub(crate) fn checkpoint(db: &Connection) -> Result<()> {
     let mode: String = db.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
     if mode.eq_ignore_ascii_case("wal") {
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
@@ -1079,12 +1079,7 @@ impl Store {
     pub fn sweep_media_files(&self, account: &str) -> Result<usize> {
         let files = self.media_directory(account)?;
         self.control(account, |db| {
-            let mut q = db.prepare(
-                "SELECT payload_file FROM media_assets WHERE payload_file IS NOT NULL UNION ALL SELECT payload_file FROM media_sources WHERE payload_file IS NOT NULL",
-            )?;
-            let referenced = q
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+            let referenced = referenced_media_files(db)?;
             media_files::sweep(&files, &referenced)
         })
     }
@@ -1204,6 +1199,16 @@ impl Store {
     pub fn media_sync_receipts(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.recent_message_batches(account)
     }
+}
+
+pub(crate) fn referenced_media_files(db: &Connection) -> Result<BTreeSet<String>> {
+    let mut q = db.prepare(
+        "SELECT payload_file FROM media_assets WHERE payload_file IS NOT NULL UNION ALL SELECT payload_file FROM media_sources WHERE payload_file IS NOT NULL",
+    )?;
+    let rows = q
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]

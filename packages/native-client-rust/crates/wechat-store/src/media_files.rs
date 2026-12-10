@@ -111,6 +111,12 @@ pub(crate) fn remove(directory: &Path, name: &str) {
         let _ = fs::remove_file(directory.join(name));
     }
 }
+fn is_ours(name: &str) -> bool {
+    name.starts_with(TEMPORARY) || valid(name)
+}
+fn is_sweepable(name: &str, referenced: &BTreeSet<String>) -> bool {
+    name.starts_with(TEMPORARY) || (valid(name) && !referenced.contains(name))
+}
 /// Remove every payload or unfinished temporary file that `referenced` does not
 /// name. Entries this module did not create are left alone.
 pub(crate) fn sweep(directory: &Path, referenced: &BTreeSet<String>) -> Result<usize> {
@@ -124,12 +130,51 @@ pub(crate) fn sweep(directory: &Path, referenced: &BTreeSet<String>) -> Result<u
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        let ours = name.starts_with(TEMPORARY) || (valid(&name) && !referenced.contains(&name));
-        if ours && entry.file_type()?.is_file() && fs::remove_file(entry.path()).is_ok() {
+        if is_sweepable(&name, referenced)
+            && entry.file_type()?.is_file()
+            && fs::remove_file(entry.path()).is_ok()
+        {
             removed += 1;
         }
     }
     Ok(removed)
+}
+/// Count payload and temporary files in `directory` that `referenced` does not
+/// name, without modifying anything on disk.
+pub(crate) fn count_sweepable(directory: &Path, referenced: &BTreeSet<String>) -> Result<usize> {
+    let entries = match fs::read_dir(directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        entries => entries?,
+    };
+    let mut count = 0;
+    for entry in entries {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if is_sweepable(&name, referenced) && entry.file_type()?.is_file() {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+/// Count all payload and temporary files owned by this module in `directory`.
+pub(crate) fn count_ours(directory: &Path) -> Result<usize> {
+    let entries = match fs::read_dir(directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        entries => entries?,
+    };
+    let mut count = 0;
+    for entry in entries {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if is_ours(&name) && entry.file_type()?.is_file() {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 #[cfg(test)]

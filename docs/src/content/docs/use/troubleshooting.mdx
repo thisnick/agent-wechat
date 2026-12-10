@@ -16,7 +16,7 @@ Start with `wx daemon doctor` if the daemon won't start or you aren't sure which
 
 ### Check the data folder with `wx daemon doctor`
 
-Run it on the machine that holds the data folder. When the daemon is stopped, it only reads files: it never opens a database for writing, never starts a daemon and never contacts WeChat.
+Run it on the machine that holds the data folder. Without `--fix`, it only reads files: it never opens a database for writing, never starts a daemon and never contacts WeChat. When the daemon is stopped, it also previews how many rows and how much space `--fix` would reclaim from each account's `control.sqlite`.
 
 ```bash
 wx daemon doctor
@@ -37,7 +37,7 @@ OK      media_tools      FFmpeg and FFprobe available
 | Flag | What it does |
 | --- | --- |
 | `--all` | Check every local daemon data folder (`wx daemon`, systemd, desktop hub and running `wx serve` processes). |
-| `--fix` | Apply only safe cleanup, such as removing a leftover `daemon/process.json` for a dead process. Never changes, moves or deletes database files. |
+| `--fix` | Run offline fixes while the daemon is stopped (refuses if the daemon is running): removes a leftover `daemon/process.json` for a dead process, runs all retention cleanup rules at once with no hourly limit on healthy account `control.sqlite` files, and runs `VACUUM` to return free space to disk. Never deletes `.sqlite-recovery-*` backups, official profile files, or damaged databases. |
 
 Use `--data-dir PATH` or `--server-config FILE` to check a non-default folder, and `--json` for machine-readable output. For a daemon in Docker, run `docker exec CONTAINER wx daemon doctor`. If `wx` itself looks broken, `wx feedback` prints a pre-filled bug-report link.
 

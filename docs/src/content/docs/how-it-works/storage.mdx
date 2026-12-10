@@ -56,13 +56,15 @@ If you delete an attachment's file, fetching that attachment returns `media_not_
 
 A request with an unknown outcome (`needs_review`) keeps its full record for 7 days, or until 100 newer ones pile up. After that, sends and media jobs stay `needs_review`, and group and contact changes and recalls become `expired` with the code `review_expired`. Either way it can no longer be repaired automatically. See [Sends and recovery](/how-it-works/sends/#how-long-a-key-works).
 
-Freed space goes back to the disk. To see what is using space, stop the daemon and run:
+Freed space goes back to the disk. To see what is using space or shrink a `control.sqlite` file that already grew large, stop the daemon and run:
 
 ```bash
 wx store usage --account ID
+wx daemon doctor
+wx daemon doctor --fix
 ```
 
-It lists the file size, the largest tables and `runtime` key families, and unfinished work that cleanup has to keep.
+`wx store usage` lists the file size, the largest tables and `runtime` key families, and unfinished work that cleanup has to keep. Plain `wx daemon doctor` stays read-only and previews how many rows and how much space `--fix` would reclaim; `wx daemon doctor --fix` applies every cleanup rule at once and runs `VACUUM` while the daemon is stopped.
 
 Backing up is covered in [Back up and maintain](/use/maintain/#back-up).
 

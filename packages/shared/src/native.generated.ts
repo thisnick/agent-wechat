@@ -3286,8 +3286,8 @@ unresolved: Record<string, number>,
 blockedControls: Array<BlockedControlCount>,
 /**
  * Commands this build couldn't apply and skipped as handled, by form.
- * The labels are kept for good, like the commands' raw bytes, so a later
- * version can find and apply them.
+ * Retained samples are capped at the 32 newest per command form, 512 total,
+ * and 30 days (owner decision 2026-12-10).
  */
 skippedControls: Array<SkippedControlCount>,
 /**

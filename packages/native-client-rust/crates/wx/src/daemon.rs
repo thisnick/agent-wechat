@@ -13,12 +13,12 @@ pub enum DaemonCommand {
     Start,
     /// Show the local managed daemon's state and identity.
     Status,
-    /// Check a local daemon's data folder, databases and runtime health without modifying databases.
+    /// Check a local daemon's data folder, databases and runtime health, and preview or apply store trims.
     Doctor {
         /// Run the full check suite on every discovered local daemon data folder.
         #[arg(long)]
         all: bool,
-        /// Apply only clearly safe fixes, such as removing a stale process.json for a dead process.
+        /// Apply safe offline fixes while the daemon is stopped: remove a stale daemon/process.json for a dead process, and trim healthy account control.sqlite stores (all retention rules with no hourly budget plus VACUUM). Refuses if the daemon is running. Never deletes .sqlite-recovery-* backups, official profile files, or damaged databases.
         #[arg(long)]
         fix: bool,
     },

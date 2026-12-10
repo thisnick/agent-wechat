@@ -2,7 +2,8 @@
 //! batches and work waiting for review.
 use super::*;
 
-const WARN_CONTROL_BYTES: i64 = 512 * 1024 * 1024;
+const WARN_CONTROL_BYTES: i64 = 64 * 1024 * 1024;
+const WARN_FREE_BYTES_LIVE: i64 = 16 * 1024 * 1024;
 
 pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mut Vec<Check>) {
     let file_bytes = usage["fileBytes"].as_i64().unwrap_or(0);
@@ -22,15 +23,16 @@ pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mu
 
     let mut warnings = Vec::new();
     let mut next = Vec::new();
-    if file_bytes >= WARN_CONTROL_BYTES {
+    if file_bytes >= WARN_CONTROL_BYTES || free_bytes >= WARN_FREE_BYTES_LIVE {
         warnings.push(format!(
-            "control.sqlite is large ({}, {} reclaimable free pages)",
+            "control.sqlite is {} ({} free pages)",
             format_bytes(file_bytes.max(0) as u64),
             format_bytes(free_bytes.max(0) as u64)
         ));
-        next.push(format!(
-            "Inspect table sizes with `wx --account {account_id} store usage` while stopped."
-        ));
+        next.push(
+            "Stop the daemon and run `wx daemon doctor` to preview trimmable rows, or `wx daemon doctor --fix` to apply retention and VACUUM."
+                .into(),
+        );
     }
     if blocked > 0 {
         warnings.push(format!("{blocked} blocked sync batch(es)"));
@@ -41,6 +43,7 @@ pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mu
     if total_review > 0 {
         let kinds: Vec<String> = reviews
             .iter()
+            .filter(|(_, n)| *n > 0)
             .map(|(kind, n)| format!("{kind}: {n}"))
             .collect();
         warnings.push(format!(
@@ -64,8 +67,9 @@ pub(super) fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mu
         checks.push(Check::ok(
             format!("account.{account_id}.storage"),
             format!(
-                "Account {account_id} control.sqlite {}, 0 blocked sync batches, 0 needs_review items",
-                format_bytes(file_bytes.max(0) as u64)
+                "Account {account_id} control.sqlite {} ({} free), 0 blocked sync batches, 0 needs_review items",
+                format_bytes(file_bytes.max(0) as u64),
+                format_bytes(free_bytes.max(0) as u64)
             ),
         ));
     }

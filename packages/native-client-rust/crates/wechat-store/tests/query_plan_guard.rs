@@ -117,16 +117,33 @@ fn plan_guard_catches_reverted_full_scan_and_names_table_and_function() {
             "control.sqlite from crates/wechat-store/src/operations.rs:515:9",
             "SELECT a.id FROM operations a JOIN operations b ON a.created_at=b.updated_at",
         ),
-        // Regression check: `retention_step` allowlist must NEVER permit scanning
-        // `runtime` or a correlated `media_jobs` scan inside a `media_assets` query.
+        // Regression check: `retention_step` and `retention_step_with_budget`
+        // allowlists must NEVER permit scanning `runtime` or a correlated
+        // `media_jobs` scan inside a `media_assets` query.
         observed(
             "control.sqlite",
-            "control.sqlite from crates/wechat-store/src/retention.rs:575:9",
+            &label_inside_fn("crates/wechat-store/src/retention.rs", "pub fn retention_step("),
             "SELECT key FROM runtime WHERE key LIKE 'skipped-control:%'",
         ),
         observed(
             "control.sqlite",
-            "control.sqlite from crates/wechat-store/src/retention.rs:575:9",
+            &label_inside_fn("crates/wechat-store/src/retention.rs", "pub fn retention_step("),
+            "SELECT id FROM media_assets a WHERE NOT EXISTS(SELECT 1 FROM media_jobs j WHERE json_extract(j.data_json,'$.assetId')=a.id)",
+        ),
+        observed(
+            "control.sqlite",
+            &label_inside_fn(
+                "crates/wechat-store/src/retention_trim.rs",
+                "pub(super) fn retention_step_with_budget(",
+            ),
+            "SELECT key FROM runtime WHERE key LIKE 'skipped-control:%'",
+        ),
+        observed(
+            "control.sqlite",
+            &label_inside_fn(
+                "crates/wechat-store/src/retention_trim.rs",
+                "pub(super) fn retention_step_with_budget(",
+            ),
             "SELECT id FROM media_assets a WHERE NOT EXISTS(SELECT 1 FROM media_jobs j WHERE json_extract(j.data_json,'$.assetId')=a.id)",
         ),
     ];
@@ -153,18 +170,36 @@ fn plan_guard_catches_reverted_full_scan_and_names_table_and_function() {
         findings.iter().any(|f| f.issue == "AUTOMATIC_INDEX"),
         "missing AUTOMATIC_INDEX finding: {findings:#?}"
     );
-    assert!(
-        findings.iter().any(|f| f.issue == "SCAN"
-            && f.table == "runtime"
-            && f.sql.contains("LIKE 'skipped-control:%'")),
-        "retention_step must not allow SCAN runtime: {findings:#?}"
-    );
-    assert!(
-        findings.iter().any(|f| f.issue == "SCAN"
-            && f.table == "media_jobs"
-            && f.sql.contains("FROM media_assets")),
-        "retention_step must not allow correlated SCAN media_jobs inside media_assets query: {findings:#?}"
-    );
+    for fn_name in ["retention_step", "retention_step_with_budget"] {
+        assert!(
+            findings.iter().any(|f| f.function == fn_name
+                && f.issue == "SCAN"
+                && f.table == "runtime"
+                && f.sql.contains("LIKE 'skipped-control:%'")),
+            "{fn_name} must not allow SCAN runtime: {findings:#?}"
+        );
+        assert!(
+            findings.iter().any(|f| f.function == fn_name
+                && f.issue == "SCAN"
+                && f.table == "media_jobs"
+                && f.sql.contains("FROM media_assets")),
+            "{fn_name} must not allow correlated SCAN media_jobs inside media_assets query: {findings:#?}"
+        );
+    }
+}
+
+fn label_inside_fn(rel_path: &str, signature: &str) -> String {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let full = workspace_root.join(rel_path);
+    let source = std::fs::read_to_string(&full)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", full.display()));
+    let line = source
+        .lines()
+        .enumerate()
+        .find_map(|(idx, line)| line.contains(signature).then_some(idx + 2))
+        .unwrap_or_else(|| panic!("missing `{signature}` in {}", full.display()));
+    format!("control.sqlite from {rel_path}:{line}:9")
 }
 
 #[test]
