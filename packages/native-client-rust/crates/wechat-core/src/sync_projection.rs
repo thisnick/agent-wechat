@@ -455,14 +455,17 @@ impl Core {
         account: &str,
         command: &SyncCommand,
         receipt: &str,
-        origin: &str,
+        _origin: &str,
     ) -> Result<()> {
         ensure!(
             command.id == 23,
             codes::UNKNOWN_SYNC_CONTROL_CANNOT_BE_IGNORED
         );
         self.retain_control_raw(account, command, receipt)?;
-        self.store.append_event_once(account, &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"commandId":23,"classification":"native_dispatcher_ignored","projection":"not_applicable_current_build","policy":"linux_4_1_13_26","origin":origin})))?;
+        self.count_sync(crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::NotApplicable,
+            classification: "native_dispatcher_ignored",
+        });
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }
@@ -512,25 +515,22 @@ impl Core {
     /// stay sealed under `sync-control:{receipt}` and a label of its kind,
     /// never its content, under `skipped-control:{receipt}`; both are kept for
     /// good, so a later version can find and apply skipped commands. The label
-    /// also feeds `wx store usage` (`skippedControls`) and an event.
+    /// also feeds `wx store usage` (`skippedControls`), and the count is
+    /// reported under `/wx-dev/counts`.
     pub(super) fn skip_unsupported_command(
         &self,
         account: &str,
         command: &SyncCommand,
         receipt: &str,
-        origin: &str,
+        _origin: &str,
         blocked: &ProjectionBlocked,
     ) -> Result<()> {
         self.retain_control_raw(account, command, receipt)?;
         let label = serde_json::to_value(blocked)?;
-        self.store.append_event_once(
-            account,
-            &format!("control-skipped:{receipt}"),
-            &wechat_store::Diagnostic::new(
-                wechat_store::EventKind::AccountControlObserved,
-                json!({"control":label,"origin":origin,"projection":"skipped"}),
-            ),
-        )?;
+        self.count_sync(crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::Skipped,
+            classification: blocked.classification,
+        });
         self.store.put_runtime(
             account,
             &format!("skipped-control:{receipt}"),
@@ -766,14 +766,13 @@ mod tests {
             core.retain_ignored_sync_control("one", &command, "receipt", "catchup")
                 .unwrap();
         }
+        assert!(store.events("one", 0, 100).unwrap().is_empty());
         assert_eq!(
-            store
-                .events("one", 0, 100)
-                .unwrap()
-                .iter()
-                .filter(|e| e.kind == "account.control_observed")
-                .count(),
-            1
+            core.sync_counts().get(&crate::SyncWork::ControlObserved {
+                projection: crate::ControlProjection::NotApplicable,
+                classification: "native_dispatcher_ignored",
+            }),
+            Some(&2)
         );
         let raw = store
             .runtime("one", "sync-control:receipt")
@@ -1406,7 +1405,6 @@ pub(crate) mod encrypted_roundtrip {
         // An upgrade must be able to finish an original batch that the older
         // implementation retained, without deleting or replacing its bytes.
         store.block_sync("one", "empty-handoff").unwrap();
-        store.append_event_once("one", &format!("control-observed:{receipt}"), &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"control":{"commandId":5,"messageType":51,"operationIds":[11]},"projection":"blocked"}))).unwrap();
         assert!(store.pending_cursor_projection("one").unwrap());
         let checkpoints = || {
             core.sync_counts()
@@ -1477,47 +1475,32 @@ pub(crate) mod encrypted_roundtrip {
             .unwrap();
         }
         let events = store.events("one", 0, 100).unwrap();
-        let observed: Vec<_> = events
+        assert!(events.is_empty());
+        let no_local = |classification: &'static str| {
+            core.sync_counts()
+                .get(&crate::SyncWork::ControlObserved {
+                    projection: crate::ControlProjection::NoLocalEffect,
+                    classification,
+                })
+                .copied()
+                .unwrap_or(0)
+        };
+        let total_no_local: u64 = core
+            .sync_counts()
             .iter()
-            .filter(|event| {
-                event.kind == "account.control_observed"
-                    && event.data["projection"] == "no_local_effect"
+            .filter_map(|(work, count)| match work {
+                crate::SyncWork::ControlObserved {
+                    projection: crate::ControlProjection::NoLocalEffect,
+                    ..
+                } => Some(*count),
+                _ => None,
             })
-            .collect();
-        assert_eq!(observed.len(), 11);
-        assert_eq!(observed[0].data["operationIds"], json!([11]));
-        assert_eq!(
-            observed[0].data["classification"],
-            "empty_handoff_master_list"
-        );
-        assert_eq!(observed[1].data["operationIds"], json!([23]));
-        assert_eq!(
-            observed[8].data["classification"],
-            "wechat_out_without_handler"
-        );
-        assert_eq!(
-            observed[9].data["classification"],
-            "update_wxa_usage_list_without_handler"
-        );
-        assert_eq!(
-            observed[10].data["classification"],
-            "delete_messages_without_handler"
-        );
-        assert_eq!(observed[10].data["operationIds"], json!([9]));
-        for event in observed {
-            let value = event.data.to_string();
-            assert!(
-                !value.contains("synthetic_self")
-                    && !value.contains("packageId")
-                    && !value.contains("synthetic-device")
-                    && !value.contains("private-")
-                    && !value.contains("<arg")
-            );
-        }
-        assert!(!events.iter().any(|event| matches!(
-            event.kind.as_str(),
-            "message.committed" | "thread.read-state"
-        )));
+            .sum();
+        assert_eq!(total_no_local, 11);
+        assert_eq!(no_local("empty_handoff_master_list"), 1);
+        assert_eq!(no_local("wechat_out_without_handler"), 1);
+        assert_eq!(no_local("update_wxa_usage_list_without_handler"), 1);
+        assert_eq!(no_local("delete_messages_without_handler"), 1);
         assert_eq!(
             store.runtime("one", "projected-cursor").unwrap(),
             Some(projected)
@@ -1633,18 +1616,21 @@ pub(crate) mod encrypted_roundtrip {
                 .count(),
             2
         );
-        let observed = |projection: &str| {
-            events
+        let observed = |target: crate::ControlProjection| -> u64 {
+            core.sync_counts()
                 .iter()
-                .filter(|event| {
-                    event.kind == "account.control_observed"
-                        && event.data["projection"] == projection
+                .filter_map(|(work, count)| match work {
+                    crate::SyncWork::ControlObserved { projection, .. }
+                        if *projection == target =>
+                    {
+                        Some(*count)
+                    }
+                    _ => None,
                 })
-                .count()
+                .sum()
         };
-        assert_eq!(observed("no_local_effect"), 4);
-        assert_eq!(observed("skipped"), 8);
-        assert_eq!(observed("blocked"), 0);
+        assert_eq!(observed(crate::ControlProjection::NoLocalEffect), 4);
+        assert_eq!(observed(crate::ControlProjection::Skipped), 8);
         assert!(!events
             .iter()
             .any(|event| event.kind == "projection.blocked"));
@@ -2059,19 +2045,18 @@ pub(crate) mod encrypted_roundtrip {
                 .unwrap();
         }
         let events = store.events("one", 0, 100).unwrap();
+        assert!(events.is_empty());
+        let usage = store.storage_usage("one").unwrap();
         assert_eq!(
-            events
+            usage
+                .skipped_controls
                 .iter()
-                .filter(|event| event.kind == "account.control_observed"
-                    && event.data["projection"] == "skipped")
-                .count(),
+                .map(|row| row.commands)
+                .sum::<i64>(),
             4
         );
-        assert!(!events.iter().any(|event| event.kind == "message.committed"));
-        let labels = serde_json::to_string(&store.storage_usage("one").unwrap()).unwrap();
-        for text in [serde_json::to_string(&events).unwrap(), labels] {
-            assert!(!text.contains("private"), "{text}");
-        }
+        let labels = serde_json::to_string(&usage).unwrap();
+        assert!(!labels.contains("private"), "{labels}");
         // A recall in a form this build doesn't accept (here, too many nodes)
         // still holds its batch instead of leaving the message visible.
         let recall = format!(
@@ -2508,6 +2493,26 @@ pub(crate) mod encrypted_roundtrip {
                     .unwrap(),
             )
             .unwrap();
+        assert_eq!(
+            core.sync_counts()
+                .get(&crate::SyncWork::ControlObserved {
+                    projection: crate::ControlProjection::NoFurtherEffect,
+                    classification: "ordinary_session_entry",
+                })
+                .copied()
+                .unwrap_or(0),
+            if operation == 2 { 2 } else { 0 }
+        );
+        assert_eq!(
+            core.sync_counts()
+                .get(&crate::SyncWork::ControlObserved {
+                    projection: crate::ControlProjection::NoFurtherEffect,
+                    classification: "excluded_session_entry",
+                })
+                .copied()
+                .unwrap_or(0),
+            if operation == 2 { 1 } else { 0 }
+        );
         drop(core);
         let core = Core::new(store.clone(), None).unwrap();
         core.configure_profile_format_key(&[9; 16]).unwrap();
@@ -2546,22 +2551,10 @@ pub(crate) mod encrypted_roundtrip {
                 .count(),
             2
         );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.kind == "account.control_observed"
-                    && event.data["classification"] == "ordinary_session_entry")
-                .count(),
-            if operation == 2 { 2 } else { 0 }
-        );
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| event.kind == "account.control_observed"
-                    && event.data["classification"] == "excluded_session_entry")
-                .count(),
-            if operation == 2 { 1 } else { 0 }
-        );
+        assert!(!core
+            .sync_counts()
+            .keys()
+            .any(|work| matches!(work, crate::SyncWork::ControlObserved { .. })));
         // What was skipped outlives the event log, as labels only.
         let record: Value = serde_json::from_slice(
             &store

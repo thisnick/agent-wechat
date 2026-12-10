@@ -600,14 +600,10 @@ impl Core {
             "classification": classification,
             "reason": reason,
         });
-        self.store.append_event_once(
-            account,
-            &format!("control-skipped:{receipt}"),
-            &wechat_store::Diagnostic::new(
-                wechat_store::EventKind::AccountControlObserved,
-                serde_json::json!({"control":label,"origin":"moments_sync","projection":"skipped"}),
-            ),
-        )?;
+        self.count_sync(crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::Skipped,
+            classification,
+        });
         self.store.put_runtime(
             account,
             &format!("skipped-control:{receipt}"),

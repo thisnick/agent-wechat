@@ -28,9 +28,8 @@ use wechat_protocol::wire::{SyncBatch, SyncCommand};
 const SYNC_RECEIPT: &str = "openim-sync-receipt";
 const PAGE_LIMIT: usize = 32;
 
-/// Why a WeCom sync request was sent; recorded in its events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Why a WeCom sync request was sent; logged on rejection or page limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenImTrigger {
     /// The sync after sign-in (Linux `StartSync(5)`).
     Login,
@@ -108,7 +107,7 @@ impl Core {
                 }
             };
             let cursor = wechat_protocol::wire::apply_cursor(&key, &reply.sync_key, 0)?;
-            core.commit_openim_sync_batch(&owned, reply.commands, cursor, trigger)
+            core.commit_openim_sync_batch(&owned, reply.commands, cursor)
         })
         .await
     }
@@ -119,11 +118,9 @@ impl Core {
         account: &str,
         commands: Vec<SyncCommand>,
         cursor: Vec<u8>,
-        trigger: OpenImTrigger,
     ) -> Result<()> {
         let caught_up = self.store.runtime(account, "history-caught-up")?.is_some();
         let origin = if caught_up { "live" } else { "catchup" };
-        let command_count = commands.len();
         let journal = JournalBatch {
             batch: SyncBatch {
                 code: 0,
@@ -148,36 +145,25 @@ impl Core {
             origin,
         )?;
         self.project_pending_with_yield(account, false, None)?;
-        self.store.append_event(
-            account,
-            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimSync, json!({"cgi":810,"batchId":id,"commandCount":command_count,"trigger":trigger,"state":"received"})),
-        )?;
+        self.count_sync(crate::SyncWork::OpenImSyncBatch);
         Ok(())
     }
 
     /// WeCom sync never ends the push session, except when the session itself
-    /// needs a new sign-in or renewal; other failures are recorded.
-    pub(super) fn openim_outcome(&self, account: &str, result: Result<()>) -> Result<()> {
-        self.sync_outcome(account, wechat_store::EventKind::ContactsOpenimSync, result)
+    /// needs a new sign-in or renewal; other failures are counted.
+    pub(super) fn openim_outcome(&self, _account: &str, result: Result<()>) -> Result<()> {
+        self.sync_outcome(crate::SyncWork::OpenImSyncFailed, result)
     }
 
     /// The end of a pushed contact sync: a failure other than a rejected
-    /// session is recorded as an event of `kind` and the push session goes
-    /// on, as Linux waits for the next trigger after a failed sync.
-    pub(super) fn sync_outcome(
-        &self,
-        account: &str,
-        kind: wechat_store::EventKind,
-        result: Result<()>,
-    ) -> Result<()> {
+    /// session is counted as `failed` and the push session goes on, as Linux
+    /// waits for the next trigger after a failed sync.
+    pub(super) fn sync_outcome(&self, failed: crate::SyncWork, result: Result<()>) -> Result<()> {
         match result {
             Ok(()) => Ok(()),
             Err(error) if auth_rejected(&error) || authentication_required(&error) => Err(error),
             Err(_) => {
-                self.store.append_event(
-                    account,
-                    &wechat_store::Diagnostic::new(kind, json!({"state":"failed"})),
-                )?;
+                self.count_sync(failed);
                 Ok(())
             }
         }
@@ -199,10 +185,14 @@ impl Core {
             &self.vault.seal(account, SYNC_RECEIPT, raw)?,
         )?;
         let rejected = wechat_protocol::ServiceRejected::find(&error).copied();
-        self.store.append_event(
-            account,
-            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimSync, json!({"cgi":cgi,"trigger":trigger,"state":"rejected","serviceCode":rejected.map(|r| r.code)})),
-        )?;
+        eprintln!(
+            "[wechat-openim] sync cgi={cgi} trigger={trigger:?} rejected service_code={:?}",
+            rejected.map(|r| r.code),
+        );
+        // Count here unless `openim_outcome` will receive and count this `Err`.
+        if rejected.is_some() || auth_rejected(&error) || authentication_required(&error) {
+            self.count_sync(crate::SyncWork::OpenImSyncFailed);
+        }
         match rejected {
             Some(failure) if !failure.is_session_rejected() => Ok(()),
             _ => Err(error),
@@ -241,13 +231,8 @@ impl Core {
             scene = ContactSyncScene::Continuation;
         }
         // Linux has no page limit; the saved buffer resumes on the next trigger.
-        self.store.append_event(
-            account,
-            &wechat_store::Diagnostic::new(
-                wechat_store::EventKind::ContactsOpenimSync,
-                json!({"cgi":15031,"trigger":trigger,"state":"page_limit"}),
-            ),
-        )?;
+        self.count_sync(crate::SyncWork::OpenImSyncPageLimit);
+        eprintln!("[wechat-openim] sync cgi=15031 trigger={trigger:?} hit page limit");
         Ok(())
     }
 
@@ -284,7 +269,7 @@ impl Core {
             }
         };
         let more = reply.has_more();
-        self.commit_openim_page(account, reply, raw, &buffer, trigger)?;
+        self.commit_openim_page(account, reply, raw, &buffer)?;
         self.publish_openim_checkpoint(account, fence)?;
         Ok(more)
     }
@@ -297,7 +282,6 @@ impl Core {
         reply: OpenImContactSyncReply,
         raw: Vec<u8>,
         current: &[u8],
-        trigger: OpenImTrigger,
     ) -> Result<()> {
         if reply.reset && reply.buffer.is_empty() {
             return Ok(());
@@ -334,11 +318,11 @@ impl Core {
             &received,
         )?;
         self.project_contact_pending(account)?;
-        self.store.append_event_once(
-            account,
-            &format!("received:{id}"),
-            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimSync, json!({"cgi":15031,"batchId":id,"commandCount":page.commands.len(),"trigger":trigger,"state":if reply.reset {"reset"} else {"received"}})),
-        )?;
+        self.count_sync(if reply.reset {
+            crate::SyncWork::OpenImSyncReset
+        } else {
+            crate::SyncWork::OpenImSyncBatch
+        });
         Ok(())
     }
 

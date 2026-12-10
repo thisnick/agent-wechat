@@ -5195,7 +5195,7 @@ publishedAt?: string,
  * players are left out.
  */
 markdown: string, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "account.control_observed" | "projection.blocked" | "group.refresh_blocked" | "contacts.sync" | "contacts.openim_sync" | "contacts.openim_job" | "contacts.lookup" | "media.writeback_examined" | "media.auto-download" | "credentials.projected" | "profile.recovery-pending" | "profile.wal-conversion" | "profile.wal-conversion-skipped";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
 export type ContactChangeSource = "remote_sync" | "openim";
@@ -5771,4 +5771,4 @@ export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K
 /** Every consumer event kind. */
 export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
 /** Every diagnostic event kind. */
-export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "account.control_observed", "projection.blocked", "group.refresh_blocked", "contacts.sync", "contacts.openim_sync", "contacts.openim_job", "contacts.lookup", "media.writeback_examined", "media.auto-download", "credentials.projected", "profile.recovery-pending", "profile.wal-conversion", "profile.wal-conversion-skipped"] as const;
+export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "group.refresh_blocked"] as const;

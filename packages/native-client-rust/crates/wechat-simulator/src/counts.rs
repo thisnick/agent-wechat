@@ -1,9 +1,10 @@
 //! The hub's work counts (#960), served by `wx-dev hub` so the soak test and
 //! developers can read them from a running hub: the store's connections,
 //! transactions and statements by label, account lock acquisitions by
-//! caller, the passes of its background loops, and the sync work the account
-//! event log doesn't record (push notices, sync batches and profile
-//! checkpoints). Only the development
+//! caller, the passes of its background loops, and the sync and background
+//! work the account event log doesn't record (push notices, sync batches,
+//! profile checkpoints, contact and WeChat Work syncs, auto-downloads,
+//! observed controls, and startup/recovery diagnostics). Only the development
 //! executable serves this route; the daemon's HTTP API (`wechat-api`) has no
 //! such route. The counts live in memory, and reading them writes nothing.
 use axum::{
@@ -86,10 +87,10 @@ pub struct CountsReport {
     /// Account writer lock acquisitions, by the source location that took
     /// the lock.
     pub account_locks: Vec<Count>,
-    /// Sync work by kind: `pushNotice` (push notices acted on), `syncBatch`
-    /// (sync batches received) and `profileCheckpoint` (sync positions
-    /// published to the official profile). The account event log no longer
-    /// records these.
+    /// Sync and background diagnostic work by kind: `pushNotice`, `syncBatch`,
+    /// `profileCheckpoint`, contact and WeChat Work sync passes, auto-downloads,
+    /// `controlObserved:<projection>:<classification>`, and profile/recovery
+    /// diagnostics. The account event log no longer records these.
     pub sync: Vec<Count>,
     /// The background loops, read after the store counts: a pass that began
     /// before the store counts were read is in `started`, so these bound what

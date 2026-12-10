@@ -4,8 +4,7 @@ use super::*;
 use crate::call_records::{self, CallRecordXml};
 
 /// Why a call record leaves no row. The official client drops each of these.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug)]
 enum NotSaved {
     /// The content isn't XML, or is neither call-record form.
     UnreadableCallRecord,
@@ -16,6 +15,17 @@ enum NotSaved {
     /// A bubble for the same call (invite ID or room ID) was already saved
     /// since this daemon started.
     CallRecordForSavedCall,
+}
+
+impl NotSaved {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnreadableCallRecord => "unreadable_call_record",
+            Self::CallRecordWithoutCall => "call_record_without_call",
+            Self::CallRecordAlreadySaved => "call_record_already_saved",
+            Self::CallRecordForSavedCall => "call_record_for_saved_call",
+        }
+    }
 }
 
 /// The row a call record is saved as.
@@ -214,17 +224,13 @@ impl Core {
             account,
             command,
             receipt,
-            origin,
+            origin: _,
         } = step;
         self.retain_control_raw(account, command, receipt)?;
-        let data = json!({"commandId":5,"messageType":call_records::CALL_RECORD_TYPE,
-            "classification":reason,"projection":"no_local_effect","policy":"linux_4_1_13_26",
-            "origin":origin});
-        self.store.append_event_once(
-            account,
-            &format!("control-no-local-effect:{receipt}"),
-            &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, data),
-        )?;
+        self.count_sync(crate::SyncWork::ControlObserved {
+            projection: crate::ControlProjection::NoLocalEffect,
+            classification: reason.as_str(),
+        });
         self.store.put_runtime(account, receipt, b"1")
     }
 }

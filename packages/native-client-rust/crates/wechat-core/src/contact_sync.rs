@@ -87,28 +87,44 @@ impl Core {
             let owned = account.to_owned();
             let active = fence.clone();
             let more = blocking(move || {
-                let mut permit = crate::account_network::AccountNetworkPermit { guard: Some(guard), runtime: tokio::runtime::Handle::current() };
+                let mut permit = crate::account_network::AccountNetworkPermit {
+                    guard: Some(guard),
+                    runtime: tokio::runtime::Handle::current(),
+                };
                 let mut state = core.push_state(&owned, &active)?;
                 core.project_contact_pending(&owned)?;
                 core.publish_contact_checkpoint(&owned, &active)?;
-                let expected = core.store.runtime(&owned, "account-state")?.context(codes::AUTH_REQUIRED)?;
+                let expected = core
+                    .store
+                    .runtime(&owned, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?;
                 let cursor = core.contact_cursor(&owned)?;
                 let sync_cursor = core.cursor(&owned)?;
                 let rpc = contact_sync::sync_request(&state, scene, notify, &cursor, &sync_cursor)?;
-                let raw = permit.transfer(&core, &owned, || core.account_upstream(&owned)?.contact_rpc_raw(&mut state, &rpc))?;
+                let raw = permit.transfer(&core, &owned, || {
+                    core.account_upstream(&owned)?
+                        .contact_rpc_raw(&mut state, &rpc)
+                })?;
                 let batch = contact_sync::decode(&raw)?;
                 core.save_push_state(&owned, &state, &expected, &active)?;
                 let more = batch.continuation.iter().any(|value| *value != 0);
                 let stalled = more && batch.cursor == cursor;
                 core.commit_contact_batch(&owned, batch)?;
                 core.publish_contact_checkpoint(&owned, &active)?;
-                if stalled { bail!(codes::CONTACT_SYNC_CURSOR_DID_NOT_PROGRESS); }
+                if stalled {
+                    bail!(codes::CONTACT_SYNC_CURSOR_DID_NOT_PROGRESS);
+                }
                 if !more {
-                    core.store.put_runtime(&owned, "contact-sync-ready", core.ownership_generation.as_bytes())?;
-                    core.store.append_event(&owned, &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsSync, json!({"state":"caught_up","pendingProjectionBatches":core.store.pending_contact_sync_count(&owned)?})))?;
+                    core.store.put_runtime(
+                        &owned,
+                        "contact-sync-ready",
+                        core.ownership_generation.as_bytes(),
+                    )?;
+                    core.count_sync(crate::SyncWork::ContactSyncCaughtUp);
                 }
                 Ok(more)
-            }).await?;
+            })
+            .await?;
             if !more {
                 return Ok(());
             }
@@ -127,14 +143,7 @@ impl Core {
                 .seal(account, "contact-received-cursor", &batch.cursor)?,
         )?;
         self.project_contact_pending(account)?;
-        self.store.append_event_once(
-            account,
-            &format!("received:{id}"),
-            &wechat_store::Diagnostic::new(
-                wechat_store::EventKind::ContactsSync,
-                json!({"batchId":id,"commandCount":batch.commands.len(),"state":"received"}),
-            ),
-        )?;
+        self.count_sync(crate::SyncWork::ContactSyncBatch);
         Ok(())
     }
     /// Apply staged contact-drain and WeCom pages. Returns the batches left

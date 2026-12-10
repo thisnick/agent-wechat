@@ -10,7 +10,6 @@ event account.connection.renewal.serviceCode | integer, required, nullable, form
 event account.connection.serviceCode | integer, nullable, format int32 | WeChat's service code, `-13` when it rejected the session. Null when the session was missing rather than rejected; omitted when unrelated to a rejection.
 event account.connection.source | string | The kind of request WeChat rejected. Omitted when unrelated to a rejection.
 event account.connection.state | string, required, values renewed|auth_required|connection_unavailable | What happened.
-event account.control_observed | diagnostic, data untyped | A sync command was examined and needed no change, or this build skips it.
 event account.push | diagnostic, data untyped | The persistent connection to WeChat connected or is reconnecting.
 event account.settings_updated | consumer, data AccountSettingsUpdatedEvent | The account's daemon settings were changed.
 event account.settings_updated.accountId | string, required | ID of the account.
@@ -31,11 +30,6 @@ event contact.updated.requestId | string, nullable | ID of a friend request the 
 event contact.updated.source | string, values remote_sync|openim | Where the change came from, for a change WeChat sent. Omitted otherwise.
 event contacts.labels.updated | consumer, data ContactLabelsUpdatedEvent | The account's contact labels were fetched and saved again.
 event contacts.labels.updated.labelCount | integer, required, min 0, format uint | How many labels the account has now.
-event contacts.lookup | diagnostic, data untyped | A contact lookup that keeps a remark current is retrying or was given up.
-event contacts.openim_job | diagnostic, data untyped | A WeChat Work contact detail job changed state.
-event contacts.openim_sync | diagnostic, data untyped | Progress of a WeChat Work contact sync.
-event contacts.sync | diagnostic, data untyped | Progress of a contact sync.
-event credentials.projected | diagnostic, data untyped | The saved sign-in was written to the profile.
 event favorites.sync | consumer, data FavoritesSyncEvent | A Favorites sync run finished.
 event favorites.sync.errorCode | string, required, nullable, when state failed | Error code of the failure, when it has one. Null otherwise.
 event favorites.sync.report | object, required, when state complete | What the run saved.
@@ -93,12 +87,10 @@ event job.updated.state | string, required | Where the job stands, such as `queu
 event job.updated.threadId | string, required, nullable | ID of the chat a send goes to. Null for downloads.
 event job.updated.totalBytes | integer, required, nullable, min 0, format uint64 | Total bytes to transfer, when known.
 event job.updated.updatedAt | string, required | When the job last changed, as an RFC 3339 time.
-event media.auto-download | diagnostic, data untyped | An automatic download was queued, or could not be.
 event media.ready | consumer, data MediaReadyEvent | An attachment's bytes became available to read.
 event media.ready.accountId | string, required | ID of the account.
 event media.ready.assetId | string, required | ID of the attachment whose bytes can now be read.
 event media.ready.jobId | string, required, nullable | ID of the job that fetched it. Null when no job did, such as bytes found in the profile.
-event media.writeback_examined | diagnostic, data untyped | A saved attachment was checked against the profile and repaired if needed.
 event message.committed | consumer, data MessageCommittedEvent | A message was saved in the profile: received, sent from this account on any device, or found again during catch-up. Announced once per message.
 event message.committed.direction | string, required, values incoming|outgoing | Whether the message was received or sent.
 event message.committed.messageId | string, required | ID of the saved message.
@@ -142,13 +134,10 @@ event moment_notice.removed | consumer, data MomentNoticeRemoved | A Moments not
 event moment_notice.removed.commentId | string, required, nullable | The deleted comment's ID, written in decimal, when the notice names it.
 event moment_notice.removed.id | string, required | The notice's ID, as `moment_notice.committed` and the notice list gave it.
 event moment_notice.removed.momentId | string, required | The post's ID, an unsigned 64-bit number written in decimal.
-event operation.updated | consumer, data OperationUpdatedEvent | An operation moved to a new state.
+event operation.updated | consumer, data OperationUpdatedEvent | An operation moved to a new state. A `metadata` operation (a contact, avatar, label or group refresh or sync) announces only its final state.
 event operation.updated.id | string, required | ID of the operation. Read it with the operations route for its result.
 event operation.updated.kind | string, required | Kind of operation, such as `login`, `logout`, `recall`, `group_mutation` or `moment_post`.
 event operation.updated.state | string, required | The operation's new state, such as `running`, `succeeded`, `failed` or `needs_review`.
-event profile.recovery-pending | diagnostic, data untyped | The profile needs attention before it can be recovered.
-event profile.wal-conversion | diagnostic, data untyped | A profile database was converted to WAL journaling.
-event profile.wal-conversion-skipped | diagnostic, data untyped | A profile database was left in its journal mode.
 event projection.blocked | diagnostic, data untyped | Sync commands could not be projected into the profile.
 event send.updated | consumer, data SendUpdatedEvent | A send moved to a new state.
 event send.updated<JobUpdatedEvent> | object | An attachment send, once it reached a final state.

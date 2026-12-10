@@ -609,15 +609,8 @@ impl Store {
         })
     }
     /// Move the bounded scan beyond an attempted item, including persistent
-    /// conflicts. A crash before this checkpoint repeats only a local replay;
-    /// the checkpoint and its audit event either both commit or both roll back.
-    pub fn record_media_writeback_scan(
-        &self,
-        account: &str,
-        family: &str,
-        id: &str,
-        repaired: bool,
-    ) -> Result<()> {
+    /// conflicts. A crash before this checkpoint repeats only a local replay.
+    pub fn record_media_writeback_scan(&self, account: &str, family: &str, id: &str) -> Result<()> {
         anyhow::ensure!(
             matches!(family, "asset" | "job")
                 && !id.is_empty()
@@ -629,8 +622,6 @@ impl Store {
         self.control(account,|db|{
             let tx=db.transaction()?;
             tx.execute("INSERT INTO runtime(key,value)VALUES('media-writeback-cursor',?1)ON CONFLICT(key)DO UPDATE SET value=excluded.value",[bytes])?;
-            let data = json!({"accountId":account,"family":family,"id":id,"repaired":repaired});
-            media_event(&tx, &Diagnostic::new(EventKind::MediaWritebackExamined, data))?;
             tx.commit()?;
             Ok(())
         })
@@ -1623,36 +1614,34 @@ mod tests {
         }
         let next = |s: &Store| s.media_writeback_candidates("test", 1).unwrap()[0].clone();
         assert_eq!(next(&s), ("asset".into(), "a".into()));
-        s.record_media_writeback_scan("test", "asset", "a", false)
-            .unwrap();
+        s.record_media_writeback_scan("test", "asset", "a").unwrap();
         assert_eq!(next(&s), ("asset".into(), "b".into()));
         drop(s);
         let s = Store::open_existing(&dir.path().join("data")).unwrap();
         assert_eq!(next(&s), ("asset".into(), "b".into()));
-        s.control("test",|db|{db.execute_batch("CREATE TRIGGER refuse_repair_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;")?;Ok(())}).unwrap();
-        assert!(s
-            .record_media_writeback_scan("test", "asset", "b", false)
-            .is_err());
+        s.control("test", |db| {
+            db.execute_batch(
+                "CREATE TRIGGER refuse_repair_cursor \
+                 BEFORE UPDATE ON runtime \
+                 WHEN NEW.key='media-writeback-cursor' \
+                 BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.record_media_writeback_scan("test", "asset", "b").is_err());
         assert_eq!(next(&s), ("asset".into(), "b".into()));
         s.control("test", |db| {
-            db.execute_batch("DROP TRIGGER refuse_repair_event")?;
+            db.execute_batch("DROP TRIGGER refuse_repair_cursor")?;
             Ok(())
         })
         .unwrap();
         for id in ["b", "c"] {
-            s.record_media_writeback_scan("test", "asset", id, false)
-                .unwrap();
+            s.record_media_writeback_scan("test", "asset", id).unwrap();
         }
         assert_eq!(next(&s), ("asset".into(), "a".into()));
         assert!(s.incomplete_media_writeback("test").unwrap());
-        assert_eq!(
-            s.events("test", 0, 100)
-                .unwrap()
-                .iter()
-                .filter(|event| event.kind == "media.writeback_examined")
-                .count(),
-            3
-        );
+        assert!(s.events("test", 0, 100).unwrap().is_empty());
     }
     #[test]
     fn job_and_media_events_rollback_together_and_retries_do_not_duplicate() {

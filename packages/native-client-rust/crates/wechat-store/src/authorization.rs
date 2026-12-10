@@ -165,6 +165,9 @@ impl Store {
             tx.commit()?;Ok(true)
         })
     }
+    /// Finishes saved-login projection and clears its journal. Returns whether
+    /// `credential_generation` was newly projected (different from the prior
+    /// projected generation).
     pub fn finish_saved_login_publication(
         &self,
         account: &str,
@@ -172,7 +175,7 @@ impl Store {
         expected_state_cipher: &[u8],
         epoch: Option<&[u8]>,
         credential_generation: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if credential_generation.len() != 64
             || !credential_generation.bytes().all(|b| b.is_ascii_hexdigit())
         {
@@ -189,12 +192,9 @@ impl Store {
                 tx.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key)DO UPDATE SET value=excluded.value",params![key,value])?;
             }
             tx.execute("DELETE FROM runtime WHERE key IN ('saved-login-publication','saved-login-projection-needed')",[])?;
-            if prior.as_deref()!=Some(credential_generation.as_bytes()) {
-                let data = serde_json::json!({"officialSavedLogin":"complete"});
-                crate::insert_event_now(&tx, &Diagnostic::new(EventKind::CredentialsProjected, data))?;
-                crate::trim_events(&tx)?;
-            }
-            tx.commit()?;Ok(())
+            let changed = prior.as_deref() != Some(credential_generation.as_bytes());
+            tx.commit()?;
+            Ok(changed)
         })
     }
 
@@ -458,7 +458,17 @@ mod tests {
         assert!(store
             .stage_saved_login_publication("one", b"accepted1", None, None, b"journal1")
             .unwrap());
-        store.control("one",|db|{db.execute_batch("CREATE TRIGGER reject_saved_login BEFORE INSERT ON events WHEN NEW.kind='credentials.projected' BEGIN SELECT RAISE(ABORT,'event unavailable');END;")?;Ok(())}).unwrap();
+        store
+            .control("one", |db| {
+                db.execute_batch(
+                    "CREATE TRIGGER reject_saved_login \
+                     BEFORE DELETE ON runtime \
+                     WHEN OLD.key='saved-login-publication' \
+                     BEGIN SELECT RAISE(ABORT,'publication cleanup failed'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
         assert!(store
             .finish_saved_login_publication(
                 "one",
@@ -482,7 +492,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        store
+        assert!(store
             .finish_saved_login_publication(
                 "one",
                 Some(b"journal1"),
@@ -490,22 +500,14 @@ mod tests {
                 None,
                 &generation,
             )
-            .unwrap();
+            .unwrap());
         store
             .save_accepted_authorization("one", b"accepted-new-nonce")
             .unwrap();
-        store
+        assert!(!store
             .finish_saved_login_publication("one", None, b"accepted-new-nonce", None, &generation)
-            .unwrap();
-        assert_eq!(
-            store
-                .events("one", 0, 200)
-                .unwrap()
-                .iter()
-                .filter(|e| e.kind == "credentials.projected")
-                .count(),
-            1
-        );
+            .unwrap());
+        assert!(store.events("one", 0, 200).unwrap().is_empty());
         assert!(store
             .stage_saved_login_publication("one", b"accepted-new-nonce", None, None, b"journal2")
             .unwrap());

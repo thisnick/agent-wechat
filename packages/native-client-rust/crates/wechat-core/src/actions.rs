@@ -39,7 +39,7 @@ impl Core {
     pub(crate) fn start_operation<F, Fut>(
         self: &Arc<Self>,
         account: &str,
-        kind: &str,
+        kind: wechat_store::OperationKind,
         task: F,
     ) -> Result<Operation>
     where
@@ -51,7 +51,7 @@ impl Core {
         let op = Operation {
             id: uuid::Uuid::new_v4().to_string(),
             account_id: account.into(),
-            kind: kind.into(),
+            kind: kind.as_str().into(),
             state: "queued".into(),
             result: json!({}),
             created_at: stamp.clone(),
@@ -104,9 +104,11 @@ impl Core {
         Ok(op)
     }
     pub fn sync_operation(self: &Arc<Self>, account: &str) -> Result<Operation> {
-        self.start_operation(account, "sync", |core, account| async move {
-            core.sync(&account).await
-        })
+        self.start_operation(
+            account,
+            wechat_store::OperationKind::Sync,
+            |core, account| async move { core.sync(&account).await },
+        )
     }
     /// Reconcile already accepted/cached bytes into supported official files.
     /// This operation never submits a send or requests a network transfer.
@@ -120,7 +122,7 @@ impl Core {
         }
         self.start_operation(
             account,
-            "media-writeback",
+            wechat_store::OperationKind::MediaWriteback,
             move |core, account| async move {
                 let guard = core.lock_account(&account).await?;
                 blocking(move || {

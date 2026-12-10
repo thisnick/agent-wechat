@@ -155,8 +155,8 @@ fn events_of(core: &Core, kind: &str) -> Vec<Value> {
         .map(|event| event.data)
         .collect()
 }
-fn lookup_events(core: &Core) -> Vec<Value> {
-    events_of(core, "contacts.lookup")
+fn lookup_count(core: &Core, work: crate::SyncWork) -> u64 {
+    core.sync_counts().get(&work).copied().unwrap_or(0)
 }
 /// The `contact.updated` events a lookup that gave up emitted.
 fn released_events(core: &Core) -> usize {
@@ -210,7 +210,14 @@ fn unreadable_controls_queue_one_lookup_that_saves_the_current_record() {
     assert_eq!(queued(&core), 0);
     // The readable reply settles what the update left uncertain.
     assert_eq!(marks(&core), vec![None::<String>; 3]);
-    assert!(lookup_events(&core).is_empty());
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupRetrying),
+        0
+    );
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupDropped),
+        0
+    );
 }
 
 #[test]
@@ -239,20 +246,14 @@ fn an_unreadable_lookup_reply_is_retried_then_the_queuing_updates_marks_clear() 
     assert_eq!(muted(&core), false);
     assert!(core.contact_privacy("one", "peer").is_ok());
     assert_eq!(saved_remark(&core), None);
-    let events = lookup_events(&core);
-    assert_eq!(events.len(), usize::from(MAX_ATTEMPTS));
-    for (index, event) in events.iter().enumerate() {
-        let state = if index + 1 < events.len() {
-            "retrying"
-        } else {
-            "dropped"
-        };
-        let released = state == "dropped";
-        assert_eq!(
-            event,
-            &json!({"contactId":"peer","state":state,"reason":"contact_record_unreadable","attempts":index+1,"error":null,"released":released})
-        );
-    }
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupRetrying),
+        u64::from(MAX_ATTEMPTS - 1)
+    );
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupDropped),
+        1
+    );
     // Clients are told to refetch the contact once its marks clear.
     assert_eq!(
         events_of(&core, "contact.updated"),
@@ -284,7 +285,10 @@ fn a_lookup_that_gives_up_keeps_the_marks_a_newer_receipt_set() {
     core.refresh_contact_remarks("one", true, None).unwrap();
     assert_eq!(lookups(&count), usize::from(MAX_ATTEMPTS));
     assert_eq!(queued(&core), 0);
-    assert_eq!(lookup_events(&core).last().unwrap()["state"], "dropped");
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupDropped),
+        1
+    );
     assert_uncertain(&core, "newer");
     // Nothing was cleared, so clients aren't told to refetch.
     assert_eq!(released_events(&core), 0);
@@ -353,16 +357,14 @@ fn a_lookup_that_never_reaches_wechat_keeps_the_marks() {
     // Nothing shows WeChat's current values can't be read, so the marks stay.
     assert_uncertain(&core, "edit");
     assert_eq!(released_events(&core), 0);
-    let events = lookup_events(&core);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["state"], "dropped");
-    assert_eq!(events[0]["reason"], "contact_lookup_failed");
-    assert_eq!(events[0]["attempts"], MAX_ATTEMPTS);
-    assert_eq!(events[0]["released"], false);
-    assert!(events[0]["error"]
-        .as_str()
-        .unwrap()
-        .contains("lookup unavailable"));
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupRetrying),
+        0
+    );
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupDropped),
+        1
+    );
 }
 
 #[test]
@@ -379,9 +381,14 @@ fn a_readable_reply_after_an_unreadable_one_settles_the_contact() {
     assert_eq!(saved_remark(&core).as_deref(), Some("Name A"));
     assert_eq!(queued(&core), 0);
     assert_eq!(marks(&core), vec![None::<String>; 3]);
-    let events = lookup_events(&core);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["state"], "retrying");
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupRetrying),
+        1
+    );
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupDropped),
+        0
+    );
 }
 
 #[test]
@@ -421,5 +428,12 @@ fn a_refusal_releases_the_queuing_updates_marks() {
     assert_eq!(marks(&core), vec![None::<String>; 3]);
     assert_eq!(muted(&core), false);
     assert_eq!(released_events(&core), 1);
-    assert!(lookup_events(&core).is_empty());
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupRetrying),
+        0
+    );
+    assert_eq!(
+        lookup_count(&core, crate::SyncWork::ContactLookupDropped),
+        0
+    );
 }

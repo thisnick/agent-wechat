@@ -29,18 +29,14 @@ const LOOKUPS_PER_PASS: usize = 10;
 /// owns one of the contact's marks is kept beyond this.
 const MAX_EARLIER: usize = 16;
 
-/// Why a lookup didn't settle its contact, as the `contacts.lookup` event
-/// reports it.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-pub(super) enum LookupFailure {
+/// Why a lookup didn't settle its contact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookupFailure {
     /// The reply's record for the contact couldn't be read, so nothing was saved.
-    #[serde(rename = "contact_record_unreadable")]
     RecordUnreadable,
     /// The reply gave no answer for the contact.
-    #[serde(rename = "contact_lookup_unresolved")]
     Unanswered,
     /// The lookup itself failed: the network, the session or the service.
-    #[serde(rename = "contact_lookup_failed")]
     Failed,
 }
 
@@ -186,10 +182,10 @@ impl Core {
                 continue;
             }
             sent += 1;
-            let (failure, error) =
+            let failure =
                 match self.refresh_contact_snapshot(account, std::slice::from_ref(&job.contact)) {
                     Ok(answer) if answer.unreadable.contains(&job.contact) => {
-                        (LookupFailure::RecordUnreadable, None)
+                        LookupFailure::RecordUnreadable
                     }
                     Ok(answer) if !answer.settled.is_empty() => {
                         // Saved or refused: WeChat answered for good. A
@@ -203,13 +199,10 @@ impl Core {
                         settled += 1;
                         continue;
                     }
-                    Ok(_) => (LookupFailure::Unanswered, None),
-                    Err(error) => (
-                        LookupFailure::Failed,
-                        Some(format!("{error:#}").chars().take(500).collect()),
-                    ),
+                    Ok(_) => LookupFailure::Unanswered,
+                    Err(_) => LookupFailure::Failed,
                 };
-            self.retry_remark_refresh(account, &key, job, now, (failure, error))?;
+            self.retry_remark_refresh(account, &key, job, now, failure)?;
             if failure != LookupFailure::RecordUnreadable {
                 break;
             }
@@ -221,14 +214,14 @@ impl Core {
     /// After [`MAX_ATTEMPTS`] the lookup is dropped. If WeChat answered any
     /// attempt, the marks its queuing receipts left are released first; if
     /// releasing fails, the lookup stays queued and the next tick drops it
-    /// again. A drop is always reported, and so is each unreadable reply.
+    /// again. Drops and unreadable retries are counted in `/wx-dev/counts`.
     fn retry_remark_refresh(
         &self,
         account: &str,
         key: &str,
         mut job: RemarkRefresh,
         now: i64,
-        (failure, error): (LookupFailure, Option<String>),
+        failure: LookupFailure,
     ) -> Result<()> {
         job.attempts = job.attempts.saturating_add(1);
         job.answered |= failure != LookupFailure::Failed;
@@ -246,15 +239,10 @@ impl Core {
             self.clear_remark_refresh(account, key, &job.source)?;
             released
         };
-        // Network retries stay quiet as before.
-        if dropped || failure == LookupFailure::RecordUnreadable {
-            let state = if dropped { "dropped" } else { "retrying" };
-            let data = json!({"contactId":job.contact,"state":state,"reason":failure,
-                "attempts":job.attempts,"error":error,"released":released});
-            self.store.append_event(
-                account,
-                &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsLookup, data),
-            )?;
+        if dropped {
+            self.count_sync(crate::SyncWork::ContactLookupDropped);
+        } else if failure == LookupFailure::RecordUnreadable {
+            self.count_sync(crate::SyncWork::ContactLookupRetrying);
         }
         if released {
             self.announce_released(account, &job.contact)?;

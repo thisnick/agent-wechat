@@ -241,7 +241,7 @@ async fn openim_operation_reports_only_the_numeric_service_failure() {
     store.create_account("one").unwrap();
     let core = Core::new(store.clone(), None).unwrap();
     let op = core
-        .start_operation("one", "metadata", |_, _| async {
+        .start_operation("one", wechat_store::OperationKind::Metadata, |_, _| async {
             Err(wechat_protocol::openim::OpenImServiceError { service_code: -42 }.into())
         })
         .unwrap();
@@ -1066,14 +1066,18 @@ fn the_catalog_retries_an_unreadable_record_then_gives_it_up() {
         .runtime("one", "metadata-contacts-cursor")
         .unwrap()
         .is_some());
+    // Counted, not logged as an event.
     let dropped = core
+        .sync_counts()
+        .get(&crate::SyncWork::ContactLookupDropped)
+        .copied();
+    assert_eq!(dropped, Some(1));
+    assert!(!core
         .store
         .events("one", 0, 200)
         .unwrap()
-        .into_iter()
-        .filter(|event| event.kind == "contacts.lookup" && event.data["source"] == "catalog")
-        .count();
-    assert_eq!(dropped, 1);
+        .iter()
+        .any(|event| event.kind == "contacts.lookup"));
 }
 
 #[test]
