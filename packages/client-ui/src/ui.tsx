@@ -30,6 +30,8 @@ import {
   Eye,
   Forward,
   ListOrdered,
+  QrCode,
+  Copy,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
@@ -95,6 +97,8 @@ export function Icon({ name }: { name: string }) {
       eye: Eye,
       forward: Forward,
       "list-ordered": ListOrdered,
+      "qr-code": QrCode,
+      copy: Copy,
     } as Record<string, typeof MessageSquareX>
   )[name];
   if (component) {

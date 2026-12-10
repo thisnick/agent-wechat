@@ -1,0 +1,150 @@
+.info-popover {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.info-popover > button.info-popover-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.info-popover > button.info-popover-trigger:hover,
+.info-popover > button.info-popover-trigger.is-open {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.info-popover > button.info-popover-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  color: var(--accent-ink);
+}
+
+.info-popover > button.info-popover-trigger .icon {
+  width: 16px;
+  height: 16px;
+}
+
+@media (pointer: coarse) {
+  .info-popover > button.info-popover-trigger {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.info-popover-panel {
+  position: absolute;
+  z-index: 80;
+  width: min(260px, calc(100vw - 48px));
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #222325;
+  color: #f5f5f3;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+  text-align: left;
+  white-space: normal;
+  animation: info-popover-enter 0.12s ease-out;
+}
+
+/* Transparent hover bridge keeps pointer hover active between trigger and panel. */
+.info-popover-panel::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+}
+
+.info-popover-bottom {
+  top: calc(100% + 8px);
+}
+
+.info-popover-bottom::before {
+  bottom: 100%;
+}
+
+.info-popover-top {
+  bottom: calc(100% + 8px);
+}
+
+.info-popover-top::before {
+  top: 100%;
+}
+
+.info-popover-align-end {
+  right: 0;
+}
+
+.info-popover-align-start {
+  left: 0;
+}
+
+.info-popover-align-center {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.info-popover-title {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #ffffff;
+}
+
+.info-popover-body {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: #dadad7;
+}
+
+.dark .info-popover-panel {
+  background: #181917;
+  color: #f3f4f0;
+  border-color: #4f514c;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48);
+}
+
+.dark .info-popover-title {
+  color: #ffffff;
+}
+
+.dark .info-popover-body {
+  color: #d4d6d0;
+}
+
+@keyframes info-popover-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .info-popover-trigger,
+  .info-popover-panel {
+    transition: none;
+    animation: none;
+  }
+}

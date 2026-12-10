@@ -481,6 +481,10 @@ pub(super) fn roster(db: &Connection, session: &Session, room: &str) -> Result<V
 /// A CGI 168 reply carrying a synthetic invite code as an image, as WeChat
 /// normally answers. The payload is never a WeChat URL.
 pub(super) fn qr_code(room: &str) -> Result<Vec<u8>> {
+    ensure!(
+        room.ends_with("@chatroom"),
+        "invalid_simulator_group_request"
+    );
     let png = wechat_core::qr_png(&format!("agentwechat-simulator:group:{room}"))?;
     p::message(&[p::bytes(1, &p::uint(1, 0)), p::bytes(2, &p::buffer(&png))])
 }
