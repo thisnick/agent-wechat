@@ -1,5 +1,24 @@
 # @agent-wechat/shared
 
+## 3.8.0
+
+### Minor Changes
+
+- [#1201](https://github.com/thisnick/agent-wechat/pull/1201) [`ef73d81`](https://github.com/thisnick/agent-wechat/commit/ef73d812e4f3e14091e041e5f1c9d608cbf3409b) Thanks [@thisnick](https://github.com/thisnick)! - Add Favorites media preview/download and rich note editing, Moments Channels video playback with HTTP Range streaming, progressive image loading, unified media downloads, and matching `wx moments` CLI commands.
+
+  - **Favorites media & rich notes (`client-ui`):** Show sidebar thumbnails, photo previews and lightbox, inline video/Sight playback, file downloads, sanitized `WeNoteHtmlFile` rendering, `#1202` rich note creation/editing (`note.blocks`), and clean handling of `image_size_limit` (>25 MB).
+  - **Moments Channels & HTTP Range streaming (`wechat-protocol`, `wechat-core`, `wechat-api`, `shared`, `desktop`, `client-ui`):** Stream Moments Channels videos (including videos larger than 512 MiB) and cached Moments videos with HTTP `Range` (`206 Partial Content`), add `POST /v1/accounts/{account}/media-tickets` short-lived stream tickets, add Tauri desktop `wxmedia` Range streaming and streaming save-dialog support for media/Moments paths, and render Moments Channels posts with the shared chat `ChannelsVideoCard` and `ChannelsLiveCard`.
+  - **Progressive loading & unified downloads (`client-ui`):** Show shared minimal shimmer/spinner loading indicators, thumbnail-to-full progressive image loading, retryable failed states, and a unified download action across Chat, Favorites, and Moments (including `MediaLightbox` and post overflow `"Download"` / `"Download all"`).
+  - **CLI (`wx`):** Add `wx moments notices read`, add `wx moments download <ID>... [--output] [--format zip|dir] [--thumb] [--dry-run]` reusing the shared download bundler and exit codes, and stream `wx moments media` directly to disk (including Channels videos and covers).
+
+- [#1201](https://github.com/thisnick/agent-wechat/pull/1201) [`9fc31e0`](https://github.com/thisnick/agent-wechat/commit/9fc31e0bbab92644f84b159d01f30473d62a89a6) Thanks [@thisnick](https://github.com/thisnick)! - Sync Moments notice read state across devices.
+
+  - **HTTP API & SDK:** Add `POST /v1/accounts/{account}/moment-notices/read` (`read-state` scope, no `Idempotency-Key`) and `NativeWeChatClient.markMomentNoticesRead()` to mark unread rows read in `sns/sns.db` (`SnsMessage_tmp3.is_unread = 0`), emit a `moment_notice.read` consumer event (`origin: "local" | "remote"`, `upTo`, `updated`), and send WeChat's `StatusNotify` (CGI 251) opcode 7 `MomentsUnreadMsgStatus` notification with the latest notice's `create_time`.
+  - **Incoming cross-device sync:** Handle incoming `AddMsg` type 51 (`StatusNotify` opcode 7, `MomentsUnreadMsgStatus`) during NewSync, clearing unread notices up to the reported cutoff (or all unread notices when empty or `0`) in `sns/sns.db` and emitting `moment_notice.read` once per receipt.
+  - **Rust crates:** Add `MomentNoticesReadNotification`, `NativeClient::notify_moment_notices_read`, `AsyncAccountRequest::notify_moment_notices_read`, `read_control::RemoteMomentNoticesRead`, and `read_control::parse_remote_moment_notices_read` to `wechat-protocol`, and `MomentNoticesRead` and `apply_moment_notices_read` to `wechat-profile`.
+
+- [#1201](https://github.com/thisnick/agent-wechat/pull/1201) [`da833be`](https://github.com/thisnick/agent-wechat/commit/da833bef2925171472f98504af65caa8bb4f0ea6) Thanks [@thisnick](https://github.com/thisnick)! - Add the Favorites two-pane workspace (`Chats · Contacts · Favorites`), item detail views, tags management, cloud quota bar, distraction-free new note and text snippet creation, and the chat message `Favorite` action, along with simulator Favorites support and the `isFavoritableMessage` helper in `@agent-wechat/shared`.
+
 ## 3.7.0
 
 ### Minor Changes
