@@ -358,14 +358,26 @@ class WorkflowCacheSharingTest(unittest.TestCase):
                 self.assertIn("inputs.platforms", str(dd["jobs"][job_id].get("if", "")))
 
             rd = yaml.safe_load(release)
+            self.assertEqual(rd["jobs"]["portable-macos"]["with"]["platforms"], "macos")
+            self.assertEqual(rd["jobs"]["portable-windows"]["with"]["platforms"], "windows")
             self.assertEqual(rd["jobs"]["desktop"]["with"]["platforms"], "non-macos")
             self.assertEqual(rd["jobs"]["desktop"]["with"]["run_format"], True)
             self.assertEqual(
+                rd["jobs"]["desktop"]["with"]["native_artifact_jobs"],
+                "build, portable-windows / build",
+            )
+            self.assertEqual(
                 rd["jobs"]["desktop-macos"]["needs"],
-                ["plan", "reserve-tag", "portable"],
+                ["plan", "reserve-tag", "portable-macos"],
             )
             self.assertEqual(rd["jobs"]["desktop-macos"]["with"]["platforms"], "macos-arm64")
             self.assertEqual(rd["jobs"]["desktop-macos"]["with"]["run_format"], False)
+            self.assertEqual(
+                rd["jobs"]["desktop-macos"]["with"]["native_artifact_jobs"],
+                "portable-macos / build",
+            )
+            self.assertIn("portable-macos", rd["jobs"]["prepare"]["needs"])
+            self.assertIn("portable-windows", rd["jobs"]["prepare"]["needs"])
             self.assertIn("desktop-macos", rd["jobs"]["prepare"]["needs"])
 
     def test_native_client_ts_smoke_fast_path(self):

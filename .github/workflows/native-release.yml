@@ -137,7 +137,7 @@ jobs:
           name: native-release-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
-  portable:
+  portable-macos:
     needs: [plan, reserve-tag]
     permissions:
       contents: read
@@ -146,6 +146,18 @@ jobs:
     uses: ./.github/workflows/native-portable.yml
     with:
       artifact_prefix: native-release
+      platforms: macos
+      simulator_checks: false
+  portable-windows:
+    needs: [plan, reserve-tag]
+    permissions:
+      contents: read
+      actions: read
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/native-portable.yml
+    with:
+      artifact_prefix: native-release
+      platforms: windows
       simulator_checks: false
   # Linux and Windows desktop builds start alongside the CLI builds: each
   # platform compiles and tests while its CLI builds, then waits for that one
@@ -166,12 +178,13 @@ jobs:
       run_format: true
       native_artifact_prefix: native-release
       # The jobs above that upload those artifacts: Linux, then Windows.
-      native_artifact_jobs: build, portable / build
+      native_artifact_jobs: build, portable-windows / build
     secrets: inherit
-  # Starts only after portable finishes and frees its macOS runner slot so the
-  # release cannot deadlock under macOS runner concurrency limits.
+  # Starts only after portable-macos finishes and frees its macOS runner slot so
+  # the release cannot deadlock under macOS runner concurrency limits without
+  # waiting on Windows ARM64/x64 portable legs.
   desktop-macos:
-    needs: [plan, reserve-tag, portable]
+    needs: [plan, reserve-tag, portable-macos]
     if: needs.plan.outputs.publish == 'true'
     permissions:
       contents: read
@@ -183,7 +196,7 @@ jobs:
       platforms: macos-arm64
       run_format: false
       native_artifact_prefix: native-release
-      native_artifact_jobs: portable / build
+      native_artifact_jobs: portable-macos / build
     secrets: inherit
   # Runs Linux ARM64 workspace tests alongside the release (PRs cover x64 lint
   # and tests). No publishing job waits for it.
@@ -198,7 +211,7 @@ jobs:
       simulator_checks: false
       arm64_only: true
   prepare:
-    needs: [plan, build, portable, desktop, desktop-macos]
+    needs: [plan, build, portable-macos, portable-windows, desktop, desktop-macos]
     environment: native-release
     permissions:
       contents: write
