@@ -139,10 +139,11 @@ export const foldScenes = [
       const minimizeSwitch = panel.getByRole("switch", { name: "Minimize group" });
       const viewport = page.viewportSize();
       // Tapping/clicking the disabled switch itself opens the explanation popover with a one-tap Mute button.
+      // Playwright's actionability check treats `aria-disabled="true"` as non-enabled even though browsers fire click/tap.
       if (viewport && viewport.width <= 320) {
-        await minimizeSwitch.tap();
+        await minimizeSwitch.tap({ force: true });
       } else {
-        await minimizeSwitch.click();
+        await minimizeSwitch.click({ force: true });
       }
       const popover = page.getByRole("dialog", { name: "Why minimize is unavailable" });
       await expect(popover).toBeVisible();
