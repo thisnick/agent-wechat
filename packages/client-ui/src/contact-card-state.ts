@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { NativeApiError, type NativeContactSearchRequest, type NativeGroupMember, type NativeOperation } from "@agent-wechat/shared";
+import { NativeApiError, type NativeGroupMember, type NativeOperation } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { pause, readableError } from "./session.ts";
@@ -15,6 +15,8 @@ import { contactCardLabel } from "./message-summary-text.ts";
 import {
   contactChangeActions,
   contactDetailActions,
+  contactDiscoveryError,
+  contactSearchRequest,
   contactSearchTransition,
   defaultContactPrivacy,
   keyedContactChange,
@@ -25,7 +27,7 @@ import {
 import { isEdit } from "./contact-edit-runner.ts";
 import { useContactEditor } from "./contact-editor.ts";
 import { requestLabel, type RequestSelection } from "./contact-requests.tsx";
-import { isWeComContact, isWeComContactId } from "./wecom.ts";
+import { isWeComContact } from "./wecom.ts";
 
 /**
  * State and action handlers for `ContactCard`: resolves contact/member/card identity,
@@ -253,9 +255,7 @@ export function useContactCardState({
     setBusy(true);
     setError("");
     try {
-      const searchInput: string | NativeContactSearchRequest = isWeComContactId(contact.id)
-        ? { query: contact.id, ...(contact.groupId ? { groupId: contact.groupId } : {}) }
-        : alias || contact.id;
+      const searchInput = contactSearchRequest(contact, alias);
       const result = await connection.session.client.searchContacts(account, searchInput, abort.signal);
       if (abort.signal.aborted || connection.session.snapshot().account !== account) return;
       const next = contactSearchTransition(result);
@@ -263,13 +263,7 @@ export function useContactCardState({
       else setError(t("contactsUi.requestUnavailable"));
     } catch (caught) {
       if (!abort.signal.aborted) {
-        if (caught instanceof NativeApiError && caught.code === "contact_discovery_rejected") {
-          setError(t("contactsUi.discoveryRejected"));
-        } else if (caught instanceof NativeApiError && caught.code === "wecom_context_required") {
-          setError(t("session.wecomContextRequired"));
-        } else {
-          setError(t("contactsUi.discoveryUnavailable"));
-        }
+        setError(contactDiscoveryError(caught));
       }
     } finally {
       if (!abort.signal.aborted) setBusy(false);

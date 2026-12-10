@@ -57,23 +57,30 @@ function kindTabLabel(kind: MomentComposerKind): string {
   }
 }
 
+const VIDEO_PROBE_TIMEOUT_MS = 3000;
+
 function probeVideoDuration(previewUrl: string): Promise<number | null> {
   return new Promise((resolve) => {
     const video = document.createElement("video");
     video.preload = "metadata";
     video.muted = true;
-    const cleanup = () => {
+    let settled = false;
+    const finish = (duration: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
       video.removeAttribute("src");
       video.load();
-    };
-    video.onloadedmetadata = () => {
-      const duration = Number.isFinite(video.duration) ? video.duration : null;
-      cleanup();
       resolve(duration);
     };
+    const timer = setTimeout(() => finish(null), VIDEO_PROBE_TIMEOUT_MS);
+    video.onloadedmetadata = () => {
+      finish(Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null);
+    };
     video.onerror = () => {
-      cleanup();
-      resolve(null);
+      finish(null);
     };
     video.src = previewUrl;
   });

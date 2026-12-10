@@ -58,6 +58,43 @@ pub(super) fn create(db: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS moment_album_notices(account TEXT NOT NULL, author TEXT NOT NULL,
             notice TEXT NOT NULL, PRIMARY KEY(account,author));",
     )?;
+    // Upgrade persisted `--data-dir` workspaces created before rich Moments seed/reply columns existed.
+    for (table, column, sql) in [
+        (
+            "moment_posts",
+            "seed_xml",
+            "ALTER TABLE moment_posts ADD COLUMN seed_xml TEXT",
+        ),
+        (
+            "moment_reactions",
+            "reply_comment",
+            "ALTER TABLE moment_reactions ADD COLUMN reply_comment INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "moment_reactions",
+            "reply_username",
+            "ALTER TABLE moment_reactions ADD COLUMN reply_username TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "moment_reactions",
+            "image_count",
+            "ALTER TABLE moment_reactions ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "moment_reactions",
+            "sticker_count",
+            "ALTER TABLE moment_reactions ADD COLUMN sticker_count INTEGER NOT NULL DEFAULT 0",
+        ),
+    ] {
+        let present: bool = db.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name=?1)"),
+            params![column],
+            |r| r.get(0),
+        )?;
+        if !present {
+            db.execute_batch(sql)?;
+        }
+    }
     Ok(())
 }
 

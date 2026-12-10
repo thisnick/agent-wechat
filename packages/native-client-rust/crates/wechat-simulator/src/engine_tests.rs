@@ -1160,3 +1160,59 @@ fn folding_round_trips_for_direct_and_group_chats_and_clears_pin_and_unmute() {
     assert_eq!(p::scalar(&group_fields, 17).unwrap(), 1);
     assert_eq!(p::scalar(&group_fields, 8).unwrap() & 0x1000_0000, 0);
 }
+
+#[test]
+fn muting_and_pinning_a_starred_or_blocked_friend_preserves_mark_bits() {
+    use wechat_protocol::{
+        contact_mark_request, contact_notification_request, contact_pinning_requests, ContactMark,
+    };
+
+    let scratch = wechat_platform::private_tempdir("simulator-marks-mute-pin-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+
+    // Star and block sim_mei via CGI 681 contact_mark_request.
+    for mark in [ContactMark::Star, ContactMark::Block] {
+        let current = refreshed_contact(&engine, &session, "sim_mei");
+        let request = contact_mark_request(&current, mark, true).unwrap().unwrap();
+        let raw: Vec<u8> = serde_json::from_value(
+            engine
+                .request(Request::ContactMutation {
+                    session: session.clone(),
+                    request,
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(p::scalar(&p::decode(&raw).unwrap(), 1).unwrap(), 0);
+    }
+    let marked = refreshed_contact(&engine, &session, "sim_mei");
+    let marked_flag = p::scalar(&p::decode(&marked.raw).unwrap(), 8).unwrap();
+    assert_eq!(marked_flag & 0x48, 0x48, "star (0x40) and block (0x08) set");
+
+    // Mute, pin, unmute, and unpin must all succeed and keep Star + Block intact.
+    let mute = contact_notification_request(&marked, true).unwrap();
+    assert!(mutate_group(&engine, &session, &mute).accepted);
+
+    let after_mute = refreshed_contact(&engine, &session, "sim_mei");
+    for req in contact_pinning_requests(&after_mute, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let after_pin = refreshed_contact(&engine, &session, "sim_mei");
+    let flag_after_pin = p::scalar(&p::decode(&after_pin.raw).unwrap(), 8).unwrap();
+    assert_eq!(
+        flag_after_pin & (0x48 | 0x200 | 0x800),
+        0x48 | 0x200 | 0x800
+    );
+
+    let unmute = contact_notification_request(&after_pin, false).unwrap();
+    assert!(mutate_group(&engine, &session, &unmute).accepted);
+    let after_unmute = refreshed_contact(&engine, &session, "sim_mei");
+    for req in contact_pinning_requests(&after_unmute, false).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let final_rec = refreshed_contact(&engine, &session, "sim_mei");
+    let final_flag = p::scalar(&p::decode(&final_rec.raw).unwrap(), 8).unwrap();
+    assert_eq!(final_flag & 0x48, 0x48, "star and block bits preserved");
+    assert_eq!(final_flag & (0x200 | 0x800), 0, "mute and pin bits cleared");
+}

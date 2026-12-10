@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import type { NativeContact, NativeGroup, NativeGroupMember } from "@agent-wechat/shared";
 import { HubAvatar } from "./avatars.tsx";
 import type { Connection } from "./connection.ts";
-import { addableGroupContacts, GroupMutations, groupEnded, matchesContactQuery, type GroupAction } from "./group-creation.ts";
+import { addableGroupContacts, GroupMutations, groupEnded, isThreadPreferenceAction, matchesContactQuery, type GroupAction } from "./group-creation.ts";
 import {
   groupSettingOutcomeError,
   MAX_GROUP_ANNOUNCEMENT_CHARS,
@@ -60,7 +60,7 @@ type Result = {
 export function GroupResult({ model }: { model: GroupMutations }) {
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   const receipt = state.receipt;
-  if (!receipt || ["pin", "mute"].includes(receipt.input.action)) return null;
+  if (!receipt || isThreadPreferenceAction(receipt.input.action)) return null;
   const operation = receipt.operation;
   const result = operation?.result as Result | undefined;
   const partial = result?.memberOutcome === "partial";
@@ -340,7 +340,7 @@ export function GroupAnnouncementDialog({
   const validation = validateGroupAnnouncement(draft);
   const unchanged = validation.normalized === normalizeGroupAnnouncement(initialText);
   const formatter = new Intl.NumberFormat(formatLocale());
-  const showReceipt = !!operation.receipt && !["pin", "mute"].includes(operation.receipt.input.action);
+  const showReceipt = !!operation.receipt && !isThreadPreferenceAction(operation.receipt.input.action);
 
   async function publish() {
     if (!validation.valid || unchanged || !canPublish || operation.busy) return;
@@ -497,7 +497,7 @@ export function GroupEditDialog({
   const textMode = mode === "rename" || mode === "my_name";
   const memberMode = mode === "add_members" || mode === "remove_members";
   const blocked = mode === "result" || !enabled(mode) || refreshing;
-  const showReceipt = !!operation.receipt && !["pin", "mute"].includes(operation.receipt.input.action);
+  const showReceipt = !!operation.receipt && !isThreadPreferenceAction(operation.receipt.input.action);
 
   return (
     <dialog

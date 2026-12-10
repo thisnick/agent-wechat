@@ -1020,3 +1020,75 @@ async fn mark_moment_notices_read_syncs_through_http_api_and_simulator() {
     assert_eq!(read_events[2]["data"]["updated"], 1);
     hub.core.shutdown();
 }
+
+#[test]
+fn opening_legacy_workspace_upgrades_moments_tables_in_place() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-upgrade-").unwrap();
+    let db_path = scratch.path().join("upstream.sqlite");
+    // Seed a database with the exact pre-PR `main` Moments schema (missing seed_xml and the 4 reaction columns).
+    {
+        wechat_platform::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .open(&db_path)
+            .unwrap();
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE moment_posts(account TEXT NOT NULL, id INTEGER NOT NULL,
+                author TEXT NOT NULL, created INTEGER NOT NULL, text TEXT NOT NULL,
+                comments INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,id));
+            CREATE TABLE moment_reactions(account TEXT NOT NULL, post INTEGER NOT NULL,
+                kind INTEGER NOT NULL, comment INTEGER NOT NULL, username TEXT NOT NULL,
+                text TEXT NOT NULL, created INTEGER NOT NULL, client_id TEXT NOT NULL,
+                PRIMARY KEY(account,post,kind,comment,username));",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO moment_posts(account, id, author, created, text, comments)
+             VALUES('personal', ?1, 'sim_mei', 1699999900, 'Legacy post', 1)",
+            params![FIRST_POST as i64],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO moment_reactions(account, post, kind, comment, username, text, created, client_id)
+             VALUES('personal', ?1, 2, 1, 'sim_daniel', 'Legacy comment', 1699999901, 'legacy-c1')",
+            params![FIRST_POST as i64],
+        )
+        .unwrap();
+    }
+
+    let engine = Engine::open(&db_path).unwrap();
+    let session = login(&engine, "personal");
+
+    // Existing legacy post and comment decode cleanly.
+    let detail = m::decode_object_detail(
+        &rpc(&engine, &session, MomentsRpc::Post { id: FIRST_POST }),
+        FIRST_POST,
+    )
+    .unwrap()
+    .expect("legacy post readable after upgrade");
+    assert!(String::from_utf8_lossy(&detail.object_desc).contains("Legacy post"));
+    assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.comments[0].content, "Legacy comment");
+
+    // New posts and replies write cleanly into the upgraded columns.
+    let new_post = publish(&engine, Some("sim_mei"), false);
+    let reply_raw = rpc(
+        &engine,
+        &session,
+        MomentsRpc::Comment {
+            id: FIRST_POST,
+            client_id: "upgrade-reply".into(),
+            text: Some("Reply after upgrade".into()),
+            reply_comment_id: Some(1),
+            reply_username: Some("sim_daniel".into()),
+        },
+    );
+    let updated = m::decode_comment(&reply_raw, FIRST_POST).unwrap().unwrap();
+    assert_eq!(updated.comments.len(), 2);
+    assert_eq!(updated.comments[1].reply_comment_id, 1);
+    assert_eq!(updated.comments[1].reply_username, "sim_daniel");
+    assert!(new_post > FIRST_POST);
+}

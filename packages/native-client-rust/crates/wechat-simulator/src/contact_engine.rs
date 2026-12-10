@@ -15,7 +15,7 @@ pub(super) mod openim;
 /// Chats Only, Hide My Posts and Hide Their Posts, as contact flag bits.
 pub(super) const PRIVACY_MASKS: u64 = 0x800000 | 0x100 | 0x10000;
 /// Star and Block, as contact flag bits.
-const MARK_MASKS: u64 = 0x40 | 0x08;
+pub(super) const MARK_MASKS: u64 = 0x40 | 0x08;
 /// The synthetic friends whose remark and privacy can change.
 const FRIENDS: [&str; 2] = ["sim_mei", "sim_daniel"];
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeApiError } from "@agent-wechat/shared";
-import { GroupMutations, validGroupReceipt } from "../src/group-creation.ts";
+import { GroupMutations, isThreadPreferenceAction, resolveGroupSettingsLaunch, validGroupReceipt } from "../src/group-creation.ts";
 import {
   announcementCharCount,
   formatGroupQrExpiry,
@@ -171,4 +171,70 @@ test("GroupMutations persists an idempotency key for set_announcement and recove
   assert.equal(seen[0].key, key);
   assert.equal(seen[1].key, key);
   assert.equal(model.snapshot().receipt.operation.state, "succeeded");
+});
+
+test("settled fold receipts in shared GroupMutations do not hijack Group Settings actions", async (t) => {
+  assert.equal(isThreadPreferenceAction("pin"), true);
+  assert.equal(isThreadPreferenceAction("mute"), true);
+  assert.equal(isThreadPreferenceAction("fold"), true);
+  assert.equal(isThreadPreferenceAction("rename"), false);
+  assert.equal(isThreadPreferenceAction("set_announcement"), false);
+
+  let saved = null;
+  const storage = {
+    read: () => saved,
+    write: (value) => {
+      saved = value;
+    },
+  };
+  const nextFoldOp = {
+    id: "fold-op-1",
+    accountId: "a",
+    kind: "group_mutation",
+    state: "succeeded",
+    result: { action: "fold", targetId: "room@chatroom", folded: true, remoteOutcome: "accepted", profileProjection: "complete" },
+  };
+  const model = new GroupMutations(
+    {
+      setThreadFolded: async () => nextFoldOp,
+      operation: async () => nextFoldOp,
+    },
+    "a",
+    storage,
+  );
+  t.after(() => model.close());
+
+  // Fold the group: the settled fold receipt stays in GroupMutations and storage.
+  await model.run({ action: "fold", groupId: "room@chatroom", folded: true });
+  assert.equal(model.snapshot().receipt?.input.action, "fold");
+  assert.equal(saved?.input.action, "fold");
+
+  // Every group settings action clears the settled fold receipt and opens the action directly,
+  // instead of falling through to the fold's "Group change result" dialog.
+  for (const action of ["rename", "leave", "add_members", "remove_members", "my_name", "set_announcement", "clear_announcement"]) {
+    assert.equal(resolveGroupSettingsLaunch(model.snapshot().receipt, action), "clear_and_open", `${action} must clear settled fold receipt`);
+  }
+
+  // Pending or needs_review fold receipts block group settings actions until settled.
+  const pendingFold = {
+    key: "k-pending",
+    input: { action: "fold", groupId: "room@chatroom", folded: false },
+    operation: { ...nextFoldOp, state: "running" },
+  };
+  const reviewFold = {
+    key: "k-review",
+    input: { action: "fold", groupId: "room@chatroom", folded: false },
+    operation: { ...nextFoldOp, state: "needs_review" },
+  };
+  assert.equal(resolveGroupSettingsLaunch(pendingFold, "rename"), "blocked");
+  assert.equal(resolveGroupSettingsLaunch(reviewFold, "set_announcement"), "blocked");
+
+  // Non-preference group receipts still open the result view for other actions.
+  const renameReceipt = {
+    key: "k-rename",
+    input: { action: "rename", groupId: "room@chatroom", name: "New name" },
+    operation: { ...nextFoldOp, result: { action: "rename", targetId: "room@chatroom", remoteOutcome: "accepted", profileProjection: "complete" } },
+  };
+  assert.equal(resolveGroupSettingsLaunch(renameReceipt, "leave"), "show_result");
+  assert.equal(resolveGroupSettingsLaunch(renameReceipt, "set_announcement"), "show_result");
 });

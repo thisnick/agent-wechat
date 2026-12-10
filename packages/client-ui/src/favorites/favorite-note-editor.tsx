@@ -18,6 +18,7 @@ import {
 import { ConfirmFavoriteActionDialog } from "./favorite-tags-popover.tsx";
 import { NOTE_MAX_CHARS, formatFavoriteFullDate, validateFavoriteNote } from "./favorites-helpers.ts";
 import type { FavoritesState } from "./use-favorites.ts";
+import { useUnsavedLeaveGuard } from "./use-unsaved-guard.ts";
 import "./favorite-note-editor.css";
 
 function NoteEditStatusBanner({
@@ -144,9 +145,7 @@ export function FavoriteNoteEditor({
   const [banner, setBanner] = useState<NoteEditBanner | null>(null);
   const [reloadStatus, setReloadStatus] = useState("");
   const [copiedDraft, setCopiedDraft] = useState(false);
-  const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
-  const bypassGuardRef = useRef(false);
 
   const savedConflictDraft = banner?.kind === "conflict_copy" && banner.conflictCopyId != null ? banner.savedDraft : null;
   const dirty = hasUnsavedNoteChanges(initialText, draft, savedConflictDraft);
@@ -161,46 +160,12 @@ export function FavoriteNoteEditor({
     editorRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const unregister = router.guard((route, proceed) => {
-      if (bypassGuardRef.current || route.name === "settings" || route.name === "new-chat") return false;
-      setPendingDiscard(() => proceed);
-      return true;
-    });
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (bypassGuardRef.current) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    if (typeof window !== "undefined") {
-      window.addEventListener("beforeunload", onBeforeUnload);
-    }
-    return () => {
-      unregister();
-      if (typeof window !== "undefined") {
-        window.removeEventListener("beforeunload", onBeforeUnload);
-      }
-    };
-  }, [dirty]);
-
-  function runWithoutGuard(action: () => void) {
-    bypassGuardRef.current = true;
-    try {
-      action();
-    } finally {
-      bypassGuardRef.current = false;
-    }
-  }
-
-  function requestLeave(action: () => void) {
-    if (busy || reloading) return;
-    if (!dirty) {
-      action();
-      return;
-    }
-    setPendingDiscard(() => action);
-  }
+  const { pendingDiscard, runWithoutGuard, requestLeave, confirmDiscard, cancelDiscard } = useUnsavedLeaveGuard({
+    dirty,
+    busy: busy || reloading,
+    isAllowedRoute: (route) =>
+      route?.name === "favorite" && route.server === here.server && route.account === here.account && route.favorite === String(favorite.id),
+  });
 
   async function handleSave() {
     if (!canSave) return;
@@ -392,12 +357,8 @@ export function FavoriteNoteEditor({
           confirmLabel={t("favorites.discardChanges")}
           cancelLabel={t("favorites.keepEditing")}
           busyLabel={t("favorites.discardChanges")}
-          onConfirm={() => {
-            const action = pendingDiscard;
-            setPendingDiscard(null);
-            runWithoutGuard(action);
-          }}
-          onClose={() => setPendingDiscard(null)}
+          onConfirm={confirmDiscard}
+          onClose={cancelDiscard}
         />
       )}
     </div>

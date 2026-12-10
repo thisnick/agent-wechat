@@ -5788,8 +5788,10 @@ export type MomentNoticeReadEvent = {
  */
 origin: MomentNoticeReadOrigin,
 /**
- * Highest notice creation time marked read, in Unix seconds, or null when
- * every unread notice was marked read without a time cutoff.
+ * Read-through cutoff in Unix seconds: for `local` reads, the highest
+ * `create_time` across stored notices (or null when none has a positive
+ * timestamp); for `remote` reads, the cutoff sent by the other device (or
+ * null when the remote control omitted one to clear all unread notices).
  */
 upTo: number | null,
 /**

@@ -5,6 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   contactDetailActions,
+  contactDiscoveryError,
+  contactSearchRequest,
   contactSearchTransition,
   restoreContactChange,
   sameContactPrivacy,
@@ -412,4 +414,25 @@ test("contactSearchTransition opens request review for actionable or existing-co
   assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: stale }), null);
   assert.deepEqual(contactSearchTransition(discoveryPlain), { discovery: discoveryPlain });
   assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: null }), null);
+});
+
+test("contactSearchRequest passes groupId only for @openim members of ordinary @chatroom groups", () => {
+  assert.deepEqual(contactSearchRequest({ id: "788130@openim", groupId: "12345@chatroom" }, "ignored_alias"), {
+    query: "788130@openim",
+    groupId: "12345@chatroom",
+  });
+  // WeCom @im.chatroom groups must NOT pass groupId (daemon returns ordinary_group_required).
+  assert.equal(contactSearchRequest({ id: "788130@openim", groupId: "999@im.chatroom" }), "788130@openim");
+  assert.equal(contactSearchRequest({ id: "788130@openim", groupId: "@chatroom" }), "788130@openim");
+  assert.equal(contactSearchRequest({ id: "788130@openim" }), "788130@openim");
+  // WeCom customer service (@kefu.openim) must NOT pass groupId (daemon returns wecom_contact_required).
+  assert.equal(contactSearchRequest({ id: "support@kefu.openim", groupId: "12345@chatroom" }), "support@kefu.openim");
+  assert.equal(contactSearchRequest({ id: "support@kefu.openim", groupId: "999@im.chatroom" }), "support@kefu.openim");
+  // Ordinary contacts prefer alias over wxid and omit groupId.
+  assert.equal(contactSearchRequest({ id: "wxid_alice", groupId: "12345@chatroom" }, "alice_id"), "alice_id");
+  assert.equal(contactSearchRequest({ id: "wxid_alice", groupId: "12345@chatroom" }, null), "wxid_alice");
+
+  assert.match(contactDiscoveryError(new NativeApiError(409, "wecom_context_required")), /shared group/i);
+  assert.match(contactDiscoveryError(new NativeApiError(400, "contact_discovery_rejected")), /couldn’t|add|rejected|find/i);
+  assert.match(contactDiscoveryError(new Error("network")), /unavailable|try again|couldn’t/i);
 });

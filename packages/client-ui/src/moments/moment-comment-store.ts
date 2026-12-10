@@ -197,31 +197,23 @@ export class MomentCommentController {
     this.persist(receipt);
     this.publish({ busy: true, receipt, error: "" });
 
+    let operation: MomentCommentOperation;
     try {
       const body: MomentCommentBody = {
         text: trimmed,
         ...(replyTo ? { replyTo: replyTo.id } : {}),
       };
-      const operation = await this.client.commentMoment(this.account, this.postId, body, receipt.key);
-      if (this.controller.signal.aborted) return { ok: false, restoreDraft: false };
-      const admitted: MomentCommentReceipt = {
-        ...receipt,
-        operationId: operation.id,
-        state: normalizeState(operation.state),
-      };
-      this.persist(admitted);
-      this.publish({ receipt: admitted });
-      return await this.watch(admitted, operation);
+      operation = await this.client.commentMoment(this.account, this.postId, body, receipt.key);
     } catch (error) {
       if (this.controller.signal.aborted) return { ok: false, restoreDraft: false };
       const message = momentErrorMessage(error);
       if (error instanceof NativeApiError && error.status < 500) {
-        // Definite rejection before submission (e.g. 400 invalid, 403 moment_reply_not_allowed, 404).
+        // Definite rejection before admission (e.g. 400 invalid, 403 moment_reply_not_allowed, 404).
         this.persist(null);
         this.publish({ busy: false, receipt: null, error: message });
         return { ok: false, restoreDraft: true };
       }
-      // Network loss or 5xx: outcome unknown — keep receipt & key for explicit Check status.
+      // Network loss or 5xx before admission: outcome unknown — keep receipt & key for explicit Check status.
       const uncertain: MomentCommentReceipt = {
         ...receipt,
         state: "uncertain",
@@ -231,6 +223,16 @@ export class MomentCommentController {
       this.publish({ busy: false, receipt: uncertain, error: message });
       return { ok: false, restoreDraft: false };
     }
+
+    if (this.controller.signal.aborted) return { ok: false, restoreDraft: false };
+    const admitted: MomentCommentReceipt = {
+      ...receipt,
+      operationId: operation.id,
+      state: normalizeState(operation.state),
+    };
+    this.persist(admitted);
+    this.publish({ receipt: admitted });
+    return await this.watchSafely(admitted, operation);
   }
 
   /**
@@ -248,7 +250,7 @@ export class MomentCommentController {
       if (current.operationId) {
         const operation = await this.client.operation(this.account, current.operationId, this.controller.signal);
         if (this.controller.signal.aborted) return;
-        const outcome = await this.watch(current, operation);
+        const outcome = await this.watchSafely(current, operation);
         if (!outcome.ok) this.onSettled();
         return;
       }
@@ -274,7 +276,7 @@ export class MomentCommentController {
       };
       this.persist(admitted);
       this.publish({ receipt: admitted });
-      await this.watch(admitted, operation);
+      await this.watchSafely(admitted, operation);
     } catch (error) {
       if (this.controller.signal.aborted) return;
       const message = momentErrorMessage(error);
@@ -283,6 +285,12 @@ export class MomentCommentController {
         this.persist(updated);
         this.publish({ busy: false, receipt: updated, error: updated.error ?? "" });
         this.onSettled();
+        return;
+      }
+      if (current.state === "queued" || current.state === "running") {
+        const uncertain: MomentCommentReceipt = { ...current, state: "uncertain", error: message };
+        this.persist(uncertain);
+        this.publish({ busy: false, receipt: uncertain, error: message });
         return;
       }
       this.publish({ busy: false, error: message });
@@ -314,6 +322,44 @@ export class MomentCommentController {
   close(): void {
     this.stop();
     this.listeners.clear();
+  }
+
+  /**
+   * Poll an admitted comment operation without ever discarding its persisted receipt on
+   * post-admission errors (including 4xx token-rotation or 404/410 retirement responses).
+   */
+  private async watchSafely(
+    admitted: MomentCommentReceipt,
+    initial: NativeOperation | MomentCommentOperation,
+  ): Promise<{ ok: boolean; restoreDraft: boolean }> {
+    try {
+      return await this.watch(admitted, initial);
+    } catch (error) {
+      if (this.controller.signal.aborted) return { ok: false, restoreDraft: false };
+      const latest = this.value.receipt ?? admitted;
+      const message = momentErrorMessage(error);
+      if (isRetiredReceiptError(error)) {
+        const expired: MomentCommentReceipt = {
+          ...latest,
+          operationId: admitted.operationId,
+          state: "needs_review",
+          error: t("moments.commentReceiptExpired"),
+        };
+        this.persist(expired);
+        this.publish({ busy: false, receipt: expired, error: expired.error ?? "" });
+        this.onSettled();
+        return { ok: false, restoreDraft: false };
+      }
+      const uncertain: MomentCommentReceipt = {
+        ...latest,
+        operationId: admitted.operationId,
+        state: "uncertain",
+        error: message,
+      };
+      this.persist(uncertain);
+      this.publish({ busy: false, receipt: uncertain, error: message });
+      return { ok: false, restoreDraft: false };
+    }
   }
 
   private async watch(receipt: MomentCommentReceipt, initial: NativeOperation | MomentCommentOperation): Promise<{ ok: boolean; restoreDraft: boolean }> {

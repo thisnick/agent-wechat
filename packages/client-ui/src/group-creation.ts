@@ -71,6 +71,34 @@ export type GroupAction =
   | { action: "mute"; groupId: string; muted: boolean }
   | { action: "pin"; groupId: string; pinned: boolean }
   | { action: "fold"; groupId: string; folded: boolean };
+
+/**
+ * Whether a `GroupAction` is a thread preference (`pin`, `mute`, or `fold`) owned by its own
+ * switch rather than the group settings result dialog.
+ */
+export function isThreadPreferenceAction(action: GroupAction["action"] | undefined): boolean {
+  return action === "pin" || action === "mute" || action === "fold";
+}
+
+/**
+ * Decide how opening a group settings action interacts with any existing receipt in `GroupMutations`:
+ * - a pending / `needs_review` thread preference (`pin`, `mute`, `fold`) blocks the action;
+ * - a settled thread preference receipt is cleared so the requested action opens directly;
+ * - an existing non-preference group receipt opens the result dialog (except reopening the same
+ *   `set_announcement` dialog when already showing an announcement receipt).
+ */
+export function resolveGroupSettingsLaunch(
+  receipt: GroupReceipt | null | undefined,
+  action: GroupAction["action"],
+): "open" | "clear_and_open" | "show_result" | "blocked" {
+  if (!receipt) return "open";
+  if (isThreadPreferenceAction(receipt.input.action)) {
+    if (!groupEnded(receipt.operation) || receipt.operation?.state === "needs_review") return "blocked";
+    return "clear_and_open";
+  }
+  if (action === "set_announcement" && receipt.input.action === "set_announcement") return "open";
+  return "show_result";
+}
 export type GroupReceipt = {
   key: string;
   input: GroupAction;
@@ -179,8 +207,7 @@ export class GroupMutations {
     const receipt = storage.read();
     if (receipt?.operation && !this.matches(receipt.operation, receipt)) delete receipt.operation;
     this.value = { receipt, busy: false, error: "" };
-    const settledPreference =
-      ["pin", "mute", "fold"].includes(receipt?.input.action ?? "") && receipt?.operation?.state === "succeeded" && groupEnded(receipt?.operation);
+    const settledPreference = isThreadPreferenceAction(receipt?.input.action) && receipt?.operation?.state === "succeeded" && groupEnded(receipt?.operation);
     // Never resend on load: a change the user made long ago could undo a later
     // choice made elsewhere. Only an operation the daemon already knows is read.
     if (this.value.receipt?.operation && !this.value.receipt.notAdmitted && !settledPreference) queueMicrotask(() => void this.check());

@@ -89,7 +89,7 @@ export type MomentComposerDraft = {
   fromShare: boolean;
 };
 
-export type VideoDurationCheck = { ok: true; durationSeconds: number } | { ok: false; reason: "too_short" | "too_long" | "unreadable"; message: string };
+export type VideoDurationCheck = { ok: true; durationSeconds: number | null } | { ok: false; reason: "too_short" | "too_long"; message: string };
 
 /** Create an initial composer draft, optionally seeded from a launch trigger or Share-to-Moments prefill. */
 export function createComposerDraft(prefill?: MomentComposerPrefill): MomentComposerDraft {
@@ -144,10 +144,14 @@ export function normalizeMomentText(raw: string): { ok: true; text: string } | {
   return { ok: true, text };
 }
 
-/** Validate a Moments video duration (`> 1` and `<= 30` seconds, matching daemon preparation). */
+/**
+ * Validate a Moments video duration (`> 1` and `<= 30` seconds, matching daemon preparation).
+ * When the webview cannot decode the codec (e.g. HEVC `.mov` on WebKitGTK), `durationSeconds`
+ * is `null` and submission stays allowed so the daemon can probe and validate with FFprobe.
+ */
 export function validateVideoDuration(durationSeconds: number | null | undefined): VideoDurationCheck {
   if (typeof durationSeconds !== "number" || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    return { ok: false, reason: "unreadable", message: t("moments.videoDurationUnreadable") };
+    return { ok: true, durationSeconds: null };
   }
   if (durationSeconds > MAX_MOMENT_VIDEO_SECONDS) {
     return { ok: false, reason: "too_long", message: t("moments.videoTooLong") };

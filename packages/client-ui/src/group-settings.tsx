@@ -3,7 +3,7 @@ import { isNativeTombstone, type NativeGroup, type NativeGroupMember, type Nativ
 import { HubAvatar } from "./avatars.tsx";
 import type { Connection } from "./connection.ts";
 import type { ContactCardTarget } from "./contact-requests.tsx";
-import { groupEnded, type GroupAction } from "./group-creation.ts";
+import { groupEnded, isThreadPreferenceAction, resolveGroupSettingsLaunch, type GroupAction } from "./group-creation.ts";
 import { groupSettingOutcomeError, waitGroupSettingOperation } from "./group-extras-helpers.ts";
 import { GroupQrDialog } from "./group-qr-dialog.tsx";
 import { GroupAnnouncementDialog, GroupEditDialog, GroupRemarkDialog, GroupResult } from "./group-settings-dialogs.tsx";
@@ -50,12 +50,12 @@ export function GroupSettings({
   const qrDisplayName = group?.remark || sharedName || title;
   const own = state.accounts.find((item) => item.id === account)?.ownUsername;
   const capabilities = Array.isArray(state.capabilities.groupMutations) ? state.capabilities.groupMutations : [];
-  const pinOrMutePending =
-    ["pin", "mute"].includes(operation.receipt?.input.action ?? "") &&
+  const preferencePending =
+    isThreadPreferenceAction(operation.receipt?.input.action) &&
     (!groupEnded(operation.receipt?.operation) || operation.receipt?.operation?.state === "needs_review");
   const enabled = (action: GroupAction["action"] | "remark" | "save_to_contacts") =>
     state.connected &&
-    !pinOrMutePending &&
+    !preferencePending &&
     group?.isInGroup === true &&
     (action === "mute"
       ? Array.isArray(state.capabilities.threadNotificationTargets) && state.capabilities.threadNotificationTargets.includes("group")
@@ -101,7 +101,7 @@ export function GroupSettings({
   const receiptState = operation.receipt?.operation?.state;
   const receiptOperation = operation.receipt?.operation;
   useEffect(() => {
-    if (!["pin", "mute"].includes(receiptAction ?? "") && receiptState && groupEnded(receiptOperation)) {
+    if (!isThreadPreferenceAction(receiptAction) && receiptState && groupEnded(receiptOperation)) {
       void load().catch((cause) => {
         if (!lifetime.current?.signal.aborted) setError(readableError(cause));
       });
@@ -143,10 +143,10 @@ export function GroupSettings({
   }
 
   function edit(action: GroupAction["action"]) {
-    if (operation.receipt && ["pin", "mute"].includes(operation.receipt.input.action)) {
-      if (!groupEnded(operation.receipt.operation) || operation.receipt.operation?.state === "needs_review") return;
-      model.clear();
-    } else if (operation.receipt) {
+    const decision = resolveGroupSettingsLaunch(operation.receipt, action);
+    if (decision === "blocked") return;
+    if (decision === "clear_and_open") model.clear();
+    if (decision === "show_result") {
       setMode("result");
       return;
     }
@@ -154,10 +154,10 @@ export function GroupSettings({
   }
 
   function openAnnouncement() {
-    if (operation.receipt && ["pin", "mute"].includes(operation.receipt.input.action)) {
-      if (!groupEnded(operation.receipt.operation) || operation.receipt.operation?.state === "needs_review") return;
-      model.clear();
-    } else if (operation.receipt && operation.receipt.input.action !== "set_announcement") {
+    const decision = resolveGroupSettingsLaunch(operation.receipt, "set_announcement");
+    if (decision === "blocked") return;
+    if (decision === "clear_and_open") model.clear();
+    if (decision === "show_result") {
       setMode("result");
       return;
     }
@@ -197,7 +197,7 @@ export function GroupSettings({
   const savedKnown = typeof group?.savedToContacts === "boolean";
   const savedDisplayed = savedPreview ?? (savedKnown ? group.savedToContacts : null);
   const canOpenQr = state.connected && group?.isInGroup === true && state.capabilities.groupQrCode === true && !refreshing;
-  const hasGroupReceipt = !!operation.receipt && !["pin", "mute", "fold"].includes(operation.receipt.input.action);
+  const hasGroupReceipt = !!operation.receipt && !isThreadPreferenceAction(operation.receipt.input.action);
 
   return (
     <>

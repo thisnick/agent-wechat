@@ -5,8 +5,10 @@ import { t } from "../i18n.ts";
 import { router } from "../router.ts";
 import { readableError } from "../session.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { ConfirmFavoriteActionDialog } from "./favorite-tags-popover.tsx";
 import { NOTE_LINE_MAX_CHARS, NOTE_MAX_CHARS, TAG_MAX_CHARS, TEXT_MAX_BYTES, validateFavoriteNote, validateFavoriteText } from "./favorites-helpers.ts";
 import type { FavoritesState } from "./use-favorites.ts";
+import { useUnsavedLeaveGuard } from "./use-unsaved-guard.ts";
 
 type CreateKind = "note" | "text";
 
@@ -27,6 +29,12 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const saveBlockedUncertain = kind === "note" && unconfirmed;
+  const dirty = text.trim().length > 0 || selectedTags.length > 0;
+  const { pendingDiscard, runWithoutGuard, requestLeave, confirmDiscard, cancelDiscard } = useUnsavedLeaveGuard({
+    dirty,
+    busy,
+    isAllowedRoute: (route) => route?.name === "favorite-new" && route.server === here.server && route.account === here.account,
+  });
 
   useEffect(() => {
     editorRef.current?.focus();
@@ -75,11 +83,13 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
       const payload = kind === "note" ? { note: { text } } : { text };
       const { result } = await favorites.addFavorite(payload, selectedTags.length ? selectedTags : undefined);
       if (result.outcome === "applied") {
-        if (result.id != null) {
-          router.replace({ name: "favorite", ...here, favorite: String(result.id) });
-        } else {
-          router.replace({ name: "favorites", ...here });
-        }
+        runWithoutGuard(() => {
+          if (result.id != null) {
+            router.replace({ name: "favorite", ...here, favorite: String(result.id) });
+          } else {
+            router.replace({ name: "favorites", ...here });
+          }
+        });
         return;
       }
       if (result.outcome === "unconfirmed") {
@@ -107,11 +117,12 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
             type="button"
             className="icon-btn back-btn"
             aria-label={t("favorites.backToFavorites")}
-            onClick={() => router.push({ name: "favorites", ...here })}
+            disabled={busy}
+            onClick={() => requestLeave(() => router.push({ name: "favorites", ...here }))}
           >
             <Icon name="back" />
           </button>
-          <button type="button" className="fav-cancel-link" disabled={busy} onClick={() => router.push({ name: "favorites", ...here })}>
+          <button type="button" className="fav-cancel-link" disabled={busy} onClick={() => requestLeave(() => router.push({ name: "favorites", ...here }))}>
             {t("messageActions.cancel")}
           </button>
           <div className="fav-kind-toggle" role="tablist" aria-label={t("favorites.createKindLabel")}>
@@ -152,7 +163,7 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
                 <NoticeTitle>{t("favorites.unconfirmedSaveTitle")}</NoticeTitle>
                 <NoticeDescription>{t("favorites.unconfirmedSaveBody")}</NoticeDescription>
                 <NoticeAction>
-                  <button type="button" onClick={() => router.push({ name: "favorites", ...here })}>
+                  <button type="button" onClick={() => runWithoutGuard(() => router.push({ name: "favorites", ...here }))}>
                     {t("favorites.viewFavorites")}
                   </button>
                 </NoticeAction>
@@ -230,9 +241,13 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
               if (unconfirmed) setUnconfirmed(false);
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                 event.preventDefault();
                 void save();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                requestLeave(() => router.push({ name: "favorites", ...here }));
               }
             }}
           />
@@ -255,6 +270,17 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
           </div>
         </div>
       </div>
+      {pendingDiscard && (
+        <ConfirmFavoriteActionDialog
+          title={t("favorites.discardChangesTitle")}
+          description={t("favorites.discardDraftBody")}
+          confirmLabel={t("favorites.discardChanges")}
+          cancelLabel={t("favorites.keepEditing")}
+          busyLabel={t("favorites.discardChanges")}
+          onConfirm={confirmDiscard}
+          onClose={cancelDiscard}
+        />
+      )}
     </div>
   );
 }

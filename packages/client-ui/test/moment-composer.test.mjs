@@ -178,10 +178,25 @@ test("photo cap enforces 1–9 limit, tracks rejected entries for cleanup, and r
   assert.equal(validateComposerDraft(createComposerDraft({ kind: "images" })).ok, false);
 });
 
-test("video duration validation enforces > 1 and <= 30 seconds with clear error messages", () => {
-  const unreadable = validateVideoDuration(Number.NaN);
-  assert.equal(unreadable.ok, false);
-  assert.equal(unreadable.reason, "unreadable");
+test("video duration validation enforces > 1 and <= 30 seconds when read, and allows unreadable webview codecs through to FFprobe", () => {
+  // Undecodable codecs (e.g. HEVC .mov in WebKitGTK) resolve null/NaN and must NOT block submission.
+  for (const unknown of [null, undefined, Number.NaN, 0]) {
+    const unchecked = validateVideoDuration(unknown);
+    assert.deepEqual(unchecked, { ok: true, durationSeconds: null });
+  }
+  const undecodableDraft = {
+    ...createComposerDraft({ kind: "video", text: "iPhone clip" }),
+    video: {
+      file: new Blob(["hevc"], { type: "video/quicktime" }),
+      previewUrl: "blob:hevc-1",
+      name: "IMG_1234.MOV",
+      size: 4096,
+      durationSeconds: null,
+      checking: false,
+      durationError: null,
+    },
+  };
+  assert.deepEqual(validateComposerDraft(undecodableDraft), { ok: true, mode: "standard" });
 
   const tooShort = validateVideoDuration(1);
   assert.equal(tooShort.ok, false);
@@ -571,7 +586,7 @@ test("definite 4xx admission failure releases staged uploads and preserves draft
   });
   assert.deepEqual(rejected, { ok: false, keepDraft: true });
   assert.deepEqual(released, ["temp-src-1"]);
-  assert.equal(controller.snapshot().error, "Videos must be 30 seconds or shorter.");
+  assert.equal(controller.snapshot().error, "Videos must be longer than 1 second and 30 seconds or shorter.");
   assert.equal(controller.snapshot().receipt, null);
 
   // Network loss on admission keeps receipt as uncertain without auto-resend, and Check status reuses exact key.
@@ -639,7 +654,7 @@ test("typed delete and post error codes map cleanly without branching on error m
   const notFound = new NativeApiError(404, "moment_not_found", false);
   assert.equal(isMomentNotFoundError(notFound), true);
 
-  assert.equal(momentCodeMessage("moment_post_video_duration"), "Videos must be 30 seconds or shorter.");
+  assert.equal(momentCodeMessage("moment_post_video_duration"), "Videos must be longer than 1 second and 30 seconds or shorter.");
   assert.match(momentCodeMessage("invalid_moment_cover_url") ?? "", /cover image/i);
   assert.match(momentCodeMessage("moment_upload_rejected") ?? "", /rejected/i);
 });

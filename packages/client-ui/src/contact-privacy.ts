@@ -117,7 +117,9 @@ export function isWecomContactId(id: string): boolean {
 export function contactSearchRequest(contact: { id: string; groupId?: string | null }, alias?: string | null): string | NativeContactSearchRequest {
   if (isWecomContactId(contact.id)) {
     const groupId = contact.groupId?.trim();
-    return groupId?.endsWith("@chatroom") ? { query: contact.id, groupId } : contact.id;
+    const isOrdinaryGroup =
+      !!groupId && groupId.endsWith("@chatroom") && groupId.length > "@chatroom".length && !groupId.slice(0, -"@chatroom".length).includes("@");
+    return isOrdinaryGroup ? { query: contact.id, groupId } : contact.id;
   }
   return alias || contact.id;
 }

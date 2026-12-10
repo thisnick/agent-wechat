@@ -436,14 +436,18 @@ pub enum MomentNoticeReadOrigin {
     Remote,
 }
 
-/// Data of `moment_notice.read`.
+/// Data of `moment_notice.read`. Local reads emit when at least one stored
+/// notice changed from unread to read; remote controls emit once per receipt
+/// even when `updated` is 0.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MomentNoticeReadEvent {
     /// Where the read came from: `local` or `remote`.
     pub origin: MomentNoticeReadOrigin,
-    /// Highest notice creation time marked read, in Unix seconds, or null when
-    /// every unread notice was marked read without a time cutoff.
+    /// Read-through cutoff in Unix seconds: for `local` reads, the highest
+    /// `create_time` across stored notices (or null when none has a positive
+    /// timestamp); for `remote` reads, the cutoff sent by the other device (or
+    /// null when the remote control omitted one to clear all unread notices).
     pub up_to: Option<u32>,
     /// How many stored unread notices were marked read.
     #[ts(type = "number")]

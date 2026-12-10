@@ -49,7 +49,7 @@ export function momentCodeMessage(code: string | null | undefined): string | nul
     case "moment_post_uncertain":
       return t("moments.postNeedsReviewDetail");
     case "moment_post_video_duration":
-      return t("moments.videoTooLong");
+      return t("moments.videoDurationRange");
     case "moment_upload_rejected":
       return t("moments.errorUploadRejected");
     case "moment_upload_uncertain":

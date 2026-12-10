@@ -240,3 +240,76 @@ test("network failure before admission keeps receipt as uncertain without auto-r
   assert.equal(keysSeen[1], keysSeen[0]);
   assert.equal(reloaded.snapshot().receipt, null);
 });
+
+test("4xx poll errors after admission keep the receipt without restoring draft or allowing duplicate comments", async (t) => {
+  const storage = memoryStorage();
+  const bus = eventBus();
+  let commentCalls = 0;
+  let pollMode = "unauthorized";
+
+  const client = {
+    async commentMoment(account, postId) {
+      commentCalls += 1;
+      return {
+        id: "op-admitted",
+        accountId: account,
+        kind: "moment_comment",
+        state: "running",
+        result: { momentId: postId },
+      };
+    },
+    async operation(account, id) {
+      if (pollMode === "unauthorized") {
+        throw new NativeApiError(401, "unauthorized", false);
+      }
+      if (pollMode === "retired") {
+        throw new NativeApiError(404, "not_found", false);
+      }
+      return {
+        id,
+        accountId: account,
+        kind: "moment_comment",
+        state: "succeeded",
+        result: { momentId: "post-5", commentId: "12" },
+      };
+    },
+  };
+
+  const controller = new MomentCommentController({
+    client,
+    storage,
+    onEvent: bus.onEvent,
+    account: "acct-1",
+    postId: "post-5",
+    onSettled: () => {},
+    pollIntervalMs: 5,
+  });
+  t.after(() => controller.close());
+
+  // 401 during post-admission polling must keep the receipt as uncertain and NEVER restore draft.
+  const firstOutcome = await controller.submit("Don't duplicate me");
+  assert.deepEqual(firstOutcome, { ok: false, restoreDraft: false });
+  assert.equal(commentCalls, 1);
+  assert.equal(controller.snapshot().receipt?.state, "uncertain");
+  assert.equal(controller.snapshot().receipt?.operationId, "op-admitted");
+  assert.equal(storage.readState("acct-1", commentReceiptStorageId("post-5"), "receipts")?.operationId, "op-admitted");
+
+  // Starting another comment is blocked while the admitted receipt is unresolved.
+  const duplicate = await controller.submit("Don't duplicate me");
+  assert.deepEqual(duplicate, { ok: false, restoreDraft: false });
+  assert.equal(commentCalls, 1);
+
+  // Explicit Check status hitting 404 transitions to needs_review without clearing the receipt.
+  pollMode = "retired";
+  await controller.checkStatus();
+  assert.equal(commentCalls, 1);
+  assert.equal(controller.snapshot().receipt?.state, "needs_review");
+  assert.equal(controller.snapshot().receipt?.operationId, "op-admitted");
+
+  // Once the token/operation recovers, Check status polls operation() only and settles cleanly.
+  pollMode = "succeeded";
+  await controller.checkStatus();
+  assert.equal(commentCalls, 1);
+  assert.equal(controller.snapshot().receipt, null);
+  assert.equal(storage.readState("acct-1", commentReceiptStorageId("post-5"), "receipts"), null);
+});

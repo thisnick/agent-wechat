@@ -223,9 +223,15 @@ fn apply_oplog_contact(
     }
     let flag = p::scalar(payload, 8)?;
     let group = room.ends_with("@chatroom");
-    // A group's bit 0x1 is save-to-contacts and 0x1000_0000 is fold.
-    let allowed =
-        0x200 | 0x800 | super::contacts::PRIVACY_MASKS | if group { 1 | GROUP_FOLDED } else { 0 };
+    // A group's bit 0x1 is save-to-contacts and 0x1000_0000 is fold; direct chats carry Star/Block mark bits.
+    let allowed = 0x200
+        | 0x800
+        | super::contacts::PRIVACY_MASKS
+        | if group {
+            1 | GROUP_FOLDED
+        } else {
+            super::contacts::MARK_MASKS
+        };
     ensure!(
         flag & !allowed == if group { 2 } else { 1 },
         "invalid_simulator_contact_flags"
