@@ -520,7 +520,10 @@ impl Core {
         // As for an answered edit: an applied edit ends the note's earlier
         // conflicts (cleanup only).
         if change.outcome == FavoriteNoteChangeOutcome::Applied {
-            let _ = conflict::record::clear_for_note(&self.store, account, id);
+            // Sidecar I/O: off the async worker, like other store calls here.
+            let store = self.store.clone();
+            let owned = account.to_owned();
+            let _ = blocking(move || conflict::record::clear_for_note(&store, &owned, id)).await;
         }
         Ok(change)
     }
