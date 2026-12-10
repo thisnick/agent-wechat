@@ -468,6 +468,10 @@ pub(super) fn remove_expired_previews(
     Ok(removed)
 }
 
+/// Maximum forward clock skew tolerated on a temporary note conflict-copy
+/// dedup record's `createdAt` timestamp (5 minutes).
+const NOTE_CONFLICT_CLOCK_SKEW_SECS: i64 = 5 * 60;
+
 /// Remove metadata receipts and hydration checkpoints whose request finished,
 /// QR images whose login finished, expired note conflict-copy dedup notes, and
 /// expired pagination views. None is read again.
@@ -522,10 +526,19 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
             "SELECT rowid FROM runtime WHERE key>='favorite-note-conflict:' AND key<'favorite-note-conflict;'
                 AND (NOT json_valid(CAST(value AS TEXT))
                      OR typeof(json_extract(CAST(value AS TEXT),'$.expiresAt'))!='integer'
-                     OR json_extract(CAST(value AS TEXT),'$.expiresAt')<=?1
                      OR typeof(json_extract(CAST(value AS TEXT),'$.createdAt'))!='integer'
-                     OR json_extract(CAST(value AS TEXT),'$.createdAt')<=?2) LIMIT ?3",
-            params![now, now.saturating_sub(DAY), (*budget).max(0)],
+                     OR json_extract(CAST(value AS TEXT),'$.expiresAt')<=?1
+                     OR json_extract(CAST(value AS TEXT),'$.createdAt')<=?2
+                     OR json_extract(CAST(value AS TEXT),'$.createdAt')>?3
+                     OR json_extract(CAST(value AS TEXT),'$.expiresAt')>?4
+                     OR json_extract(CAST(value AS TEXT),'$.expiresAt')<json_extract(CAST(value AS TEXT),'$.createdAt')) LIMIT ?5",
+            params![
+                now,
+                now.saturating_sub(DAY),
+                now.saturating_add(NOTE_CONFLICT_CLOCK_SKEW_SECS),
+                now.saturating_add(DAY),
+                (*budget).max(0),
+            ],
         )?,
     );
     removed += take(

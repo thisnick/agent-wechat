@@ -98,9 +98,8 @@ pub struct FavoriteNoteChange {
     pub id: u32,
     /// What happened.
     pub outcome: FavoriteNoteChangeOutcome,
-    /// Server ID of the new conflict-copy note when `outcome` is
-    /// `conflict_copy` (or returned by WeChat on a refused copy); null
-    /// otherwise.
+    /// Server ID of the conflict-copy note when `outcome` is `conflict_copy`;
+    /// null otherwise.
     pub conflict_copy_id: Option<u32>,
     /// WeChat's result code when it refused the edit or the conflict copy;
     /// null otherwise.

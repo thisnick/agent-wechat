@@ -30,20 +30,23 @@
 //!   orphaning the pending copy row.
 //! - Checking the runtime note after the refresh and before CGI 426 avoids
 //!   that:
-//!   - If the copy already has a server ID (and its row still exists in
-//!     `favorite.db`), return `conflict_copy` with that ID, send no CGI 426 or
-//!     401, and leave the original untouched for the 1-hour retry window.
+//!   - If the copy already has a server ID (and either its synced row or its
+//!     pending `local_id` row still exists in `favorite.db`), return
+//!     `conflict_copy` with that ID, send no CGI 426 or 401, and leave the
+//!     original untouched for the 1-hour retry window.
 //!   - If the copy row is still pending (`server_id == 0`), resend its CGI 401
 //!     with its stored `ClientId`, re-uploading the body and rebuilding its XML
 //!     first if its last refusal was `-399` (`ADD_MISSING_FILES`).
-//!   - If the copy row has disappeared from `favorite.db`, remove the runtime
-//!     note immediately and edit the original note normally.
-//! - Right after the profile write confirms the copy with a server ID, the
-//!   note's expiry is tightened to 1 hour after confirmation (never past 24
-//!   hours from creation). If WeChat permanently refuses the copy (any refusal
-//!   other than `-399`), the note is deleted immediately.
-//! - Expired notes are swept at daemon start-up, at the start of every note
-//!   edit, and at the end of each Favorites sync run, using `Core::now_unix()`.
+//!   - If neither the copy item nor its pending row exists in `favorite.db`,
+//!     remove the runtime note immediately and edit the original note normally.
+//! - Right after WeChat confirms the copy with a server ID (whether accepted or
+//!   refused with a non-zero server ID), the note's expiry is tightened to 1
+//!   hour after confirmation (never past 24 hours from creation). If WeChat
+//!   permanently refuses the copy with no server ID (any refusal other than
+//!   `-399`), the note is deleted immediately.
+//! - Expired or invalid notes are swept at daemon start-up, at the start of
+//!   every note edit, and at the end of each Favorites sync run, using
+//!   `Core::now_unix()`.
 use super::*;
 use chrono::Datelike;
 use wechat_protocol::favorites::{
@@ -102,31 +105,51 @@ fn find_copy_row(rows: &[wechat_profile::FavoriteSourceRow], local_id: i64) -> C
     CopyRow::Gone
 }
 
+/// Whether a confirmed conflict copy still exists in `favorite.db`: either its
+/// synced row (`server_id == copy_id`) or its pending row (`local_id` with
+/// `server_id == 0`, which remains if `apply_favorite_upload_result` failed
+/// after WeChat accepted the copy).
+fn confirmed_copy_exists(
+    reader: &wechat_profile::ProfileReader,
+    copy_id: u32,
+    source_id: &str,
+    local_id: i64,
+) -> Result<bool> {
+    if reader.favorite_item(copy_id)?.is_some() {
+        return Ok(true);
+    }
+    Ok(reader
+        .favorite_source_rows(source_id)?
+        .iter()
+        .any(|row| row.id == 0 && row.local_id == local_id))
+}
+
 impl Core {
-    /// Remove expired temporary conflict-copy dedup notes for `account` using
-    /// this core's clock. Takes no write lock when nothing is expired.
+    /// Remove expired or invalid temporary conflict-copy dedup notes for
+    /// `account` using this core's clock. Takes no write lock when nothing is
+    /// removed.
     pub(crate) fn sweep_expired_favorite_note_conflicts(&self, account: &str) -> Result<usize> {
-        record::sweep_expired(&self.store, account, self.now_unix())
+        Ok(record::sweep_expired(&self.store, account, self.now_unix())?.0)
     }
 
     /// End-of-sync maintenance for temporary conflict-copy dedup notes:
-    /// sweeps expired notes, confirms any pending note whose copy arrived in
-    /// `favorite.db` during the sync (setting its 1-hour expiry), and
-    /// immediately deletes any note whose copy row has disappeared.
+    /// sweeps expired or invalid notes in one prefix scan, confirms any
+    /// pending note whose copy arrived in `favorite.db` during the sync
+    /// (setting its 1-hour expiry), and immediately deletes any note whose
+    /// copy row and pending row have both disappeared.
     pub(in crate::runtime::favorites) fn finish_favorite_conflict_sync(
         &self,
         account: &str,
     ) -> Result<()> {
         let now = self.now_unix();
-        record::sweep_expired(&self.store, account, now)?;
-        let entries = record::list(&self.store, account)?;
+        let (_, entries) = record::sweep_expired(&self.store, account, now)?;
         if entries.is_empty() {
             return Ok(());
         }
         let reader = self.profile_reader(account)?;
         for (entry_key, entry) in entries {
             if let Some(copy_id) = entry.copy_id {
-                if reader.favorite_item(copy_id)?.is_none() {
+                if !confirmed_copy_exists(&reader, copy_id, &entry.source_id, entry.local_id)? {
                     self.store.clear_runtime(account, &entry_key)?;
                 }
                 continue;
@@ -147,8 +170,9 @@ impl Core {
 
     /// Check the temporary conflict-copy dedup note after the pre-edit
     /// refresh and before CGI 426:
-    /// - synced copy (still present in `favorite.db`) -> return
-    ///   `conflict_copy` (keeping the note through its 1-hour retry window);
+    /// - confirmed copy (synced row or pending row still present in
+    ///   `favorite.db`) -> return `conflict_copy` (keeping the note through
+    ///   its 1-hour retry window, without sending CGI 426 or 401);
     /// - pending copy -> resend CGI 401 with its stored `ClientId` (re-uploading
     ///   the body first if its last refusal was `-399`);
     /// - missing copy -> delete the note immediately and return `None` to edit
@@ -170,11 +194,8 @@ impl Core {
             return Ok(None);
         };
         if let Some(copy_id) = entry.copy_id {
-            if self
-                .profile_reader(account)?
-                .favorite_item(copy_id)?
-                .is_some()
-            {
+            let reader = self.profile_reader(account)?;
+            if confirmed_copy_exists(&reader, copy_id, &entry.source_id, entry.local_id)? {
                 return Ok(Some(EditStep::Done(conflict_copy_outcome(
                     original_id,
                     copy_id,
@@ -447,8 +468,11 @@ impl Core {
 
     /// Send CGI 401 for one conflict-copy row, apply its outcome to the
     /// profile, and update the temporary dedup record accordingly:
-    /// - applied -> set `copy_id` and tighten expiry to 1 hour after confirmation;
-    /// - permanent refusal (not `-399`) -> delete the dedup record immediately;
+    /// - applied, or refused with a non-zero server ID (the copy already
+    ///   exists on the server) -> set `copy_id`, tighten expiry to 1 hour
+    ///   after confirmation, and report `conflict_copy`;
+    /// - final refusal with no server ID (not `-399`) -> delete the dedup
+    ///   record immediately;
     /// - `-399`, lost, idless or not-sent -> keep pending until 24-hour cap.
     #[allow(clippy::too_many_arguments)]
     fn send_conflict_copy_add(
@@ -503,15 +527,25 @@ impl Core {
                 body_full_md5: body_full_md5.to_owned(),
                 source_id,
             });
+        } else if reply.id != 0 {
+            // A non-zero ret with a non-zero server ID (e.g. duplicate ClientId
+            // returning the existing copy) means the copy exists on WeChat.
+            (
+                wechat_profile::FavoriteUploadResult::Refused {
+                    code: reply.ret,
+                    id: Some(reply.id),
+                },
+                conflict_copy_outcome(original_id, reply.id),
+                Some(reply.id),
+                false,
+            )
         } else {
-            let copy_id = Some(reply.id).filter(|id| *id != 0);
             let mut change = note_outcome(original_id, FavoriteNoteChangeOutcome::Refused);
-            change.conflict_copy_id = copy_id;
             change.service_code = Some(reply.ret);
             (
                 wechat_profile::FavoriteUploadResult::Refused {
                     code: reply.ret,
-                    id: copy_id,
+                    id: None,
                 },
                 change,
                 None,

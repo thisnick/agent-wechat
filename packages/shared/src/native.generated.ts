@@ -598,9 +598,8 @@ id: number,
  */
 outcome: FavoriteNoteChangeOutcome,
 /**
- * Server ID of the new conflict-copy note when `outcome` is
- * `conflict_copy` (or returned by WeChat on a refused copy); null
- * otherwise.
+ * Server ID of the conflict-copy note when `outcome` is `conflict_copy`;
+ * null otherwise.
  */
 conflictCopyId: number | null,
 /**

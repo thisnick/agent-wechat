@@ -1028,3 +1028,281 @@ async fn conflict_copy_dedup_does_not_collide_across_notes() {
     );
     assert_eq!(server.adds().len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_profile_write_after_accepted_conflict_copy_keeps_record_and_resumes() {
+    let (_temporary, core, server, clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    hold_sync(&core);
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let fav_db = location
+        .root()
+        .join("db_storage")
+        .join(wechat_profile::FAVORITE_DATABASE);
+    let backup = fav_db.with_extension("db.bak");
+    let move_src = fav_db.clone();
+    let move_dst = backup.clone();
+    *server.on_add.lock().unwrap() = Some(Box::new(move || {
+        std::fs::rename(&move_src, &move_dst).unwrap();
+    }));
+
+    let text = "accepted but profile write failed";
+    let first = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
+    assert_eq!(first.outcome, FavoriteNoteChangeOutcome::ConflictCopy);
+    assert_eq!(first.conflict_copy_id, Some(42));
+    assert!(
+        first.profile_error.is_some(),
+        "expected apply_favorite_upload_result failure: {first:?}"
+    );
+    // Restore favorite.db: the pending copy row is still present with id=0,
+    // while server ID 42 is not in favorite.db yet.
+    std::fs::rename(&backup, &fav_db).unwrap();
+    let reader = core.profile_reader("one").unwrap();
+    assert!(reader.favorite_item(42).unwrap().is_none());
+    let stored_record = record::get(&core.store, "one", NOTE_ID, &body_md5(text), START_TIME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_record.copy_id, Some(42));
+    assert_eq!(stored_record.expires_at, START_TIME + HOUR);
+    let source_rows = reader
+        .favorite_source_rows(&stored_record.source_id)
+        .unwrap();
+    assert_eq!(source_rows.len(), 1);
+    assert_eq!(
+        (source_rows[0].local_id, source_rows[0].id),
+        (stored_record.local_id, 0)
+    );
+
+    // Sync runs before 42 arrives: pending row exists so finish_favorite_conflict_sync
+    // must keep the confirmed record.
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
+
+    // Repeating the edit returns conflict_copy(42) with no CGI 426 or 401 and
+    // leaves the refreshed original at v2.
+    clock.store(START_TIME + 60, Ordering::SeqCst);
+    let repeat = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
+    assert_eq!(
+        (
+            repeat.outcome,
+            repeat.conflict_copy_id,
+            repeat.service_code,
+            repeat.profile_error
+        ),
+        (
+            FavoriteNoteChangeOutcome::ConflictCopy,
+            Some(42),
+            None,
+            None
+        )
+    );
+    assert_eq!(server.edits().len(), 1);
+    assert_eq!(server.adds().len(), 1);
+    assert_eq!(stored(&core).content, stored_note(2, OTHER_DEVICE, ""));
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
+
+    // Once the pending row is gone too (and copy 42 is absent), both sync
+    // maintenance and resume clear the record so editing proceeds normally.
+    let options = core.write_options("one", "test").unwrap();
+    assert!(wechat_profile::apply_favorite_unsent_removed(
+        &location,
+        &keys,
+        stored_record.local_id,
+        &options,
+    )
+    .unwrap());
+    core.finish_favorite_conflict_sync("one").unwrap();
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+
+    // Re-seed the same orphaned confirmed record and verify resume clears it
+    // and edits v2 -> v3 normally.
+    let now = START_TIME + 60;
+    record::put(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &body_md5(text),
+        &stored_record,
+        now,
+    )
+    .unwrap();
+    let after_delete = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
+    assert_eq!(
+        (after_delete.outcome, after_delete.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::Applied, None)
+    );
+    assert_eq!(server.edits().len(), 2);
+    assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_conflict_copy_with_server_id_confirms_record_and_reports_conflict_copy() {
+    let (_temporary, core, server, clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    // Non-zero ret with a non-zero server ID (e.g. duplicate ClientId returning
+    // the existing copy) means the copy exists on WeChat.
+    server
+        .add_answers
+        .lock()
+        .unwrap()
+        .push_back(AddAnswer::Refused(-100, 91));
+    let text = "duplicate client id copy";
+    let first = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
+    assert_eq!(
+        first,
+        FavoriteNoteChange {
+            id: NOTE_ID,
+            outcome: FavoriteNoteChangeOutcome::ConflictCopy,
+            conflict_copy_id: Some(91),
+            service_code: None,
+            profile_error: None,
+        }
+    );
+    // Record stays confirmed with copy_id = 91 and a 1-hour expiry.
+    let entry = record::get(&core.store, "one", NOTE_ID, &body_md5(text), START_TIME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.copy_id, Some(91));
+    assert_eq!(entry.expires_at, START_TIME + HOUR);
+    assert!(core
+        .profile_reader("one")
+        .unwrap()
+        .favorite_item(91)
+        .unwrap()
+        .is_some());
+
+    // Repeating within 1 hour returns conflict_copy(91) without sending 426 or 401.
+    clock.store(START_TIME + 300, Ordering::SeqCst);
+    let repeat = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
+    assert_eq!(
+        (repeat.outcome, repeat.conflict_copy_id, repeat.service_code),
+        (FavoriteNoteChangeOutcome::ConflictCopy, Some(91), None)
+    );
+    assert_eq!(server.edits().len(), 1);
+    assert_eq!(server.adds().len(), 1);
+    assert_eq!(stored(&core).content, stored_note(2, OTHER_DEVICE, ""));
+
+    // Swept at 1 hour after confirmation.
+    clock.store(START_TIME + HOUR, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_parsed_records_do_not_break_sync_or_edits() {
+    let (_temporary, core, _server, _clock) =
+        fixture_with_clock(18, stored_note(1, OTHER_DEVICE, ""), vec![]).await;
+    let text = "edit succeeds despite bad record";
+    let bad_copy_id_key = record::key(NOTE_ID, &body_md5(text)).unwrap();
+    let bad_copy_id = FavoriteNoteConflictRecord {
+        local_id: 1,
+        client_id: "11800000000".into(),
+        source_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        copy_id: Some(0),
+        created_at: START_TIME,
+        expires_at: START_TIME + HOUR,
+    };
+    let bad_source_key = record::key(NOTE_ID, &"99".repeat(16)).unwrap();
+    let bad_source = FavoriteNoteConflictRecord {
+        local_id: 2,
+        client_id: "21800000000".into(),
+        source_id: String::new(),
+        copy_id: None,
+        created_at: START_TIME,
+        expires_at: START_TIME + DAY,
+    };
+    core.store
+        .put_runtime(
+            "one",
+            &bad_copy_id_key,
+            &serde_json::to_vec(&bad_copy_id).unwrap(),
+        )
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            &bad_source_key,
+            &serde_json::to_vec(&bad_source).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(record::count(&core.store, "one").unwrap(), 2);
+
+    // Favorites sync must succeed and delete both parsed-but-invalid records.
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+
+    // Re-insert the copyId=0 record right under the edit's key: editing must
+    // ignore and remove it rather than failing with InvalidQuery.
+    core.store
+        .put_runtime(
+            "one",
+            &bad_copy_id_key,
+            &serde_json::to_vec(&bad_copy_id).unwrap(),
+        )
+        .unwrap();
+    let change = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Applied);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_favorite_conflict_sync_scans_runtime_prefix_once() {
+    let (_temporary, core, _server, _clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+
+    // Empty account: a single prefix scan statement and zero write transactions.
+    let before = core.store.counts();
+    core.finish_favorite_conflict_sync("one").unwrap();
+    let empty_work = core.store.counts().since(&before);
+    assert_eq!(empty_work.write_transaction_count(), 0);
+    assert_eq!(
+        empty_work.statement_count(),
+        1,
+        "expected a single runtime_prefix scan when empty: {}",
+        empty_work.describe()
+    );
+
+    // With one live confirmed copy: still only one runtime_prefix scan beyond
+    // opening the profile reader, and zero write transactions.
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "single scan")
+        .await
+        .unwrap();
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::ConflictCopy);
+    let before_reader = core.store.counts();
+    let _reader = core.profile_reader("one").unwrap();
+    let reader_statements = core.store.counts().since(&before_reader).statement_count();
+
+    let before_sync = core.store.counts();
+    core.finish_favorite_conflict_sync("one").unwrap();
+    let sync_work = core.store.counts().since(&before_sync);
+    assert_eq!(sync_work.write_transaction_count(), 0);
+    assert_eq!(
+        sync_work.statement_count(),
+        reader_statements + 1,
+        "expected a single runtime_prefix scan with live record: {}",
+        sync_work.describe()
+    );
+}

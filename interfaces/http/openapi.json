@@ -2580,7 +2580,7 @@
         "description": "The outcome of editing a favorite note's text.",
         "properties": {
           "conflictCopyId": {
-            "description": "Server ID of the new conflict-copy note when `outcome` is\n`conflict_copy` (or returned by WeChat on a refused copy); null\notherwise.",
+            "description": "Server ID of the conflict-copy note when `outcome` is `conflict_copy`;\nnull otherwise.",
             "format": "uint32",
             "minimum": 0,
             "type": [

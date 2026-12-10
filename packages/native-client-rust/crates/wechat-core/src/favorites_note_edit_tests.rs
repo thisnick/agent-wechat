@@ -93,6 +93,9 @@ struct Server {
     /// Optional hook run during a tag-stream `favorites_sync_page`, while the
     /// account lock is released.
     on_tag_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Optional hook run during `favorites_add`, after the pending row and
+    /// dedup record are written and before `apply_favorite_upload_result`.
+    on_add: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     next_seq: Mutex<u32>,
 }
 
@@ -110,6 +113,7 @@ impl Default for Server {
             omit_details: Mutex::default(),
             on_upload: Mutex::default(),
             on_tag_sync: Mutex::default(),
+            on_add: Mutex::default(),
             next_seq: Mutex::new(60),
         }
     }
@@ -286,6 +290,9 @@ impl crate::upstream::Upstream for Server {
         request: &FavoriteAddRequest,
     ) -> Result<FavoriteAddReply> {
         self.sent.lock().unwrap().push(Sent::Add(request.clone()));
+        if let Some(hook) = self.on_add.lock().unwrap().take() {
+            hook();
+        }
         let answer = self.add_answers.lock().unwrap().pop_front();
         match answer {
             None => {

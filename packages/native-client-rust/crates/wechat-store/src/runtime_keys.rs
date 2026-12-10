@@ -650,12 +650,16 @@ mod tests {
         let store = crate::Store::open(&dir.path().join("data")).unwrap();
         store.create_account("one").unwrap();
         let t0 = 1_800_000_000i64;
+        let skew = 300i64;
         let hour = 3_600i64;
         let day = 86_400i64;
         let confirmed = format!("favorite-note-conflict:7:{}", "a".repeat(32));
         let pending = format!("favorite-note-conflict:7:{}", "b".repeat(32));
-        let overstated = format!("favorite-note-conflict:7:{}", "c".repeat(32));
-        let corrupt = format!("favorite-note-conflict:7:{}", "d".repeat(32));
+        let within_skew = format!("favorite-note-conflict:7:{}", "c".repeat(32));
+        let future_created = format!("favorite-note-conflict:7:{}", "d".repeat(32));
+        let overstated = format!("favorite-note-conflict:7:{}", "e".repeat(32));
+        let inverted = format!("favorite-note-conflict:7:{}", "f".repeat(32));
+        let corrupt = format!("favorite-note-conflict:7:{}", "0".repeat(32));
         store
             .put_runtime(
                 "one",
@@ -673,8 +677,39 @@ mod tests {
         store
             .put_runtime(
                 "one",
+                &within_skew,
+                format!(
+                    r#"{{"createdAt":{},"expiresAt":{}}}"#,
+                    t0 + skew,
+                    t0 + skew + hour
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        store
+            .put_runtime(
+                "one",
+                &future_created,
+                format!(
+                    r#"{{"createdAt":{},"expiresAt":{}}}"#,
+                    t0 + skew + 1,
+                    t0 + skew + 1 + hour
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        store
+            .put_runtime(
+                "one",
                 &overstated,
-                format!(r#"{{"createdAt":{t0},"expiresAt":{}}}"#, t0 + 9 * day).as_bytes(),
+                format!(r#"{{"createdAt":{t0},"expiresAt":{}}}"#, t0 + day + 1).as_bytes(),
+            )
+            .unwrap();
+        store
+            .put_runtime(
+                "one",
+                &inverted,
+                format!(r#"{{"createdAt":{},"expiresAt":{}}}"#, t0 + 100, t0 + 50).as_bytes(),
             )
             .unwrap();
         store.put_runtime("one", &corrupt, b"not-json").unwrap();
@@ -692,14 +727,18 @@ mod tests {
             audit.families["favorite-note-conflict:<…:…>"].growth,
             "perJob"
         );
-        assert_eq!(audit.families["favorite-note-conflict:<…:…>"].rows, 4);
+        assert_eq!(audit.families["favorite-note-conflict:<…:…>"].rows, 7);
 
-        // At t0: corrupt entry is removed; the three live entries stay.
+        // At t0: corrupt, >5 min future createdAt, >24h expiresAt, and
+        // expiresAt < createdAt entries are all removed; valid entries stay.
         store.retention_step("one", t0, 0).unwrap();
         assert!(store.runtime("one", &corrupt).unwrap().is_none());
+        assert!(store.runtime("one", &future_created).unwrap().is_none());
+        assert!(store.runtime("one", &overstated).unwrap().is_none());
+        assert!(store.runtime("one", &inverted).unwrap().is_none());
         assert!(store.runtime("one", &confirmed).unwrap().is_some());
         assert!(store.runtime("one", &pending).unwrap().is_some());
-        assert!(store.runtime("one", &overstated).unwrap().is_some());
+        assert!(store.runtime("one", &within_skew).unwrap().is_some());
 
         // 1 second before 1 hour: retention changes nothing and takes no write lock.
         let before = store.counts();
@@ -707,15 +746,19 @@ mod tests {
         assert_eq!(store.counts().since(&before).write_transaction_count(), 0);
         assert!(store.runtime("one", &confirmed).unwrap().is_some());
 
-        // At 1 hour: confirmed note is removed; pending & overstated stay until 24h.
+        // At 1 hour: confirmed note is removed; pending & within_skew stay.
         store.retention_step("one", t0 + hour, 0).unwrap();
         assert!(store.runtime("one", &confirmed).unwrap().is_none());
         assert!(store.runtime("one", &pending).unwrap().is_some());
-        assert!(store.runtime("one", &overstated).unwrap().is_some());
+        assert!(store.runtime("one", &within_skew).unwrap().is_some());
 
-        // At 24 hours: pending and even an overstated expiresAt are removed.
+        // At 1 hour + 5 min: within_skew expires.
+        store.retention_step("one", t0 + skew + hour, 0).unwrap();
+        assert!(store.runtime("one", &within_skew).unwrap().is_none());
+        assert!(store.runtime("one", &pending).unwrap().is_some());
+
+        // At 24 hours: pending is removed.
         store.retention_step("one", t0 + day, 0).unwrap();
         assert!(store.runtime("one", &pending).unwrap().is_none());
-        assert!(store.runtime("one", &overstated).unwrap().is_none());
     }
 }

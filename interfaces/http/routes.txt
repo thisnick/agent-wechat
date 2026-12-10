@@ -650,7 +650,7 @@ response FavoriteList.usage | object, required, nullable | Storage usage, once W
 response FavoriteList.usage.totalBytes | integer, required, min 0, format uint64 | Bytes available in total.
 response FavoriteList.usage.usedBytes | integer, required, min 0, format uint64 | Bytes in use.
 response FavoriteNoteChange | object | The outcome of editing a favorite note's text.
-response FavoriteNoteChange.conflictCopyId | integer, required, nullable, min 0, format uint32 | Server ID of the new conflict-copy note when `outcome` is `conflict_copy` (or returned by WeChat on a refused copy); null otherwise.
+response FavoriteNoteChange.conflictCopyId | integer, required, nullable, min 0, format uint32 | Server ID of the conflict-copy note when `outcome` is `conflict_copy`; null otherwise.
 response FavoriteNoteChange.id | integer, required, min 0, format uint32 | ID of the edited note.
 response FavoriteNoteChange.outcome | string, required, values applied|conflict_copy|refused|unconfirmed | What happened.
 response FavoriteNoteChange.profileError | string, required, nullable | Why the profile could not be updated after WeChat answered; null when it was, or when nothing needed storing. The next sync updates it.

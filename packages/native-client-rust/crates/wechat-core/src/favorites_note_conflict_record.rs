@@ -27,6 +27,8 @@ pub(in super::super) const FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS: i64 = 60 *
 /// Maximum lifetime of a conflict-copy dedup note from creation (24 hours),
 /// whatever its state.
 pub(in super::super) const FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS: i64 = 24 * 60 * 60;
+/// Maximum forward clock skew tolerated on a record's `created_at` (5 minutes).
+pub(in super::super) const FAVORITE_NOTE_CONFLICT_CLOCK_SKEW_SECS: i64 = 5 * 60;
 /// Page size for [`Store::runtime_prefix`] (the store's maximum page size, well
 /// above [`MAX_FAVORITE_NOTE_CONFLICTS`]).
 const RUNTIME_PREFIX_LIMIT: usize = 100;
@@ -98,9 +100,14 @@ impl FavoriteNoteConflictRecord {
     }
 
     /// True when the record has reached or passed its expiry timestamp or the
-    /// 24-hour cap from creation at `now`.
+    /// 24-hour cap from creation at `now`, or has timestamps outside the
+    /// allowed clock-skew and 24-hour bounds (`created_at > now + 5 min`,
+    /// `expires_at > now + 24 h`, or `expires_at < created_at`).
     pub(in super::super) fn is_expired(&self, now: i64) -> bool {
-        now >= self.expires_at
+        self.expires_at < self.created_at
+            || self.created_at > now.saturating_add(FAVORITE_NOTE_CONFLICT_CLOCK_SKEW_SECS)
+            || self.expires_at > now.saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS)
+            || now >= self.expires_at
             || now
                 >= self
                     .created_at
@@ -128,6 +135,12 @@ fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_OPERATIONAL_ID && !value.chars().any(char::is_control)
 }
 
+fn decode_valid(raw: &[u8]) -> Option<FavoriteNoteConflictRecord> {
+    let record = serde_json::from_slice::<FavoriteNoteConflictRecord>(raw).ok()?;
+    record.validate().ok()?;
+    Some(record)
+}
+
 /// Build and validate the `runtime` key for one note conflict-copy dedup note:
 /// `favorite-note-conflict:{original_id}:{body_full_md5}`.
 pub(in super::super) fn key(original_id: u32, body_full_md5: &str) -> Result<String> {
@@ -146,7 +159,7 @@ pub(in super::super) fn key(original_id: u32, body_full_md5: &str) -> Result<Str
 
 /// Look up the temporary conflict-copy dedup note for `(account, original_id,
 /// body_full_md5)` at `now` (Unix seconds). Removes and omits the note if it
-/// is expired or unreadable.
+/// is expired, unreadable or fails validation.
 pub(in super::super) fn get(
     store: &Store,
     account: &str,
@@ -158,7 +171,7 @@ pub(in super::super) fn get(
     let Some(raw) = store.runtime(account, &entry_key)? else {
         return Ok(None);
     };
-    let Ok(record) = serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) else {
+    let Some(record) = decode_valid(&raw) else {
         store.clear_runtime(account, &entry_key)?;
         return Ok(None);
     };
@@ -170,8 +183,9 @@ pub(in super::super) fn get(
 }
 
 /// Store a temporary conflict-copy dedup note under `runtime`, removing any
-/// expired notes and keeping at most [`MAX_FAVORITE_NOTE_CONFLICTS`] (64)
-/// newest notes for the account (evicting oldest first).
+/// expired, unreadable or invalid notes and keeping at most
+/// [`MAX_FAVORITE_NOTE_CONFLICTS`] (64) newest notes for the account (evicting
+/// oldest existing entries first and never evicting the entry just written).
 pub(in super::super) fn put(
     store: &Store,
     account: &str,
@@ -184,27 +198,18 @@ pub(in super::super) fn put(
     record.validate()?;
     store.put_runtime(account, &entry_key, &serde_json::to_vec(record)?)?;
 
-    let entries =
-        store.runtime_prefix(account, FAVORITE_NOTE_CONFLICT_PREFIX, RUNTIME_PREFIX_LIMIT)?;
-    let mut live = Vec::with_capacity(entries.len());
-    for (existing_key, raw) in entries {
-        match serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) {
-            Ok(existing) if !existing.is_expired(now) => {
-                live.push((existing.created_at, existing_key))
-            }
-            _ => store.clear_runtime(account, &existing_key)?,
-        }
-    }
+    let (_, mut live) = sweep_expired(store, account, now)?;
     if live.len() > MAX_FAVORITE_NOTE_CONFLICTS {
-        // Evict oldest first; keep the just-written entry on a timestamp tie.
+        // Evict oldest existing entries first; order by is-new first so the
+        // just-written entry always comes last even after a backward clock step.
         live.sort_by(|left, right| {
-            left.0
-                .cmp(&right.0)
-                .then_with(|| (left.1 == entry_key).cmp(&(right.1 == entry_key)))
-                .then_with(|| left.1.cmp(&right.1))
+            (left.0 == entry_key)
+                .cmp(&(right.0 == entry_key))
+                .then_with(|| left.1.created_at.cmp(&right.1.created_at))
+                .then_with(|| left.0.cmp(&right.0))
         });
         let excess = live.len() - MAX_FAVORITE_NOTE_CONFLICTS;
-        for (_, old_key) in live.into_iter().take(excess) {
+        for (old_key, _) in live.into_iter().take(excess) {
             store.clear_runtime(account, &old_key)?;
         }
     }
@@ -213,8 +218,9 @@ pub(in super::super) fn put(
 
 /// Record that the conflict copy was confirmed with server favorite ID
 /// `copy_id` at `now` (Unix seconds), tightening its expiry to 1 hour after
-/// confirmation (and never past 24 hours from creation or an earlier
-/// confirmation expiry). Returns whether a live note existed to confirm.
+/// confirmation (within `[created_at, min(created_at + 24h, now + 24h)]` and
+/// never extending an earlier expiry). Returns whether a live note existed to
+/// confirm.
 pub(in super::super) fn confirm(
     store: &Store,
     account: &str,
@@ -239,7 +245,7 @@ pub(in super::super) fn confirm_key(
     let Some(raw) = store.runtime(account, entry_key)? else {
         return Ok(false);
     };
-    let Ok(mut record) = serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) else {
+    let Some(mut record) = decode_valid(&raw) else {
         store.clear_runtime(account, entry_key)?;
         return Ok(false);
     };
@@ -249,11 +255,17 @@ pub(in super::super) fn confirm_key(
     }
     let hard_cap = record
         .created_at
-        .saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS);
+        .saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS)
+        .min(now.saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS))
+        .max(record.created_at);
     let confirmed_expiry = now
         .saturating_add(FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS)
-        .min(hard_cap);
-    let next_expiry = record.expires_at.min(confirmed_expiry);
+        .min(hard_cap)
+        .max(record.created_at);
+    let next_expiry = record
+        .expires_at
+        .min(confirmed_expiry)
+        .max(record.created_at);
     if record.copy_id == Some(copy_id) && record.expires_at == next_expiry {
         return Ok(true);
     }
@@ -275,49 +287,36 @@ pub(in super::super) fn clear(
     store.clear_runtime(account, &entry_key)
 }
 
-/// List all readable conflict-copy dedup notes for `account` with their keys
-/// (reads only).
-pub(in super::super) fn list(
+/// Remove every conflict-copy dedup note for `account` that is expired,
+/// unreadable or fails validation at `now` (Unix seconds), and return
+/// `(removed_count, live_records)`. Takes no write lock when nothing is
+/// removed.
+pub(in super::super) fn sweep_expired(
     store: &Store,
     account: &str,
-) -> Result<Vec<(String, FavoriteNoteConflictRecord)>> {
-    let entries =
-        store.runtime_prefix(account, FAVORITE_NOTE_CONFLICT_PREFIX, RUNTIME_PREFIX_LIMIT)?;
-    let mut records = Vec::with_capacity(entries.len());
-    for (entry_key, raw) in entries {
-        if let Ok(record) = serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) {
-            records.push((entry_key, record));
-        }
-    }
-    Ok(records)
-}
-
-/// Remove every conflict-copy dedup note for `account` whose expiry or 24-hour
-/// cap has passed at `now` (Unix seconds), plus any unreadable entry under this
-/// prefix. Takes no write lock when nothing is expired.
-pub(in super::super) fn sweep_expired(store: &Store, account: &str, now: i64) -> Result<usize> {
+    now: i64,
+) -> Result<(usize, Vec<(String, FavoriteNoteConflictRecord)>)> {
     let mut removed = 0usize;
     loop {
         let entries =
             store.runtime_prefix(account, FAVORITE_NOTE_CONFLICT_PREFIX, RUNTIME_PREFIX_LIMIT)?;
         let full = entries.len() == RUNTIME_PREFIX_LIMIT;
         let mut removed_here = 0usize;
+        let mut live = Vec::with_capacity(entries.len());
         for (entry_key, raw) in entries {
-            let expired = match serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) {
-                Ok(record) => record.is_expired(now),
-                Err(_) => true,
-            };
-            if expired {
-                store.clear_runtime(account, &entry_key)?;
-                removed_here += 1;
+            match decode_valid(&raw) {
+                Some(record) if !record.is_expired(now) => live.push((entry_key, record)),
+                _ => {
+                    store.clear_runtime(account, &entry_key)?;
+                    removed_here += 1;
+                }
             }
         }
         removed += removed_here;
         if !full || removed_here == 0 {
-            break;
+            return Ok((removed, live));
         }
     }
-    Ok(removed)
 }
 
 /// Number of conflict-copy dedup notes currently stored for `account`
