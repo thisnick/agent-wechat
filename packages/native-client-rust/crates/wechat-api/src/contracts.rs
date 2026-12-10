@@ -603,10 +603,11 @@ pub struct NativeEvent {
     /// Pass the last one you handled as `after` to resume.
     pub cursor: String,
     /// Kind of event, such as `message.committed`, `message.updated`, `thread.updated`,
-    /// `group.updated`, `operation.updated` or `send.updated`.
+    /// `group.updated`, `operation.updated` or `send.updated`. `interfaces/http/events.txt` lists
+    /// every kind; a kind not listed there may appear in a newer daemon.
     pub kind: String,
-    /// Details of the event. The fields depend on `kind`; for example `message.committed` carries
-    /// `messageId` and `threadId`.
+    /// Details of the event. The fields depend on `kind`: `interfaces/http/events.txt` lists them
+    /// for each consumer kind, and `NativeEventOf` types them in TypeScript.
     #[ts(type = "Record<string, unknown>")]
     pub data: Value,
     /// When the event was recorded, as an RFC 3339 time.
@@ -1010,11 +1011,18 @@ pub fn typescript() -> String {
     let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
     let moments = crate::moments::declarations();
     let article = crate::article::declarations();
-    for declaration in declarations.into_iter().chain(moments).chain(article) {
+    let events = crate::event_catalogue::declarations();
+    for declaration in declarations
+        .into_iter()
+        .chain(moments)
+        .chain(article)
+        .chain(events)
+    {
         output.push_str("export ");
         output.push_str(&declaration);
         output.push('\n');
     }
+    output.push_str(&crate::event_catalogue::typed_events());
     output
         .lines()
         .map(str::trim_end)

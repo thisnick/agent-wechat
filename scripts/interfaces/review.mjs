@@ -27,6 +27,7 @@ export function surface(file) {
   if (file === "interfaces/storage/registry.txt") return { kind: "sql", title: "Registry schema", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/http/routes.txt") return { kind: "http", title: "HTTP API", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/http/calls-websocket.txt") return { kind: "ws", title: "Calls WebSocket", packages: ["@agent-wechat/cli"] };
+  if (file === "interfaces/http/events.txt") return { kind: "events", title: "Event log", packages: ["@agent-wechat/cli"] };
   if (file === "interfaces/ui/routes.txt") return { kind: "routes", title: "UI routes", packages: ["@agent-wechat/desktop"] };
   // Retired listing, kept so the PR that deletes it (and PRs based before that) report warnings, not breaking changes.
   if (file === "interfaces/ui/scenes.txt") return { kind: "scenes", title: "UI scenes (retired listing)", packages: [] };
@@ -171,6 +172,20 @@ export function wsChanges(item, before, after) {
   return { reasons, notes };
 }
 
+/** Event log rows: a kind's audience and payload type, then its data fields, which clients read like server messages. */
+export function eventChanges(item, before, after) {
+  const old = tokens(before);
+  const now = tokens(after);
+  const audience = (list) => ["consumer", "diagnostic"].find((name) => list.includes(name));
+  if (!audience(old) && !audience(now)) return wsChanges(`server ${item}`, before, after);
+  const reasons = [];
+  const notes = [];
+  if (audience(old) === "consumer" && audience(now) === "diagnostic") reasons.push("no longer a consumer kind: its data is now untyped and may change");
+  else if (audience(old) === "diagnostic" && audience(now) === "consumer") notes.push("now a documented consumer kind");
+  else if (value(old, "data") !== value(now, "data")) reasons.push(`data type changed from ${value(old, "data")} to ${value(now, "data")}`);
+  return { reasons, notes };
+}
+
 /** HTTP route rows: scope and payload types are part of the contract; `untyped` payloads become typed over time. */
 export function httpRouteChanges(before, after) {
   const old = tokens(before);
@@ -265,7 +280,11 @@ export function compareListing(kind, base, head) {
     if (old.attributes !== row.attributes) {
       if (kind === "crate") reasons.push("signature changed");
       else if (kind === "sql") reasons.push(...sqlBreaks(item, old.attributes, row.attributes));
-      else if (kind === "ws" || kind === "http") {
+      else if (kind === "events") {
+        const change = eventChanges(item, old.attributes, row.attributes);
+        reasons.push(...change.reasons);
+        result.notes.push(...change.notes.map((reason) => ({ item, reason })));
+      } else if (kind === "ws" || kind === "http") {
         const change =
           kind === "http" && item.startsWith("route ")
             ? httpRouteChanges(old.attributes, row.attributes)
@@ -288,6 +307,11 @@ export function compareListing(kind, base, head) {
       continue;
     }
     const row = base.get(item);
+    // Diagnostic kinds are documented as unstable, so removing one only needs a note.
+    if (kind === "events" && tokens(row.attributes).includes("diagnostic")) {
+      result.notes.push({ item, reason: "diagnostic event kind removed" });
+      continue;
+    }
     // Removing a hidden alias still breaks scripts that use it, so every removal counts.
     result.breaking.push({
       item,
@@ -299,15 +323,17 @@ export function compareListing(kind, base, head) {
             ? "removed from messages clients send: older clients that send it are rejected"
             : kind === "ws" && item.startsWith("server ")
               ? "removed from server messages: clients that read it break"
-              : kind === "routes"
-                ? "route removed: saved links and notifications that use it stop working"
-                : kind === "http" && item.startsWith("route ")
-                  ? "route removed: callers get 404"
-                  : kind === "http" && item.startsWith("request ")
-                    ? "removed from requests the daemon accepts"
-                    : kind === "http" && item.startsWith("response ")
-                      ? "removed from responses: callers that read it break"
-                      : "removed",
+              : kind === "events"
+                ? "removed from the event log: consumers that read it break"
+                : kind === "routes"
+                  ? "route removed: saved links and notifications that use it stop working"
+                  : kind === "http" && item.startsWith("route ")
+                    ? "route removed: callers get 404"
+                    : kind === "http" && item.startsWith("request ")
+                      ? "removed from requests the daemon accepts"
+                      : kind === "http" && item.startsWith("response ")
+                        ? "removed from responses: callers that read it break"
+                        : "removed",
     });
   }
   if (kind === "ws" && base && result.breaking.length && protocol(base) === protocol(head)) {

@@ -150,8 +150,7 @@ impl Core {
         self.project_pending_with_yield(account, false, None)?;
         self.store.append_event(
             account,
-            "contacts.openim_sync",
-            &json!({"cgi":810,"batchId":id,"commandCount":command_count,"trigger":trigger,"state":"received"}),
+            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimSync, json!({"cgi":810,"batchId":id,"commandCount":command_count,"trigger":trigger,"state":"received"})),
         )?;
         Ok(())
     }
@@ -159,24 +158,26 @@ impl Core {
     /// WeCom sync never ends the push session, except when the session itself
     /// needs a new sign-in or renewal; other failures are recorded.
     pub(super) fn openim_outcome(&self, account: &str, result: Result<()>) -> Result<()> {
-        self.sync_outcome(account, "contacts.openim_sync", result)
+        self.sync_outcome(account, wechat_store::EventKind::ContactsOpenimSync, result)
     }
 
     /// The end of a pushed contact sync: a failure other than a rejected
-    /// session is recorded as `event` and the push session goes on, as Linux
-    /// waits for the next trigger after a failed sync.
+    /// session is recorded as an event of `kind` and the push session goes
+    /// on, as Linux waits for the next trigger after a failed sync.
     pub(super) fn sync_outcome(
         &self,
         account: &str,
-        event: &str,
+        kind: wechat_store::EventKind,
         result: Result<()>,
     ) -> Result<()> {
         match result {
             Ok(()) => Ok(()),
             Err(error) if auth_rejected(&error) || authentication_required(&error) => Err(error),
             Err(_) => {
-                self.store
-                    .append_event(account, event, &json!({"state":"failed"}))?;
+                self.store.append_event(
+                    account,
+                    &wechat_store::Diagnostic::new(kind, json!({"state":"failed"})),
+                )?;
                 Ok(())
             }
         }
@@ -200,8 +201,7 @@ impl Core {
         let rejected = wechat_protocol::ServiceRejected::find(&error).copied();
         self.store.append_event(
             account,
-            "contacts.openim_sync",
-            &json!({"cgi":cgi,"trigger":trigger,"state":"rejected","serviceCode":rejected.map(|r| r.code)}),
+            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimSync, json!({"cgi":cgi,"trigger":trigger,"state":"rejected","serviceCode":rejected.map(|r| r.code)})),
         )?;
         match rejected {
             Some(failure) if !failure.is_session_rejected() => Ok(()),
@@ -243,8 +243,10 @@ impl Core {
         // Linux has no page limit; the saved buffer resumes on the next trigger.
         self.store.append_event(
             account,
-            "contacts.openim_sync",
-            &json!({"cgi":15031,"trigger":trigger,"state":"page_limit"}),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::ContactsOpenimSync,
+                json!({"cgi":15031,"trigger":trigger,"state":"page_limit"}),
+            ),
         )?;
         Ok(())
     }
@@ -335,8 +337,7 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("received:{id}"),
-            "contacts.openim_sync",
-            &json!({"cgi":15031,"batchId":id,"commandCount":page.commands.len(),"trigger":trigger,"state":if reply.reset {"reset"} else {"received"}}),
+            &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsOpenimSync, json!({"cgi":15031,"batchId":id,"commandCount":page.commands.len(),"trigger":trigger,"state":if reply.reset {"reset"} else {"received"}})),
         )?;
         Ok(())
     }

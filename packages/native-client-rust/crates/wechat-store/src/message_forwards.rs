@@ -75,15 +75,7 @@ fn write(tx: &rusqlite::Transaction<'_>, op: &Operation) -> Result<()> {
             op.updated_at
         ],
     )?;
-    tx.execute(
-        "INSERT INTO events(kind,data_json,created_at)VALUES('operation.updated',?1,?2)",
-        params![
-            serde_json::to_string(
-                &serde_json::json!({"id":op.id,"kind":op.kind,"state":op.state})
-            )?,
-            op.updated_at
-        ],
-    )?;
+    crate::insert_event(tx, &OperationUpdatedEvent::of(op), &op.updated_at)?;
     crate::trim_events(tx)?;
     Ok(())
 }

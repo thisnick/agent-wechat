@@ -58,22 +58,45 @@ const INTENT: &str = "favorites-sync";
 const SKIPPED_PREFIX: &str = "favorite-skipped:";
 
 /// What one run did, reported in its `favorites.sync` event.
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct FavoritesReport {
+pub struct FavoritesReport {
+    /// Tags saved.
+    #[ts(type = "number")]
     tags_saved: usize,
+    /// Tags deleted.
+    #[ts(type = "number")]
     tags_deleted: usize,
+    /// Favorites added.
+    #[ts(type = "number")]
     items_added: usize,
+    /// Favorites changed.
+    #[ts(type = "number")]
     items_updated: usize,
+    /// Favorites deleted.
+    #[ts(type = "number")]
     items_deleted: usize,
+    /// Sync commands this build does not apply; their bytes are kept.
+    #[ts(type = "number")]
     skipped_commands: usize,
+    /// Sync pages saved.
+    #[ts(type = "number")]
     pages_stored: usize,
+    /// Favorites whose full details were saved.
+    #[ts(type = "number")]
     details_applied: usize,
+    /// Favorites still waiting for their details.
+    #[ts(type = "number")]
     details_pending: usize,
+    /// True when the run stopped at its page limit; another run continues.
     page_limit_reached: bool,
+    /// True when the run stopped at its detail limit; another run continues.
     detail_limit_reached: bool,
+    /// How the Favorites search index was rebuilt, when it was. Null otherwise.
     search_reindex: Option<&'static str>,
+    /// Error code from reading the Favorites storage usage, when that failed. Null otherwise.
     usage_error: Option<&'static str>,
+    /// Error code from fetching details, when that failed. Null otherwise.
     details_error: Option<&'static str>,
 }
 

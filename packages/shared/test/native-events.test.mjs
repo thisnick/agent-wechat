@@ -1,0 +1,17 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { NATIVE_CONSUMER_EVENT_KINDS, NATIVE_DIAGNOSTIC_EVENT_KINDS, isEventKind, knownEvent } from "../src/native-events.ts";
+
+const event = (kind, data = {}) => ({ cursor: "1", kind, data, createdAt: "2026-01-01T00:00:00Z" });
+
+test("known kinds narrow and unknown kinds are left to the caller", () => {
+  assert.ok(NATIVE_CONSUMER_EVENT_KINDS.includes("message.committed"));
+  assert.ok(NATIVE_DIAGNOSTIC_EVENT_KINDS.includes("account.push"));
+  assert.ok(!NATIVE_CONSUMER_EVENT_KINDS.some((kind) => NATIVE_DIAGNOSTIC_EVENT_KINDS.includes(kind)));
+  const committed = event("message.committed", { messageId: "m", threadId: "t", origin: "live", direction: "incoming" });
+  assert.equal(knownEvent(committed), committed);
+  assert.equal(knownEvent(event("account.push")).kind, "account.push");
+  assert.equal(knownEvent(event("a.kind.from.a.newer.daemon")), undefined);
+  assert.ok(isEventKind(committed, "message.committed"));
+  assert.ok(!isEventKind(committed, "message.updated"));
+});

@@ -72,7 +72,7 @@ impl Store {
         account: &str,
         id: &str,
         cursor: Option<(&str, &[u8])>,
-        summary: &serde_json::Value,
+        summary: &MetadataChangedEvent,
     ) -> Result<()> {
         self.control(account, |db| {
             let tx = db.transaction()?;
@@ -91,15 +91,7 @@ impl Store {
                     params![key, sealed],
                 )?;
             }
-            let seq: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(sequence),0)+1 FROM events",
-                [],
-                |r| r.get(0),
-            )?;
-            tx.execute(
-                "INSERT INTO events VALUES(?1,'metadata.changed',?2,?3)",
-                params![seq, serde_json::to_string(summary)?, chrono::Utc::now().to_rfc3339()],
-            )?;
+            crate::insert_event_now(&tx, summary)?;
             crate::trim_events(&tx)?;
             tx.commit()?;
             Ok(())
@@ -167,7 +159,11 @@ impl Store {
             let tx = db.transaction()?;
             let changed = tx.execute("UPDATE apply_intents SET state='projected' WHERE id=?1 AND stream='stickers' AND state!='projected'", [id])?;
             if changed != 0 {
-                tx.execute("INSERT INTO events(kind,data_json,created_at) VALUES('sticker-collections.changed',?1,?2)", params![serde_json::json!({"collectionId":"saved","revision":revision}).to_string(),chrono::Utc::now().to_rfc3339()])?;
+                let event = StickerCollectionsChangedEvent {
+                    collection_id: StickerCollectionId::Saved,
+                    revision: revision.to_owned(),
+                };
+                crate::insert_event_now(&tx, &event)?;
                 crate::trim_events(&tx)?;
             }
             tx.commit()?;
@@ -214,7 +210,11 @@ impl Store {
         self.control(account,|db| {
             let tx=db.transaction()?;
             if tx.execute("UPDATE apply_intents SET state='projected' WHERE id=?1 AND stream='sticker_packs' AND state!='projected'",[id])? != 0 {
-                tx.execute("INSERT INTO events(kind,data_json,created_at) VALUES('sticker-collections.changed',?1,?2)",params![serde_json::json!({"collectionId":"packs","revision":revision}).to_string(),chrono::Utc::now().to_rfc3339()])?;
+                let event = StickerCollectionsChangedEvent {
+                    collection_id: StickerCollectionId::Packs,
+                    revision: revision.to_owned(),
+                };
+                crate::insert_event_now(&tx, &event)?;
                 crate::trim_events(&tx)?;
             }tx.commit()?;Ok(())
         })
@@ -224,6 +224,15 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn empty_summary() -> MetadataChangedEvent {
+        MetadataChangedEvent {
+            failed_items: 0,
+            kind: MetadataKind::Contacts,
+            profile_projection: ProfileProjection::Complete,
+            receipt_id: "receipt-test".into(),
+            record_count: 0,
+        }
+    }
     #[test]
     fn staged_metadata_and_applied_cursor_are_separate_atomic_and_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -243,7 +252,7 @@ mod tests {
                 "one",
                 "receipt-test",
                 Some(("metadata-groups-cursor", b"sealed-cursor")),
-                &serde_json::json!({"recordCount":0})
+                &empty_summary()
             )
             .is_err());
         assert_eq!(store.pending_metadata("one").unwrap().len(), 1);
@@ -263,7 +272,7 @@ mod tests {
                     "one",
                     "receipt-test",
                     Some(("metadata-groups-cursor", b"sealed-cursor")),
-                    &serde_json::json!({"recordCount":0}),
+                    &empty_summary(),
                 )
                 .unwrap();
         }
@@ -295,7 +304,7 @@ mod tests {
             .put_runtime("one", "metadata-unreadable:finished-id", b"passes")
             .unwrap();
         store
-            .finish_metadata("one", "finished-id", None, &serde_json::json!({}))
+            .finish_metadata("one", "finished-id", None, &empty_summary())
             .unwrap();
         for prefix in ["metadata-hydrated:", "metadata-unreadable:"] {
             let key = format!("{prefix}finished-id");

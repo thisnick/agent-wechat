@@ -279,7 +279,13 @@ pub(crate) mod tests {
             .unwrap();
         core.store.put_runtime("one", "value", b"new").unwrap();
         core.store
-            .append_event("one", "test", &serde_json::json!({}))
+            .append_event(
+                "one",
+                &wechat_store::Diagnostic::new(
+                    wechat_store::EventKind::AccountPush,
+                    serde_json::json!({}),
+                ),
+            )
             .unwrap();
         drop(writer);
         assert!(core

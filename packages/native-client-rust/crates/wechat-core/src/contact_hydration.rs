@@ -165,12 +165,12 @@ impl Core {
                 .seal(account, &key, &serde_json::to_vec(&passes)?)?,
         )?;
         for name in &given_up {
+            let data = json!({"contactId":name,"state":"dropped","reason":LookupFailure::RecordUnreadable,
+                "attempts":MAX_ATTEMPTS,"released":false,"error":null,"source":"catalog"});
             self.store.append_event_once(
                 account,
                 &format!("catalog-unreadable:{id}:{name}"),
-                "contacts.lookup",
-                &json!({"contactId":name,"state":"dropped","reason":LookupFailure::RecordUnreadable,
-                    "attempts":MAX_ATTEMPTS,"released":false,"error":null,"source":"catalog"}),
+                &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsLookup, data),
             )?;
         }
         Ok(given_up.len())

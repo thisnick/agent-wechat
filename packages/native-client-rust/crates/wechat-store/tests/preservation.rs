@@ -1140,7 +1140,13 @@ fn active_writes_and_snapshots_do_not_falsely_evict_or_copy_validate() {
             .put_runtime("one", "counter", value.as_bytes())
             .unwrap();
         store
-            .append_event("one", "test.write", &serde_json::json!({ "round": round }))
+            .append_event(
+                "one",
+                &wechat_store::Diagnostic::new(
+                    wechat_store::EventKind::AccountPush,
+                    serde_json::json!({ "round": round }),
+                ),
+            )
             .unwrap();
 
         let snap = store.read_snapshot("one").unwrap();

@@ -2,7 +2,6 @@
 //! Settled message attributes remain in the official profile and retained evidence.
 use crate::*;
 use rusqlite::OptionalExtension;
-use serde_json::json;
 use std::collections::BTreeSet;
 use wechat_error::codes;
 
@@ -343,26 +342,19 @@ impl Store {
                 marker,
             )?;
             if first_confirmation {
-                let seq: i64 = tx.query_row(
-                    "SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |row| row.get(0),
-                )?;
-                let mut data = json!({
-                    "threadId": thread, "serverId": server,
-                    "observedAt": result.observed_at, "origin": result.origin,
-                });
-                if let Some(id) = &result.message_id {
-                    data["messageId"] = json!(id);
-                }
-                if let Some(time) = result.recalled_at.and_then(|t|chrono::DateTime::from_timestamp(t,0)) {
-                    data["recalledAt"] = json!(time.to_rfc3339());
-                }
-                if removes_row {
-                    data["removed"] = json!(true);
-                }
-                tx.execute(
-                    "INSERT INTO events VALUES(?1,'message.recalled',?2,?3)",
-                    params![seq, serde_json::to_string(&data)?, now],
-                )?;
+                let data = MessageRecalledEvent {
+                    message_id: result.message_id.clone(),
+                    observed_at: result.observed_at.clone(),
+                    origin: result.origin.clone(),
+                    recalled_at: result
+                        .recalled_at
+                        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+                        .map(|time| time.to_rfc3339()),
+                    removed: removes_row.then_some(true),
+                    server_id: server.to_owned(),
+                    thread_id: thread.to_owned(),
+                };
+                crate::insert_event(&tx, &data, &now)?;
                 crate::trim_events(&tx)?;
             }
             if !mask_only && !result.awaits_sync_command() {
@@ -503,6 +495,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn control_pointer_is_atomic_scoped_and_keeps_first_valid_receipt() {
         let temp = tempfile::tempdir().unwrap();

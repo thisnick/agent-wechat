@@ -54,7 +54,6 @@
 //! a recent receipt look old.
 use super::*;
 use rusqlite::Transaction;
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use steps::{
     compact, expire_reviews, mark_day, remove_expired_previews, remove_finished,
@@ -216,13 +215,7 @@ fn day_key(now: i64, days: i64) -> String {
     format!("{MARK_PREFIX}{}", at(now, days).format("%Y-%m-%d"))
 }
 fn operation_event(tx: &Connection, id: &str, kind: &str, state: &str, now: &str) -> Result<()> {
-    tx.execute(
-        "INSERT INTO events(kind,data_json,created_at)VALUES('operation.updated',?1,?2)",
-        params![
-            serde_json::to_string(&json!({"id":id,"kind":kind,"state":state}))?,
-            now
-        ],
-    )?;
+    crate::insert_event(tx, &OperationUpdatedEvent::new(id, kind, state), now)?;
     crate::trim_events(tx)?;
     Ok(())
 }
@@ -831,6 +824,7 @@ mod comment_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     pub(super) fn fixture() -> (tempfile::TempDir, Store) {
         let temp = tempfile::tempdir().unwrap();

@@ -131,16 +131,25 @@ impl Core {
                 schedule.next_poll_heartbeat = deadline;
             }
             Err(error) => {
-                let code = if authentication_required(&error) {
-                    "auth_required"
+                let (code, state) = if authentication_required(&error) {
+                    ("auth_required", crate::ConnectionState::AuthRequired)
                 } else {
-                    "connection_unavailable"
+                    (
+                        "connection_unavailable",
+                        crate::ConnectionState::ConnectionUnavailable,
+                    )
+                };
+                let event = crate::AccountConnectionEvent {
+                    authentication: None,
+                    renewal: None,
+                    service_code: None,
+                    source: None,
+                    state,
                 };
                 let _ = self.store.append_event_once(
                     account,
                     &format!("worker:{code}:{}", wechat_store::unix_seconds() / 60),
-                    "account.connection",
-                    &json!({"state":code}),
+                    &event,
                 );
                 schedule.next_poll_heartbeat = None;
                 schedule.delay = (schedule.delay * 2).clamp(5, 60);

@@ -2,15 +2,13 @@
 //! records each one. A caller can also write its own receipt in the same
 //! transaction (#979).
 use super::*;
-use serde_json::Value;
 use wechat_error::codes;
 
 /// Appends the event unless `event:{key}` already records it.
 fn append_once(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
-    kind: &str,
-    data: &Value,
+    data: &impl EventData,
 ) -> Result<Option<Event>> {
     let receipt = format!("event:{key}");
     let exists: i64 = tx.query_row(
@@ -21,25 +19,14 @@ fn append_once(
     if exists != 0 {
         return Ok(None);
     }
-    let seq: i64 = tx.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |r| {
-        r.get(0)
-    })?;
     let now = chrono::Utc::now().to_rfc3339();
-    tx.execute(
-        "INSERT INTO events VALUES(?1,?2,?3,?4)",
-        params![seq, kind, serde_json::to_string(data)?, now],
-    )?;
+    let seq = crate::insert_event(tx, data, &now)?;
     tx.execute(
         "INSERT INTO runtime VALUES(?1,?2)",
         params![receipt, seq.to_string().as_bytes()],
     )?;
     crate::trim_events(tx)?;
-    Ok(Some(Event {
-        cursor: seq.to_string(),
-        kind: kind.into(),
-        data: data.clone(),
-        created_at: now,
-    }))
+    Ok(Some(Event::appended(seq, data, now)?))
 }
 
 impl Store {
@@ -47,13 +34,12 @@ impl Store {
         &self,
         id: &str,
         key: &str,
-        kind: &str,
-        data: &Value,
+        data: &impl EventData,
     ) -> Result<Option<Event>> {
         self.control(id, |db| {
             let tx = db.transaction()?;
             // An event already appended leaves the transaction to roll back.
-            let Some(event) = append_once(&tx, key, kind, data)? else {
+            let Some(event) = append_once(&tx, key, data)? else {
                 return Ok(None);
             };
             tx.commit()?;
@@ -68,8 +54,7 @@ impl Store {
         &self,
         id: &str,
         key: &str,
-        kind: &str,
-        data: &Value,
+        data: &impl EventData,
         receipt: &str,
         value: &[u8],
     ) -> Result<Option<Event>> {
@@ -79,7 +64,7 @@ impl Store {
         );
         self.control(id, |db| {
             let tx = db.transaction()?;
-            let appended = append_once(&tx, key, kind, data)?;
+            let appended = append_once(&tx, key, data)?;
             let sql = "INSERT INTO runtime(key,value) VALUES(?1,?2) \
                  ON CONFLICT(key) DO UPDATE SET value=excluded.value";
             tx.execute(sql, params![receipt, value])?;
@@ -95,7 +80,8 @@ mod tests {
 
     fn committed_events(store: &Store) -> usize {
         let events = store.events("a", 0, 100).unwrap();
-        events.iter().filter(|e| e.kind == "test.committed").count()
+        let kind = EventKind::AccountPush.as_str();
+        events.iter().filter(|e| e.kind == kind).count()
     }
 
     #[test]
@@ -103,9 +89,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(&temp.path().join("data")).unwrap();
         store.create_account("a").unwrap();
-        let data = serde_json::json!({"id": 1});
-        let settle =
-            || store.append_event_once_and_put("a", "k", "test.committed", &data, "done", b"1");
+        let data = Diagnostic::new(EventKind::AccountPush, serde_json::json!({"id": 1}));
+        let settle = || store.append_event_once_and_put("a", "k", &data, "done", b"1");
         // A failure after the event row is written, before the commit, as a
         // stop at that point would: neither the event nor the receipt stays.
         let fail = "CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON runtime \
@@ -137,7 +122,7 @@ mod tests {
             Some(b"1".as_slice())
         );
         // The plain form agrees on the key.
-        let again = store.append_event_once("a", "k", "test.committed", &data);
+        let again = store.append_event_once("a", "k", &data);
         assert!(again.unwrap().is_none());
     }
 }

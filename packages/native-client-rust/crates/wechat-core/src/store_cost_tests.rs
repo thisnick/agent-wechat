@@ -168,9 +168,9 @@ async fn receiving_twice_the_texts_costs_at_most_twice_the_statements() {
     // The rule: at most twice plus a constant. The constant is zero because
     // twice the smaller batch already counts its fixed per-batch work twice.
     assert!(at_ten <= 2 * at_five, "{described}");
-    // Today's numbers, so a change shows in the diff: 32 statements per
+    // Today's numbers, so a change shows in the diff: 31 statements per
     // added text.
-    assert_eq!((at_five, at_ten), (242, 402), "{described}");
+    assert_eq!((at_five, at_ten), (237, 392), "{described}");
     // And two write transactions per added text: the profile write's
     // started marker, and the event with its receipt.
     let writes = (

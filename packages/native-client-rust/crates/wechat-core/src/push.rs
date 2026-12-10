@@ -92,7 +92,7 @@ impl Core {
                         if core.push_allowed(&account).unwrap_or(false) {
                             let _ = core.store.append_event_once(&account,
                                 &format!("push:reconnecting:{}", wechat_store::unix_seconds() / 60),
-                                "account.push", &json!({"state":"reconnecting","fallback":"heartbeat_polling","reason":if authentication_required(&error){"auth_required"}else{"connection_unavailable"}}));
+                                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"reconnecting","fallback":"heartbeat_polling","reason":if authentication_required(&error){"auth_required"}else{"connection_unavailable"}})));
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(backoff)).await;
@@ -185,8 +185,7 @@ impl Core {
         self.sticker_reconnected(account)?;
         self.store.append_event(
             account,
-            "account.push",
-            &json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}}),
+            &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}})),
         )?;
         let mut next_heartbeat = Instant::now() + heartbeat_interval(&heartbeat);
         let _running = self.loop_running(crate::LoopKind::Push);
@@ -283,7 +282,7 @@ impl Core {
             let run = self
                 .drain_contact_sync(account, fence, ContactSyncScene::Notified, notify)
                 .await;
-            self.sync_outcome(account, "contacts.sync", run)?;
+            self.sync_outcome(account, wechat_store::EventKind::ContactsSync, run)?;
         } else if notification.is_openim_contact_notice() {
             let notify = u64::from(notification.selector);
             let run = self

@@ -638,8 +638,11 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("contact-delete:{receipt}"),
-            "contact.updated",
-            &json!({"contactId":username,"relationship":"removed","origin":origin}),
+            &crate::ContactUpdatedEvent {
+                origin: Some(origin.to_owned()),
+                relationship: Some("removed".into()),
+                ..crate::ContactUpdatedEvent::of(username)
+            },
         )?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(true)
@@ -717,8 +720,13 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("friend-message-event:{receipt}"),
-            "friend_request.updated",
-            &json!({"requestId":request_id(&stage.row.username),"source":"remote_sync"}),
+            &crate::FriendRequestUpdatedEvent {
+                action: None,
+                contact_id: None,
+                operation_id: None,
+                request_id: Some(request_id(&stage.row.username)),
+                source: Some("remote_sync".into()),
+            },
         )?;
         if let Some((username, ticket)) = wecom_lookup {
             if self

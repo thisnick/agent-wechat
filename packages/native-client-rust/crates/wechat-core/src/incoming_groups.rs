@@ -254,15 +254,16 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("group-refreshed:{}", job.source),
-            "group.updated",
-            &json!({
-                "groupId": job.group,
-                "origin": job.origin,
-                "source": "remote_sync_refresh",
-                "membersRefreshed": job.members,
-                "announcementRefreshed": job.detail,
-                "profileProjection": "partial"
-            }),
+            &crate::GroupUpdatedEvent {
+                announcement_refreshed: Some(job.detail),
+                members_refreshed: Some(job.members),
+                origin: Some(job.origin.clone()),
+                ..crate::GroupUpdatedEvent::of(
+                    &job.group,
+                    "remote_sync_refresh",
+                    wechat_store::ProfileProjection::Partial,
+                )
+            },
         )?;
         // Store the source receipt so retention can match this marker
         // against unfinished sync batches.
@@ -492,13 +493,15 @@ impl Core {
                         self.store.append_event_once(
                             account,
                             &format!("group-refresh-held:{}", job.source),
-                            "group.refresh_blocked",
-                            &json!({
-                                "groupId": job.group,
-                                "source": "remote_sync",
-                                "reason": "metadata_refresh_unavailable",
-                                "retryable": false
-                            }),
+                            &wechat_store::Diagnostic::new(
+                                wechat_store::EventKind::GroupRefreshBlocked,
+                                json!({
+                                    "groupId": job.group,
+                                    "source": "remote_sync",
+                                    "reason": "metadata_refresh_unavailable",
+                                    "retryable": false
+                                }),
+                            ),
                         )?;
                     } else if !codes::GROUP_REFRESH_SUPERSEDED.is(&error) {
                         let fail_now = chrono::Utc::now().timestamp();

@@ -62,6 +62,12 @@ export const steps = [
     test: "http_interface",
   },
   {
+    name: "events",
+    label: "Event log",
+    sources: [`${rust}crates/wechat-api/`, `${rust}crates/wechat-core/`, `${rust}crates/wechat-store/`, "interfaces/http/events.txt", ...rustShared],
+    test: "events_interface",
+  },
+  {
     name: "ui",
     label: "UI routes",
     sources: ["packages/client-ui/", "interfaces/ui/"],

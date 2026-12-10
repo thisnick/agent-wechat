@@ -1,6 +1,7 @@
 //! Receipt-time hub downloads, independent of API clients and UI visibility.
 use super::*;
 use wechat_error::codes;
+use wechat_store::{Diagnostic, EventKind};
 
 // Keep the existing voice queue readable across daemon upgrades.
 const VOICE_PREFIX: &str = "received-voice:";
@@ -65,8 +66,10 @@ impl Core {
                     self.store.append_event_once(
                         account,
                         &format!("auto-media-unavailable:{message}"),
-                        "media.auto-download",
-                        &json!({"messageId":message,"state":"unavailable"}),
+                        &Diagnostic::new(
+                            EventKind::MediaAutoDownload,
+                            json!({"messageId":message,"state":"unavailable"}),
+                        ),
                     )?;
                 }
                 return Ok(());
@@ -147,7 +150,16 @@ impl Core {
             })();
             match outcome {
                 Ok(Some((job, kind))) => {
-                    self.store.append_event_once(account, &format!("auto-media-job:{}", job.id), "media.auto-download", &json!({"messageId":message_id,"kind":kind,"quality":pending.request.quality,"jobId":job.id,"state":job.state}))?;
+                    let data = json!({
+                        "messageId": message_id,
+                        "kind": kind,
+                        "quality": pending.request.quality,
+                        "jobId": job.id,
+                        "state": job.state,
+                    });
+                    let event = Diagnostic::new(EventKind::MediaAutoDownload, data);
+                    let event_key = format!("auto-media-job:{}", job.id);
+                    self.store.append_event_once(account, &event_key, &event)?;
                     self.store.clear_runtime(account, &key)?;
                     admitted += 1;
                 }
@@ -165,8 +177,10 @@ impl Core {
                         self.store.append_event_once(
                             account,
                             &format!("auto-media-unavailable:{key}"),
-                            "media.auto-download",
-                            &json!({"messageId":message_id,"quality":pending.request.quality,"state":"unavailable"}),
+                            &Diagnostic::new(
+                                EventKind::MediaAutoDownload,
+                                json!({"messageId":message_id,"quality":pending.request.quality,"state":"unavailable"}),
+                            ),
                         )?;
                         self.store.clear_runtime(account, &key)?;
                     } else {

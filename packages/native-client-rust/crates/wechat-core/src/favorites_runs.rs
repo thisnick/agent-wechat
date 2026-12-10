@@ -179,13 +179,13 @@ impl Core {
         result: Result<FavoritesReport>,
     ) {
         let data = match result {
-            Ok(report) => json!({"state":"complete","scene":scene,"report":report}),
-            Err(error) => json!({
-                "state": "failed",
-                "scene": scene,
-                "errorCode": wechat_error::ErrorCode::of(&error).map(wechat_error::ErrorCode::as_str),
-            }),
+            Ok(report) => crate::FavoritesSyncEvent::Complete { report, scene },
+            Err(error) => crate::FavoritesSyncEvent::Failed {
+                error_code: wechat_error::ErrorCode::of(&error)
+                    .map(wechat_error::ErrorCode::as_str),
+                scene,
+            },
         };
-        let _ = self.store.append_event(account, "favorites.sync", &data);
+        let _ = self.store.append_event(account, &data);
     }
 }
