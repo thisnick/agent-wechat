@@ -67,6 +67,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_note_conflict_unsaved", StatusCode::CONFLICT),
     // An `existing` block names a data item that does not belong to the note.
+    // The stored note kept changing while the account lock was released for
+    // body re-uploads after a media change; re-read and retry the edit.
+    ("favorite_note_changed", StatusCode::CONFLICT),
+    // An `existing` dataId in a note edit was not found in the stored note.
     ("favorite_note_item_not_found", StatusCode::NOT_FOUND),
     // A note may hold at most 30 media attachments.
     ("favorite_note_media_limit", StatusCode::BAD_REQUEST),

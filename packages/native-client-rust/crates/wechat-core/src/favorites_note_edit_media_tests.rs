@@ -736,3 +736,285 @@ async fn confirmed_lost_reply_on_blocks_edit_clears_earlier_conflict_record() {
     assert_eq!(conflict::record::count(&core.store, "one").unwrap(), 0);
     assert_eq!(server.edits().len(), 2);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edit_succeeds_after_402_adds_empty_recommendtaglist_and_blanks_picture_metadata() {
+    let (_temp, core, server) = fixture(
+        18,
+        stored_note(1, OTHER_DEVICE, &stored_media_items()),
+        vec![],
+    )
+    .await;
+    // Simulate the live 402 response shape: `<recommendtaglist></recommendtaglist>`
+    // after `</datalist>` and blank `<datatitle></datatitle><datadesc></datadesc>`
+    // on the stored picture item.
+    let blanked_pic = stored_media_items().replace(
+        "<datatitle>pic.jpg</datatitle><datadesc>3.99KB</datadesc>",
+        "<datatitle></datatitle><datadesc></datadesc>",
+    );
+    let server_402_xml = stored_note(1, OTHER_DEVICE, &blanked_pic);
+    assert!(server_402_xml.contains("</datalist><recommendtaglist></recommendtaglist>"));
+    server.set_detail(NOTE_ID, server_402_xml, 35);
+
+    let changed = core
+        .edit_favorite_note_input(
+            "one",
+            NOTE_ID,
+            &FavoriteNoteInput {
+                text: None,
+                blocks: Some(vec![
+                    FavoriteNoteBlock::Text {
+                        text: "above picture".into(),
+                    },
+                    FavoriteNoteBlock::Existing {
+                        data_id: IMG_DATA_ID.into(),
+                    },
+                    FavoriteNoteBlock::Text {
+                        text: "below picture".into(),
+                    },
+                ]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.outcome, FavoriteNoteChangeOutcome::Applied);
+    let sent_xml = server.edits().remove(0);
+    assert!(!sent_xml.contains("recommendtaglist"), "{sent_xml}");
+    assert!(sent_xml.contains(&format!(
+        r#"<dataitem datatype="2" dataid="{IMG_DATA_ID}" datasourceid="{SOURCE}" htmlid="WeNote_1"><datafmt>jpg</datafmt><thumbfullsize>300</thumbfullsize>"#
+    )));
+    assert!(sent_xml.contains("<dataitemsource/>"));
+
+    // Non-empty `<recommendtaglist>` from 402 is also skipped and dropped on
+    // rebuild without copying its entries into `<taglist>`.
+    let with_rec = stored_note(2, OTHER_DEVICE, &blanked_pic).replace(
+        "<recommendtaglist></recommendtaglist>",
+        "<recommendtaglist><tag>Suggested</tag></recommendtaglist>",
+    );
+    server.set_detail(NOTE_ID, with_rec, 50);
+    let second = core
+        .edit_favorite_note_input(
+            "one",
+            NOTE_ID,
+            &FavoriteNoteInput {
+                text: None,
+                blocks: Some(vec![
+                    FavoriteNoteBlock::Text {
+                        text: "second pass".into(),
+                    },
+                    FavoriteNoteBlock::Existing {
+                        data_id: IMG_DATA_ID.into(),
+                    },
+                ]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.outcome, FavoriteNoteChangeOutcome::Applied);
+    let second_xml = server.edits().pop().unwrap();
+    assert!(!second_xml.contains("recommendtaglist"), "{second_xml}");
+    assert!(!second_xml.contains("<taglist>"), "{second_xml}");
+    assert!(!second_xml.contains("Suggested"), "{second_xml}");
+    assert!(second_xml.contains(&format!(
+        r#"<dataitem datatype="2" dataid="{IMG_DATA_ID}" datasourceid="{SOURCE}" htmlid="WeNote_1"><datafmt>jpg</datafmt><thumbfullsize>300</thumbfullsize>"#
+    )));
+}
+
+fn extra_file_item(idx: u32) -> String {
+    format!(
+        concat!(
+            r#"<dataitem datatype="8" dataid="555555555555555555555555555555{idx:02}" "#,
+            r#"datasourceid="{src}" htmlid="WeNote_{idx}">"#,
+            r#"<datafmt>bin</datafmt><datatitle>extra_{idx}.bin</datatitle><datadesc>12B</datadesc>"#,
+            r#"<cdn_dataurl>extra-url-{idx}</cdn_dataurl>"#,
+            r#"<cdn_datakey>66666666666666666666666666666666</cdn_datakey>"#,
+            r#"<head256md5>77777777777777777777777777777777</head256md5>"#,
+            r#"<fullmd5>88888888888888888888888888888888</fullmd5>"#,
+            r#"<fullsize>12</fullsize></dataitem>"#,
+        ),
+        idx = idx,
+        src = SOURCE,
+    )
+}
+
+fn seed_profile_tag(core: &Core, id: u32, name: &str) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "test").unwrap();
+    wechat_profile::apply_favorite_tags(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteTagChange {
+            id,
+            name: name.into(),
+            deleted: false,
+            seq: 1,
+        }],
+        &options,
+    )
+    .unwrap();
+}
+
+fn write_profile_note_detail(core: &Core, seq: u32, edit_count: u32, xml: String) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "test").unwrap();
+    wechat_profile::apply_favorite_details(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteDetail {
+            id: NOTE_ID,
+            flag: 0,
+            update_time: 1_800_000_000 + seq,
+            update_seq: seq,
+            edit_count,
+            xml,
+        }],
+        &options,
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_upload_refresh_rebuilds_for_keep_body_tag_change_and_body_reupload_churn() {
+    // 1. `keep_body = true`: tag added during initial media-note upload rebuilds
+    // without re-uploading the body or new file.
+    let (_temp1, core, server) = fixture(
+        18,
+        stored_note(2, OTHER_DEVICE, &stored_media_items()),
+        vec![],
+    )
+    .await;
+    seed_profile_tag(&core, 5, "Work");
+    let added = core
+        .upload_source("one", "note.txt", "text/plain", b"new file bytes")
+        .unwrap();
+    let core_hook = core.clone();
+    server
+        .on_uploads
+        .lock()
+        .unwrap()
+        .push_back(Box::new(move || {
+            let tagged = with_tag(
+                &stored_note(3, OTHER_DEVICE, &stored_media_items()),
+                5,
+                "Work",
+            );
+            write_profile_note_detail(&core_hook, 70, 3, tagged);
+        }));
+    let applied = core
+        .edit_favorite_note_input(
+            "one",
+            NOTE_ID,
+            &FavoriteNoteInput {
+                text: None,
+                blocks: Some(vec![
+                    FavoriteNoteBlock::Existing {
+                        data_id: IMG_DATA_ID.into(),
+                    },
+                    FavoriteNoteBlock::File {
+                        source_id: added.id,
+                    },
+                ]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied.outcome, FavoriteNoteChangeOutcome::Applied);
+    let upload_count = server
+        .sent()
+        .iter()
+        .filter(|s| matches!(s, Sent::Upload(_)))
+        .count();
+    assert_eq!(upload_count, 2, "only initial body + new file uploaded");
+    let sent_xml = server.edits().remove(0);
+    let parsed = parse_favorite_note(&sent_xml).unwrap();
+    assert_eq!(parsed.version, 4);
+    assert_eq!(parsed.tags, ["Work"]);
+    assert_eq!(parsed.tag_ids, [5]);
+
+    // 2. `keep_body = false` followed by a tag change during the body re-upload:
+    // the second lock release must re-read the row so the new tag & version are
+    // carried into CGI 426 without a third upload.
+    let (_temp2, core, server) = fixture(
+        18,
+        stored_note(2, OTHER_DEVICE, &stored_media_items()),
+        vec![],
+    )
+    .await;
+    seed_profile_tag(&core, 8, "Urgent");
+    let media_with_third = format!("{}{}", stored_media_items(), extra_file_item(3));
+    let core_hook1 = core.clone();
+    let media_for_hook1 = media_with_third.clone();
+    server
+        .on_uploads
+        .lock()
+        .unwrap()
+        .push_back(Box::new(move || {
+            let v3 = stored_note(3, OTHER_DEVICE, &media_for_hook1);
+            write_profile_note_detail(&core_hook1, 70, 3, v3);
+        }));
+    let core_hook2 = core.clone();
+    let media_for_hook2 = media_with_third.clone();
+    server
+        .on_uploads
+        .lock()
+        .unwrap()
+        .push_back(Box::new(move || {
+            let v4_tagged = with_tag(&stored_note(4, OTHER_DEVICE, &media_for_hook2), 8, "Urgent");
+            write_profile_note_detail(&core_hook2, 75, 4, v4_tagged);
+        }));
+    let applied = core
+        .edit_favorite_note("one", NOTE_ID, "revised with fresh media and tag")
+        .await
+        .unwrap();
+    assert_eq!(applied.outcome, FavoriteNoteChangeOutcome::Applied);
+    let upload_count = server
+        .sent()
+        .iter()
+        .filter(|s| matches!(s, Sent::Upload(_)))
+        .count();
+    assert_eq!(upload_count, 2, "initial body + 1 rebuilt body upload");
+    let sent_xml = server.edits().remove(0);
+    let parsed = parse_favorite_note(&sent_xml).unwrap();
+    assert_eq!(parsed.version, 5);
+    assert_eq!(parsed.tags, ["Urgent"]);
+    assert_eq!(parsed.tag_ids, [8]);
+    assert_eq!(parsed.media.len(), 3);
+    assert!(sent_xml.contains("extra-url-3"));
+
+    // 3. Persistent media churn across all 3 post-upload passes fails cleanly
+    // with FAVORITE_NOTE_CHANGED and sends no CGI 426.
+    let (_temp3, core, server) = fixture(
+        18,
+        stored_note(2, OTHER_DEVICE, &stored_media_items()),
+        vec![],
+    )
+    .await;
+    let mut cumulative_media = stored_media_items();
+    for pass in 0..4u32 {
+        cumulative_media.push_str(&extra_file_item(3 + pass));
+        let xml = stored_note(3 + pass, OTHER_DEVICE, &cumulative_media);
+        let core_hook = core.clone();
+        server
+            .on_uploads
+            .lock()
+            .unwrap()
+            .push_back(Box::new(move || {
+                write_profile_note_detail(&core_hook, 70 + pass, 3 + pass, xml);
+            }));
+    }
+    let err = core
+        .edit_favorite_note("one", NOTE_ID, "churning note")
+        .await
+        .unwrap_err();
+    assert!(codes::FAVORITE_NOTE_CHANGED.is(&err), "{err:#}");
+    assert!(server.edits().is_empty());
+    let upload_count = server
+        .sent()
+        .iter()
+        .filter(|s| matches!(s, Sent::Upload(_)))
+        .count();
+    assert_eq!(
+        upload_count, 4,
+        "1 initial upload + 3 bounded rebuild passes"
+    );
+}

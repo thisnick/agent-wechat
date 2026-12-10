@@ -449,6 +449,13 @@ async fn stage_note_input(
             vec![],
         ));
     }
+    for block in &blocks {
+        if let NoteBlockArg::Image(path) | NoteBlockArg::Video(path) | NoteBlockArg::File(path) =
+            block
+        {
+            check_local_file_size(path)?;
+        }
+    }
     let mut out = Vec::with_capacity(blocks.len());
     let mut uploaded = Vec::new();
     for block in blocks {
@@ -486,6 +493,22 @@ async fn stage_note_input(
     ))
 }
 
+fn check_local_file_size(path: &std::path::Path) -> Result<()> {
+    let length = std::fs::metadata(path)
+        .with_context(|| format!("failed to read {}", path.display()))?
+        .len();
+    if length == 0 {
+        bail!("file {} is empty", path.display());
+    }
+    if length > wechat_core::FAVORITE_NOTE_FILE_SIZE_LIMIT {
+        bail!(
+            "file {} exceeds the 200 MiB Favorites file limit",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 async fn upload_local_file(remote: &Remote, path: &std::path::Path) -> Result<String> {
     let file =
         std::fs::File::open(path).with_context(|| format!("failed to read {}", path.display()))?;
@@ -496,8 +519,11 @@ async fn upload_local_file(remote: &Remote, path: &std::path::Path) -> Result<St
     if length == 0 {
         bail!("file {} is empty", path.display());
     }
-    if length > wechat_media::MAX_FILE_BYTES as u64 {
-        bail!("file {} exceeds upload limit", path.display());
+    if length > wechat_core::FAVORITE_NOTE_FILE_SIZE_LIMIT {
+        bail!(
+            "file {} exceeds the 200 MiB Favorites file limit",
+            path.display()
+        );
     }
     let name = path
         .file_name()

@@ -183,6 +183,10 @@ fn conflict_copy_outcome(id: u32, copy_id: u32) -> FavoriteNoteChange {
     }
 }
 
+/// Most post-upload rebuild-and-reupload passes when the stored note's media
+/// keeps changing while the account lock is released for CDN uploads.
+const MAX_POST_UPLOAD_REFRESHES: usize = 3;
+
 impl Core {
     /// Replace a stored note's content from either plain `text` (keeping every
     /// stored picture, video and file after the text) or an ordered `blocks`
@@ -406,7 +410,9 @@ impl Core {
     /// Re-read the note under the account lock after uploads: if the row
     /// changed while the lock was released, rebuild from the fresh row keeping
     /// already-uploaded files (and re-uploading only the body if carried-over
-    /// media changed). Returns the final `(edit, original_title, body_full_md5)`.
+    /// media changed), looping until the row is verified under the current lock
+    /// with at most [`MAX_POST_UPLOAD_REFRESHES`] body re-upload passes.
+    /// Returns the final `(edit, original_title, body_full_md5)`.
     #[allow(clippy::too_many_arguments)]
     fn refresh_edit_after_upload(
         &self,
@@ -415,28 +421,31 @@ impl Core {
         id: u32,
         plan: &PreparedNoteEdit,
         device_id: &str,
-        snapshot: (u32, &str, &FavoriteStoredNote),
+        mut snapshot: (u32, String, FavoriteStoredNote),
         mut edit: FavoriteRichNoteEdit,
         mut body_full_md5: String,
     ) -> Result<(FavoriteRichNoteEdit, String, String)> {
-        let (fresh_seq, fresh_content, fresh_note) = self.stored_editable_note(account, id)?;
-        let original_title = fresh_note.title.clone();
-        if fresh_seq != snapshot.0 || fresh_content != snapshot.1 {
+        for pass in 0..=MAX_POST_UPLOAD_REFRESHES {
+            let (fresh_seq, fresh_content, fresh_note) = self.stored_editable_note(account, id)?;
+            if fresh_seq == snapshot.0 && fresh_content == snapshot.1 {
+                return Ok((edit, fresh_note.title, body_full_md5));
+            }
             let keep_body = fresh_note.media == snapshot.2.media;
+            if !keep_body && pass == MAX_POST_UPLOAD_REFRESHES {
+                bail!(codes::FAVORITE_NOTE_CHANGED);
+            }
+            let original_title = fresh_note.title.clone();
             let (rebuilt, rebuilt_bytes) =
                 build_rich_edit(&fresh_note, plan, device_id, Some((&edit, keep_body)))?;
             edit = rebuilt;
-            if !keep_body {
-                body_full_md5 = favorite_note_body_digest(edit.item.html()?.as_bytes())?.full_md5;
-                self.attach_favorite_rich_note_files(
-                    account,
-                    call,
-                    &mut edit.item,
-                    &rebuilt_bytes,
-                )?;
+            if keep_body {
+                return Ok((edit, original_title, body_full_md5));
             }
+            body_full_md5 = favorite_note_body_digest(edit.item.html()?.as_bytes())?.full_md5;
+            self.attach_favorite_rich_note_files(account, call, &mut edit.item, &rebuilt_bytes)?;
+            snapshot = (fresh_seq, fresh_content, fresh_note);
         }
-        Ok((edit, original_title, body_full_md5))
+        bail!(codes::FAVORITE_NOTE_CHANGED)
     }
 
     /// Build, upload and send one edit within a step, and store what the
@@ -489,7 +498,7 @@ impl Core {
             id,
             plan,
             &device_id,
-            (snapshot_seq, &snapshot_content, &note),
+            (snapshot_seq, snapshot_content, note),
             edit,
             body_full_md5,
         )?;

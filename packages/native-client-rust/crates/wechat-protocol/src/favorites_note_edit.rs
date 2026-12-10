@@ -497,8 +497,9 @@ impl FavoriteStoredNote {
 
 /// Read the fields of a note's `<favitem>` XML that an edit keeps or checks.
 /// The server's copy and the client's are both read: the elements the server
-/// adds (`<startype>`, `<starbizkey>` and empty tag lists) are ignored.
-/// Fails when the XML does not parse or is not a note (`type="18"`).
+/// adds (`<startype>`, `<starbizkey>`, `<recommendtaglist>` and empty tag
+/// lists) are ignored. Fails when the XML does not parse or is not a note
+/// (`type="18"`).
 pub fn parse_favorite_note(xml: &str) -> Result<FavoriteStoredNote> {
     ensure!(xml.len() <= MAX_XML, "Favorite XML exceeds limit");
     let doc = roxmltree::Document::parse_with_options(
@@ -557,7 +558,7 @@ pub fn parse_favorite_note(xml: &str) -> Result<FavoriteStoredNote> {
                 }
             }
             // Added by the server to its copy; the client's form leaves them out.
-            "startype" | "starbizkey" => {}
+            "recommendtaglist" | "startype" | "starbizkey" => {}
             other => note.other_fields.push(other.to_owned()),
         }
     }

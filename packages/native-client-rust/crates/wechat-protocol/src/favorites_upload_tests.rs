@@ -852,3 +852,268 @@ async fn oversize_rejected_before_any_read_and_streaming_bound_stays_within_512_
     assert!(source.max_read.load(Ordering::Acquire) <= V4_UPLOAD_CHUNK);
     assert_eq!(source.total_bytes_read.load(Ordering::Acquire), 2 * len);
 }
+
+fn multi_ip_client(ips: Vec<Ipv4Addr>) -> CdnClient {
+    let mut cfg = cdn_config_with(ips[0], b"auth-key-initial");
+    cfg.server_ips = ips;
+    CdnClient::new(cfg, Duration::from_secs(25)).unwrap()
+}
+
+#[tokio::test]
+async fn redirect_5103100_retries_on_next_ip_with_stepped_backoff_keeping_progress() {
+    let (_, prepared) =
+        prepare_pattern(FAVORITE_V4_THRESHOLD as u64 + 1, FavoriteFileType::Image).await;
+
+    // 2-IP client: chunk 0 acks on 1.1.1.1, chunk 1 gets -5103100 (no isretry)
+    // -> switches to 8.8.8.8, keeps progress at chunk 1, waits stepped 1 s.
+    let client = multi_ip_client(vec![Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)]);
+    let http = ScriptedHttp::with_script(vec![
+        ScriptedReply::AutoAck,
+        ScriptedReply::Custom(reply_fields(&[("retcode", "-5103100")])),
+        complete_reply("redirected-ok"),
+    ]);
+    let clock = TestClock::new();
+    let uploaded = client
+        .upload_favorite_source_async(&prepared, &http, &clock)
+        .await
+        .unwrap();
+    assert_eq!(uploaded.url, "redirected-ok");
+    assert_eq!(clock.sleeps(), vec![Duration::from_secs(1)]);
+    {
+        let reqs = http.recorded();
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[0].host_ip, "1.1.1.1");
+        assert_eq!(reqs[1].host_ip, "1.1.1.1");
+        assert_eq!(reqs[2].host_ip, "8.8.8.8");
+        assert_eq!(integer(&reqs[1].fields, "rangestart").unwrap(), 524_288);
+        assert_eq!(integer(&reqs[2].fields, "rangestart").unwrap(), 524_288);
+    }
+
+    // Single-IP client: -5103100 still retries on the only IP keeping progress.
+    let http = ScriptedHttp::with_script(vec![
+        ScriptedReply::AutoAck,
+        ScriptedReply::Custom(reply_fields(&[("retcode", "-5103100")])),
+        complete_reply("single-ip-redirected"),
+    ]);
+    let clock = TestClock::new();
+    let uploaded = test_client()
+        .upload_favorite_source_async(&prepared, &http, &clock)
+        .await
+        .unwrap();
+    assert_eq!(uploaded.url, "single-ip-redirected");
+    assert_eq!(clock.sleeps(), vec![Duration::from_secs(1)]);
+    assert_eq!(
+        integer(&http.recorded()[2].fields, "rangestart").unwrap(),
+        524_288
+    );
+}
+
+#[tokio::test]
+async fn error_replies_neither_extend_deadline_nor_mark_ip_healthy() {
+    let (_, prepared) =
+        prepare_pattern(FAVORITE_V4_THRESHOLD as u64 + 1, FavoriteFileType::Image).await;
+
+    // 1. A retryable server error arriving with <= 120 s left (at t=850 s of a
+    // 900 s budget) must NOT extend the deadline: when the next reply finishes
+    // at t=905 s (> 900 s), the loop fails instead of sending a 3rd packet.
+    let clock = Arc::new(TestClock::new());
+    let http = ScriptedHttp::with_script(vec![
+        ScriptedReply::Custom(reply_fields(&[("retcode", "-5103205")])),
+        ScriptedReply::AutoAck,
+        complete_reply("must-not-be-sent"),
+    ])
+    .with_clock_steps(
+        clock.clone(),
+        vec![Duration::from_secs(850), Duration::from_secs(55)],
+    );
+    assert!(test_client()
+        .upload_favorite_source_async(&prepared, &http, &*clock)
+        .await
+        .is_err());
+    assert_eq!(http.recorded().len(), 2);
+
+    // 2. An error reply on a secondary IP must NOT mark that IP healthy on the
+    // shared `CdnClient` (`preferred_ip`). Here attempt 1 times out on 1.1.1.1,
+    // fails over to 8.8.8.8, and 8.8.8.8 returns a fatal error (-5109999); a
+    // subsequent upload on the same client must still start on 1.1.1.1, not
+    // 8.8.8.8.
+    let client = multi_ip_client(vec![
+        Ipv4Addr::new(1, 1, 1, 1),
+        Ipv4Addr::new(8, 8, 8, 8),
+        Ipv4Addr::new(9, 9, 9, 9),
+    ]);
+    let http_fail = ScriptedHttp::with_script(vec![
+        ScriptedReply::TransportError("timeout on primary"),
+        ScriptedReply::Custom(reply_fields(&[("retcode", "-5109999")])),
+    ]);
+    assert!(client
+        .upload_favorite_source_async(&prepared, &http_fail, &TestClock::new())
+        .await
+        .is_err());
+    {
+        let ips: Vec<String> = http_fail
+            .recorded()
+            .iter()
+            .map(|r| r.host_ip.clone())
+            .collect();
+        assert_eq!(ips, vec!["1.1.1.1", "8.8.8.8"]);
+    }
+
+    let http_next = ScriptedHttp::with_script(vec![
+        ScriptedReply::Custom(reply_fields(&[("retcode", "-5103205")])), // 1.1.1.1 -> 8.8.8.8
+        ScriptedReply::TransportError("timeout on unacked secondary"),   // 8.8.8.8 -> 9.9.9.9
+        complete_reply("healthy-ip-ok"),
+    ]);
+    let uploaded = client
+        .upload_favorite_source_async(&prepared, &http_next, &TestClock::new())
+        .await
+        .unwrap();
+    assert_eq!(uploaded.url, "healthy-ip-ok");
+    let ips: Vec<String> = http_next
+        .recorded()
+        .iter()
+        .map(|r| r.host_ip.clone())
+        .collect();
+    assert_eq!(ips, vec!["1.1.1.1", "8.8.8.8", "9.9.9.9"]);
+}
+
+#[tokio::test]
+async fn exact_128_kib_multiple_on_uploadstorage_sends_16_byte_spillover_without_filedatamd5() {
+    let len = 2u64 * STORAGE_UPLOAD_CHUNK as u64; // 262,144 B (<= 25 MiB, exact 128 KiB multiple)
+    for (file_type, expected_code) in [
+        (FavoriteFileType::Image, 10001),
+        (FavoriteFileType::Video, 10002),
+    ] {
+        let (source, prepared) = prepare_pattern(len, file_type).await;
+        assert!(!prepared.uses_v4());
+        let reads_after_digest = source.total_reads.load(Ordering::Acquire);
+        let http = ScriptedHttp::auto_ack();
+        let uploaded = test_client()
+            .upload_favorite_source_async(&prepared, &http, &TestClock::new())
+            .await
+            .unwrap();
+        assert_eq!(uploaded.url, "synthetic-v4-fileid");
+        assert_eq!(
+            source.total_reads.load(Ordering::Acquire) - reads_after_digest,
+            2
+        );
+        let reqs = http.recorded();
+        assert_eq!(reqs.len(), 3);
+        for (idx, req) in reqs[..2].iter().enumerate() {
+            let start = (idx as i64) * STORAGE_UPLOAD_CHUNK as i64;
+            assert_eq!(req.path, "/uploadstorage");
+            assert_eq!(req.timeout, Duration::from_secs(10));
+            assert_eq!(integer(&req.fields, "filetype").unwrap(), expected_code);
+            assert_eq!(integer(&req.fields, "rangestart").unwrap(), start);
+            assert_eq!(
+                integer(&req.fields, "rangeend").unwrap(),
+                start + STORAGE_UPLOAD_CHUNK as i64 - 1
+            );
+            assert!(req.fields.contains_key("filedatamd5"));
+            assert_eq!(req.fields["blockmd5"], req.fields["filedatamd5"]);
+        }
+        let spillover = &reqs[2];
+        assert_eq!(spillover.path, "/uploadstorage");
+        assert_eq!(
+            integer(&spillover.fields, "rangestart").unwrap(),
+            len as i64
+        );
+        assert_eq!(
+            integer(&spillover.fields, "rangeend").unwrap(),
+            len as i64 + 15
+        );
+        assert_eq!(
+            integer(&spillover.fields, "totalsize").unwrap(),
+            len as i64 + 16
+        );
+        assert_eq!(spillover.fields["filedata"].len(), 16);
+        assert!(spillover.fields.contains_key("blockmd5"));
+        assert!(!spillover.fields.contains_key("filedatamd5"));
+        // Independent OpenSSL vector for PKCS#7 `[0x10; 16]` under `TEST_KEY`.
+        assert_eq!(
+            hex::encode(&spillover.fields["filedata"]),
+            "954f64f2e4e86e9eee82d20216684899"
+        );
+        assert_eq!(
+            spillover.fields["blockmd5"],
+            b"6ea3c5ff08b8effca5bc06396cb63819"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mixed_network_server_and_authkey_retries_share_the_50_retry_cap() {
+    let (_, prepared) =
+        prepare_pattern(FAVORITE_V4_THRESHOLD as u64 + 1, FavoriteFileType::Image).await;
+
+    // 6 server errors (< 8) + 5 authkey refreshes (< 7) + 39 network drops = 50
+    // total retries -> succeeds on attempt 51.
+    let mut pass_script = Vec::with_capacity(51);
+    for _ in 0..6 {
+        pass_script.push(ScriptedReply::Custom(reply_fields(&[(
+            "retcode", "-5103205",
+        )])));
+    }
+    for _ in 0..5 {
+        pass_script.push(ScriptedReply::Custom(reply_fields(&[(
+            "retcode", "-5103011",
+        )])));
+    }
+    for _ in 0..39 {
+        pass_script.push(ScriptedReply::TransportError("drop"));
+    }
+    pass_script.push(complete_reply("mixed-50-ok"));
+
+    let http = ScriptedHttp::with_script(pass_script);
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let refreshes_cb = refreshes.clone();
+    let uploaded = test_client()
+        .upload_favorite_source_with_refresh_async(&prepared, &http, &TestClock::new(), move || {
+            let n = refreshes_cb.fetch_add(1, Ordering::AcqRel) + 1;
+            async move {
+                Ok(cdn_config_with(
+                    Ipv4Addr::new(1, 1, 1, 1 + n as u8),
+                    format!("mixed-key-{n}").as_bytes(),
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(uploaded.url, "mixed-50-ok");
+    assert_eq!(http.recorded().len(), 51);
+    assert_eq!(refreshes.load(Ordering::Acquire), 5);
+
+    // One more failure (6 server + 5 authkey + 40 network = 51 failures) hits
+    // the shared 50-retry cap even though neither sub-cap was reached.
+    let mut fail_script = Vec::with_capacity(52);
+    for _ in 0..6 {
+        fail_script.push(ScriptedReply::Custom(reply_fields(&[(
+            "retcode", "-5103205",
+        )])));
+    }
+    for _ in 0..5 {
+        fail_script.push(ScriptedReply::Custom(reply_fields(&[(
+            "retcode", "-5103011",
+        )])));
+    }
+    for _ in 0..41 {
+        fail_script.push(ScriptedReply::TransportError("drop"));
+    }
+    let http = ScriptedHttp::with_script(fail_script);
+    let refreshes = Arc::new(AtomicUsize::new(0));
+    let refreshes_cb = refreshes.clone();
+    assert!(test_client()
+        .upload_favorite_source_with_refresh_async(&prepared, &http, &TestClock::new(), move || {
+            let n = refreshes_cb.fetch_add(1, Ordering::AcqRel) + 1;
+            async move {
+                Ok(cdn_config_with(
+                    Ipv4Addr::new(1, 1, 1, 1 + n as u8),
+                    format!("mixed-fail-{n}").as_bytes(),
+                ))
+            }
+        })
+        .await
+        .is_err());
+    assert_eq!(http.recorded().len(), 51);
+    assert_eq!(refreshes.load(Ordering::Acquire), 5);
+}

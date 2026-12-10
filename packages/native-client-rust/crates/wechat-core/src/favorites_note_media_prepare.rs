@@ -496,7 +496,7 @@ impl Core {
             .into_iter()
             .filter(|a| {
                 a.variant != MediaVariant::Thumbnail
-                    && !matches!(a.state.as_str(), "expired" | "unsupported")
+                    && !crate::downloads::candidates::is_terminal_unavailable_state(&a.state)
             })
             .collect();
         if candidates.is_empty() {

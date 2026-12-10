@@ -719,14 +719,17 @@ async fn set_media_note_releases_staged_uploads_on_success_put_failure_and_stagi
     state.fail_put.store(false, Ordering::SeqCst);
     state.released.lock().unwrap().clear();
 
-    // 3. `set` releases earlier uploads when later staging fails (missing local file).
-    let missing = dir.path().join("does-not-exist.bin");
+    // 3. `set` releases earlier uploads when a later staging POST fails.
+    state.fail_upload_on.store(4, Ordering::SeqCst);
     assert!(run(
         &remote,
         FavoriteCommand::Set {
             id: 7,
             note_args: SetNoteArgs {
-                blocks: vec![NoteBlockArg::File(file_a), NoteBlockArg::File(missing),],
+                blocks: vec![
+                    NoteBlockArg::File(file_a.clone()),
+                    NoteBlockArg::File(file_a)
+                ],
             },
             add_tags: vec![],
             remove_tags: vec![],
@@ -735,6 +738,83 @@ async fn set_media_note_releases_staged_uploads_on_success_put_failure_and_stagi
     .await
     .is_err());
     assert_eq!(*state.released.lock().unwrap(), vec!["up-3".to_string()]);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn note_refuses_files_over_200_mib_before_staging_any_upload() {
+    use std::sync::atomic::Ordering;
+
+    let (state, remote, server) = spawn_upload_mock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.bin");
+    std::fs::write(&small, b"tiny").unwrap();
+    let oversize = dir.path().join("oversize.bin");
+    std::fs::File::create(&oversize)
+        .unwrap()
+        .set_len(wechat_core::FAVORITE_NOTE_FILE_SIZE_LIMIT + 1)
+        .unwrap();
+
+    // `add` with a valid file followed by a > 200 MiB sparse file must fail
+    // before sending any `POST /uploads` or `POST /favorites`.
+    let add_err = run(
+        &remote,
+        FavoriteCommand::Add {
+            message_id: None,
+            text: None,
+            note_args: AddNoteArgs {
+                blocks: vec![
+                    NoteBlockArg::File(small.clone()),
+                    NoteBlockArg::File(oversize.clone()),
+                ],
+            },
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{add_err:#}").contains("200 MiB"), "{add_err:#}");
+    assert_eq!(state.next_upload.load(Ordering::SeqCst), 0);
+    assert!(state.posted.lock().unwrap().is_empty());
+
+    // `set` with a valid file followed by a > 200 MiB sparse file also refuses
+    // before any `POST /uploads` or `PUT /favorites/{id}/note`.
+    let set_err = run(
+        &remote,
+        FavoriteCommand::Set {
+            id: 7,
+            note_args: SetNoteArgs {
+                blocks: vec![
+                    NoteBlockArg::File(small.clone()),
+                    NoteBlockArg::Video(oversize),
+                ],
+            },
+            add_tags: vec![],
+            remove_tags: vec![],
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{set_err:#}").contains("200 MiB"), "{set_err:#}");
+    assert_eq!(state.next_upload.load(Ordering::SeqCst), 0);
+    assert!(state.put_bodies.lock().unwrap().is_empty());
+
+    // A missing later file also refuses before staging an earlier valid file.
+    let missing = dir.path().join("does-not-exist.bin");
+    assert!(run(
+        &remote,
+        FavoriteCommand::Set {
+            id: 7,
+            note_args: SetNoteArgs {
+                blocks: vec![NoteBlockArg::File(small), NoteBlockArg::File(missing)],
+            },
+            add_tags: vec![],
+            remove_tags: vec![],
+        },
+    )
+    .await
+    .is_err());
+    assert_eq!(state.next_upload.load(Ordering::SeqCst), 0);
 
     server.abort();
 }

@@ -2913,7 +2913,7 @@ fn original_image_variant(bytes: &[u8], decoded: &image::DynamicImage) -> Result
     bail!(codes::UNSUPPORTED_IMAGE_SIZE)
 }
 /// EXIF orientation of the source, or upright when it records none.
-pub(crate) fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
+fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
     use image::ImageDecoder;
     image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -2930,7 +2930,7 @@ fn image_decode_error(error: image::ImageError) -> anyhow::Error {
     })
 }
 
-pub(crate) fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
+fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_ORDINARY_SOURCE_BYTES,
         codes::SOURCE_SIZE_LIMIT

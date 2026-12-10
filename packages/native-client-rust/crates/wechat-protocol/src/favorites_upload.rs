@@ -208,7 +208,7 @@ fn is_fast_retry_retcode(code: i64) -> bool {
 }
 
 fn is_retryable_upload_retcode(code: i64) -> bool {
-    is_fast_retry_retcode(code) || code == -5202163
+    is_fast_retry_retcode(code) || matches!(code, -5103100 | -5202163)
 }
 
 fn keeps_progress_on_server_error(code: i64) -> bool {
@@ -439,14 +439,6 @@ where
         .await
         {
             Ok(reply) => {
-                session.mark_ip_success(ip_index);
-                retried_same_ip = false;
-                close_connection = false;
-                let now_ms = clock.monotonic_ms();
-                let deadline_ms = start_ms.saturating_add(budget_ms);
-                if now_ms < deadline_ms && deadline_ms - now_ms <= TRANSFER_TIMEOUT_EXTEND_MS {
-                    budget_ms = budget_ms.saturating_add(TRANSFER_TIMEOUT_EXTEND_MS);
-                }
                 match classify_favorite_reply(
                     &reply,
                     sequence,
@@ -456,6 +448,7 @@ where
                     &mut counters,
                 )? {
                     ReplyAction::Complete(file_id) => {
+                        session.mark_ip_success(ip_index);
                         return Ok(FavoriteCdnFile {
                             url: file_id,
                             key: meta.key_hex,
@@ -463,6 +456,16 @@ where
                         });
                     }
                     ReplyAction::Acked => {
+                        session.mark_ip_success(ip_index);
+                        retried_same_ip = false;
+                        close_connection = false;
+                        let now_ms = clock.monotonic_ms();
+                        let deadline_ms = start_ms.saturating_add(budget_ms);
+                        if now_ms < deadline_ms
+                            && deadline_ms - now_ms <= TRANSFER_TIMEOUT_EXTEND_MS
+                        {
+                            budget_ms = budget_ms.saturating_add(TRANSFER_TIMEOUT_EXTEND_MS);
+                        }
                         acked[chunk_idx] = true;
                     }
                     ReplyAction::RefreshAuthKey { delay } => {
@@ -490,8 +493,7 @@ where
                         if reset_progress {
                             acked.fill(false);
                         }
-                        session.switch_endpoint();
-                        ip_index = session.current_ip();
+                        ip_index = session.switch_endpoint_from(ip_index);
                         retried_same_ip = false;
                         close_connection = session.take_force_close();
                         if !delay.is_zero() {
