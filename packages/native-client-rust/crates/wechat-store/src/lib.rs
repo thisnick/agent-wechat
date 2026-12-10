@@ -2,8 +2,8 @@
 mod account_removal;
 mod admission;
 pub use admission::{
-    inspect_readonly as inspect_database_readonly, read_accounts_immutable, DatabaseInspection,
-    DatabaseMemberInspection, WalInspection,
+    inspect_readonly as inspect_database_readonly, probe_wal_locks, read_accounts_immutable,
+    DatabaseInspection, DatabaseMemberInspection, WalInspection, WalLockProbeReport,
 };
 mod authorization;
 mod call_actions;
@@ -47,7 +47,9 @@ pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
 mod schema_interface_tests;
 mod settings;
 mod store_counts;
-pub use store_counts::{Database, Label, StoreCounts, TransactionKind, TransactionLabel};
+pub use store_counts::{
+    AdmissionCounts, Database, Label, StoreCounts, TransactionKind, TransactionLabel,
+};
 pub mod vault;
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
@@ -211,6 +213,31 @@ pub struct Account {
 /// The `registry.sqlite` schema version after every migration.
 pub const REGISTRY_SCHEMA_VERSION: i64 = 4;
 
+/// An open `control.sqlite` SQLite connection paired with the pinned admission
+/// descriptors that must outlive it on Unix (field order closes `db` first).
+pub(crate) struct HeldControl {
+    pub(crate) db: Connection,
+    pub(crate) handles: Arc<admission::PinnedHandles>,
+}
+
+impl HeldControl {
+    pub(crate) fn close_without_checkpoint(self) {
+        let Self { db, handles } = self;
+        Store::close_without_checkpoint(db);
+        drop(handles);
+    }
+
+    pub(crate) fn close(self) -> rusqlite::Result<()> {
+        let Self { db, handles } = self;
+        let result = db.close().map_err(|(_, error)| error);
+        drop(handles);
+        result
+    }
+}
+
+type ActiveHandles =
+    Mutex<std::collections::BTreeMap<PathBuf, std::sync::Weak<admission::PinnedHandles>>>;
+
 pub struct Store {
     pub root: PathBuf,
     pub server_id: String,
@@ -218,9 +245,10 @@ pub struct Store {
     /// [`registry`]).
     db: Mutex<Option<registry::Registry>>,
     admitted: Mutex<admission::AdmissionCache>,
-    controls: Mutex<std::collections::BTreeMap<PathBuf, Connection>>,
+    controls: Mutex<std::collections::BTreeMap<PathBuf, HeldControl>>,
+    active_handles: Arc<ActiveHandles>,
     _lease: Arc<Lease>,
-    snapshot: Option<(String, Mutex<Option<Connection>>)>,
+    snapshot: Option<(String, Mutex<Option<HeldControl>>)>,
     counters: Arc<store_counts::Counters>,
 }
 
@@ -231,6 +259,20 @@ impl Drop for Store {
 }
 
 impl Store {
+    pub(crate) fn pinned_handles(&self, path: &Path) -> (Arc<admission::PinnedHandles>, bool) {
+        let mut active = self
+            .active_handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        active.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = active.get(path).and_then(std::sync::Weak::upgrade) {
+            return (existing, true);
+        }
+        let handles = Arc::new(admission::PinnedHandles::default());
+        active.insert(path.to_owned(), Arc::downgrade(&handles));
+        (handles, false)
+    }
+
     pub(crate) fn close_without_checkpoint(db: Connection) {
         let _ = db.set_db_config(
             rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
@@ -241,24 +283,27 @@ impl Store {
 
     pub(crate) fn close_cached_control(
         path: &Path,
-        db: Connection,
+        held: HeldControl,
         admitted: &mut admission::AdmissionCache,
     ) -> rusqlite::Result<()> {
         let unchanged = admitted
             .get(path)
             .and_then(|known| known.unchanged(path).ok())
             .unwrap_or(false);
-        // Release held admission read handles before SQLite closes and unlinks
-        // `-wal`/`-shm` so Windows does not leave companions in DELETE_PENDING.
+        // On Windows, `PinnedHandles` holds nothing so removing from `admitted`
+        // releases all read handles before SQLite unlinks `-wal`/`-shm` (no
+        // DELETE_PENDING). On Unix, `held.handles` keeps `""`/`"-shm"` pinned
+        // until after `db.close()` (and until any active `read_snapshot` drops)
+        // so closing descriptors never strips POSIX WAL locks (#1209).
         admitted.remove(path);
         if !unchanged {
             // The on-disk family changed or failed validation externally; close
             // without checkpointing or unlinking `-wal`/`-shm` so admission can
             // inspect the untouched files.
-            Self::close_without_checkpoint(db);
+            held.close_without_checkpoint();
             return Ok(());
         }
-        let result = db.close().map_err(|(_, error)| error);
+        let result = held.close();
         if wechat_platform::use_current_user_default_owner().is_err() {
             let _ = admission::reclaim_companions(path);
         }
@@ -286,8 +331,8 @@ impl Store {
             let mut guard = snapshot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(conn) = guard.take() {
-                if let Err((_, error)) = conn.close() {
+            if let Some(held) = guard.take() {
+                if let Err(error) = held.close() {
                     record(error.into());
                 }
             }
@@ -356,17 +401,23 @@ impl Store {
             bail!("registry must be an owner-only regular file");
         }
         let counters = Arc::<store_counts::Counters>::default();
-        let counted = store_counts::Counted::new(counters.clone(), Database::Registry);
-        let (db, server_id) =
-            admission::open_prepared(&db_path, &counted, None, REGISTRY_SCHEMA_VERSION, |db| {
-                Self::prepare_registry(db, initialize)
-            })?;
+        let counted =
+            store_counts::Counted::new(counters.clone(), Database::Registry).for_path(&db_path);
+        let (db, server_id) = admission::open_prepared(
+            &db_path,
+            &counted,
+            None,
+            None,
+            REGISTRY_SCHEMA_VERSION,
+            |db| Self::prepare_registry(db, initialize),
+        )?;
         Ok(Self {
             root,
             server_id,
             db: Mutex::new(Some(registry::Registry::mirrored(db)?)),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
+            active_handles: Arc::default(),
             _lease: Arc::new(lease),
             snapshot: None,
             counters,

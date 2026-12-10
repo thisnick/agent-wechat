@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use wechat_core::LoopKind;
-use wechat_store::{Database, Label, TransactionKind};
+use wechat_store::{AdmissionCounts, Database, Label, TransactionKind};
 
 const TOKEN: &str = "synthetic-local-token-01234567890123456789";
 
@@ -167,7 +167,13 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         rows_changed: one.clone(),
         empty_writes: one.clone(),
         rollbacks: one.clone(),
-        abandoned: one,
+        abandoned: one.clone(),
+        admission: AdmissionCounts {
+            raw_fd_opens: one.clone(),
+            raw_fd_closes_while_open: one.clone(),
+            validation_copies: one.clone(),
+            control_evictions: one,
+        },
     };
     let loops = BTreeMap::from([(LoopKind::EventStream, 1)]);
     let loops = LoopSnapshot {
@@ -196,10 +202,14 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         "writes": true,
         "count": 1,
     }]);
+    let admission = json!({
+        "rawFdOpens": entry, "rawFdClosesWhileOpen": entry,
+        "validationCopies": entry, "controlEvictions": entry,
+    });
     let store = json!({
         "opens": entry, "snapshotOpens": entry, "closes": entry, "statements": entry,
         "transactions": transaction, "rowsChanged": entry, "emptyWrites": entry,
-        "rollbacks": entry, "abandoned": entry,
+        "rollbacks": entry, "abandoned": entry, "admission": admission,
     });
     let lock = json!([{"label": "crates/wechat-core/src/push.rs:174:34", "count": 1}]);
     let stream = json!([{"label": "eventStream", "count": 1}]);

@@ -10,6 +10,8 @@ use wechat_store::RecallMarker;
 
 #[path = "sync_call_records.rs"]
 mod call_records;
+#[path = "chatroom_deletion.rs"]
+mod chatroom_deletion;
 #[path = "message_commit.rs"]
 mod message_commit;
 #[path = "sync_upload_notices.rs"]
@@ -78,13 +80,17 @@ impl Core {
             receipt,
             origin,
         } = step;
-        // Native DelContact handler 0x6228370 calls 0x786f830. Lookup
-        // 0x786e260 returning no Contact jumps to 0x786fe54 without mutation.
-        // Ordinary existing rows use the supported membership/category transition.
-        // Other deletion paths remain blocked until their writer is supported.
+        // Official Linux DelContact handling leaves missing rows untouched,
+        // marks active `@chatroom` rows as left (no-op if already left), and
+        // clears membership/category on ordinary existing contacts.
         self.account_state(account)?;
         let username = wechat_protocol::contact_fields::decode_deleted_contact(&command.payload)?;
-        if self.apply_received_contact_removal(account, &username, receipt, origin)? {
+        let applied = if username.ends_with("@chatroom") {
+            self.apply_received_chatroom_removal(step, &username)?
+        } else {
+            self.apply_received_contact_removal(account, &username, receipt, origin)?
+        };
+        if applied {
             return Ok(());
         }
         if !contact_absent(&self.profile_reader(account)?, &username)? {

@@ -22,19 +22,26 @@ impl Store {
         if let Some(cached) = controls.remove(&path) {
             Self::close_cached_control(&path, cached, &mut admitted)?;
         }
+        let (handles, active) = self.pinned_handles(&path);
+        let counted = self.counted(Database::Control).for_path(&path);
         let (control, ()) = admission::open_prepared(
             &path,
-            &self.counted(Database::Control),
+            &counted,
             Some(&admitted),
+            Some((&handles, active)),
             operations::ACCOUNT_SCHEMA_VERSION,
             Self::prepare_account,
         )?;
+        let held = HeldControl {
+            db: control,
+            handles,
+        };
         let check_result: Result<()> = (|| {
-            let signed_in: bool = control.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='account-state') AND NOT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')", [], |r| r.get(0))?;
+            let signed_in: bool = held.db.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='account-state') AND NOT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')", [], |r| r.get(0))?;
             if signed_in {
                 bail!(codes::ACCOUNT_SIGN_OUT_REQUIRED);
             }
-            let pending: bool = control.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE state NOT IN ('succeeded','failed','cancelled','rejected','expired','needs_login','needs_review')) OR EXISTS(SELECT 1 FROM runtime WHERE key='logout-pending') OR EXISTS(SELECT 1 FROM media_jobs WHERE state IN ('queued','running')) OR EXISTS(SELECT 1 FROM outbox WHERE state IN ('queued','submitting')) OR EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended')", [], |r| r.get(0))?;
+            let pending: bool = held.db.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE state NOT IN ('succeeded','failed','cancelled','rejected','expired','needs_login','needs_review')) OR EXISTS(SELECT 1 FROM runtime WHERE key='logout-pending') OR EXISTS(SELECT 1 FROM media_jobs WHERE state IN ('queued','running')) OR EXISTS(SELECT 1 FROM outbox WHERE state IN ('queued','submitting')) OR EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended')", [], |r| r.get(0))?;
             if pending {
                 bail!(codes::OPERATION_IN_PROGRESS);
             }
@@ -42,10 +49,10 @@ impl Store {
         })();
         let close_result = match &check_result {
             Err(error) if Self::is_fatal_control_error(error) => {
-                Self::close_without_checkpoint(control);
+                held.close_without_checkpoint();
                 Ok(())
             }
-            _ => control.close().map_err(|(_, error)| error),
+            _ => held.close(),
         };
         if wechat_platform::use_current_user_default_owner().is_err() {
             let _ = admission::reclaim_companions(&path);

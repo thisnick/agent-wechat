@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test, { after, before } from "node:test";
 import {
   add,
+  admissionFindings,
   COUNTS_PATH,
   describe,
   emptyWriteFindings,
@@ -15,6 +16,7 @@ import {
   idleFindings,
   Ledger,
   named,
+  ownControlOpens,
   ownOpens,
   perOperation,
   readCounts,
@@ -31,8 +33,9 @@ const REGISTRY = "registry.sqlite from crates/wechat-store/src/lib.rs:350:9";
 // A report with the given entries; anything left out is empty.
 function report({ store = {}, accountLocks = [], loops = {}, loopsBefore = loops } = {}) {
   const base = empty();
+  const { admission, ...restStore } = store;
   return {
-    store: { ...base.store, ...store },
+    store: { ...base.store, ...restStore, admission: { ...base.store.admission, ...admission } },
     accountLocks,
     loopsBefore: { ...base.loopsBefore, ...loopsBefore },
     loops: { ...base.loops, ...loops },
@@ -114,6 +117,8 @@ test("validate fails on a renamed or mistyped field instead of summing NaN", () 
     { ...good, loops: undefined },
     { ...good, loopsBefore: { ...good.loopsBefore, busy: [{ label: "push" }] } },
     { ...good, store: { ...good.store, snapshotOpens: undefined } },
+    { ...good, store: { ...good.store, admission: undefined } },
+    { ...good, store: { ...good.store, admission: { ...good.store.admission, validationCopies: undefined } } },
   ];
   for (const report of broken) assert.throws(() => validate(report), /counter report unavailable/, JSON.stringify(report));
 });
@@ -376,6 +381,39 @@ test("perOperation leaves out read snapshots' connections", () => {
     },
   });
   assert.deepEqual(ownOpens(activity), [entry(CLEAR, 2)]);
+  assert.deepEqual(ownControlOpens(activity), [entry(CLEAR, 2)]);
   assert.deepEqual(perOperation(activity, 4), { opens: 0.5, writes: 7.5 });
   assert.deepEqual(perOperation(empty(), 0), { opens: 0, writes: 0 });
+});
+
+test("admissionFindings names each exceeding admission counter and its caller", () => {
+  const earlier = report({
+    store: {
+      admission: { rawFdOpens: [entry(RUNTIME, 2)] },
+    },
+  });
+  const later = report({
+    store: {
+      opens: [entry(CLEAR, 1), entry(REGISTRY, 1)],
+      admission: {
+        rawFdOpens: [entry(RUNTIME, 5)],
+        rawFdClosesWhileOpen: [entry(RUNTIME, 2)],
+        validationCopies: [entry(CLEAR, 1)],
+        controlEvictions: [entry(CLEAR, 3)],
+      },
+    },
+  });
+  const delta = since(later, earlier);
+  assert.deepEqual(delta.store.admission.rawFdOpens, [entry(RUNTIME, 3)]);
+  assert.deepEqual(
+    admissionFindings(delta, { maxRawFdClosesWhileOpen: 0, maxValidationCopies: 0, maxControlEvictions: 0, maxControlOwnOpens: 0, maxRawFdOpens: 0 }, root),
+    [
+      `store.admission.rawFdClosesWhileOpen: 2 (max 0): runtime (${RUNTIME}) ×2`,
+      `store.admission.validationCopies: 1 (max 0): clear_runtime (${CLEAR}) ×1`,
+      `store.admission.controlEvictions: 3 (max 0): clear_runtime (${CLEAR}) ×3`,
+      `control.sqlite own opens: 1 (max 0): clear_runtime (${CLEAR}) ×1`,
+      `store.admission.rawFdOpens: 3 (max 0): runtime (${RUNTIME}) ×3`,
+    ],
+  );
+  assert.deepEqual(admissionFindings(empty(), { maxControlOwnOpens: 0, maxRawFdOpens: 0 }, root), []);
 });

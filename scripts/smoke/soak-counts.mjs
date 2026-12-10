@@ -16,12 +16,16 @@ import { isAbsolute, join } from "node:path";
 export const COUNTS_PATH = "/wx-dev/counts";
 
 const STORE_COUNTERS = ["opens", "snapshotOpens", "closes", "statements", "transactions", "rowsChanged", "emptyWrites", "rollbacks", "abandoned"];
+const ADMISSION_COUNTERS = ["rawFdOpens", "rawFdClosesWhileOpen", "validationCopies", "controlEvictions"];
 const LOOP_GAUGES = ["busy", "running"];
 
 /** A report with nothing counted. */
 export function empty() {
   return {
-    store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
+    store: {
+      ...Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
+      admission: Object.fromEntries(ADMISSION_COUNTERS.map((name) => [name, []])),
+    },
     accountLocks: [],
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: [], busy: [], running: [] },
@@ -47,7 +51,10 @@ function combine(left, right, sign) {
 // reading at one moment, so a combined report has none.
 function combineReports(left, right, sign) {
   return {
-    store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
+    store: {
+      ...Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
+      admission: Object.fromEntries(ADMISSION_COUNTERS.map((name) => [name, combine(left.store.admission[name], right.store.admission[name], sign)])),
+    },
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
@@ -60,7 +67,12 @@ function combineReports(left, right, sign) {
  */
 export function since(after, before) {
   const delta = combineReports(after, before, -1);
-  const fell = [...STORE_COUNTERS.flatMap((name) => delta.store[name]), ...delta.accountLocks, ...delta.loops.started].filter((entry) => entry.count < 0);
+  const fell = [
+    ...STORE_COUNTERS.flatMap((name) => delta.store[name]),
+    ...ADMISSION_COUNTERS.flatMap((name) => delta.store.admission[name]),
+    ...delta.accountLocks,
+    ...delta.loops.started,
+  ].filter((entry) => entry.count < 0);
   if (fell.length > 0) throw new Error(`hub counts went down, so the hub restarted in between: ${describe(fell)}`);
   return delta;
 }
@@ -88,6 +100,11 @@ export function writes(report) {
 /** Connections the hub opened for itself: all opens but read snapshots'. */
 export function ownOpens(report) {
   return combine(report.store.opens, report.store.snapshotOpens, -1).filter((entry) => entry.count > 0);
+}
+
+/** Connections the hub opened for itself on `control.sqlite`. */
+export function ownControlOpens(report) {
+  return ownOpens(report).filter((entry) => entry.label.startsWith("control.sqlite"));
 }
 
 /** `label ×count` for the largest counts first, for a failure message. */
@@ -120,6 +137,8 @@ export function validate(report) {
   };
   if (!report?.store) throw problem("store", report?.store);
   for (const name of STORE_COUNTERS) entries(`store.${name}`, report.store[name], name === "transactions");
+  if (!report.store.admission) throw problem("store.admission", report.store.admission);
+  for (const name of ADMISSION_COUNTERS) entries(`store.admission.${name}`, report.store.admission[name]);
   entries("accountLocks", report.accountLocks);
   for (const loops of ["loopsBefore", "loops"]) for (const name of ["started", ...LOOP_GAUGES]) entries(`${loops}.${name}`, report[loops]?.[name]);
   return report;
@@ -322,4 +341,28 @@ export function emptyWriteFindings(run, known, units, nativeRoot) {
 export function perOperation(activity, operations) {
   const ops = Math.max(1, operations);
   return { opens: total(ownOpens(activity)) / ops, writes: total(writes(activity)) / ops };
+}
+
+/**
+ * Store admission invariant findings (#1209), naming both the counter and the
+ * labelled code path(s) when any count exceeds its cap.
+ */
+export function admissionFindings(
+  report,
+  { maxRawFdClosesWhileOpen = 0, maxValidationCopies = 0, maxControlEvictions = 0, maxControlOwnOpens, maxRawFdOpens } = {},
+  nativeRoot,
+) {
+  const findings = [];
+  const label = (entries) => describe(named(entries, nativeRoot));
+  const check = (name, entries, max) => {
+    if (max === undefined) return;
+    const count = total(entries);
+    if (count > max) findings.push(`${name}: ${count} (max ${max}): ${label(entries)}`);
+  };
+  check("store.admission.rawFdClosesWhileOpen", report.store.admission.rawFdClosesWhileOpen, maxRawFdClosesWhileOpen);
+  check("store.admission.validationCopies", report.store.admission.validationCopies, maxValidationCopies);
+  check("store.admission.controlEvictions", report.store.admission.controlEvictions, maxControlEvictions);
+  check("control.sqlite own opens", ownControlOpens(report), maxControlOwnOpens);
+  check("store.admission.rawFdOpens", report.store.admission.rawFdOpens, maxRawFdOpens);
+  return findings;
 }

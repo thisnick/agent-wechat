@@ -14,7 +14,7 @@ fn pin(path: &Path, counted: &store_counts::Counted) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    counted.attach(&db);
+    counted.for_path(path).attach(&db);
     db.busy_timeout(std::time::Duration::from_secs(2))?;
     db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN;")?;
     // BEGIN alone does not establish a WAL snapshot.
@@ -56,15 +56,25 @@ impl Store {
                 r.get::<_, i64>(0)
             })?;
             let control_path = self.account_dir(account)?.join("agent/control.sqlite");
-            let counted = self.counted(Database::Control).for_snapshot();
-            let pinned_control = pin(&control_path, &counted)?;
+            let counted = self
+                .counted(Database::Control)
+                .for_path(&control_path)
+                .for_snapshot();
+            let (handles, _) = self.pinned_handles(&control_path);
+            let pinned_control = HeldControl {
+                db: pin(&control_path, &counted)?,
+                handles,
+            };
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&control_path);
             }
             // Pin registry while still holding `self.db` so a concurrent
             // `Store::close()` cannot close `registry.sqlite` and latch the
             // store closed before this read-only handle opens.
-            let counted = self.counted(Database::Registry).for_snapshot();
+            let counted = self
+                .counted(Database::Registry)
+                .for_path(&registry_path)
+                .for_snapshot();
             let pinned_registry = pin(&registry_path, &counted)?;
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&registry_path);
@@ -79,6 +89,7 @@ impl Store {
             db: Mutex::new(Some(registry::Registry::pinned(db))),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
+            active_handles: self.active_handles.clone(),
             _lease: self._lease.clone(),
             snapshot: Some((account.into(), Mutex::new(Some(control)))),
             counters: self.counters.clone(),
