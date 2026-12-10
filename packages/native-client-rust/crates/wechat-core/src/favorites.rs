@@ -307,6 +307,7 @@ impl Core {
                     .profile_reader(account)?
                     .favorite_pending_ids(0, MAX_PENDING_SCAN)?
                     .len();
+                core.finish_favorite_conflict_sync(account)?;
                 Ok((reindex, pending))
             })
             .await?;

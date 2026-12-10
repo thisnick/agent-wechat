@@ -1,11 +1,21 @@
 //! Conflict-copy tests for Favorites note editing: true `-435` copy creation,
-//! CDN body reuse, tag preservation, sidecar dedup checked before CGI 426 when
-//! the server advances to v2, pending copy resend with the same `ClientId`,
-//! lost CGI 401 reply recovery, `-399` refresh on retry, cross-day dedup,
-//! deleted-copy recovery, editing with different text, and cross-note
-//! isolation. All data is synthetic.
+//! CDN body reuse, tag preservation, temporary sidecar dedup checked before
+//! CGI 426 when the server advances to v2, pending copy resend with the same
+//! `ClientId`, lost CGI 401 reply recovery, `-399` refresh on retry, permanent
+//! refusal deletion, cross-day dedup, deleted-copy recovery, editing with
+//! different text, cross-note isolation, and count-based expiry/cap tests with
+//! an injectable clock (1h confirmed retry window, 24h pending cap, start-up
+//! sweep, sync-end sweep, edit-start sweep, and 64-record per-account cap).
+//! All data is synthetic.
 use super::*;
 use chrono::Datelike;
+use wechat_store::{
+    FavoriteNoteConflictRecord, FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS,
+    FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS, MAX_FAVORITE_NOTE_CONFLICTS,
+};
+
+const HOUR: i64 = FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS;
+const DAY: i64 = FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS;
 
 fn conflict_answer() -> Answer {
     Answer::Refused(
@@ -29,7 +39,7 @@ async fn true_conflict_creates_one_copy_with_official_title_tags_and_reused_body
         with_tag(&stored_note(4, OTHER_DEVICE, ""), 11, "Work"),
         OTHER_DEVICE.into(),
     );
-    let (_temporary, core, server) = fixture(18, tagged, vec![conflict]).await;
+    let (_temporary, core, server, clock) = fixture_with_clock(18, tagged, vec![conflict]).await;
     // Register tag 11 so pre-edit 402 sees it as known.
     let (location, keys) = core.profile_location_keys("one").unwrap();
     let options = core.write_options("one", "test").unwrap();
@@ -110,7 +120,7 @@ async fn true_conflict_creates_one_copy_with_official_title_tags_and_reused_body
     assert!(add.xml.contains("<cdn_dataurl>uploaded-data</cdn_dataurl>"));
 
     // The conflict copy row is stored in favorite.db with server ID 42, and
-    // the operational dedup record points to it.
+    // the temporary dedup record holds only operational IDs and 1-hour expiry.
     let saved_copy = core
         .profile_reader("one")
         .unwrap()
@@ -122,22 +132,29 @@ async fn true_conflict_creates_one_copy_with_official_title_tags_and_reused_body
         saved_copy.upload_status,
         Some(wechat_profile::FavoriteUploadStatus::Uploaded)
     );
+    let now = clock.load(Ordering::SeqCst);
     let record = core
         .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5(text))
+        .favorite_note_conflict("one", NOTE_ID, &body_md5(text), now)
         .unwrap()
         .unwrap();
+    assert_eq!(record.account, "one");
+    assert_eq!(record.original_id, NOTE_ID);
+    assert_eq!(record.body_full_md5, body_md5(text));
     assert_eq!(record.local_id, saved_copy.local_id);
+    assert_eq!(record.client_id, add.client_id);
     assert_eq!(record.source_id, add.source_id);
+    assert_eq!(record.copy_id, Some(42));
+    assert_eq!(record.created_at, now);
+    assert_eq!(record.expires_at, now + HOUR);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn repeating_the_same_edit_returns_the_existing_copy_without_overwriting_original() {
+async fn repeating_the_same_edit_within_one_hour_returns_existing_copy_without_overwriting() {
     // Only ONE -435 answer: the scripted server advances NOTE_ID to v2 when it
-    // answers -435, as a real server does. Without the pre-426 sidecar check,
-    // the repeat's 402 refresh would move NOTE_ID to v2 and send a 426 that
-    // succeeds and overwrites the other device's edit.
-    let (_temporary, core, server) = fixture(
+    // answers -435, as a real server does.
+    let (_temporary, core, server, clock) = fixture_with_clock(
         18,
         stored_note(1, OTHER_DEVICE, ""),
         vec![conflict_answer()],
@@ -153,7 +170,11 @@ async fn repeating_the_same_edit_returns_the_existing_copy_without_overwriting_o
     );
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
 
+    // Repeat 30 minutes later (within the 1-hour retry window): returns the
+    // existing copy without sending 426 or 401 and keeps the original at v2.
+    clock.fetch_add(1_800, Ordering::SeqCst);
     let second = core
         .edit_favorite_note("one", NOTE_ID, "same text")
         .await
@@ -162,25 +183,115 @@ async fn repeating_the_same_edit_returns_the_existing_copy_without_overwriting_o
         (second.outcome, second.conflict_copy_id, second.service_code),
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(42), None)
     );
-    // Neither a second CGI 426 nor a second CGI 401 was sent; the original note
-    // keeps the other device's v2 edit (refreshed by 402), not overwritten.
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
     assert_eq!(stored(&core).content, stored_note(2, OTHER_DEVICE, ""));
-    // Once the synced copy has been returned on a repeat, the dedup record is
-    // removed.
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // Still alive 1 second before the 1-hour mark (repeating did not extend expiry).
+    clock.store(START_TIME + HOUR - 1, Ordering::SeqCst);
+    let third = core
+        .edit_favorite_note("one", NOTE_ID, "same text")
+        .await
+        .unwrap();
     assert_eq!(
-        core.store
-            .favorite_note_conflict("one", NOTE_ID, &body_md5("same text"))
-            .unwrap(),
-        None
+        (third.outcome, third.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
     );
+    assert_eq!(server.edits().len(), 1);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // At exactly 1 hour after confirmation, the start-of-edit sweep removes
+    // the expired record and the edit proceeds normally against v2 -> v3.
+    clock.store(START_TIME + HOUR, Ordering::SeqCst);
+    let fourth = core
+        .edit_favorite_note("one", NOTE_ID, "same text")
+        .await
+        .unwrap();
+    assert_eq!(
+        (fourth.outcome, fourth.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::Applied, None)
+    );
+    assert_eq!(server.edits().len(), 2);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirmed_record_is_removed_one_hour_after_confirmation_by_sync_sweep() {
+    let (_temporary, core, _server, clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "confirmed copy")
+        .await
+        .unwrap();
+    assert_eq!(
+        (change.outcome, change.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
+    );
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // 1 second before 1 hour: end-of-sync sweep keeps the record.
+    clock.store(START_TIME + HOUR - 1, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // At exactly 1 hour after confirmation: end-of-sync sweep removes it.
+    clock.store(START_TIME + HOUR, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_record_is_removed_at_24_hour_cap() {
+    let (_temporary, core, server, clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    server
+        .add_answers
+        .lock()
+        .unwrap()
+        .push_back(AddAnswer::Lost);
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "pending 24h")
+        .await
+        .unwrap();
+    assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // Still kept at 23h59m59s across a Favorites sync.
+    clock.store(START_TIME + DAY - 1, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // Removed at the 24-hour cap by the end-of-sync sweep even while still pending.
+    clock.store(START_TIME + DAY, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pending_conflict_copy_is_resent_with_the_same_client_id() {
     // Only ONE -435 answer: server.details[NOTE_ID] advances to v2 on -435.
-    let (_temporary, core, server) = fixture(
+    let (_temporary, core, server, clock) = fixture_with_clock(
         18,
         stored_note(1, OTHER_DEVICE, ""),
         vec![conflict_answer()],
@@ -214,9 +325,10 @@ async fn pending_conflict_copy_is_resent_with_the_same_client_id() {
         format!("{}{}", pending[0].local_id, pending[0].update_time)
     );
 
-    // Repeating the same edit checks the sidecar before CGI 426 and resends
-    // CGI 401 with the exact same ClientId and source_id without inserting a
-    // second row, uploading again, or overwriting the original note.
+    // Repeating the same edit 5 minutes later resends CGI 401 with the exact
+    // same ClientId and source_id, and sets the 1-hour expiry from confirmation.
+    let confirmed_at = START_TIME + 300;
+    clock.store(confirmed_at, Ordering::SeqCst);
     let second = core
         .edit_favorite_note("one", NOTE_ID, "retry me")
         .await
@@ -248,11 +360,19 @@ async fn pending_conflict_copy_is_resent_with_the_same_client_id() {
         .unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!((after[0].local_id, after[0].id), (pending[0].local_id, 42));
+
+    let record = core
+        .store
+        .favorite_note_conflict("one", NOTE_ID, &body_md5("retry me"), confirmed_at)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.copy_id, Some(42));
+    assert_eq!(record.expires_at, confirmed_at + HOUR);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lost_conflict_copy_reply_that_arrived_by_sync_returns_conflict_copy() {
-    let (_temporary, core, server) = fixture(
+    let (_temporary, core, server, clock) = fixture_with_clock(
         18,
         stored_note(1, OTHER_DEVICE, ""),
         vec![conflict_answer()],
@@ -282,8 +402,17 @@ async fn lost_conflict_copy_reply_that_arrived_by_sync_returns_conflict_copy() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, 88);
 
-    // Repeating after a lost HTTP response finds the synced copy by source_id,
-    // returns it without sending 426 or 401, and drops the dedup record.
+    // Confirmation recorded copy_id = 88 with 1-hour expiry.
+    let record = core
+        .store
+        .favorite_note_conflict("one", NOTE_ID, &body_md5("lost but saved"), START_TIME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.copy_id, Some(88));
+    assert_eq!(record.expires_at, START_TIME + HOUR);
+
+    // Repeating within 1 hour returns 88 without sending 426 or 401.
+    clock.store(START_TIME + 60, Ordering::SeqCst);
     let repeat = core
         .edit_favorite_note("one", NOTE_ID, "lost but saved")
         .await
@@ -294,17 +423,20 @@ async fn lost_conflict_copy_reply_that_arrived_by_sync_returns_conflict_copy() {
     );
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
-    assert_eq!(
-        core.store
-            .favorite_note_conflict("one", NOTE_ID, &body_md5("lost but saved"))
-            .unwrap(),
-        None
-    );
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // After 1 hour, sync sweep removes the record.
+    clock.store(START_TIME + HOUR, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pending_copy_delivered_by_later_sync_is_returned_on_repeat() {
-    let (_temporary, core, server) = fixture(
+async fn pending_copy_delivered_by_later_sync_is_confirmed_and_returned_on_repeat() {
+    let (_temporary, core, server, clock) = fixture_with_clock(
         18,
         stored_note(1, OTHER_DEVICE, ""),
         vec![conflict_answer()],
@@ -322,7 +454,10 @@ async fn pending_copy_delivered_by_later_sync_is_returned_on_repeat() {
     assert_eq!(first.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
     let first_add = server.adds()[0].clone();
 
-    // A later sync delivers the conflict copy with server ID 89.
+    // A later sync at START_TIME + 600 delivers the conflict copy (server ID 89)
+    // and sets the record's copy_id and 1-hour expiry from confirmation.
+    let synced_at = START_TIME + 600;
+    clock.store(synced_at, Ordering::SeqCst);
     let seq = server.take_seq();
     server.items.lock().unwrap().push(FavoriteItemChange {
         id: 89,
@@ -337,8 +472,16 @@ async fn pending_copy_delivered_by_later_sync_is_returned_on_repeat() {
         .await
         .unwrap();
 
-    // Repeating the edit finds the synced copy 89, sends no 426 or 401, and
-    // drops the dedup record.
+    let record = core
+        .store
+        .favorite_note_conflict("one", NOTE_ID, &body_md5("synced later"), synced_at)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.copy_id, Some(89));
+    assert_eq!(record.expires_at, synced_at + HOUR);
+
+    // Repeating the edit within the 1-hour retry window returns 89 with no 426 or 401.
+    clock.store(synced_at + 120, Ordering::SeqCst);
     let second = core
         .edit_favorite_note("one", NOTE_ID, "synced later")
         .await
@@ -350,12 +493,14 @@ async fn pending_copy_delivered_by_later_sync_is_returned_on_repeat() {
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
     assert_eq!(stored(&core).content, stored_note(2, OTHER_DEVICE, ""));
-    assert_eq!(
-        core.store
-            .favorite_note_conflict("one", NOTE_ID, &body_md5("synced later"))
-            .unwrap(),
-        None
-    );
+
+    // Swept 1 hour after confirmation.
+    clock.store(synced_at + HOUR, Ordering::SeqCst);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
+        .await
+        .unwrap();
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -391,6 +536,8 @@ async fn conflict_copy_refused_with_missing_files_refreshes_xml_and_keeps_client
             Some(ADD_MISSING_FILES)
         )
     );
+    // Retryable -399 keeps the dedup record so the retry can reuse ClientId.
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
     let first_add = server.adds()[0].clone();
     let second = core
         .edit_favorite_note("one", NOTE_ID, "needs reupload")
@@ -415,9 +562,34 @@ async fn conflict_copy_refused_with_missing_files_refreshes_xml_and_keeps_client
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn permanent_refusal_removes_conflict_record_immediately() {
+    let (_temporary, core, server) = fixture(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    server
+        .add_answers
+        .lock()
+        .unwrap()
+        .push_back(AddAnswer::Refused(-100, 0));
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "refused permanently")
+        .await
+        .unwrap();
+    assert_eq!(
+        (change.outcome, change.conflict_copy_id, change.service_code),
+        (FavoriteNoteChangeOutcome::Refused, None, Some(-100))
+    );
+    // WeChat refused the copy for good: dedup record is removed immediately.
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dedup_recognizes_a_conflict_copy_from_an_earlier_day() {
     // The server already moved NOTE_ID to v2. The earlier-day conflict copy
-    // (server ID 77) is recorded in the sidecar and stored in favorite.db.
+    // (server ID 77) is stored in favorite.db with a live dedup record.
     let (_temporary, core, server) = fixture(18, stored_note(2, OTHER_DEVICE, ""), vec![]).await;
     let text = "cross midnight body";
     let html = favorite_note_html(text);
@@ -470,16 +642,20 @@ async fn dedup_recognizes_a_conflict_copy_from_an_earlier_day() {
         &options,
     )
     .unwrap();
+    let record = FavoriteNoteConflictRecord::pending(
+        "one",
+        NOTE_ID,
+        &digest.full_md5,
+        local,
+        format!("{local}1800000050"),
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        START_TIME - 600,
+    );
     core.store
-        .put_favorite_note_conflict(
-            "one",
-            NOTE_ID,
-            &digest.full_md5,
-            &wechat_store::FavoriteNoteConflictRecord {
-                local_id: local,
-                source_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
-            },
-        )
+        .put_favorite_note_conflict("one", &record, START_TIME)
+        .unwrap();
+    core.store
+        .confirm_favorite_note_conflict("one", NOTE_ID, &digest.full_md5, 77, START_TIME - 300)
         .unwrap();
 
     let change = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
@@ -489,12 +665,6 @@ async fn dedup_recognizes_a_conflict_copy_from_an_earlier_day() {
     );
     assert!(server.edits().is_empty());
     assert!(server.adds().is_empty());
-    assert_eq!(
-        core.store
-            .favorite_note_conflict("one", NOTE_ID, &digest.full_md5)
-            .unwrap(),
-        None
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -561,7 +731,7 @@ async fn not_sent_and_idless_conflict_copy_replies_preserve_pending_row_and_sync
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deleted_conflict_copy_drops_record_and_edits_normally() {
+async fn deleted_conflict_copy_removes_record_immediately_and_edits_normally() {
     let (_temporary, core, server) = fixture(
         18,
         stored_note(1, OTHER_DEVICE, ""),
@@ -574,19 +744,15 @@ async fn deleted_conflict_copy_drops_record_and_edits_normally() {
         (first.outcome, first.conflict_copy_id),
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
     );
-    assert!(core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5(text))
-        .unwrap()
-        .is_some());
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
 
     // Owner deletes the conflict copy from favorite.db.
     let (location, keys) = core.profile_location_keys("one").unwrap();
     let options = core.write_options("one", "test").unwrap();
     wechat_profile::apply_favorite_deletions(&location, &keys, &[42], &options).unwrap();
 
-    // Repeating the same text drops the stale dedup record and edits the
-    // original note normally (building v3 on top of the refreshed v2).
+    // Repeating the same text removes the stale dedup record immediately and
+    // edits the original note normally (building v3 on top of the refreshed v2).
     let second = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
     assert_eq!(
         (second.outcome, second.conflict_copy_id),
@@ -595,12 +761,129 @@ async fn deleted_conflict_copy_drops_record_and_edits_normally() {
     assert_eq!(server.edits().len(), 2);
     assert_eq!(server.adds().len(), 1);
     assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn startup_sweep_removes_expired_records_and_keeps_live_ones() {
+    let (_temporary, core, server, clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![
+            conflict_answer(),
+            Answer::Refused(
+                EDIT_VERSION_CONFLICT,
+                stored_note(3, OTHER_DEVICE, ""),
+                OTHER_DEVICE.into(),
+            ),
+        ],
+    )
+    .await;
+    // Create one confirmed record (expires at START_TIME + 1h) and one pending
+    // record (expires at START_TIME + 24h).
+    let first = core
+        .edit_favorite_note("one", NOTE_ID, "confirmed before restart")
+        .await
+        .unwrap();
+    assert_eq!(first.outcome, FavoriteNoteChangeOutcome::ConflictCopy);
+    server
+        .add_answers
+        .lock()
+        .unwrap()
+        .push_back(AddAnswer::Lost);
+    let second = core
+        .edit_favorite_note("one", NOTE_ID, "pending before restart")
+        .await
+        .unwrap();
+    assert_eq!(second.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 2);
+
+    // Simulate daemon restart 1 hour later: start-up sweep drops the expired
+    // confirmed record while keeping the pending record.
+    let store = core.store.clone();
+    drop(core);
+    clock.store(START_TIME + HOUR, Ordering::SeqCst);
+    let clock_fn = clock.clone();
+    let restarted = Core::with_upstream_and_clock(
+        store.clone(),
+        None,
+        server.clone(),
+        Arc::new(move || clock_fn.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    assert_eq!(store.favorite_note_conflict_count("one").unwrap(), 1);
+
+    // Simulate another restart at the 24-hour cap: start-up sweep removes the
+    // pending record too.
+    drop(restarted);
+    clock.store(START_TIME + DAY, Ordering::SeqCst);
+    let clock_fn = clock.clone();
+    let _restarted_again = Core::with_upstream_and_clock(
+        store.clone(),
+        None,
+        server,
+        Arc::new(move || clock_fn.load(Ordering::SeqCst)),
+    )
+    .unwrap();
+    assert_eq!(store.favorite_note_conflict_count("one").unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn per_account_cap_of_64_holds_when_creating_conflict_copies() {
+    let (_temporary, core, _server, clock) = fixture_with_clock(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    // Fill the account to the 64-record cap with older timestamps.
+    for index in 1..=(MAX_FAVORITE_NOTE_CONFLICTS as u32) {
+        let created = START_TIME + i64::from(index);
+        let record = FavoriteNoteConflictRecord::pending(
+            "one",
+            NOTE_ID,
+            format!("{index:032x}"),
+            i64::from(index) + 100,
+            format!("client-{index}"),
+            format!("source_{index:025}"),
+            created,
+        );
+        core.store
+            .put_favorite_note_conflict("one", &record, created)
+            .unwrap();
+    }
+    assert_eq!(
+        core.store.favorite_note_conflict_count("one").unwrap(),
+        MAX_FAVORITE_NOTE_CONFLICTS
+    );
+
+    // Creating a 65th conflict copy evicts the oldest record (#1) and holds the
+    // account at exactly 64 records.
+    let now = START_TIME + 1_000;
+    clock.store(now, Ordering::SeqCst);
+    let change = core
+        .edit_favorite_note("one", NOTE_ID, "sixty-fifth conflict")
+        .await
+        .unwrap();
+    assert_eq!(
+        (change.outcome, change.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
+    );
+    assert_eq!(
+        core.store.favorite_note_conflict_count("one").unwrap(),
+        MAX_FAVORITE_NOTE_CONFLICTS
+    );
     assert_eq!(
         core.store
-            .favorite_note_conflict("one", NOTE_ID, &body_md5(text))
+            .favorite_note_conflict("one", NOTE_ID, &format!("{:032x}", 1u32), now)
             .unwrap(),
         None
     );
+    assert!(core
+        .store
+        .favorite_note_conflict("one", NOTE_ID, &body_md5("sixty-fifth conflict"), now)
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -633,12 +916,8 @@ async fn editing_original_with_different_text_after_conflict_works_normally() {
     assert_eq!(server.edits().len(), 2);
     assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
     assert!(stored(&core).content.contains("merged text"));
-    // The earlier conflict record stays intact until repeated or expired.
-    assert!(core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5("conflicting draft"))
-        .unwrap()
-        .is_some());
+    // The earlier conflict record stays intact until its 1-hour expiry.
+    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

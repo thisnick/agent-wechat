@@ -1,5 +1,5 @@
-//! Operational deduplication and recovery records for Favorites note conflict
-//! copies.
+//! Temporary operational deduplication and recovery records for Favorites note
+//! conflict copies.
 //!
 //! When a plain-text note edit hits a true `-435` version conflict (the note
 //! changed elsewhere), the daemon saves the caller's version as a separate
@@ -10,41 +10,124 @@
 //! overwrite the other device's edit while leaving a pending copy row orphaned.
 //!
 //! Each record lives in the account's `runtime` table under
-//! `favorite-note-conflict:{original_id}:{body_full_md5}` and stores only the
-//! copy's local row ID and source ID. It is operational dedup and recovery
-//! state for a request the caller may repeat, not settled Favorites state
-//! (which remains in official `favorite.db`). Records are bounded in three
-//! ways:
-//! - removed once the copy has a server ID and has been returned on a repeat,
-//!   or when the copy row is gone from `favorite.db`;
-//! - capped at [`MAX_FAVORITE_NOTE_CONFLICTS`] records per account (oldest
-//!   evicted when adding a new record beyond the cap);
-//! - aged out by sidecar retention after 30 days (see [`crate::runtime_keys`]).
+//! `favorite-note-conflict:{original_id}:{body_full_md5}` and holds only
+//! operational IDs, the body digest and timestamps — never the note text. It
+//! is purely temporary dedup and recovery state for a repeated request, never
+//! read to display or list a note; official `favorite.db` stays the only place
+//! notes live.
+//!
+//! Lifetime and bounds:
+//! - Created with an expiry [`FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS`] (24 hours)
+//!   after creation, the hard upper bound whatever its state.
+//! - Once the copy is confirmed with a server favorite ID, its expiry is
+//!   tightened to [`FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS`] (1 hour) after
+//!   confirmation (capped at the 24-hour creation limit), forming the bounded
+//!   retry window for a caller repeating after a lost HTTP response.
+//! - Removed immediately if the copy's row disappears from `favorite.db`, or
+//!   if WeChat refuses the copy for good.
+//! - Capped at [`MAX_FAVORITE_NOTE_CONFLICTS`] (64) records per account,
+//!   evicting the oldest records first.
+//! - Swept on daemon start-up, at the start of every note edit, and at the end
+//!   of each Favorites sync run, with sidecar retention as a fallback (see
+//!   [`crate::runtime_keys`] and [`crate::retention`]).
 use super::*;
 
-/// Key prefix in the account's `runtime` table for note conflict-copy dedup
-/// records.
+/// Key prefix in the account's `runtime` table for temporary note conflict-copy
+/// dedup records.
 pub const FAVORITE_NOTE_CONFLICT_PREFIX: &str = "favorite-note-conflict:";
 /// Exclusive upper bound for prefix range scans over conflict-copy keys
 /// (`';'` immediately follows `':'` in ASCII).
 const FAVORITE_NOTE_CONFLICT_END: &str = "favorite-note-conflict;";
-/// Maximum conflict-copy dedup records kept per account.
-pub const MAX_FAVORITE_NOTE_CONFLICTS: usize = 256;
-/// Maximum length of a stored conflict-copy source ID.
-const MAX_SOURCE_ID: usize = 256;
+/// Maximum temporary conflict-copy dedup records kept per account.
+pub const MAX_FAVORITE_NOTE_CONFLICTS: usize = 64;
+/// How long a confirmed conflict-copy dedup record is kept after the copy gets
+/// a server ID (1 hour): the retry window for a caller repeating after a lost
+/// response.
+pub const FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS: i64 = 60 * 60;
+/// Maximum lifetime of a conflict-copy dedup record from creation (24 hours),
+/// whatever its state.
+pub const FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS: i64 = 24 * 60 * 60;
+/// Maximum length of a stored operational ID (`client_id` or `source_id`).
+const MAX_OPERATIONAL_ID: usize = 256;
 
-/// Operational dedup and recovery record linking `(account, original_id,
-/// body_full_md5)` to the conflict-copy row created in `favorite.db`.
+/// Temporary operational dedup and recovery record for a single Favorites note
+/// edit conflict copy.
 ///
-/// This is operational recovery state for a repeatable request, not settled
-/// Favorites state.
+/// Why it is needed: every note edit runs a pre-edit CGI 402 refresh before
+/// sending CGI 426. When a caller repeats an edit that previously hit `-435`,
+/// that refresh advances the original note to the newer server version; without
+/// this record, the repeated edit's CGI 426 would succeed and overwrite the
+/// other device's edit while orphaning a pending copy row.
+///
+/// This record holds only operational identifiers, the body digest and
+/// timestamps — never the note text. It exists solely for deduplicating and
+/// recovering a repeated edit request and is never read to show or list a note;
+/// official `favorite.db` stays the only place notes live.
+///
+/// Lifetime:
+/// - Expires 1 hour after the conflict copy is confirmed with a server ID (the
+///   retry window for a lost response), and never later than 24 hours after
+///   creation whatever its state.
+/// - Deleted immediately if the copy's row disappears from `favorite.db` or if
+///   WeChat refuses the copy for good.
+/// - Capped at [`MAX_FAVORITE_NOTE_CONFLICTS`] (64) records per account,
+///   removing the oldest first.
+/// - Swept on daemon start-up, at the start of every note edit, and at the end
+///   of each Favorites sync run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteNoteConflictRecord {
+    /// Local account ID owning this record.
+    pub account: String,
+    /// Server ID of the original note whose edit conflicted.
+    pub original_id: u32,
+    /// Lowercase hex MD5 (`fullmd5`) of the edited note body HTML.
+    pub body_full_md5: String,
     /// Row ID (`fav_db_item.local_id`) of the conflict copy in `favorite.db`.
     pub local_id: i64,
-    /// Random `source_id` assigned to the conflict copy.
+    /// CGI 401 `ClientId` (`{local_id}{update_time}`) sent for the copy.
+    pub client_id: String,
+    /// Random `source_id` assigned to the conflict copy, used to look up the
+    /// copy row in `favorite.db` once sync replaces the pending row.
     pub source_id: String,
+    /// Server favorite ID of the conflict copy once confirmed, or `None` while
+    /// still pending.
+    pub copy_id: Option<u32>,
+    /// Unix timestamp (seconds) when the record was created.
+    pub created_at: i64,
+    /// Unix timestamp (seconds) when the record expires and must be removed.
+    pub expires_at: i64,
+}
+
+impl FavoriteNoteConflictRecord {
+    /// Build a new pending conflict-copy dedup record created at `now` (Unix
+    /// seconds), expiring at `now + 24h`.
+    pub fn pending(
+        account: impl Into<String>,
+        original_id: u32,
+        body_full_md5: impl Into<String>,
+        local_id: i64,
+        client_id: impl Into<String>,
+        source_id: impl Into<String>,
+        now: i64,
+    ) -> Self {
+        Self {
+            account: account.into(),
+            original_id,
+            body_full_md5: body_full_md5.into(),
+            local_id,
+            client_id: client_id.into(),
+            source_id: source_id.into(),
+            copy_id: None,
+            created_at: now,
+            expires_at: now.saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS),
+        }
+    }
+
+    /// True when the record has reached or passed its expiry timestamp at `now`.
+    pub fn is_expired(&self, now: i64) -> bool {
+        now >= self.expires_at
+    }
 }
 
 /// Build and validate the `runtime` key for one note conflict-copy dedup
@@ -63,91 +146,182 @@ pub fn favorite_note_conflict_key(original_id: u32, body_full_md5: &str) -> Resu
     ))
 }
 
+fn valid_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_OPERATIONAL_ID && !value.chars().any(char::is_control)
+}
+
+fn validate_record(
+    account: &str,
+    original_id: u32,
+    body_full_md5: &str,
+    record: &FavoriteNoteConflictRecord,
+) -> Result<()> {
+    let max_expiry = record
+        .created_at
+        .saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS);
+    anyhow::ensure!(
+        record.account == account
+            && record.original_id == original_id
+            && record.body_full_md5 == body_full_md5
+            && record.local_id > 0
+            && valid_id(&record.client_id)
+            && valid_id(&record.source_id)
+            && record.copy_id != Some(0)
+            && record.expires_at >= record.created_at
+            && record.expires_at <= max_expiry,
+        codes::INVALID_RUNTIME_QUERY
+    );
+    Ok(())
+}
+
 impl Store {
-    /// Look up the operational conflict-copy dedup record for `(account,
-    /// original_id, body_full_md5)`, if one exists.
+    /// Look up the temporary conflict-copy dedup record for `(account,
+    /// original_id, body_full_md5)` at `now` (Unix seconds). Removes and omits
+    /// the record if it has already expired.
     pub fn favorite_note_conflict(
         &self,
         account: &str,
         original_id: u32,
         body_full_md5: &str,
+        now: i64,
     ) -> Result<Option<FavoriteNoteConflictRecord>> {
         let key = favorite_note_conflict_key(original_id, body_full_md5)?;
         let Some(raw) = self.runtime(account, &key)? else {
             return Ok(None);
         };
-        Ok(Some(serde_json::from_slice(&raw)?))
+        let record: FavoriteNoteConflictRecord = serde_json::from_slice(&raw)?;
+        if record.is_expired(now) {
+            self.clear_runtime(account, &key)?;
+            return Ok(None);
+        }
+        Ok(Some(record))
     }
 
-    /// Store the operational conflict-copy dedup record for `(account,
-    /// original_id, body_full_md5)`, keeping at most
-    /// [`MAX_FAVORITE_NOTE_CONFLICTS`] newest records for the account.
+    /// Store a temporary conflict-copy dedup record for `(account, original_id,
+    /// body_full_md5)`, removing expired records and keeping at most
+    /// [`MAX_FAVORITE_NOTE_CONFLICTS`] (64) newest records for the account
+    /// (evicting oldest first).
     pub fn put_favorite_note_conflict(
         &self,
         account: &str,
-        original_id: u32,
-        body_full_md5: &str,
         record: &FavoriteNoteConflictRecord,
+        now: i64,
     ) -> Result<()> {
-        self.put_favorite_note_conflict_capped(
-            account,
-            original_id,
-            body_full_md5,
-            record,
-            MAX_FAVORITE_NOTE_CONFLICTS,
-        )
+        self.put_favorite_note_conflict_capped(account, record, now, MAX_FAVORITE_NOTE_CONFLICTS)
     }
 
     fn put_favorite_note_conflict_capped(
         &self,
         account: &str,
-        original_id: u32,
-        body_full_md5: &str,
         record: &FavoriteNoteConflictRecord,
+        now: i64,
         cap: usize,
     ) -> Result<()> {
-        let key = favorite_note_conflict_key(original_id, body_full_md5)?;
-        anyhow::ensure!(
-            record.local_id > 0
-                && !record.source_id.is_empty()
-                && record.source_id.len() <= MAX_SOURCE_ID
-                && !record.source_id.chars().any(char::is_control)
-                && cap > 0,
-            codes::INVALID_RUNTIME_QUERY
-        );
+        let key = favorite_note_conflict_key(record.original_id, &record.body_full_md5)?;
+        validate_record(account, record.original_id, &record.body_full_md5, record)?;
+        anyhow::ensure!(cap > 0, codes::INVALID_RUNTIME_QUERY);
         let value = serde_json::to_vec(record)?;
         self.control(account, |db| {
             let tx = db.transaction()?;
-            // Replace removes any prior rowid so the updated entry becomes the
-            // newest both for cap eviction and for day-marker retention.
             tx.execute(
                 "INSERT OR REPLACE INTO runtime(key,value) VALUES(?1,?2)",
                 params![key, value],
             )?;
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM runtime WHERE key>=?1 AND key<?2",
-                params![FAVORITE_NOTE_CONFLICT_PREFIX, FAVORITE_NOTE_CONFLICT_END],
-                |row| row.get(0),
-            )?;
-            if count > cap as i64 {
-                tx.execute(
-                    "DELETE FROM runtime WHERE key>=?1 AND key<?2 AND rowid NOT IN (\
-                     SELECT rowid FROM runtime WHERE key>=?1 AND key<?2 \
-                     ORDER BY rowid DESC LIMIT ?3)",
-                    params![
-                        FAVORITE_NOTE_CONFLICT_PREFIX,
-                        FAVORITE_NOTE_CONFLICT_END,
-                        cap as i64
-                    ],
+            let mut rows = {
+                let mut query =
+                    tx.prepare("SELECT rowid,key,value FROM runtime WHERE key>=?1 AND key<?2")?;
+                let mapped = query.query_map(
+                    params![FAVORITE_NOTE_CONFLICT_PREFIX, FAVORITE_NOTE_CONFLICT_END],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Vec<u8>>(2)?,
+                        ))
+                    },
                 )?;
+                mapped.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let mut to_delete = Vec::new();
+            rows.retain(|(_, existing_key, raw)| {
+                match serde_json::from_slice::<FavoriteNoteConflictRecord>(raw) {
+                    Ok(existing) if !existing.is_expired(now) => true,
+                    _ => {
+                        to_delete.push(existing_key.clone());
+                        false
+                    }
+                }
+            });
+            if rows.len() > cap {
+                let mut ordered: Vec<(i64, i64, String)> = rows
+                    .into_iter()
+                    .map(|(rowid, existing_key, raw)| {
+                        let created = serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw)
+                            .map_or(i64::MIN, |r| r.created_at);
+                        (created, rowid, existing_key)
+                    })
+                    .collect();
+                ordered.sort_by_key(|(created, rowid, _)| (*created, *rowid));
+                let excess = ordered.len() - cap;
+                for (_, _, old_key) in ordered.into_iter().take(excess) {
+                    to_delete.push(old_key);
+                }
+            }
+            for old_key in to_delete {
+                tx.execute("DELETE FROM runtime WHERE key=?1", [old_key])?;
             }
             tx.commit()?;
             Ok(())
         })
     }
 
-    /// Remove the operational conflict-copy dedup record for `(account,
-    /// original_id, body_full_md5)` if present.
+    /// Record that the conflict copy was confirmed with server favorite ID
+    /// `copy_id` at `now` (Unix seconds), tightening its expiry to 1 hour after
+    /// confirmation (and never past 24 hours from creation or an earlier
+    /// confirmation expiry). Returns whether a live record existed to confirm.
+    pub fn confirm_favorite_note_conflict(
+        &self,
+        account: &str,
+        original_id: u32,
+        body_full_md5: &str,
+        copy_id: u32,
+        now: i64,
+    ) -> Result<bool> {
+        let key = favorite_note_conflict_key(original_id, body_full_md5)?;
+        anyhow::ensure!(copy_id != 0, codes::INVALID_RUNTIME_QUERY);
+        let Some(raw) = self.runtime(account, &key)? else {
+            return Ok(false);
+        };
+        let mut record: FavoriteNoteConflictRecord = serde_json::from_slice(&raw)?;
+        if record.is_expired(now) {
+            self.clear_runtime(account, &key)?;
+            return Ok(false);
+        }
+        let hard_cap = record
+            .created_at
+            .saturating_add(FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS);
+        let confirmed_expiry = now
+            .saturating_add(FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS)
+            .min(hard_cap);
+        let next_expiry = record.expires_at.min(confirmed_expiry);
+        if record.copy_id == Some(copy_id) && record.expires_at == next_expiry {
+            return Ok(true);
+        }
+        record.copy_id = Some(copy_id);
+        record.expires_at = next_expiry;
+        let value = serde_json::to_vec(&record)?;
+        self.control(account, |db| {
+            db.execute(
+                "UPDATE runtime SET value=?2 WHERE key=?1",
+                params![key, value],
+            )?;
+            Ok(())
+        })?;
+        Ok(true)
+    }
+
+    /// Remove the temporary conflict-copy dedup record for `(account,
+    /// original_id, body_full_md5)` immediately if present.
     pub fn clear_favorite_note_conflict(
         &self,
         account: &str,
@@ -157,216 +331,83 @@ impl Store {
         let key = favorite_note_conflict_key(original_id, body_full_md5)?;
         self.clear_runtime(account, &key)
     }
+
+    /// List all stored conflict-copy dedup records for `account` (reads only).
+    pub fn list_favorite_note_conflicts(
+        &self,
+        account: &str,
+    ) -> Result<Vec<FavoriteNoteConflictRecord>> {
+        self.control(account, |db| {
+            let mut query =
+                db.prepare("SELECT value FROM runtime WHERE key>=?1 AND key<?2 ORDER BY rowid")?;
+            let rows = query.query_map(
+                params![FAVORITE_NOTE_CONFLICT_PREFIX, FAVORITE_NOTE_CONFLICT_END],
+                |row| row.get::<_, Vec<u8>>(0),
+            )?;
+            let mut records = Vec::new();
+            for raw in rows {
+                let raw = raw?;
+                if let Ok(record) = serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) {
+                    records.push(record);
+                }
+            }
+            Ok(records)
+        })
+    }
+
+    /// Number of conflict-copy dedup records currently stored for `account`
+    /// (reads only).
+    pub fn favorite_note_conflict_count(&self, account: &str) -> Result<usize> {
+        self.control(account, |db| {
+            let count: i64 = db.query_row(
+                "SELECT COUNT(*) FROM runtime WHERE key>=?1 AND key<?2",
+                params![FAVORITE_NOTE_CONFLICT_PREFIX, FAVORITE_NOTE_CONFLICT_END],
+                |row| row.get(0),
+            )?;
+            Ok(usize::try_from(count).unwrap_or(0))
+        })
+    }
+
+    /// Remove every conflict-copy dedup record for `account` whose expiry is
+    /// at or before `now` (Unix seconds), plus any unreadable entry under this
+    /// prefix. Takes no write lock when nothing is expired. Returns the number
+    /// of records removed.
+    pub fn sweep_expired_favorite_note_conflicts(&self, account: &str, now: i64) -> Result<usize> {
+        self.control(account, |db| {
+            let expired: Vec<String> = {
+                let mut query =
+                    db.prepare("SELECT key,value FROM runtime WHERE key>=?1 AND key<?2")?;
+                let rows = query.query_map(
+                    params![FAVORITE_NOTE_CONFLICT_PREFIX, FAVORITE_NOTE_CONFLICT_END],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                )?;
+                let mut keys = Vec::new();
+                for entry in rows {
+                    let (key, raw) = entry?;
+                    let expired = match serde_json::from_slice::<FavoriteNoteConflictRecord>(&raw) {
+                        Ok(record) => record.is_expired(now),
+                        Err(_) => true,
+                    };
+                    if expired {
+                        keys.push(key);
+                    }
+                }
+                keys
+            };
+            if expired.is_empty() {
+                return Ok(0);
+            }
+            let tx = db.transaction()?;
+            let mut removed = 0;
+            for key in expired {
+                removed += tx.execute("DELETE FROM runtime WHERE key=?1", [key])?;
+            }
+            tx.commit()?;
+            Ok(removed)
+        })
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runtime_keys::{runtime_kind, RuntimeLookup};
-
-    fn md5(n: u32) -> String {
-        format!("{n:032x}")
-    }
-
-    fn fixture() -> (tempfile::TempDir, Store) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("data")).unwrap();
-        store.create_account("one").unwrap();
-        store.create_account("two").unwrap();
-        (dir, store)
-    }
-
-    #[test]
-    fn roundtrip_validation_clear_and_account_isolation() {
-        let (_dir, store) = fixture();
-        let digest = md5(0xabcdef);
-        let record = FavoriteNoteConflictRecord {
-            local_id: 14,
-            source_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
-        };
-        assert_eq!(
-            store.favorite_note_conflict("one", 7, &digest).unwrap(),
-            None
-        );
-        store
-            .put_favorite_note_conflict("one", 7, &digest, &record)
-            .unwrap();
-        assert_eq!(
-            store.favorite_note_conflict("one", 7, &digest).unwrap(),
-            Some(record.clone())
-        );
-        // Distinct note ID, distinct digest, and distinct account stay separate.
-        assert_eq!(
-            store.favorite_note_conflict("one", 8, &digest).unwrap(),
-            None
-        );
-        assert_eq!(
-            store.favorite_note_conflict("one", 7, &md5(2)).unwrap(),
-            None
-        );
-        assert_eq!(
-            store.favorite_note_conflict("two", 7, &digest).unwrap(),
-            None
-        );
-
-        store
-            .clear_favorite_note_conflict("one", 7, &digest)
-            .unwrap();
-        assert_eq!(
-            store.favorite_note_conflict("one", 7, &digest).unwrap(),
-            None
-        );
-
-        // Invalid keys and values are refused.
-        assert!(store.favorite_note_conflict("one", 0, &digest).is_err());
-        assert!(store
-            .favorite_note_conflict("one", 7, "not-an-md5")
-            .is_err());
-        assert!(store
-            .favorite_note_conflict("one", 7, &digest.to_uppercase())
-            .is_err());
-        assert!(store
-            .put_favorite_note_conflict(
-                "one",
-                7,
-                &digest,
-                &FavoriteNoteConflictRecord {
-                    local_id: 0,
-                    source_id: "abc".into(),
-                }
-            )
-            .is_err());
-        assert!(store
-            .put_favorite_note_conflict(
-                "one",
-                7,
-                &digest,
-                &FavoriteNoteConflictRecord {
-                    local_id: 1,
-                    source_id: String::new(),
-                }
-            )
-            .is_err());
-    }
-
-    #[test]
-    fn per_account_cap_evicts_oldest_without_touching_other_runtime_keys() {
-        let (_dir, store) = fixture();
-        store.put_runtime("one", "desired", b"connected").unwrap();
-        let total = MAX_FAVORITE_NOTE_CONFLICTS as u32 + 5;
-        for index in 1..=total {
-            let record = FavoriteNoteConflictRecord {
-                local_id: i64::from(index),
-                source_id: format!("src_{index:028}"),
-            };
-            store
-                .put_favorite_note_conflict("one", 7, &md5(index), &record)
-                .unwrap();
-        }
-        // The oldest 5 records were evicted; the newest MAX_FAVORITE_NOTE_CONFLICTS remain.
-        for index in 1..=5 {
-            assert_eq!(
-                store.favorite_note_conflict("one", 7, &md5(index)).unwrap(),
-                None,
-                "oldest record {index} should have been evicted"
-            );
-        }
-        for index in 6..=total {
-            assert_eq!(
-                store
-                    .favorite_note_conflict("one", 7, &md5(index))
-                    .unwrap()
-                    .map(|r| r.local_id),
-                Some(i64::from(index)),
-                "recent record {index} should be kept"
-            );
-        }
-        // Unrelated runtime notes were not touched.
-        assert_eq!(
-            store.runtime("one", "desired").unwrap().as_deref(),
-            Some(b"connected".as_slice())
-        );
-
-        // Overwriting an existing key refreshes its recency under a small cap.
-        let rec = |id: i64| FavoriteNoteConflictRecord {
-            local_id: id,
-            source_id: format!("s{id}"),
-        };
-        store
-            .put_favorite_note_conflict_capped("two", 1, &md5(1), &rec(1), 2)
-            .unwrap();
-        store
-            .put_favorite_note_conflict_capped("two", 1, &md5(2), &rec(2), 2)
-            .unwrap();
-        // Refresh key 1 so key 2 becomes the oldest.
-        store
-            .put_favorite_note_conflict_capped("two", 1, &md5(1), &rec(10), 2)
-            .unwrap();
-        store
-            .put_favorite_note_conflict_capped("two", 1, &md5(3), &rec(3), 2)
-            .unwrap();
-        assert_eq!(
-            store.favorite_note_conflict("two", 1, &md5(1)).unwrap(),
-            Some(rec(10))
-        );
-        assert_eq!(
-            store.favorite_note_conflict("two", 1, &md5(2)).unwrap(),
-            None
-        );
-        assert_eq!(
-            store.favorite_note_conflict("two", 1, &md5(3)).unwrap(),
-            Some(rec(3))
-        );
-    }
-
-    #[test]
-    fn conflict_key_is_registered_audited_and_aged_by_retention() {
-        let (_dir, store) = fixture();
-        let digest = md5(42);
-        let key = favorite_note_conflict_key(7, &digest).unwrap();
-        assert!(matches!(
-            runtime_kind(&key),
-            RuntimeLookup::Kind(kind) if kind.prefix == FAVORITE_NOTE_CONFLICT_PREFIX
-        ));
-        store
-            .put_favorite_note_conflict(
-                "one",
-                7,
-                &digest,
-                &FavoriteNoteConflictRecord {
-                    local_id: 9,
-                    source_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
-                },
-            )
-            .unwrap();
-        let audit = store.control("one", |db| crate::audit_runtime(db)).unwrap();
-        assert_eq!(audit.unknown_rows, 0);
-        assert_eq!(audit.malformed_rows, 0);
-        assert_eq!(audit.oversized_rows, 0);
-
-        let settle = |now: i64| {
-            let mut after = 0;
-            for _ in 0..1000 {
-                let step = store.retention_step("one", now, after).unwrap();
-                after = step.runtime_after;
-                if !step.more {
-                    return;
-                }
-            }
-            panic!("retention did not settle");
-        };
-        let day = 86_400;
-        let now = crate::unix_seconds();
-        settle(now);
-        settle(now + 29 * day);
-        assert!(store
-            .favorite_note_conflict("one", 7, &digest)
-            .unwrap()
-            .is_some());
-        settle(now + 32 * day);
-        assert!(store
-            .favorite_note_conflict("one", 7, &digest)
-            .unwrap()
-            .is_none());
-    }
-}
+#[path = "favorite_conflicts_tests.rs"]
+mod tests;

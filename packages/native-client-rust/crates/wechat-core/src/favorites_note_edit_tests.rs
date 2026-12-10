@@ -482,16 +482,32 @@ fn with_tag(xml: &str, tag_id: u32, tag_name: &str) -> String {
     )
 }
 
-/// A core whose profile holds favorite `NOTE_ID` of `kind` with `xml`.
-async fn fixture(
+const START_TIME: i64 = 1_800_000_000;
+
+/// A core whose profile holds favorite `NOTE_ID` of `kind` with `xml`, driven
+/// by an injectable Unix-seconds clock starting at [`START_TIME`].
+async fn fixture_with_clock(
     kind: i32,
     xml: String,
     answers: Vec<Answer>,
-) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) {
+) -> (
+    tempfile::TempDir,
+    Arc<Core>,
+    Arc<Server>,
+    Arc<std::sync::atomic::AtomicI64>,
+) {
     let temporary = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
     let server = Arc::new(Server::default());
-    let core = Core::with_upstream(store.clone(), None, server.clone()).unwrap();
+    let clock = Arc::new(std::sync::atomic::AtomicI64::new(START_TIME));
+    let clock_fn = clock.clone();
+    let core = Core::with_upstream_and_clock(
+        store.clone(),
+        None,
+        server.clone(),
+        Arc::new(move || clock_fn.load(Ordering::SeqCst)),
+    )
+    .unwrap();
     core.create_account("one").unwrap();
     let mut accepted = state();
     accepted.database_password = vec![7; 32];
@@ -520,6 +536,16 @@ async fn fixture(
         .unwrap();
     server.sent.lock().unwrap().clear();
     *server.answers.lock().unwrap() = answers.into();
+    (temporary, core, server, clock)
+}
+
+/// A core whose profile holds favorite `NOTE_ID` of `kind` with `xml`.
+async fn fixture(
+    kind: i32,
+    xml: String,
+    answers: Vec<Answer>,
+) -> (tempfile::TempDir, Arc<Core>, Arc<Server>) {
+    let (temporary, core, server, _clock) = fixture_with_clock(kind, xml, answers).await;
     (temporary, core, server)
 }
 

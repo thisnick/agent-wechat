@@ -21,6 +21,7 @@
 //! | Sync, metadata and media writeback operations | unfinished | - | 30 days after finishing; ID retired |
 //! | Calls | active | session and action IDs | kept: calls are rare and IDs guard against reuse |
 //! | Duplicate guards and phase markers in `runtime` (see [`aged_runtime`]) | 30 days, and while their owning batch, metadata receipt, group or contact change is unfinished | - | after 30 days |
+//! | Temporary note conflict-copy dedup records (`favorite-note-conflict:` in `runtime`, at most 64 per account; holds only operational IDs, body digest and timestamps, never note text) | 1 hour after the copy is confirmed with a server ID, or up to 24 hours from creation while pending | - | immediately if the copy row disappears or is permanently refused, on expiry sweep (start-up, note edit start, Favorites sync end), or after 7 days by retention |
 //! | Raw replies, applied control bytes, login idempotency keys, superseded login journals and call diagnostics in `runtime` | 7 days (applied controls stay forever when skipped or referenced by recall evidence; login keys stay while their login is active) | - | after 7 days |
 //! | Metadata receipts and hydration checkpoints in `runtime` | while their request is pending | - | once it finishes |
 //! | Login QR images in `runtime` | while their login operation is active | - | once it finishes |

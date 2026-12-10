@@ -499,6 +499,12 @@ fn recovery_and_clean_up_with_nothing_to_do_take_no_write_lock() {
     store.retry_blocked("a").unwrap();
     assert_eq!(store.recover_uncertain_sends("a").unwrap(), 0);
     assert_eq!(store.recover_media_jobs("a").unwrap(), 0);
+    assert_eq!(
+        store
+            .sweep_expired_favorite_note_conflicts("a", now)
+            .unwrap(),
+        0
+    );
     store.recover_call_sessions("a").unwrap();
     assert!(!store.retention_step("a", now, 0).unwrap().more);
     // Touched within the day, and missing.

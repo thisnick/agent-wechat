@@ -128,6 +128,7 @@ enum EditStep {
     /// The conflict copy's CGI 401 reply was lost: run one sync and look the
     /// copy up by its `source_id`.
     UnknownConflictCopy {
+        body_full_md5: String,
         source_id: String,
     },
 }
@@ -209,10 +210,19 @@ impl Core {
                             sync_marker.store(true, Ordering::Release);
                             core.confirm_note_edit(&account, fence, id, identity).await
                         }
-                        EditStep::UnknownConflictCopy { source_id } => {
+                        EditStep::UnknownConflictCopy {
+                            body_full_md5,
+                            source_id,
+                        } => {
                             sync_marker.store(true, Ordering::Release);
-                            core.confirm_conflict_copy(&account, fence, id, source_id)
-                                .await
+                            core.confirm_conflict_copy(
+                                &account,
+                                fence,
+                                id,
+                                body_full_md5,
+                                source_id,
+                            )
+                            .await
                         }
                     }
                 }
@@ -344,6 +354,8 @@ impl Core {
         text: &str,
         sent: &AtomicBool,
     ) -> Result<EditStep> {
+        self.store
+            .sweep_expired_favorite_note_conflicts(account, self.now_unix())?;
         // Refuse an edit whose result could not be stored, or for a missing or
         // non-note favorite, before talking to WeChat.
         let (location, keys) = self.profile_location_keys(account)?;
