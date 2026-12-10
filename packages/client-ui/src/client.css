@@ -966,7 +966,7 @@ input:focus-visible {
   line-height: 1.55;
   margin: 8px 0 16px;
 }
-.group-settings button:not(.text-button):not(.group-toggle):not(.member-button) {
+.group-settings button:not(.text-button):not(.group-toggle):not(.member-button):not(.group-qr-row) {
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 7px 10px;

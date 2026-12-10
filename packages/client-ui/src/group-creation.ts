@@ -61,6 +61,7 @@ export type GroupAction =
   | { action: "create"; members: string[]; name?: string }
   | { action: "rename"; groupId: string; name: string }
   | { action: "leave" | "clear_announcement"; groupId: string }
+  | { action: "set_announcement"; groupId: string; text: string }
   | {
       action: "add_members" | "remove_members";
       groupId: string;
@@ -82,7 +83,10 @@ export function validGroupReceipt(value: unknown, target: string): value is Grou
   const input = receipt.input;
   if (typeof receipt.key !== "string" || !receipt.key || receipt.key.length > 200 || /[\r\n]/.test(receipt.key) || !input || typeof input !== "object")
     return false;
-  if (!["create", "rename", "leave", "add_members", "remove_members", "my_name", "clear_announcement", "mute", "pin"].includes(input.action)) return false;
+  if (
+    !["create", "rename", "leave", "add_members", "remove_members", "my_name", "set_announcement", "clear_announcement", "mute", "pin"].includes(input.action)
+  )
+    return false;
   if (input.action === "create" ? target !== "create" : input.groupId !== target) return false;
   if (["create", "add_members", "remove_members"].includes(input.action) && !("members" in input)) return false;
   if (
@@ -94,6 +98,7 @@ export function validGroupReceipt(value: unknown, target: string): value is Grou
     (input.action === "create" && input.name !== undefined && typeof input.name !== "string") ||
     (input.action === "rename" && typeof input.name !== "string") ||
     (input.action === "my_name" && typeof input.displayName !== "string") ||
+    (input.action === "set_announcement" && typeof input.text !== "string") ||
     (input.action === "mute" && typeof input.muted !== "boolean") ||
     (input.action === "pin" && typeof input.pinned !== "boolean")
   )
@@ -129,7 +134,13 @@ export const groupEnded = (operation?: NativeOperation): boolean => {
 /** These admission errors prove the change was never submitted to WeChat, so
  * its receipt can be cleared. A lost response, conflict or server error stays
  * recoverable with the same key. */
-const admissionCodes = ["ordinary_contact_required", "ordinary_group_required"];
+const admissionCodes = [
+  "ordinary_contact_required",
+  "ordinary_group_required",
+  "group_contact_unavailable",
+  "group_state_incomplete",
+  "contact_snapshot_unavailable",
+];
 const pinAdmissionCodes = [...admissionCodes, "ordinary_thread_required", "thread_session_unavailable", "thread_pinning_unavailable"];
 const refusedBeforeAdmission = (error: unknown, action: GroupAction["action"]): boolean =>
   error instanceof NativeApiError &&
@@ -259,6 +270,8 @@ export class GroupMutations {
         return await client.removeGroupMembers(account, request.groupId, request.members, key, signal);
       case "my_name":
         return await client.setMyGroupName(account, request.groupId, request.displayName, key, signal);
+      case "set_announcement":
+        return await client.publishGroupAnnouncement(account, request.groupId, request.text, key, signal);
       case "clear_announcement":
         return await client.clearGroupAnnouncement(account, request.groupId, key, signal);
       case "mute":

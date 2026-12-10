@@ -910,3 +910,147 @@ fn contact_labels_are_kept_and_a_contacts_labels_come_back_through_sync() {
         .unwrap();
     assert_eq!(synced["commands"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn group_remark_save_to_contacts_announcement_and_qr_code_round_trip() {
+    let scratch = wechat_platform::private_tempdir("simulator-group-extras-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let state = authorization("personal", session.generation, device()).unwrap();
+    let send_group = |rpc: wechat_protocol::GroupRpc| -> Vec<u8> {
+        let raw = engine
+            .request(Request::GroupMutation {
+                session: session.clone(),
+                request: rpc,
+            })
+            .unwrap();
+        serde_json::from_value(raw).unwrap()
+    };
+
+    let create_rpcs = wechat_protocol::group_mutation_requests(
+        &state,
+        &wechat_protocol::GroupMutation::Create {
+            members: vec!["sim_mei".into(), "sim_daniel".into()],
+            name: Some("Weekend Trail Crew".into()),
+        },
+        false,
+    )
+    .unwrap();
+    let create_reply = send_group(create_rpcs.into_iter().next().unwrap());
+    let room = wechat_protocol::observed_created_group(&create_reply).unwrap();
+
+    let remark_of = |raw: &[u8]| -> String {
+        let fields = p::decode(raw).unwrap();
+        let inner = p::decode(p::data(&fields, 10).unwrap()).unwrap();
+        String::from_utf8(p::data(&inner, 1).unwrap().to_vec()).unwrap()
+    };
+    let flags_of = |raw: &[u8]| -> u64 { p::scalar(&p::decode(raw).unwrap(), 8).unwrap() };
+
+    let before = refreshed_contact(&engine, &session, &room);
+    assert_eq!(remark_of(&before.raw), "");
+    assert_eq!(flags_of(&before.raw) & 1, 0);
+
+    // Set private group remark.
+    let remark_rpc = wechat_protocol::group_contact_request(
+        &before,
+        &wechat_protocol::GroupMutation::Remark {
+            group_id: room.clone(),
+            remark: "Bay Area Hikes".into(),
+        },
+    )
+    .unwrap();
+    let remark_reply = send_group(remark_rpc.clone());
+    assert!(
+        wechat_protocol::decode_group_mutation(&remark_rpc, &remark_reply, &[])
+            .unwrap()
+            .accepted
+    );
+    let after_remark = refreshed_contact(&engine, &session, &room);
+    assert_eq!(remark_of(&after_remark.raw), "Bay Area Hikes");
+    assert_eq!(flags_of(&after_remark.raw) & 1, 0);
+
+    // Save to contacts preserves the remark and sets bit 0x1.
+    let save_rpc = wechat_protocol::group_contact_request(
+        &after_remark,
+        &wechat_protocol::GroupMutation::SaveToContacts {
+            group_id: room.clone(),
+            saved: true,
+        },
+    )
+    .unwrap();
+    let save_reply = send_group(save_rpc.clone());
+    assert!(
+        wechat_protocol::decode_group_mutation(&save_rpc, &save_reply, &[])
+            .unwrap()
+            .accepted
+    );
+    let after_save = refreshed_contact(&engine, &session, &room);
+    assert_eq!(remark_of(&after_save.raw), "Bay Area Hikes");
+    assert_eq!(flags_of(&after_save.raw) & 1, 1);
+
+    // Clear remark preserves saved-to-contacts bit.
+    let clear_remark_rpc = wechat_protocol::group_contact_request(
+        &after_save,
+        &wechat_protocol::GroupMutation::Remark {
+            group_id: room.clone(),
+            remark: String::new(),
+        },
+    )
+    .unwrap();
+    send_group(clear_remark_rpc);
+    let after_clear = refreshed_contact(&engine, &session, &room);
+    assert_eq!(remark_of(&after_clear.raw), "");
+    assert_eq!(flags_of(&after_clear.raw) & 1, 1);
+
+    // Publish and read back an announcement, then clear it.
+    let source = wechat_protocol::group_announcement_source_id(&room, &state.own_username, 123_456);
+    let data = "0123456789abcdef0123456789abcdef";
+    let announce_rpc = wechat_protocol::group_announcement_request(
+        &state,
+        &wechat_protocol::GroupMutation::SetAnnouncement {
+            group_id: room.clone(),
+            text: "Saturday loop starts at 8:00am.".into(),
+        },
+        1_700_000_500,
+        &source,
+        data,
+    )
+    .unwrap();
+    let announce_reply = send_group(announce_rpc.clone());
+    assert!(
+        wechat_protocol::decode_group_mutation(&announce_rpc, &announce_reply, &[])
+            .unwrap()
+            .accepted
+    );
+    let detail_raw: Vec<u8> = serde_json::from_value(
+        engine
+            .request(Request::GroupDetail {
+                session: session.clone(),
+                room: room.clone(),
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let detail = wechat_protocol::decode_group_detail(&detail_raw, &room).unwrap();
+    assert_eq!(detail.announcement, "Saturday loop starts at 8:00am.");
+
+    // Group QR code returns a valid synthetic PNG for joined groups and rejects non-groups.
+    let qr_raw: Vec<u8> = serde_json::from_value(
+        engine
+            .request(Request::GroupQrCode {
+                session: session.clone(),
+                room: room.clone(),
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let qr = wechat_protocol::decode_group_qr_code(&qr_raw).unwrap();
+    assert!(qr.image.starts_with(b"\x89PNG"));
+    assert!(qr.url.is_none());
+    assert!(engine
+        .request(Request::GroupQrCode {
+            session: session.clone(),
+            room: "sim_mei".into(),
+        })
+        .is_err());
+}
