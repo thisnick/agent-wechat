@@ -224,7 +224,7 @@ function parseTagAt(html: string, start: number): ParsedTag | null {
         if (pos < len && html[pos] === quote) pos += 1;
       } else {
         const valueStart = pos;
-        while (pos < len && !/[\s>]/.test(html[pos])) pos += 1;
+        while (pos < len && !/[\s>]/.test(html[pos]) && !(html[pos] === "/" && html[pos + 1] === ">")) pos += 1;
         attrValue = html.slice(valueStart, pos);
       }
     }
@@ -235,15 +235,14 @@ function parseTagAt(html: string, start: number): ParsedTag | null {
   return null;
 }
 
-function findRawCloseTag(html: string, tagName: string, fromIndex: number): number {
-  const lower = html.toLowerCase();
+function findRawCloseTag(html: string, htmlLower: string, tagName: string, fromIndex: number): number {
   const needle = `</${tagName}`;
   let searchFrom = fromIndex;
-  while (searchFrom < lower.length) {
-    const idx = lower.indexOf(needle, searchFrom);
+  while (searchFrom < htmlLower.length) {
+    const idx = htmlLower.indexOf(needle, searchFrom);
     if (idx < 0) return html.length;
     const after = idx + needle.length;
-    const nextChar = lower[after];
+    const nextChar = htmlLower[after];
     if (nextChar === ">" || (nextChar !== undefined && /\s/.test(nextChar))) {
       const end = html.indexOf(">", after);
       return end >= 0 ? end + 1 : html.length;
@@ -256,13 +255,11 @@ function findRawCloseTag(html: string, tagName: string, fromIndex: number): numb
 type StackFrame =
   | { kind: "root"; children: SafeNoteNode[] }
   | { kind: "element"; tag: SafeNoteTag; node: Extract<SafeNoteNode, { kind: "element" }> }
-  | { kind: "transparent"; tag: string }
-  | { kind: "skip"; tag: string };
+  | { kind: "transparent"; tag: string };
 
 function pushChild(stack: StackFrame[], node: SafeNoteNode): void {
   for (let i = stack.length - 1; i >= 0; i -= 1) {
     const frame = stack[i];
-    if (frame.kind === "skip") return;
     if (frame.kind === "element") {
       frame.node.children.push(node);
       return;
@@ -274,9 +271,10 @@ function pushChild(stack: StackFrame[], node: SafeNoteNode): void {
   }
 }
 
-function isSkipping(stack: readonly StackFrame[]): boolean {
-  for (let i = stack.length - 1; i >= 0; i -= 1) {
-    if (stack[i].kind === "skip") return true;
+function isInAnchor(stack: readonly StackFrame[]): boolean {
+  for (let i = stack.length - 1; i >= 1; i -= 1) {
+    const frame = stack[i];
+    if (frame.kind === "element" && frame.tag === "a") return true;
   }
   return false;
 }
@@ -306,20 +304,57 @@ function containsVisibleContent(nodes: readonly SafeNoteNode[]): boolean {
   return false;
 }
 
+/** True when a sanitized node list contains an inline attachment placeholder at any depth. */
+export function containsSafeNoteAttachment(nodes: readonly SafeNoteNode[]): boolean {
+  for (const node of nodes) {
+    if (node.kind === "attachment") return true;
+    if (node.kind === "element" && containsSafeNoteAttachment(node.children)) return true;
+  }
+  return false;
+}
+
+/** Resolve the rendered HTML tag for a sanitized element, avoiding interactive/block nesting inside `<a>`/`<p>`. */
+export function resolvedSafeNoteTag(node: Extract<SafeNoteNode, { kind: "element" }>): SafeNoteTag {
+  const hasAttachment = containsSafeNoteAttachment(node.children);
+  if (node.tag === "p" && hasAttachment) return "div";
+  if (node.tag === "a" && (!node.href || hasAttachment)) return "span";
+  return node.tag;
+}
+
 type HtmlParseContext = {
   html: string;
+  htmlLower: string;
   stack: StackFrame[];
+  skipStack: string[];
+  skipTagCounts: Map<string, number>;
   byHtmlId: ReadonlyMap<string, FavoriteDataItem>;
   referencedHtmlIds: Set<string>;
   referencedDataIds: Set<string>;
   nodeCount: number;
 };
 
+function pushSkip(ctx: HtmlParseContext, tagName: string): void {
+  ctx.skipStack.push(tagName);
+  ctx.skipTagCounts.set(tagName, (ctx.skipTagCounts.get(tagName) ?? 0) + 1);
+}
+
+function closeSkip(ctx: HtmlParseContext, tagName: string): void {
+  if (!ctx.skipTagCounts.get(tagName)) return;
+  while (ctx.skipStack.length > 0) {
+    const popped = ctx.skipStack.pop();
+    if (popped === undefined) break;
+    const remaining = (ctx.skipTagCounts.get(popped) ?? 1) - 1;
+    if (remaining > 0) ctx.skipTagCounts.set(popped, remaining);
+    else ctx.skipTagCounts.delete(popped);
+    if (popped === tagName) break;
+  }
+}
+
 function applyOpenTag(ctx: HtmlParseContext, tag: ParsedTag, pos: number): number {
-  const { html, stack, byHtmlId, referencedHtmlIds, referencedDataIds } = ctx;
-  if (isSkipping(stack)) {
-    if (RAW_TEXT_TAGS.has(tag.name) && !tag.selfClosing) return findRawCloseTag(html, tag.name, pos);
-    if (!tag.selfClosing && !VOID_TAGS.has(tag.name) && stack.length < MAX_DEPTH) stack.push({ kind: "skip", tag: tag.name });
+  const { html, htmlLower, stack, byHtmlId, referencedHtmlIds, referencedDataIds } = ctx;
+  if (ctx.skipStack.length > 0) {
+    if (RAW_TEXT_TAGS.has(tag.name) && !tag.selfClosing) return findRawCloseTag(html, htmlLower, tag.name, pos);
+    if (!tag.selfClosing && !VOID_TAGS.has(tag.name)) pushSkip(ctx, tag.name);
     return pos;
   }
 
@@ -331,13 +366,13 @@ function applyOpenTag(ctx: HtmlParseContext, tag: ParsedTag, pos: number): numbe
       ctx.nodeCount += 1;
       pushChild(stack, { kind: "attachment", htmlId: attachment.htmlId, dataId: attachment.item.dataId });
     }
-    if (!tag.selfClosing && !VOID_TAGS.has(tag.name) && stack.length < MAX_DEPTH) stack.push({ kind: "skip", tag: tag.name });
+    if (!tag.selfClosing && !VOID_TAGS.has(tag.name)) pushSkip(ctx, tag.name);
     return pos;
   }
 
   if (STRIPPED_SUBTREE_TAGS.has(tag.name)) {
-    if (RAW_TEXT_TAGS.has(tag.name) && !tag.selfClosing) return findRawCloseTag(html, tag.name, pos);
-    if (!tag.selfClosing && !VOID_TAGS.has(tag.name) && stack.length < MAX_DEPTH) stack.push({ kind: "skip", tag: tag.name });
+    if (RAW_TEXT_TAGS.has(tag.name) && !tag.selfClosing) return findRawCloseTag(html, htmlLower, tag.name, pos);
+    if (!tag.selfClosing && !VOID_TAGS.has(tag.name)) pushSkip(ctx, tag.name);
     return pos;
   }
 
@@ -357,7 +392,7 @@ function applyOpenTag(ctx: HtmlParseContext, tag: ParsedTag, pos: number): numbe
     const safeTag = tag.name as SafeNoteTag;
     if (safeTag === "a") {
       const href = safeNoteHref(tag.attrs.href);
-      if (!href) {
+      if (!href || isInAnchor(stack)) {
         if (!tag.selfClosing && stack.length < MAX_DEPTH) stack.push({ kind: "transparent", tag: tag.name });
         return pos;
       }
@@ -385,6 +420,8 @@ function applyOpenTag(ctx: HtmlParseContext, tag: ParsedTag, pos: number): numbe
  */
 export function parseFavoriteNoteHtml(rawHtml: string, dataItems: readonly FavoriteDataItem[]): ParsedFavoriteNoteHtml {
   const html = rawHtml.length > MAX_HTML_CHARS ? rawHtml.slice(0, MAX_HTML_CHARS) : rawHtml;
+  const lowered = html.toLowerCase();
+  const htmlLower = lowered.length === html.length ? lowered : html.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
   const visibleAttachments = noteVisibleAttachments({ dataItems: [...dataItems] });
   const byHtmlId = new Map<string, FavoriteDataItem>();
   for (const item of visibleAttachments) {
@@ -394,7 +431,10 @@ export function parseFavoriteNoteHtml(rawHtml: string, dataItems: readonly Favor
   const root: StackFrame = { kind: "root", children: [] };
   const ctx: HtmlParseContext = {
     html,
+    htmlLower,
     stack: [root],
+    skipStack: [],
+    skipTagCounts: new Map<string, number>(),
     byHtmlId,
     referencedHtmlIds: new Set<string>(),
     referencedDataIds: new Set<string>(),
@@ -403,7 +443,7 @@ export function parseFavoriteNoteHtml(rawHtml: string, dataItems: readonly Favor
   let pos = 0;
 
   const appendText = (chunk: string) => {
-    if (!chunk || isSkipping(ctx.stack) || ctx.nodeCount >= MAX_NODES) return;
+    if (!chunk || ctx.skipStack.length > 0 || ctx.nodeCount >= MAX_NODES) return;
     const decoded = decodeHtmlEntities(chunk);
     if (!decoded) return;
     ctx.nodeCount += 1;
@@ -438,6 +478,10 @@ export function parseFavoriteNoteHtml(rawHtml: string, dataItems: readonly Favor
     pos = tag.nextIndex;
 
     if (tag.kind === "close") {
+      if (ctx.skipStack.length > 0) {
+        closeSkip(ctx, tag.name);
+        continue;
+      }
       for (let i = ctx.stack.length - 1; i >= 1; i -= 1) {
         const frame = ctx.stack[i];
         if (frame.kind !== "root" && frame.tag === tag.name) {

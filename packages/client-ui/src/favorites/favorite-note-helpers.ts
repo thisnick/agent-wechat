@@ -222,6 +222,7 @@ export function doesReloadedRichNoteMatchDraft(
   }
   if (!isNoteTextChanged(reloadedText, draftText)) return true;
   if (!expectedTextChanged) return false;
+  if (!attachmentsChanged && !isNoteTextChanged(initialText, reloadedText)) return false;
   return normalizeNoteText(reloadedText) === normalizeNoteText(draftText).trim();
 }
 

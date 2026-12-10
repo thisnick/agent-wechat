@@ -4,7 +4,13 @@ import type { FavoriteDataItem } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
 import { t } from "../i18n.ts";
-import { classifyFavoriteMediaError, isFavoriteAssetCached, resolveFavoriteAssetView, type FavoriteAssetView } from "./favorite-media-store.ts";
+import {
+  classifyFavoriteMediaError,
+  isFavoriteAssetCached,
+  isFavoritePhotoLoading,
+  resolveFavoriteAssetView,
+  type FavoriteAssetView,
+} from "./favorite-media-store.ts";
 import { favoriteTypeLabel } from "./favorites-helpers.ts";
 import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
 import { saveFavoriteAssetToDisk, useFavoriteAssetBlob, useFavoriteItemMedia } from "./use-favorite-media.ts";
@@ -51,8 +57,12 @@ export function FavoritePhotoCard({
   const blob = useFavoriteAssetBlob(connection.favoriteMedia, displayAsset, Boolean(displayAsset));
   const primaryAsset = originalAsset ?? media.thumbnail;
   const primaryView = primaryAsset === originalAsset ? media.originalView : media.thumbnailView;
+  const originalCancelled = Boolean(originalAsset && (originalAsset.state === "cancelled" || media.state.jobs[originalAsset.id]?.state === "cancelled"));
   const originalNeedsTap = Boolean(
-    originalAsset && !isFavoriteAssetCached(originalAsset) && media.originalView.kind === "pending" && originalAsset.autoDownloadAllowed !== true,
+    originalAsset &&
+      !isFavoriteAssetCached(originalAsset) &&
+      media.originalView.kind === "pending" &&
+      (originalAsset.autoDownloadAllowed !== true || originalCancelled),
   );
   const originalDownloading = Boolean(originalAsset && media.originalView.kind === "downloading");
   const originalError =
@@ -123,23 +133,34 @@ export function FavoritePhotoCard({
     );
   }
 
-  const loading = primaryView.kind === "loading" || primaryView.kind === "downloading" || blob.loading;
+  const loading = isFavoritePhotoLoading(media.thumbnail, media.thumbnailView, primaryView, media.state, blob.loading);
+  const loadingView = primaryView.kind === "downloading" ? primaryView : media.thumbnailView.kind === "downloading" ? media.thumbnailView : primaryView;
+  const loadingAsset = loadingView === media.thumbnailView ? media.thumbnail : primaryAsset;
   const activeError = blob.error ?? primaryView.error ?? media.state.error;
   const canRetry = Boolean(blob.error ? blob.error.retryable : primaryView.retryable);
+  function handleRetry() {
+    if (blob.error) {
+      blob.retry();
+    } else if (primaryAsset) {
+      void media.download(primaryAsset);
+    } else {
+      void media.refresh();
+    }
+  }
 
   return (
     <div className="fav-media-placeholder-card" role="status">
       {loading ? (
         <>
           <Loader2 size={18} className="fav-spin" aria-hidden="true" />
-          <span>{primaryView.progress !== undefined ? t("favorites.downloadingPercent", { percent: primaryView.progress }) : t("favorites.loadingPhoto")}</span>
-          {primaryView.canCancel && primaryAsset && (
-            <button type="button" className="fav-subtle-btn" onClick={() => void media.cancel(primaryAsset.id)}>
+          <span>{loadingView.progress !== undefined ? t("favorites.downloadingPercent", { percent: loadingView.progress }) : t("favorites.loadingPhoto")}</span>
+          {loadingView.canCancel && loadingAsset && (
+            <button type="button" className="fav-subtle-btn" onClick={() => void media.cancel(loadingAsset.id)}>
               {t("favorites.cancelDownload")}
             </button>
           )}
         </>
-      ) : primaryView.kind === "pending" && primaryAsset ? (
+      ) : !blob.error && primaryView.kind === "pending" && primaryAsset ? (
         <>
           <FavoriteTypeIcon type="image" size={20} />
           <button type="button" className="fav-subtle-btn" onClick={() => void media.download(primaryAsset)}>
@@ -150,8 +171,8 @@ export function FavoritePhotoCard({
         <>
           <ImageOff size={20} aria-hidden="true" />
           <span className="fav-media-error-text">{activeError?.message || t("favorites.mediaFailed")}</span>
-          {canRetry && primaryAsset && (
-            <button type="button" className="fav-subtle-btn" onClick={() => void media.download(primaryAsset)}>
+          {canRetry && (
+            <button type="button" className="fav-subtle-btn" onClick={handleRetry}>
               <RotateCw size={12} aria-hidden="true" />
               <span>{t("favorites.retry")}</span>
             </button>
@@ -250,10 +271,17 @@ export function FavoriteVideoCard({
   const downloading = media.originalView.kind === "downloading";
 
   function handlePlayClick() {
-    if (!originalAsset) return;
+    if (!originalAsset) {
+      if (media.state.error?.retryable) void media.refresh();
+      return;
+    }
     setPlayError("");
     setSaveError("");
     setWantsPlay(true);
+    if (videoReady && videoBlob.error) {
+      videoBlob.retry();
+      return;
+    }
     if (!videoReady && (media.originalView.kind === "pending" || (media.originalView.kind === "failed" && media.originalView.retryable))) {
       void media.download(originalAsset);
     }
@@ -313,10 +341,11 @@ export function FavoriteVideoCard({
           progress={media.originalView.progress}
           canCancel={Boolean(media.originalView.canCancel && originalAsset)}
           errorMessage={posterErrorMessage}
-          canRetry={Boolean((terminalError?.retryable || videoBlob.error?.retryable) && originalAsset)}
+          canRetry={Boolean(terminalError?.retryable || (videoReady && videoBlob.error?.retryable && originalAsset))}
           playDisabled={!originalAsset && media.state.loaded}
           onPlay={handlePlayClick}
           onCancel={() => {
+            setWantsPlay(false);
             if (originalAsset) void media.cancel(originalAsset.id);
           }}
         />
@@ -436,7 +465,15 @@ export function FavoriteFileCard({
                 <span>{view.progress !== undefined ? `${view.progress}%` : t("favorites.downloadingFile")}</span>
               </span>
               {(view.canCancel || view.cancelling) && (
-                <button type="button" className="fav-subtle-btn" disabled={view.cancelling} onClick={() => void media.cancel(original.id)}>
+                <button
+                  type="button"
+                  className="fav-subtle-btn"
+                  disabled={view.cancelling}
+                  onClick={() => {
+                    setSaveWhenReady(false);
+                    void media.cancel(original.id);
+                  }}
+                >
                   {view.cancelling ? t("favorites.cancellingDownload") : t("favorites.cancelDownload")}
                 </button>
               )}

@@ -276,7 +276,7 @@ export function FavoriteNoteEditor({
   }
 
   const saveLabel = uploadProgress
-    ? t("favorites.uploadingAttachment", { uploaded: uploadProgress.uploaded, total: uploadProgress.total })
+    ? t("favorites.uploadingAttachment", { uploaded: Math.min(uploadProgress.uploaded + 1, uploadProgress.total), total: uploadProgress.total })
     : busy
       ? t("favorites.saving")
       : t("accountSettings.save");

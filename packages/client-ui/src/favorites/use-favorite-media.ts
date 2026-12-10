@@ -55,7 +55,8 @@ export function useFavoriteItemMedia(
   const enabled = options.enabled !== false && Boolean(dataId);
   const autoDownload = options.autoDownload === true;
   const noteBody = options.noteBody === true;
-  const entry: FavoriteItemMediaEntry | null = enabled && dataId ? store.entry(account, favoriteId, dataId) : null;
+  useSyncExternalStore(store.subscribeInvalidation, () => (enabled && dataId ? store.invalidationRevision(account, favoriteId) : 0));
+  const entry: FavoriteItemMediaEntry | null = enabled && dataId && !store.isClosed() ? store.entry(account, favoriteId, dataId) : null;
 
   const state = useSyncExternalStore(entry ? entry.subscribe : NOOP_SUBSCRIBE, entry ? entry.snapshot : EMPTY_SNAPSHOT);
 
@@ -113,31 +114,37 @@ export type UseFavoriteAssetBlobResult = {
   contentType: string;
   loading: boolean;
   error: FavoriteMediaErrorInfo | null;
+  retry: () => void;
 };
 
 /** Acquire a ref-counted Blob URL for one cached favorite media asset, releasing on unmount. */
 export function useFavoriteAssetBlob(store: FavoriteMediaStore, asset: MediaAsset | undefined, enabled = true): UseFavoriteAssetBlobResult {
   const cachedAsset = enabled && isFavoriteAssetCached(asset) ? asset : undefined;
   const key = cachedAsset ? favoriteAssetBlobKey(cachedAsset) : "";
+  const revision = useSyncExternalStore(store.subscribeInvalidation, () =>
+    cachedAsset ? store.invalidationRevision(cachedAsset.accountId, cachedAsset.favoriteId) : 0,
+  );
+  const [retryNonce, setRetryNonce] = useState(0);
+  const loadKey = key ? `${key}#${revision}#${retryNonce}` : "";
   const assetRef = useRef(cachedAsset);
   assetRef.current = cachedAsset;
-  const initial = cachedAsset ? store.peekBlob(cachedAsset) : undefined;
-  const [value, setValue] = useState<FavoriteMediaBlobValue | undefined>(initial);
-  const [loading, setLoading] = useState<boolean>(Boolean(cachedAsset && !initial));
+  const peeked = cachedAsset ? store.peekBlob(cachedAsset) : undefined;
+  const [value, setValue] = useState<FavoriteMediaBlobValue | undefined>(peeked);
+  const [loading, setLoading] = useState<boolean>(Boolean(cachedAsset && !peeked));
   const [error, setError] = useState<FavoriteMediaErrorInfo | null>(null);
 
   useEffect(() => {
-    const target = key ? assetRef.current : undefined;
-    if (!target) {
+    const target = loadKey ? assetRef.current : undefined;
+    if (!target || store.isClosed()) {
       setValue(undefined);
       setLoading(false);
       setError(null);
       return;
     }
-    const peeked = store.peekBlob(target);
-    setValue(peeked);
+    const currentPeek = store.peekBlob(target);
+    setValue(currentPeek);
     setError(null);
-    setLoading(!peeked);
+    setLoading(!currentPeek);
     let active = true;
     const lease = store.acquireBlob(target);
     void lease.ready
@@ -149,7 +156,10 @@ export function useFavoriteAssetBlob(store: FavoriteMediaStore, asset: MediaAsse
       })
       .catch((err) => {
         if (!active) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setLoading(false);
+          return;
+        }
         setLoading(false);
         setError(classifyFavoriteMediaError(err));
       });
@@ -157,13 +167,20 @@ export function useFavoriteAssetBlob(store: FavoriteMediaStore, asset: MediaAsse
       active = false;
       lease.release();
     };
-  }, [store, key]);
+  }, [store, loadKey]);
+
+  const retry = useCallback(() => {
+    setRetryNonce((current) => current + 1);
+  }, []);
+
+  const liveValue = cachedAsset ? (value && peeked?.url === value.url ? value : peeked) : undefined;
 
   return {
-    url: value?.url ?? "",
-    contentType: value?.contentType ?? "",
-    loading,
+    url: liveValue?.url ?? "",
+    contentType: liveValue?.contentType ?? "",
+    loading: loading || Boolean(cachedAsset && !liveValue && !error && !store.isClosed()),
     error,
+    retry,
   };
 }
 
@@ -188,9 +205,12 @@ export function useFavoriteNoteHtml(
     enabled: Boolean(bodyDataId),
     noteBody: true,
   });
+  const revision = useSyncExternalStore(store.subscribeInvalidation, () => (bodyDataId ? store.invalidationRevision(account, favoriteId) : 0));
+  const [retryNonce, setRetryNonce] = useState(0);
   const bodyAsset = media.original ?? media.state.assets[0];
   const cachedAsset = isFavoriteAssetCached(bodyAsset) ? bodyAsset : undefined;
   const cacheKey = cachedAsset ? favoriteAssetBlobKey(cachedAsset) : "";
+  const loadKey = cacheKey ? `${cacheKey}#${revision}#${retryNonce}` : "";
   const assetRef = useRef(cachedAsset);
   assetRef.current = cachedAsset;
   const [html, setHtml] = useState<string | null>(null);
@@ -198,8 +218,8 @@ export function useFavoriteNoteHtml(
   const [readError, setReadError] = useState<FavoriteMediaErrorInfo | null>(null);
 
   useEffect(() => {
-    const target = cacheKey ? assetRef.current : undefined;
-    if (!target) {
+    const target = loadKey ? assetRef.current : undefined;
+    if (!target || store.isClosed()) {
       setHtml(null);
       setReadLoading(false);
       setReadError(null);
@@ -217,23 +237,28 @@ export function useFavoriteNoteHtml(
       })
       .catch((err) => {
         if (!active) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setReadLoading(false);
+          return;
+        }
         setReadLoading(false);
         setReadError(classifyFavoriteMediaError(err));
       });
     return () => {
       active = false;
     };
-  }, [store, cacheKey]);
+  }, [store, loadKey]);
 
+  const { download, refresh } = media;
   const retry = useCallback(() => {
     if (!bodyDataId) return;
     if (bodyAsset && !isFavoriteAssetCached(bodyAsset)) {
-      void media.download(bodyAsset);
+      void download(bodyAsset);
     } else {
-      void media.refresh();
+      if (bodyAsset) setRetryNonce((current) => current + 1);
+      void refresh();
     }
-  }, [bodyDataId, bodyAsset, media]);
+  }, [bodyDataId, bodyAsset, download, refresh]);
 
   const view = resolveFavoriteAssetView(bodyAsset, media.state);
   const loading = Boolean(bodyDataId) && (view.kind === "loading" || view.kind === "downloading" || readLoading);

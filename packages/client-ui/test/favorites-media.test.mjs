@@ -3,11 +3,17 @@ import assert from "node:assert/strict";
 import { NATIVE_MAX_SOURCE_BYTES, NativeApiError } from "@agent-wechat/shared";
 import {
   FavoriteMediaStore,
+  classifyFavoriteMediaCode,
   classifyFavoriteMediaError,
   isFavoriteAutoDownloadEligible,
+  isFavoritePhotoLoading,
   resolveFavoriteAssetView,
 } from "../src/favorites/favorite-media-store.ts";
-import { parseFavoriteNoteHtml, safeNoteHref } from "../src/favorites/favorite-note-html.ts";
+import { useFavoriteAssetBlob, useFavoriteItemMedia, useFavoriteNoteHtml } from "../src/favorites/use-favorite-media.ts";
+import { useFavorites } from "../src/favorites/use-favorites.ts";
+import { makeAsset, makeJob, makeMediaClient, makeNote } from "./fixtures/favorites-fixtures.mjs";
+import { mountHook } from "./fixtures/react-dom-harness.mjs";
+import { parseFavoriteNoteHtml, resolvedSafeNoteTag, safeNoteHref } from "../src/favorites/favorite-note-html.ts";
 import {
   NOTE_MEDIA_LIMIT,
   findNoteHtmlBodyItem,
@@ -30,57 +36,6 @@ import {
   uploadNoteDraftAttachments,
   validateRichNoteDraft,
 } from "../src/favorites/favorite-note-helpers.ts";
-
-function makeAsset(overrides = {}) {
-  return {
-    id: "asset_1",
-    accountId: "acc1",
-    messageId: null,
-    favoriteId: 1001,
-    itemId: "d1",
-    kind: "image",
-    variant: "original",
-    actualVariant: null,
-    state: "pending",
-    contentType: null,
-    byteLength: null,
-    advertisedByteLength: 1024,
-    autoDownloadAllowed: true,
-    sha256: null,
-    filename: "photo.jpg",
-    expiresAt: null,
-    reason: null,
-    retryable: true,
-    jobId: null,
-    contentUrl: null,
-    animationFrames: null,
-    officialWriteback: "pending",
-    ...overrides,
-  };
-}
-
-function makeNote(overrides = {}) {
-  return {
-    id: 2001,
-    type: "note",
-    typeCode: 18,
-    title: null,
-    description: null,
-    tags: [],
-    source: { from: "wxid_self", chat: null, sourceId: "src_1" },
-    createdAt: 1700000000,
-    updatedAt: 1700000000,
-    status: "complete",
-    link: null,
-    location: null,
-    dataItems: [
-      { dataId: "body_1", htmlId: "WeNoteHtmlFile", type: "file", typeCode: 8, title: "body.htm", description: null, format: ".htm", size: 120 },
-      { dataId: "text_1", htmlId: "-1", type: "text", typeCode: 1, title: null, description: "Hello note", format: null, size: null },
-    ],
-    chatHistory: null,
-    ...overrides,
-  };
-}
 
 function collectText(nodes) {
   let out = "";
@@ -186,46 +141,18 @@ test("auto-download gating strictly honors autoDownloadAllowed === true and neve
   assert.equal(isFavoriteAutoDownloadEligible(unsetFlag), false);
 
   const transfers = [];
-  const client = {
+  const client = makeMediaClient({
     async favoriteItemMedia() {
       return { items: [thumb, largePhoto, videoOrig, fileOrig] };
     },
     async transferFavoriteItemMedia(_account, _favId, _dataId, req) {
       transfers.push(req);
-      return {
-        id: `job_${req.assetId}`,
-        accountId: "acc1",
-        kind: "download",
-        state: "available",
-        phase: "completed",
-        attempts: 1,
-        cancelRequested: false,
-        retryable: false,
-        reason: null,
-        assetId: req.assetId,
-        sourceId: null,
-        threadId: null,
-        serverMessageId: null,
-        completedBytes: 8192,
-        totalBytes: 8192,
-        result: null,
-        createdAt: "2026-12-09T00:00:00Z",
-        updatedAt: "2026-12-09T00:00:00Z",
-      };
+      return makeJob({ id: `job_${req.assetId}`, assetId: req.assetId, completedBytes: 8192, totalBytes: 8192 });
     },
     async job() {
       throw new Error("should not poll already available job");
     },
-    async cancelJob() {
-      throw new Error("unused");
-    },
-    async retryJob() {
-      throw new Error("unused");
-    },
-    async mediaContent() {
-      throw new Error("unused");
-    },
-  };
+  });
 
   const store = new FavoriteMediaStore(client, { pollIntervalMs: 5 });
   const entry = store.entry("acc1", 1001, "d1");
@@ -246,7 +173,7 @@ test("FavoriteMediaStore deduplicates transfers, loads WeNoteHtmlFile bodies, cl
   const htmlBytes = new TextEncoder().encode("<div><p>Note body</p></div>");
   const blobBytes = new Uint8Array([1, 2, 3, 4]);
 
-  const client = {
+  const client = makeMediaClient({
     async favoriteItemMedia(_acc, _fav, dataId) {
       listCount += 1;
       if (dataId === "missing_item") throw new NativeApiError(404, "favorite_item_not_found");
@@ -269,56 +196,12 @@ test("FavoriteMediaStore deduplicates transfers, loads WeNoteHtmlFile bodies, cl
     },
     async transferFavoriteItemMedia(_acc, _fav, _dataId, req) {
       transferCount += 1;
-      return {
-        id: "job_body",
-        accountId: "acc1",
-        kind: "download",
-        state: "running",
-        phase: "downloading",
-        attempts: 1,
-        cancelRequested: false,
-        retryable: false,
-        reason: null,
-        assetId: req.assetId,
-        sourceId: null,
-        threadId: null,
-        serverMessageId: null,
-        completedBytes: 10,
-        totalBytes: 27,
-        result: null,
-        createdAt: "2026-12-09T00:00:00Z",
-        updatedAt: "2026-12-09T00:00:00Z",
-      };
+      return makeJob({ id: "job_body", state: "running", phase: "downloading", assetId: req.assetId, completedBytes: 10, totalBytes: 27 });
     },
     async job() {
       jobPolls += 1;
       ready = true;
-      return {
-        id: "job_body",
-        accountId: "acc1",
-        kind: "download",
-        state: "available",
-        phase: "completed",
-        attempts: 1,
-        cancelRequested: false,
-        retryable: false,
-        reason: null,
-        assetId: "body_asset",
-        sourceId: null,
-        threadId: null,
-        serverMessageId: null,
-        completedBytes: 27,
-        totalBytes: 27,
-        result: null,
-        createdAt: "2026-12-09T00:00:00Z",
-        updatedAt: "2026-12-09T00:00:00Z",
-      };
-    },
-    async cancelJob() {
-      throw new Error("unused");
-    },
-    async retryJob() {
-      throw new Error("unused");
+      return makeJob({ id: "job_body", assetId: "body_asset", completedBytes: 27, totalBytes: 27 });
     },
     async mediaContent(_acc, assetId) {
       return {
@@ -330,7 +213,7 @@ test("FavoriteMediaStore deduplicates transfers, loads WeNoteHtmlFile bodies, cl
         status: 200,
       };
     },
-  };
+  });
 
   let nextUrl = 0;
   const revoked = [];
@@ -551,4 +434,293 @@ test("rich note block builder, file limits, dirty tracking, uploads, and #1202 e
   assert.match(classifyNoteEditError(new NativeApiError(400, "favorite_note_media_limit")).message, /30/);
   assert.match(classifyNoteEditError(new NativeApiError(413, "favorite_media_too_large")).message, /200 MB/i);
   assert.match(classifyNoteEditError(new NativeApiError(404, "favorite_note_item_not_found")).message, /no longer stored/i);
+});
+
+test("cancelled downloads stay retryable pending views instead of permanent expired errors", () => {
+  const cancelledCode = classifyFavoriteMediaCode("media_cancelled", "failed", true);
+  assert.equal(cancelledCode.kind, "failed");
+  assert.equal(cancelledCode.retryable, true);
+
+  const cancelledErr = classifyFavoriteMediaError(new NativeApiError(410, "media_cancelled", true));
+  assert.equal(cancelledErr.kind, "failed");
+  assert.equal(cancelledErr.retryable, true);
+  const cancelledErrDefault = classifyFavoriteMediaError(new NativeApiError(410, "media_cancelled"));
+  assert.equal(cancelledErrDefault.kind, "failed");
+  assert.equal(cancelledErrDefault.retryable, true);
+
+  const expiredErr = classifyFavoriteMediaError(new NativeApiError(410, "media_expired"));
+  assert.equal(expiredErr.kind, "expired");
+  assert.equal(expiredErr.retryable, false);
+
+  const baseState = { assets: [], jobs: {}, starting: [], assetErrors: {}, loaded: true, loading: false, error: null };
+  const cancelledAssetView = resolveFavoriteAssetView(makeAsset({ state: "cancelled", reason: "media_cancelled", retryable: true }), baseState);
+  assert.equal(cancelledAssetView.kind, "pending");
+  assert.equal(cancelledAssetView.retryable, true);
+  assert.equal(cancelledAssetView.error, null);
+
+  const cancelledJob = makeJob({
+    id: "job_c",
+    state: "cancelled",
+    phase: "cancelled",
+    cancelRequested: true,
+    retryable: true,
+    reason: "media_cancelled",
+    completedBytes: 0,
+  });
+  const cancelledJobView = resolveFavoriteAssetView(makeAsset({ state: "pending" }), { ...baseState, jobs: { asset_1: cancelledJob } });
+  assert.equal(cancelledJobView.kind, "pending");
+  assert.equal(cancelledJobView.retryable, true);
+  assert.equal(cancelledJobView.error, null);
+
+  const failedAfterCancel = resolveFavoriteAssetView(makeAsset({ state: "cancelled", reason: "media_cancelled" }), {
+    ...baseState,
+    jobs: { asset_1: makeJob({ state: "failed", phase: "failed", retryable: true, reason: "transport_unavailable" }) },
+  });
+  assert.equal(failedAfterCancel.kind, "failed");
+  assert.equal(failedAfterCancel.retryable, true);
+});
+
+test("parseFavoriteNoteHtml prevents stripped-subtree escapes, handles unquoted self-closing placeholders, raw tags, and nested anchors", () => {
+  const dataItems = [{ dataId: "img_1", htmlId: "WeNote_1", type: "image", typeCode: 2, title: "a.jpg", description: null, format: "jpg", size: 1024 }];
+
+  // Outer close tag inside a stripped subtree must not escape skip mode.
+  const escaped = parseFavoriteNoteHtml("<div><svg></div><p>ESCAPED</p></svg><p>SAFE</p>", []);
+  assert.doesNotMatch(collectText(escaped.nodes), /ESCAPED/);
+  assert.match(collectText(escaped.nodes), /SAFE/);
+
+  // Nested same-name stripped tags keep skipping until the outermost stripped tag closes.
+  const nestedSkip = parseFavoriteNoteHtml("<div><svg><svg>INNER</svg>OUTER</svg><p>AFTER</p></div>", []);
+  assert.doesNotMatch(collectText(nestedSkip.nodes), /INNER|OUTER/);
+  assert.match(collectText(nestedSkip.nodes), /AFTER/);
+
+  // Stripped subtree opening at depth >= 32 still skips its entire subtree.
+  const deepHtml = `${"<div>".repeat(40)}<svg><p>DEEP_EVIL</p></svg><p>DEEP_SAFE</p>${"</div>".repeat(40)}`;
+  const deepParsed = parseFavoriteNoteHtml(deepHtml, []);
+  assert.doesNotMatch(collectText(deepParsed.nodes), /DEEP_EVIL/);
+  assert.match(collectText(deepParsed.nodes), /DEEP_SAFE/);
+
+  // Unquoted self-closing <object id=WeNote_1/> resolves attachment and preserves following text.
+  const unquoted = parseFavoriteNoteHtml("<div>Before<object id=WeNote_1/>After <a href=https://example.invalid/a/b>link</a></div>", dataItems);
+  const inline = collectNodes(unquoted.nodes, (node) => node.kind === "attachment");
+  assert.deepEqual(inline, [{ kind: "attachment", htmlId: "WeNote_1", dataId: "img_1" }]);
+  assert.match(collectText(unquoted.nodes), /BeforeAfter link/);
+  const unquotedLinks = collectNodes(unquoted.nodes, (node) => node.kind === "element" && node.tag === "a");
+  assert.equal(unquotedLinks[0]?.href, "https://example.invalid/a/b");
+
+  // Many raw <script> tags parse in linear time without O(N^2) lowercasing, even after Unicode İ.
+  const manyScripts = `<div>İ${"<script>bad()</script>".repeat(1500)}<p>END</p></div>`;
+  const scriptsParsed = parseFavoriteNoteHtml(manyScripts, []);
+  assert.doesNotMatch(collectText(scriptsParsed.nodes), /bad\(\)/);
+  assert.match(collectText(scriptsParsed.nodes), /END/);
+
+  // Nested <a> tags are unwrapped, and <a>/<p> containing an attachment downgrade to <span>/<div>.
+  const nestedAnchors = parseFavoriteNoteHtml(
+    '<a href="https://outer.invalid">Outer <a href="https://inner.invalid">Inner</a> Tail</a><a href="https://next.invalid">Next</a><p><a href="https://att.invalid"><object id="WeNote_1"/></a></p>',
+    dataItems,
+  );
+  const anchors = collectNodes(nestedAnchors.nodes, (node) => node.kind === "element" && node.tag === "a");
+  assert.equal(anchors.length, 3);
+  assert.equal(anchors[0].href, "https://outer.invalid/");
+  assert.equal(collectText(anchors[0].children), "Outer Inner Tail");
+  assert.equal(anchors[1].href, "https://next.invalid/");
+  assert.equal(collectNodes(anchors[0].children, (node) => node.kind === "element" && node.tag === "a").length, 0);
+  assert.equal(resolvedSafeNoteTag(anchors[0]), "a");
+  assert.equal(resolvedSafeNoteTag(anchors[2]), "span");
+  const paragraphs = collectNodes(nestedAnchors.nodes, (node) => node.kind === "element" && node.tag === "p");
+  assert.equal(resolvedSafeNoteTag(paragraphs[0]), "div");
+});
+
+test("isFavoritePhotoLoading keeps >5 MiB photos in loading state while thumbnail downloads", () => {
+  const thumb = makeAsset({ id: "t1", variant: "thumbnail", state: "pending", autoDownloadAllowed: true, advertisedByteLength: 4096 });
+  const large = makeAsset({ id: "o1", variant: "original", state: "pending", autoDownloadAllowed: false, advertisedByteLength: 9 * 1024 * 1024 });
+  const loadedState = { assets: [thumb, large], jobs: {}, starting: ["t1"], assetErrors: {}, loaded: true, loading: false, error: null };
+  const thumbDownloading = resolveFavoriteAssetView(thumb, loadedState);
+  const largePending = resolveFavoriteAssetView(large, loadedState);
+  assert.equal(thumbDownloading.kind, "downloading");
+  assert.equal(largePending.kind, "pending");
+  assert.equal(isFavoritePhotoLoading(thumb, thumbDownloading, largePending, loadedState, false), true);
+
+  // Even before autoDownloadEligible starts the transfer, eligible pending thumbnail keeps card loading.
+  const preStartState = { ...loadedState, starting: [] };
+  assert.equal(isFavoritePhotoLoading(thumb, resolveFavoriteAssetView(thumb, preStartState), largePending, preStartState, false), true);
+
+  // Once thumbnail fails, fall back so the user can tap "Load full photo".
+  const failedThumb = { ...thumb, state: "failed", reason: "transport_unavailable" };
+  const failedState = { ...preStartState, assets: [failedThumb, large] };
+  assert.equal(isFavoritePhotoLoading(failedThumb, resolveFavoriteAssetView(failedThumb, failedState), largePending, failedState, false), false);
+});
+
+test("useFavoriteAssetBlob, useFavoriteNoteHtml, and useFavoriteItemMedia support content retries and store invalidations", async () => {
+  let blobReads = 0;
+  let noteReads = 0;
+  let listCalls = 0;
+  let nextUrl = 0;
+  const revoked = [];
+  const cachedPhoto = makeAsset({
+    id: "photo_cached",
+    favoriteId: 1001,
+    itemId: "d1",
+    state: "available",
+    actualVariant: "original",
+    contentType: "image/jpeg",
+    byteLength: 4,
+    sha256: "s1",
+  });
+  const otherPhoto = makeAsset({
+    id: "photo_other",
+    favoriteId: 1002,
+    itemId: "d2",
+    state: "available",
+    actualVariant: "original",
+    contentType: "image/jpeg",
+    byteLength: 4,
+    sha256: "s2",
+  });
+  const cachedNote = makeAsset({
+    id: "note_cached",
+    favoriteId: 1001,
+    itemId: "body_1",
+    kind: "file",
+    variant: "original",
+    state: "available",
+    actualVariant: "original",
+    contentType: "text/html",
+    byteLength: 12,
+    sha256: "sn1",
+  });
+
+  const client = makeMediaClient({
+    async favoriteItemMedia(_acc, _fav, dataId) {
+      listCalls += 1;
+      return { items: [dataId === "body_1" ? cachedNote : cachedPhoto] };
+    },
+    async mediaContent(_acc, assetId) {
+      if (assetId === "photo_cached") {
+        blobReads += 1;
+        if (blobReads === 1) throw new NativeApiError(500, "operation_failed", true);
+        return { bytes: new Uint8Array([1, 2, 3, 4]), contentType: "image/jpeg", etag: null, contentRange: null, sourceSha256: null, status: 200 };
+      }
+      if (assetId === "photo_other") {
+        return { bytes: new Uint8Array([5, 6, 7, 8]), contentType: "image/jpeg", etag: null, contentRange: null, sourceSha256: null, status: 200 };
+      }
+      noteReads += 1;
+      if (noteReads === 1) throw new NativeApiError(500, "operation_failed", true);
+      return { bytes: new TextEncoder().encode("<p>Retry</p>"), contentType: "text/html", etag: null, contentRange: null, sourceSha256: null, status: 200 };
+    },
+  });
+
+  const store = new FavoriteMediaStore(client, {
+    urlOps: { createObjectURL: () => `blob:hook-${++nextUrl}`, revokeObjectURL: (url) => revoked.push(url) },
+  });
+
+  const blobHook = await mountHook(({ asset }) => useFavoriteAssetBlob(store, asset, true), { asset: cachedPhoto });
+  const otherHook = await mountHook(({ asset }) => useFavoriteAssetBlob(store, asset, true), { asset: otherPhoto });
+  const itemHook = await mountHook(() => useFavoriteItemMedia(store, "acc1", 1001, "d1", { enabled: true }), {});
+  const noteHook = await mountHook(() => useFavoriteNoteHtml(store, "acc1", 1001, "body_1"), {});
+
+  // First cached /content read failed; retry() must re-fetch and succeed.
+  assert.equal(blobHook.current().url, "");
+  assert.equal(blobHook.current().error?.retryable, true);
+  assert.equal(noteHook.current().html, null);
+  assert.equal(noteHook.current().error?.retryable, true);
+  const otherUrl = otherHook.current().url;
+  assert.ok(otherUrl.startsWith("blob:hook-"));
+
+  await blobHook.flush(async () => {
+    blobHook.current().retry();
+  });
+  await noteHook.flush(async () => {
+    noteHook.current().retry();
+  });
+  const firstPhotoUrl = blobHook.current().url;
+  assert.ok(firstPhotoUrl.startsWith("blob:hook-"));
+  assert.equal(blobHook.current().error, null);
+  assert.equal(noteHook.current().html, "<p>Retry</p>");
+
+  // Invalidating favorite 1001 revokes its blob, re-acquires a fresh URL, reloads item media, and leaves 1002 intact.
+  const listsBeforeInvalidate = listCalls;
+  await blobHook.flush(async () => {
+    store.invalidateFavorite("acc1", 1001);
+  });
+  assert.ok(revoked.includes(firstPhotoUrl));
+  assert.notEqual(blobHook.current().url, firstPhotoUrl);
+  assert.ok(blobHook.current().url.startsWith("blob:hook-"));
+  assert.equal(otherHook.current().url, otherUrl);
+  assert.ok(!revoked.includes(otherUrl));
+  assert.ok(listCalls > listsBeforeInvalidate);
+  assert.equal(itemHook.current().state.loaded, true);
+
+  // Clearing the account revokes and re-acquires all mounted account blobs.
+  const secondPhotoUrl = blobHook.current().url;
+  await blobHook.flush(async () => {
+    store.clear("acc1");
+  });
+  assert.ok(revoked.includes(secondPhotoUrl));
+  assert.ok(revoked.includes(otherUrl));
+  assert.notEqual(blobHook.current().url, secondPhotoUrl);
+
+  await noteHook.unmount();
+  await itemHook.unmount();
+  await otherHook.unmount();
+  await blobHook.unmount();
+  store.close();
+});
+
+test("useFavorites.ensureDetail ignores stale finally() cleanup after an account switch", async () => {
+  const resolvers = new Map();
+  const calls = [];
+  const client = {
+    async favorites() {
+      return { items: [], nextCursor: null, usage: null };
+    },
+    async favoriteTags() {
+      return { tags: [] };
+    },
+    favorite(account, id) {
+      calls.push(`${account}:${id}`);
+      return new Promise((resolve) => {
+        resolvers.set(`${account}:${id}#${calls.length}`, resolve);
+      });
+    },
+  };
+  const connection = {
+    serverId: "srv1",
+    favoriteMedia: new FavoriteMediaStore(client),
+    session: {
+      client,
+      onEvent: () => () => {},
+      onEventGap: () => () => {},
+      onSignedOut: () => () => {},
+    },
+  };
+
+  const hook = await mountHook(({ account }) => useFavorites({ connection, account, active: true, selectedId: null }), { account: "acc1" });
+  await hook.flush(async () => {
+    hook.current().ensureDetail(1001);
+  });
+  assert.deepEqual(calls, ["acc1:1001"]);
+
+  // Switch accounts while acc1:1001 is still in flight, then start acc2:1001.
+  await hook.rerender({ account: "acc2" });
+  await hook.flush(async () => {
+    hook.current().ensureDetail(1001);
+  });
+  assert.deepEqual(calls, ["acc1:1001", "acc2:1001"]);
+
+  // Resolve stale acc1:1001; its finally() must not erase acc2's inflight entry.
+  await hook.flush(async () => {
+    resolvers.get("acc1:1001#1")(makeNote({ id: 1001 }));
+  });
+  await hook.flush(async () => {
+    hook.current().ensureDetail(1001);
+  });
+  assert.deepEqual(calls, ["acc1:1001", "acc2:1001"]);
+
+  await hook.flush(async () => {
+    resolvers.get("acc2:1001#2")(makeNote({ id: 1001 }));
+  });
+  assert.equal(hook.current().detailsById[1001]?.id, 1001);
+
+  await hook.unmount();
+  connection.favoriteMedia.close();
 });

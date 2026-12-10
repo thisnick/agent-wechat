@@ -1,7 +1,31 @@
-import { NATIVE_MAX_SOURCE_BYTES, NativeApiError, type MediaAsset, type MediaJob, type NativeWeChatClient } from "@agent-wechat/shared";
-import { t } from "../i18n.ts";
+import { NATIVE_MAX_SOURCE_BYTES, type MediaAsset, type NativeWeChatClient } from "@agent-wechat/shared";
 import { mediaJobEnded } from "../media-inbox.ts";
-import { pause, readableError } from "../session.ts";
+import { pause } from "../session.ts";
+import {
+  classifyFavoriteMediaError,
+  favoriteAssetBlobKey,
+  isFavoriteAssetCached,
+  isFavoriteAutoDownloadEligible,
+  selectFavoriteOriginal,
+  type FavoriteItemMediaState,
+} from "./favorite-media-state.ts";
+
+export {
+  classifyFavoriteMediaCode,
+  classifyFavoriteMediaError,
+  favoriteAssetBlobKey,
+  isFavoriteAssetCached,
+  isFavoriteAutoDownloadEligible,
+  isFavoritePhotoLoading,
+  resolveFavoriteAssetView,
+  selectFavoriteOriginal,
+  selectFavoriteThumbnail,
+  type FavoriteAssetView,
+  type FavoriteAssetViewKind,
+  type FavoriteItemMediaState,
+  type FavoriteMediaErrorInfo,
+  type FavoriteMediaErrorKind,
+} from "./favorite-media-state.ts";
 
 export type FavoriteMediaClient = Pick<
   NativeWeChatClient,
@@ -19,37 +43,6 @@ export type FavoriteMediaBlobValue = {
   byteLength: number;
 };
 
-export type FavoriteMediaErrorKind = "expired" | "unsupported" | "not_found" | "failed";
-
-export type FavoriteMediaErrorInfo = {
-  kind: FavoriteMediaErrorKind;
-  code: string | null;
-  message: string;
-  retryable: boolean;
-};
-
-export type FavoriteItemMediaState = {
-  assets: MediaAsset[];
-  jobs: Record<string, MediaJob>;
-  starting: string[];
-  assetErrors: Record<string, FavoriteMediaErrorInfo>;
-  loaded: boolean;
-  loading: boolean;
-  error: FavoriteMediaErrorInfo | null;
-};
-
-export type FavoriteAssetViewKind = "loading" | "pending" | "downloading" | "available" | "expired" | "unsupported" | "failed" | "not_found";
-
-export type FavoriteAssetView = {
-  kind: FavoriteAssetViewKind;
-  progress: number | undefined;
-  error: FavoriteMediaErrorInfo | null;
-  canCancel: boolean;
-  cancelling: boolean;
-  retryable: boolean;
-  byteLength: number | null;
-};
-
 const DEFAULT_POLL_MS = 600;
 const DEFAULT_MAX_ENTRIES = 200;
 const DEFAULT_MAX_BLOB_BYTES = 64 * 1024 * 1024;
@@ -57,184 +50,6 @@ const DEFAULT_MAX_BLOB_ENTRIES = 128;
 const DEFAULT_MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_TEXT_ENTRIES = 64;
 const MAX_NOTE_HTML_BYTES = 4 * 1024 * 1024;
-
-/** True when a favorite asset's bytes are verified and locally cached for its own variant. */
-export function isFavoriteAssetCached(asset: MediaAsset | undefined): boolean {
-  return Boolean(asset && asset.state === "available" && asset.actualVariant === asset.variant);
-}
-
-/**
- * Strictly enforce the Favorites auto-download contract:
- * only assets explicitly flagged `autoDownloadAllowed === true` by the daemon
- * (thumbnails and pictures <= 5 MiB) may download without a user tap.
- */
-export function isFavoriteAutoDownloadEligible(asset: MediaAsset | undefined): boolean {
-  return Boolean(asset && asset.state === "pending" && asset.autoDownloadAllowed === true);
-}
-
-/** Pick the thumbnail copy of a favorite item, if advertised. */
-export function selectFavoriteThumbnail(assets: readonly MediaAsset[]): MediaAsset | undefined {
-  return assets.find((asset) => asset.variant === "thumbnail");
-}
-
-/** Pick the original copy of a favorite item, if advertised. */
-export function selectFavoriteOriginal(assets: readonly MediaAsset[]): MediaAsset | undefined {
-  return assets.find((asset) => asset.variant === "original");
-}
-
-/** Stable cache key for one verified asset's blob URL. */
-export function favoriteAssetBlobKey(asset: MediaAsset): string {
-  return JSON.stringify([
-    asset.accountId,
-    asset.favoriteId ?? null,
-    asset.itemId ?? null,
-    asset.id,
-    asset.variant,
-    asset.actualVariant,
-    asset.sha256,
-    asset.contentType,
-    asset.byteLength,
-  ]);
-}
-
-/** Map a machine-readable daemon error/reason code to an honest localized message. */
-export function classifyFavoriteMediaCode(
-  code: string | null,
-  fallbackKind: FavoriteMediaErrorKind,
-  retryable: boolean,
-  fallbackMessage?: string,
-): FavoriteMediaErrorInfo {
-  if (code === "media_expired" || code === "media_cancelled") {
-    return { kind: "expired", code, message: t("favorites.mediaExpired"), retryable: false };
-  }
-  if (code === "media_key_missing") {
-    return { kind: "unsupported", code, message: t("favorites.mediaKeyMissing"), retryable: false };
-  }
-  if (code === "media_metadata_invalid" || code === "media_metadata_unavailable" || code === "unsupported_media" || code === "unsupported_media_variant") {
-    return { kind: "unsupported", code, message: t("favorites.mediaUnsupported"), retryable: false };
-  }
-  if (code === "favorite_not_found" || code === "favorite_item_not_found" || code === "media_asset_not_found") {
-    return { kind: "not_found", code, message: t("favorites.mediaNotFound"), retryable: false };
-  }
-  if (code === "media_source_changed") {
-    return { kind: "failed", code, message: t("favorites.mediaSourceChanged"), retryable: true };
-  }
-  if (code === "media_queue_full") {
-    return { kind: "failed", code, message: t("favorites.mediaQueueFull"), retryable: true };
-  }
-  if (code === "media_disconnected" || code === "transport_unavailable") {
-    return { kind: "failed", code, message: t("favorites.mediaDisconnected"), retryable: true };
-  }
-  const message =
-    fallbackKind === "expired"
-      ? t("favorites.mediaExpired")
-      : fallbackKind === "unsupported"
-        ? t("favorites.mediaUnsupported")
-        : fallbackKind === "not_found"
-          ? t("favorites.mediaNotFound")
-          : fallbackMessage || t("favorites.mediaFailed");
-  return {
-    kind: fallbackKind,
-    code,
-    message,
-    retryable: fallbackKind === "failed" ? retryable : false,
-  };
-}
-
-/** Classify a thrown Favorites media API error using typed status and error codes. */
-export function classifyFavoriteMediaError(error: unknown): FavoriteMediaErrorInfo {
-  if (error instanceof NativeApiError) {
-    if (error.status === 410 || error.code === "media_expired") {
-      return classifyFavoriteMediaCode(error.code, "expired", false);
-    }
-    if (error.status === 404 || error.code === "favorite_not_found" || error.code === "favorite_item_not_found") {
-      return classifyFavoriteMediaCode(error.code, "not_found", false);
-    }
-    return classifyFavoriteMediaCode(error.code, "failed", error.retryable, readableError(error));
-  }
-  return { kind: "failed", code: null, message: readableError(error), retryable: true };
-}
-
-/** Compute the unified presentation state for one asset within a favorite item entry. */
-export function resolveFavoriteAssetView(asset: MediaAsset | undefined, state: FavoriteItemMediaState): FavoriteAssetView {
-  if (!state.loaded) {
-    return { kind: "loading", progress: undefined, error: null, canCancel: false, cancelling: false, retryable: false, byteLength: null };
-  }
-  if (state.error && !asset) {
-    return {
-      kind: state.error.kind,
-      progress: undefined,
-      error: state.error,
-      canCancel: false,
-      cancelling: false,
-      retryable: state.error.retryable,
-      byteLength: null,
-    };
-  }
-  if (!asset) {
-    return {
-      kind: "unsupported",
-      progress: undefined,
-      error: classifyFavoriteMediaCode("media_metadata_unavailable", "unsupported", false),
-      canCancel: false,
-      cancelling: false,
-      retryable: false,
-      byteLength: null,
-    };
-  }
-
-  const job = state.jobs[asset.id];
-  const byteLength = asset.byteLength ?? asset.advertisedByteLength ?? job?.totalBytes ?? null;
-  if (isFavoriteAssetCached(asset)) {
-    return { kind: "available", progress: 100, error: null, canCancel: false, cancelling: false, retryable: false, byteLength };
-  }
-
-  const activeJob = job && !mediaJobEnded(job) ? job : undefined;
-  const working = state.starting.includes(asset.id) || Boolean(activeJob);
-  if (working) {
-    const progress =
-      activeJob?.totalBytes && activeJob.totalBytes > 0 ? Math.min(100, Math.round((activeJob.completedBytes / activeJob.totalBytes) * 100)) : undefined;
-    return {
-      kind: "downloading",
-      progress,
-      error: null,
-      canCancel: Boolean(activeJob && !activeJob.cancelRequested),
-      cancelling: Boolean(activeJob?.cancelRequested),
-      retryable: false,
-      byteLength,
-    };
-  }
-
-  const explicitError = state.assetErrors[asset.id];
-  if (explicitError) {
-    return {
-      kind: explicitError.kind,
-      progress: undefined,
-      error: explicitError,
-      canCancel: false,
-      cancelling: false,
-      retryable: explicitError.retryable,
-      byteLength,
-    };
-  }
-
-  const reason = asset.reason ?? job?.reason ?? null;
-  if (asset.state === "expired" || job?.state === "expired" || reason === "media_expired") {
-    const info = classifyFavoriteMediaCode(reason ?? "media_expired", "expired", false);
-    return { kind: "expired", progress: undefined, error: info, canCancel: false, cancelling: false, retryable: false, byteLength };
-  }
-  if (asset.state === "unsupported" || job?.state === "unsupported") {
-    const info = classifyFavoriteMediaCode(reason, "unsupported", false);
-    return { kind: "unsupported", progress: undefined, error: info, canCancel: false, cancelling: false, retryable: false, byteLength };
-  }
-  if (asset.state === "failed" || asset.state === "cancelled" || job?.state === "failed" || job?.state === "cancelled") {
-    const retryable = asset.retryable || job?.retryable === true;
-    const info = classifyFavoriteMediaCode(reason, "failed", retryable);
-    return { kind: "failed", progress: undefined, error: info, canCancel: false, cancelling: false, retryable: info.retryable, byteLength };
-  }
-
-  return { kind: "pending", progress: undefined, error: null, canCancel: false, cancelling: false, retryable: asset.retryable, byteLength };
-}
 
 /** Per-`(account, favoriteId, dataId)` media listing and download controller. */
 export class FavoriteItemMediaEntry {
@@ -502,6 +317,11 @@ export class FavoriteMediaStore {
   private readonly items = new Map<string, FavoriteItemMediaEntry>();
   private readonly blobs = new Map<string, BlobCacheEntry>();
   private readonly texts = new Map<string, TextCacheEntry>();
+  private readonly invalidationListeners = new Set<() => void>();
+  private readonly invalidatedAccounts = new Map<string, number>();
+  private readonly invalidatedFavorites = new Map<string, number>();
+  private revision = 0;
+  private globalClearRevision = 0;
   private blobBytes = 0;
   private textBytes = 0;
   private closed = false;
@@ -675,54 +495,63 @@ export class FavoriteMediaStore {
     }
   }
 
+  /** True after `close()` has been called on this store. */
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** Monotonic invalidation revision, optionally scoped to one account or favorite. */
+  invalidationRevision = (account?: string, favoriteId?: number | null): number => {
+    if (account === undefined) return this.revision;
+    let rev = this.globalClearRevision;
+    const accRev = this.invalidatedAccounts.get(account) ?? 0;
+    if (accRev > rev) rev = accRev;
+    if (favoriteId != null) {
+      const favRev = this.invalidatedFavorites.get(`${account}\0${favoriteId}`) ?? 0;
+      if (favRev > rev) rev = favRev;
+    }
+    return rev;
+  };
+
+  /** Subscribe to store invalidations (`invalidateFavorite` and `clear`). */
+  subscribeInvalidation = (listener: () => void): (() => void) => {
+    this.invalidationListeners.add(listener);
+    return () => {
+      this.invalidationListeners.delete(listener);
+    };
+  };
+
   /** Evict cached listings, blob URLs and HTML bodies for one favorite (for example after edit or delete). */
   invalidateFavorite(account: string, favoriteId: number): void {
-    for (const [key, entry] of [...this.items]) {
-      if (entry.account === account && entry.favoriteId === favoriteId) {
-        entry.close();
-        this.items.delete(key);
-      }
-    }
-    for (const [key, entry] of [...this.blobs]) {
-      if (entry.account === account && entry.favoriteId === favoriteId) {
-        this.discardBlob(key, entry);
-      }
-    }
-    for (const [key, entry] of [...this.texts]) {
-      if (entry.account === account && entry.favoriteId === favoriteId) {
-        entry.controller.abort();
-        this.textBytes = Math.max(0, this.textBytes - entry.bytes);
-        this.texts.delete(key);
-      }
-    }
+    this.evictWhere((entryAccount, entryFavoriteId) => entryAccount === account && entryFavoriteId === favoriteId);
+    this.revision += 1;
+    this.invalidatedFavorites.set(`${account}\0${favoriteId}`, this.revision);
+    this.notifyInvalidation();
   }
 
   /** Abort in-flight work and revoke all cached blob URLs for one account (or all accounts). */
   clear(account?: string): void {
-    for (const [key, entry] of [...this.items]) {
-      if (account === undefined || entry.account === account) {
-        entry.close();
-        this.items.delete(key);
+    this.evictWhere((entryAccount) => account === undefined || entryAccount === account);
+    this.revision += 1;
+    if (account === undefined) {
+      this.globalClearRevision = this.revision;
+      this.invalidatedAccounts.clear();
+      this.invalidatedFavorites.clear();
+    } else {
+      this.invalidatedAccounts.set(account, this.revision);
+      const prefix = `${account}\0`;
+      for (const key of [...this.invalidatedFavorites.keys()]) {
+        if (key.startsWith(prefix)) this.invalidatedFavorites.delete(key);
       }
     }
-    for (const [key, entry] of [...this.blobs]) {
-      if (account === undefined || entry.account === account) {
-        this.discardBlob(key, entry);
-      }
-    }
-    for (const [key, entry] of [...this.texts]) {
-      if (account === undefined || entry.account === account) {
-        entry.controller.abort();
-        this.textBytes = Math.max(0, this.textBytes - entry.bytes);
-        this.texts.delete(key);
-      }
-    }
+    this.notifyInvalidation();
   }
 
   /** Permanently close the store and revoke every cached blob URL. */
   close(): void {
     this.closed = true;
     this.clear();
+    this.invalidationListeners.clear();
   }
 
   /** Diagnostic count of cached blob entries (for tests). */
@@ -733,6 +562,31 @@ export class FavoriteMediaStore {
   /** Diagnostic byte size of resolved blobs (for tests). */
   blobByteSize(): number {
     return this.blobBytes;
+  }
+
+  private notifyInvalidation(): void {
+    for (const listener of [...this.invalidationListeners]) listener();
+  }
+
+  private evictWhere(predicate: (account: string, favoriteId: number | null) => boolean): void {
+    for (const [key, entry] of [...this.items]) {
+      if (predicate(entry.account, entry.favoriteId)) {
+        entry.close();
+        this.items.delete(key);
+      }
+    }
+    for (const [key, entry] of [...this.blobs]) {
+      if (predicate(entry.account, entry.favoriteId)) {
+        this.discardBlob(key, entry);
+      }
+    }
+    for (const [key, entry] of [...this.texts]) {
+      if (predicate(entry.account, entry.favoriteId)) {
+        entry.controller.abort();
+        this.textBytes = Math.max(0, this.textBytes - entry.bytes);
+        this.texts.delete(key);
+      }
+    }
   }
 
   private discardBlob(key: string, entry: BlobCacheEntry): void {

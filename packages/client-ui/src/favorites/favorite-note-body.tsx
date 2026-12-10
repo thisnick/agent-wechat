@@ -4,17 +4,9 @@ import type { Favorite, FavoriteDataItem } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { FavoriteDataItemView } from "./favorite-media-views.tsx";
-import { parseFavoriteNoteHtml, type SafeNoteNode } from "./favorite-note-html.ts";
+import { parseFavoriteNoteHtml, resolvedSafeNoteTag, type SafeNoteNode } from "./favorite-note-html.ts";
 import { findNoteHtmlBodyItem, noteBodyText, noteVisibleAttachments } from "./favorites-helpers.ts";
 import { useFavoriteNoteHtml } from "./use-favorite-media.ts";
-
-function containsAttachmentNode(nodes: readonly SafeNoteNode[]): boolean {
-  for (const node of nodes) {
-    if (node.kind === "attachment") return true;
-    if (node.kind === "element" && containsAttachmentNode(node.children)) return true;
-  }
-  return false;
-}
 
 function renderSafeNoteNodes(
   nodes: readonly SafeNoteNode[],
@@ -29,14 +21,14 @@ function renderSafeNoteNodes(
     if (node.kind === "attachment") return renderAttachment(node.htmlId, node.dataId, key);
 
     const children = renderSafeNoteNodes(node.children, key, renderAttachment);
-    if (node.tag === "a" && node.href) {
+    const elementTag = resolvedSafeNoteTag(node);
+    if (elementTag === "a" && node.href) {
       return (
         <a key={key} href={node.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
           {children}
         </a>
       );
     }
-    const elementTag = node.tag === "p" && containsAttachmentNode(node.children) ? "div" : node.tag;
     return createElement(elementTag, { key }, ...children);
   });
 }

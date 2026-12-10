@@ -7,6 +7,7 @@ import {
   canSubmitNoteEdit,
   classifyNoteEditError,
   doesReloadedNoteMatchDraft,
+  doesReloadedRichNoteMatchDraft,
   hasUnsavedNoteChanges,
   initialNoteEditText,
   interpretNoteEditResult,
@@ -192,4 +193,20 @@ test("doesReloadedNoteMatchDraft recognizes landed edits without false positives
   assert.equal(doesReloadedNoteMatchDraft("Line 1", "Line 1\n", "Line 1"), false);
   // A different remote edit does not discard the user's draft.
   assert.equal(doesReloadedNoteMatchDraft("Line 1", "Line 1\nMine", "Line 1\nOther device"), false);
+});
+
+test("doesReloadedRichNoteMatchDraft preserves unchanged-text guard for whitespace-only edits", () => {
+  const existingPhoto = { ...photoItem, dataId: "img_1", htmlId: "WeNote_1" };
+  const existingDraft = [{ kind: "existing", key: "existing:img_1", dataId: "img_1", item: existingPhoto }];
+  const noteWithPhoto = (description) => baseNote({ dataItems: [htm, { ...textItem, description }, existingPhoto] });
+  const noteWithoutPhoto = (description) => baseNote({ dataItems: [htm, { ...textItem, description }] });
+
+  // Failed whitespace-only text edit with unchanged attachments must NOT falsely confirm.
+  assert.equal(doesReloadedRichNoteMatchDraft("Line 1", ["img_1"], "Line 1\n", existingDraft, noteWithPhoto("Line 1")), false);
+  // Real text edit whose trailing newline was trimmed by WeChat matches once text actually changed.
+  assert.equal(doesReloadedRichNoteMatchDraft("Line 1", ["img_1"], "Line 1\nLine 2\n", existingDraft, noteWithPhoto("Line 1\nLine 2")), true);
+  // Whitespace-only text edit paired with an attachment removal confirms once the attachment is gone.
+  assert.equal(doesReloadedRichNoteMatchDraft("Line 1", ["img_1"], "Line 1\n", [], noteWithoutPhoto("Line 1")), true);
+  // Failed attachment removal where the attachment is still present does NOT confirm.
+  assert.equal(doesReloadedRichNoteMatchDraft("Line 1", ["img_1"], "Line 1", [], noteWithPhoto("Line 1")), false);
 });

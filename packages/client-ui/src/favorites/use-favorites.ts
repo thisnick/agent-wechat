@@ -387,7 +387,9 @@ export function useFavorites({
         })
         .catch(() => {})
         .finally(() => {
-          lazyDetailsInflightRef.current.delete(favoriteId);
+          if (generation === generationRef.current) {
+            lazyDetailsInflightRef.current.delete(favoriteId);
+          }
         });
     },
     [account, active, session.client],

@@ -45,7 +45,7 @@ export function FavoriteCreate({
 
   const noteAttachments = kind === "note" ? attachments : [];
   const saveBlockedUncertain = kind === "note" && unconfirmed;
-  const dirty = text.trim().length > 0 || selectedTags.length > 0 || noteAttachments.length > 0;
+  const dirty = text.trim().length > 0 || selectedTags.length > 0 || attachments.length > 0;
   const { pendingDiscard, runWithoutGuard, requestLeave, confirmDiscard, cancelDiscard } = useUnsavedLeaveGuard({
     dirty,
     busy,
@@ -152,7 +152,7 @@ export function FavoriteCreate({
   }
 
   const saveLabel = uploadProgress
-    ? t("favorites.uploadingAttachment", { uploaded: uploadProgress.uploaded, total: uploadProgress.total })
+    ? t("favorites.uploadingAttachment", { uploaded: Math.min(uploadProgress.uploaded + 1, uploadProgress.total), total: uploadProgress.total })
     : busy
       ? t("favorites.saving")
       : t("accountSettings.save");

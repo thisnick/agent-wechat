@@ -5,7 +5,7 @@ import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
 import { t } from "../i18n.ts";
 import { MediaLightbox } from "../media-lightbox.tsx";
-import { classifyFavoriteMediaError, isFavoriteAssetCached } from "./favorite-media-store.ts";
+import { classifyFavoriteMediaError, isFavoriteAssetCached, isFavoritePhotoLoading } from "./favorite-media-store.ts";
 import { saveFavoriteAssetToDisk, useFavoriteAssetBlob, useFavoriteItemMedia } from "./use-favorite-media.ts";
 
 export type FavoritePhotoItem = FavoriteDataItem & { dataId: string };
@@ -150,7 +150,15 @@ function FavoriteLightboxTools({
             {targetView.progress !== undefined ? t("favorites.downloadingPercent", { percent: targetView.progress }) : t("favorites.downloadingFile")}
           </span>
           {targetView.canCancel && (
-            <button type="button" className="fav-lightbox-cancel" aria-label={t("favorites.cancelDownload")} onClick={() => void media.cancel(target.id)}>
+            <button
+              type="button"
+              className="fav-lightbox-cancel"
+              aria-label={t("favorites.cancelDownload")}
+              onClick={() => {
+                setSaveWhenReady(false);
+                void media.cancel(target.id);
+              }}
+            >
               <X size={12} aria-hidden="true" />
             </button>
           )}
@@ -196,6 +204,14 @@ function FavoriteLightboxStage({
     return <img className="media-preview" src={blob.url} alt={item.title?.trim() || t("favorites.typeImage")} />;
   }
 
+  if (isFavoritePhotoLoading(media.thumbnail, media.thumbnailView, primaryView, media.state, blob.loading)) {
+    return (
+      <div className="fav-lightbox-state media-placeholder" role="status" aria-label={t("favorites.loadingPhoto")}>
+        <span className="media-spinner" />
+      </div>
+    );
+  }
+
   const activeError = blob.error ?? primaryView.error ?? media.state.error;
   const isTerminal =
     primaryView.kind === "expired" ||
@@ -206,12 +222,21 @@ function FavoriteLightboxStage({
 
   if (isTerminal) {
     const canRetry = Boolean(blob.error ? blob.error.retryable : primaryView.retryable);
+    const handleRetry = () => {
+      if (blob.error) {
+        blob.retry();
+      } else if (primaryAsset) {
+        void media.download(primaryAsset);
+      } else {
+        void media.refresh();
+      }
+    };
     return (
       <div className="fav-lightbox-state" role="status">
         <ImageOff size={26} strokeWidth={1.6} aria-hidden="true" />
         <p>{activeError?.message || t("favorites.mediaFailed")}</p>
-        {canRetry && primaryAsset && (
-          <button type="button" className="fav-lightbox-btn" onClick={() => void media.download(primaryAsset)}>
+        {canRetry && (
+          <button type="button" className="fav-lightbox-btn" onClick={handleRetry}>
             <RotateCw size={13} aria-hidden="true" />
             <span>{t("favorites.retry")}</span>
           </button>
