@@ -1,21 +1,34 @@
 import type { Moment, MomentKind, MomentShare } from "@agent-wechat/shared";
-import { ArrowUpRight, ChevronRight, FileText, Film, Layers, Link2, Music, Newspaper, Play, Radio } from "lucide-react";
+import { ArrowUpRight, ChevronRight, FileText, Layers, Link2, Music, Newspaper, Play, Radio } from "lucide-react";
+import { useState } from "react";
+import { ChannelsLiveCard, ChannelsVideoCard } from "../channels-card.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import { useVisible } from "../visible.tsx";
 import { safeMomentShareTarget } from "./moment-helpers.ts";
-import { MomentMediaTile } from "./moment-media.tsx";
+import { MomentMediaTile, useMomentMedia } from "./moment-media.tsx";
 
 type ShareCardKind = Exclude<MomentKind, "text" | "images" | "video">;
 
 /**
  * Renders every non-photo/non-video `MomentKind` without badge clutter:
- * - `article`, `channels`: editorial cover card
- * - `channels_live`: cover + subtle live dot + "Open on phone"
+ * - `article`: editorial cover card
+ * - `channels`, `channels_live`: shared chat Channels cards (`ChannelsVideoCard` / `ChannelsLiveCard`)
  * - `link`, `lite_app`, `mini_program`, `note`, `music`, `ting_listen`, `ting_category`: compact horizontal card
  * - `other`: quiet unsupported row
  */
-export function MomentShareCard({ connection, account, post }: { connection: Connection; account: string; post: Moment }) {
+export function MomentShareCard({
+  connection,
+  account,
+  post,
+  onOpenLightbox,
+}: {
+  connection: Connection;
+  account: string;
+  post: Moment;
+  onOpenLightbox?: (index: number) => void;
+}) {
   if (post.kind === "text" || post.kind === "images" || post.kind === "video") return null;
   const kind: ShareCardKind = post.kind;
 
@@ -29,10 +42,11 @@ export function MomentShareCard({ connection, account, post }: { connection: Con
 
   switch (kind) {
     case "article":
+      return <EditorialArticleCard connection={connection} account={account} post={post} share={post.share} />;
     case "channels":
-      return <EditorialShareCard connection={connection} account={account} post={post} share={post.share} kind={kind} />;
+      return <MomentChannelsVideoCard connection={connection} account={account} post={post} share={post.share} onOpenLightbox={onOpenLightbox} />;
     case "channels_live":
-      return <ChannelsLiveCard connection={connection} account={account} post={post} share={post.share} />;
+      return <ChannelsLiveCard title={post.share.title} hostName={post.share.source} />;
     case "link":
     case "lite_app":
     case "mini_program":
@@ -48,42 +62,55 @@ export function MomentShareCard({ connection, account, post }: { connection: Con
   }
 }
 
-function EditorialShareCard({
+function MomentChannelsVideoCard({
   connection,
   account,
   post,
   share,
-  kind,
+  onOpenLightbox,
 }: {
   connection: Connection;
   account: string;
   post: Moment;
   share: MomentShare;
-  kind: "article" | "channels";
+  onOpenLightbox?: (index: number) => void;
 }) {
-  const target = kind === "article" ? safeMomentShareTarget(share.url) : null;
+  const { element, visible } = useVisible<HTMLSpanElement>();
   const coverMedia = post.media[0];
-  const sourceLine =
-    kind === "article"
-      ? [share.source, t("moments.kindArticle")].filter(Boolean).join(" · ")
-      : [t("moments.kindChannels"), share.source].filter(Boolean).join(" · ");
-  const title = share.title.trim() || target?.host || (kind === "article" ? t("moments.kindArticle") : t("moments.kindChannels"));
+  const thumb = useMomentMedia(connection, account, post.id, coverMedia?.index ?? 0, "thumb", visible && Boolean(coverMedia));
+  const [brokenUrl, setBrokenUrl] = useState("");
+  const coverUrl = thumb.url && thumb.url !== brokenUrl ? thumb.url : "";
+  const playable = Boolean(coverMedia && coverMedia.kind === "video" && coverMedia.full && onOpenLightbox);
+
+  return (
+    <ChannelsVideoCard
+      title={share.title}
+      sourceName={share.source}
+      durationSeconds={coverMedia?.durationSeconds}
+      thumbnail={coverUrl ? <img src={coverUrl} alt="" onError={() => setBrokenUrl(coverUrl)} /> : undefined}
+      artRef={element}
+      playable={playable}
+      onPlay={playable ? () => onOpenLightbox?.(0) : undefined}
+    />
+  );
+}
+
+function EditorialArticleCard({ connection, account, post, share }: { connection: Connection; account: string; post: Moment; share: MomentShare }) {
+  const target = safeMomentShareTarget(share.url);
+  const coverMedia = post.media[0];
+  const sourceLine = [share.source, t("moments.kindArticle")].filter(Boolean).join(" · ");
+  const title = share.title.trim() || target?.host || t("moments.kindArticle");
 
   const body = (
     <>
       {coverMedia && (
         <div className="moments-editorial-cover">
           <MomentMediaTile connection={connection} account={account} postId={post.id} index={coverMedia.index} variant="thumb" alt="" />
-          {kind === "channels" && (
-            <span className="moments-editorial-play" aria-hidden="true">
-              <Play size={18} fill="currentColor" strokeWidth={1.5} />
-            </span>
-          )}
         </div>
       )}
       <div className="moments-editorial-body">
         <span className="moments-editorial-source">
-          {kind === "article" ? <Newspaper size={13} strokeWidth={1.7} aria-hidden="true" /> : <Film size={13} strokeWidth={1.7} aria-hidden="true" />}
+          <Newspaper size={13} strokeWidth={1.7} aria-hidden="true" />
           <span>{emojiText(sourceLine)}</span>
           {target && <ArrowUpRight size={14} strokeWidth={1.7} className="moments-share-arrow" aria-hidden="true" />}
         </span>
@@ -100,30 +127,6 @@ function EditorialShareCard({
     );
   }
   return <div className="moments-editorial-card">{body}</div>;
-}
-
-function ChannelsLiveCard({ connection, account, post, share }: { connection: Connection; account: string; post: Moment; share: MomentShare }) {
-  const coverMedia = post.media[0];
-  const title = share.title.trim() || share.source?.trim() || t("moments.kindChannelsLive");
-  return (
-    <div className="moments-compact-card moments-live-card">
-      <div className="moments-compact-art moments-live-art" aria-hidden="true">
-        {coverMedia ? (
-          <MomentMediaTile connection={connection} account={account} postId={post.id} index={coverMedia.index} variant="thumb" alt="" />
-        ) : (
-          <Radio size={20} strokeWidth={1.7} />
-        )}
-      </div>
-      <div className="moments-compact-copy">
-        <span className="moments-live-meta">
-          <i className="moments-live-dot" aria-hidden="true" />
-          <span>{[t("moments.liveBadge"), share.source || t("moments.kindChannels")].filter(Boolean).join(" · ")}</span>
-        </span>
-        <strong>{emojiText(title)}</strong>
-      </div>
-      <span className="moments-open-on-phone">{t("moments.openOnPhone")}</span>
-    </div>
-  );
 }
 
 function CompactShareCard({

@@ -218,7 +218,7 @@ export function MomentPostCard({
 
       {post.kind !== "text" && post.kind !== "images" && post.kind !== "video" && (
         <div className="moments-share-wrap">
-          <MomentShareCard connection={connection} account={accountId} post={post} />
+          <MomentShareCard connection={connection} account={accountId} post={post} onOpenLightbox={(idx) => setLightboxIndex(idx)} />
         </div>
       )}
 

@@ -9,7 +9,6 @@
   --moments-warning-bg: #fcf6ea;
   --moments-warning-border: #e9d4aa;
   --moments-warning-ink: #7d4e11;
-  --moments-live: #d93829;
   --moments-media-bg: #ebeae6;
   background: var(--canvas);
   display: flex;
@@ -29,7 +28,6 @@
   --moments-warning-bg: #3b3324;
   --moments-warning-border: #5c4c2e;
   --moments-warning-ink: #f3d296;
-  --moments-live: #f05a4c;
   --moments-media-bg: #262724;
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Building2, ChevronRight, FileText, Gift, Grid2x2, MapPin, Megaphone, Phone, Radio, Receipt, UserRound, Video } from "lucide-react";
+import { ArrowLeftRight, Building2, ChevronRight, FileText, Gift, Grid2x2, MapPin, Megaphone, Phone, Receipt, UserRound, Video } from "lucide-react";
 import type { MessageSummary } from "@agent-wechat/shared";
+import { ChannelsLiveCard } from "./channels-card.tsx";
 import type { Connection } from "./connection.ts";
 import { cardAvatarCacheFor } from "./card-avatar-cache.ts";
 import { HubAvatar } from "./avatars.tsx";
@@ -307,26 +308,7 @@ export function MessageSummaryCard({
       );
 
     case "channels_live":
-      return (
-        <div className="bubble summary-card summary-channels-live">
-          <div className="summary-card-stack">
-            {summary.hostName?.trim() && (
-              <div className="summary-card-head">
-                {summary.liveStatus !== "ended" && <span className="summary-live-dot" aria-hidden="true" />}
-                <span>{emojiText(summary.hostName.trim())}</span>
-              </div>
-            )}
-            <span className="summary-card-title">{emojiText(summary.title?.trim() || t("messageSummary.channelsLive"))}</span>
-          </div>
-          <div className="summary-card-foot">
-            <span className="summary-card-head">
-              <Radio size={12} aria-hidden="true" />
-              {t("messageSummary.channelsLive")}
-            </span>
-            <span>{t("messageSummary.viewInWechat")}</span>
-          </div>
-        </div>
-      );
+      return <ChannelsLiveCard title={summary.title} hostName={summary.hostName} liveStatus={summary.liveStatus} />;
 
     case "location_sharing":
       return (
