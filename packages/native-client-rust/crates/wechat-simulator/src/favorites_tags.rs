@@ -28,6 +28,15 @@ pub(super) fn bind_tags(
         match binding.operation {
             FavoriteTagOperation::Bind => {
                 let tag_id = if binding.tag != 0 {
+                    let tag_exists: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM favorite_tags \
+                         WHERE account=?1 AND id=?2 AND deleted=0)",
+                        params![account, i64::from(binding.tag)],
+                        |r| r.get(0),
+                    )?;
+                    if !tag_exists {
+                        continue;
+                    }
                     binding.tag
                 } else {
                     find_or_create_tag(&tx, account, &binding.name, &mut created_tags)?

@@ -22,9 +22,10 @@ export const favoritesScenes = [
     setup: favoritesWorld,
     target: (world) => ({ account: ACCOUNT.id, favorite: world.chatHistoryFavoriteId }),
     ready: async ({ page, expect }) => {
-      await expect(page.getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
-      await expect(page.locator(".fav-transcript-text", { hasText: "Meeting at Tennessee Valley trailhead at 8:00am." })).toBeVisible();
-      await expect(page.getByText(/trail-loop-map\.jpg/)).toBeVisible();
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
+      await expect(detail.getByText("Meeting at Tennessee Valley trailhead at 8:00am.")).toBeVisible();
+      await expect(detail.getByText(/trail-loop-map\.jpg/)).toBeVisible();
       const viewport = page.viewportSize();
       if (!viewport || viewport.width > 720) {
         await expect(page.getByText("128 MB of 2 GB")).toBeVisible();

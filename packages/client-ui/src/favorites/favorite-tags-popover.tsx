@@ -116,7 +116,6 @@ export function AddTagPopover({
               ref={inputRef}
               type="text"
               value={value}
-              maxLength={TAG_MAX_CHARS}
               placeholder={t("favorites.tagInputPlaceholder")}
               aria-label={t("favorites.tagNameLabel")}
               onChange={(event) => {
@@ -226,7 +225,6 @@ export function CreateTagDialog({
             ref={inputRef}
             type="text"
             value={name}
-            maxLength={TAG_MAX_CHARS}
             placeholder={t("favorites.tagInputPlaceholder")}
             onChange={(event) => {
               setName(event.target.value);
@@ -333,7 +331,6 @@ export function RenameTagDialog({
             ref={inputRef}
             type="text"
             value={name}
-            maxLength={TAG_MAX_CHARS}
             onChange={(event) => {
               setName(event.target.value);
               setError("");

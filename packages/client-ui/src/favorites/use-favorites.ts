@@ -15,6 +15,7 @@ import {
 import type { Connection } from "../connection.ts";
 import { readableError } from "../session.ts";
 import { apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
+import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, removeFavoriteDetail } from "./favorites-state.ts";
 
 /**
  * Plain-text WeChat notes carry no `<title>` or `<desc>` on their `<favitem>` root, so
@@ -107,8 +108,9 @@ export function useFavorites({
 
   const generationRef = useRef(0);
   const listRequestRef = useRef(0);
+  const loadedPagesRef = useRef(1);
   const tagsRequestRef = useRef(0);
-  const detailRequestRef = useRef(0);
+  const detailRequestsRef = useRef(new DetailRequestTracker());
   const usageRef = useRef<FavoriteUsage | null>(null);
   usageRef.current = usage;
   const usageRetriedRef = useRef(false);
@@ -136,8 +138,9 @@ export function useFavorites({
   const resetAll = useCallback(() => {
     generationRef.current += 1;
     listRequestRef.current += 1;
+    loadedPagesRef.current = 1;
     tagsRequestRef.current += 1;
-    detailRequestRef.current += 1;
+    detailRequestsRef.current.reset();
     usageRetriedRef.current = false;
     setItems([]);
     setNextCursor(null);
@@ -184,26 +187,31 @@ export function useFavorites({
   const fetchList = useCallback(
     async (targetAccount: string, generation: number, targetFilter: FavoriteFilterId, targetTagId: number | null, silent = false) => {
       const request = ++listRequestRef.current;
+      const pagesToFetch = silent ? loadedPagesRef.current : 1;
       if (!silent) {
+        loadedPagesRef.current = 1;
         setLoading(true);
         setError(null);
       }
       try {
-        const page = await session.client.favorites(targetAccount, {
+        const result = await fetchFavoritePages(session.client, targetAccount, {
           type: apiTypeForFilter(targetFilter),
           tag: targetTagId ?? undefined,
-          limit: 50,
+          pages: pagesToFetch,
+          limit: FAVORITES_PAGE_LIMIT,
+          isStale: () => generation !== generationRef.current || request !== listRequestRef.current,
         });
-        if (generation !== generationRef.current || request !== listRequestRef.current) return;
-        setItems(page.items);
-        setNextCursor(page.nextCursor);
-        if (page.usage) setUsage(page.usage);
+        if (!result || generation !== generationRef.current || request !== listRequestRef.current) return;
+        loadedPagesRef.current = result.pagesLoaded;
+        setItems(result.items);
+        setNextCursor(result.nextCursor);
+        if (result.usage) setUsage(result.usage);
         setError(null);
         setLoading(false);
         void prefetchUntitledNotes(
           session.client,
           targetAccount,
-          page.items,
+          result.items,
           detailsByIdRef.current,
           () => generation === generationRef.current && request === listRequestRef.current,
           mergePrefetchedDetails,
@@ -222,24 +230,32 @@ export function useFavorites({
 
   const fetchDetail = useCallback(
     async (targetAccount: string, generation: number, favoriteId: number, silent = false) => {
-      const request = ++detailRequestRef.current;
-      if (!silent) {
+      const request = detailRequestsRef.current.start(favoriteId);
+      if (!silent && favoriteId === selectedIdRef.current) {
         setDetailLoading(true);
         setDetailError(null);
       }
       try {
         const detail = await session.client.favorite(targetAccount, favoriteId);
-        if (generation !== generationRef.current || request !== detailRequestRef.current) return;
+        if (generation !== generationRef.current || !detailRequestsRef.current.isLatest(favoriteId, request)) return;
         setDetailsById((current) => ({ ...current, [detail.id]: detail }));
-        setDetailError(null);
-        setDetailLoading(false);
+        if (favoriteId === selectedIdRef.current) {
+          setDetailError(null);
+          setDetailLoading(false);
+        }
       } catch (err) {
-        if (generation !== generationRef.current || request !== detailRequestRef.current) return;
+        if (generation !== generationRef.current || !detailRequestsRef.current.isLatest(favoriteId, request)) return;
         if (err instanceof NativeApiError && err.code === "favorites_security_check_required") {
           setSecurityCheckRequired(true);
         }
-        setDetailError(readableError(err));
-        setDetailLoading(false);
+        if (err instanceof NativeApiError && err.code === "favorite_not_found") {
+          setDetailsById((current) => removeFavoriteDetail(current, favoriteId));
+          setItems((current) => current.filter((item) => item.id !== favoriteId));
+        }
+        if (favoriteId === selectedIdRef.current) {
+          setDetailError(readableError(err));
+          setDetailLoading(false);
+        }
       }
     },
     [session.client],
@@ -311,9 +327,10 @@ export function useFavorites({
         type: apiTypeForFilter(filter),
         tag: selectedTagId ?? undefined,
         cursor: nextCursor,
-        limit: 50,
+        limit: FAVORITES_PAGE_LIMIT,
       });
       if (generation !== generationRef.current || request !== listRequestRef.current) return;
+      loadedPagesRef.current += 1;
       setItems((current) => {
         const seen = new Set(current.map((item) => item.id));
         const appended = page.items.filter((item) => !seen.has(item.id));
@@ -389,13 +406,15 @@ export function useFavorites({
     async (favoriteId: number) => {
       if (!account) return null;
       const generation = generationRef.current;
-      const request = ++detailRequestRef.current;
+      const request = detailRequestsRef.current.start(favoriteId);
       const detail = await session.client.favorite(account, favoriteId);
       if (generation !== generationRef.current) return null;
-      if (request === detailRequestRef.current) {
+      if (detailRequestsRef.current.isLatest(favoriteId, request)) {
         setDetailsById((current) => ({ ...current, [detail.id]: detail }));
-        setDetailError(null);
-        setDetailLoading(false);
+        if (favoriteId === selectedIdRef.current) {
+          setDetailError(null);
+          setDetailLoading(false);
+        }
       }
       void fetchList(account, generation, filterRef.current, tagRef.current, true);
       return detail;

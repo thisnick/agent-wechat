@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeApiError } from "@agent-wechat/shared";
 import { readableError } from "../src/session.ts";
+import { DetailRequestTracker, fetchFavoritePages, removeFavoriteDetail } from "../src/favorites/favorites-state.ts";
 import {
   FavoriteActionError,
   NOTE_LINE_MAX_CHARS,
@@ -206,4 +207,78 @@ test("readableError maps Favorites API error codes and FavoriteActionError clean
   assert.match(readableError(new NativeApiError(404, "favorite_not_found")), /not found|wasn’t found/i);
   assert.match(readableError(new NativeApiError(400, "unsupported_favorite_message_type")), /Favorites/i);
   assert.equal(readableError(new FavoriteActionError("Custom message")), "Custom message");
+});
+
+test("DetailRequestTracker isolates concurrent requests per favorite ID", () => {
+  const tracker = new DetailRequestTracker();
+  const reqB = tracker.start(20);
+  // A silent tag-edit refresh on favorite A (id 10) must not supersede favorite B (id 20).
+  const reqA = tracker.start(10);
+  assert.equal(tracker.isLatest(20, reqB), true);
+  assert.equal(tracker.isLatest(10, reqA), true);
+
+  // A newer request for the same favorite ID supersedes the older one.
+  const reqB2 = tracker.start(20);
+  assert.equal(tracker.isLatest(20, reqB), false);
+  assert.equal(tracker.isLatest(20, reqB2), true);
+
+  tracker.reset();
+  assert.equal(tracker.isLatest(20, reqB2), false);
+  assert.equal(tracker.isLatest(10, reqA), false);
+});
+
+test("fetchFavoritePages reloads multiple loaded pages on silent refresh and stops when stale", async () => {
+  const mkItem = (id) => ({
+    id,
+    type: "note",
+    typeCode: 18,
+    title: `Note ${id}`,
+    description: null,
+    tags: [],
+    source: { from: null, chat: null, sourceId: null },
+    createdAt: 1700000000 + id,
+    updatedAt: 1700000000 + id,
+    status: "complete",
+  });
+  const pages = new Map([
+    [undefined, { items: [mkItem(1), mkItem(2)], nextCursor: "c2", usage: { usedBytes: 100, totalBytes: 200 } }],
+    ["c2", { items: [mkItem(2), mkItem(3)], nextCursor: "c3", usage: null }],
+    ["c3", { items: [mkItem(4)], nextCursor: null, usage: null }],
+  ]);
+  const calls = [];
+  const client = {
+    async favorites(_account, query) {
+      calls.push(query.cursor);
+      return pages.get(query.cursor);
+    },
+  };
+
+  const twoPages = await fetchFavoritePages(client, "acc", { pages: 2, limit: 2 });
+  assert.deepEqual(calls, [undefined, "c2"]);
+  assert.deepEqual(
+    twoPages.items.map((item) => item.id),
+    [1, 2, 3],
+  );
+  assert.equal(twoPages.nextCursor, "c3");
+  assert.equal(twoPages.pagesLoaded, 2);
+  assert.deepEqual(twoPages.usage, { usedBytes: 100, totalBytes: 200 });
+
+  let stale = false;
+  const staleClient = {
+    async favorites(_account, query) {
+      if (query.cursor === "c2") stale = true;
+      return pages.get(query.cursor);
+    },
+  };
+  const aborted = await fetchFavoritePages(staleClient, "acc", { pages: 3, isStale: () => stale });
+  assert.equal(aborted, null);
+});
+
+test("removeFavoriteDetail evicts deleted favorite IDs from the detail cache", () => {
+  const fav = { id: 42, type: "text" };
+  const initial = { 42: fav, 7: { id: 7, type: "note" } };
+  const updated = removeFavoriteDetail(initial, 42);
+  assert.equal(42 in updated, false);
+  assert.equal(7 in updated, true);
+  assert.equal(removeFavoriteDetail(updated, 99), updated);
 });

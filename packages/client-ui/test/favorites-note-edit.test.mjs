@@ -174,6 +174,9 @@ test("typed note-edit error codes map cleanly without branching on error text", 
   assert.match(conflictUnsaved.message, /conflict copy/i);
   assert.match(conflictUnsaved.message, /draft/i);
 
+  const uncertain = classifyNoteEditError(new NativeApiError(502, "favorite_change_uncertain", "fence failed"));
+  assert.deepEqual(uncertain, { kind: "unconfirmed" });
+
   assert.match(readableError(new NativeApiError(400, "favorite_not_a_note")), /notes/i);
   assert.match(readableError(new NativeApiError(409, "favorite_details_incomplete")), /syncing/i);
   assert.match(readableError(new NativeApiError(502, "favorite_details_failed")), /refresh/i);

@@ -89,6 +89,9 @@ export function interpretNoteEditResult(result: FavoriteNoteChange, submittedTex
 /** Classify a thrown note-edit error using its typed `NativeApiError.code` (never branching on text). */
 export function classifyNoteEditError(error: unknown): NoteEditBanner {
   const code = error instanceof NativeApiError ? error.code : null;
+  if (code === "favorite_change_uncertain") {
+    return { kind: "unconfirmed" };
+  }
   if (code === "favorite_note_conflict_unsaved") {
     return { kind: "conflict_unsaved", message: readableError(error) };
   }
