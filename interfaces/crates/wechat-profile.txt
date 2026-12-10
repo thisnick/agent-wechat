@@ -217,7 +217,7 @@ field wechat_profile::FavoriteChannelsData::description | alloc::string::String 
 field wechat_profile::FavoriteChannelsData::duration_seconds | u32 | Video length in seconds (`videoPlayDuration`), or 0 when absent or not positive.
 field wechat_profile::FavoriteChannelsData::height | u32 | Height in pixels, or 0 when absent or not positive.
 field wechat_profile::FavoriteChannelsData::kind | wechat_profile::sns::post_channels::FavoriteChannelsKind | Whether this favorite is a Channels video/post or a live stream.
-field wechat_profile::FavoriteChannelsData::live_status | core::option::Option<alloc::string::String> | Live stream status (`"live"` or `"ended"`) for live favorites, or `None`.
+field wechat_profile::FavoriteChannelsData::live_status | alloc::string::String | Raw `<liveStatus>` text for live favorites (`"1"` live, `"2"` ended), or empty when absent.
 field wechat_profile::FavoriteChannelsData::object_id | core::option::Option<u64> | Canonical nonzero Channels object ID (`objectId` or `finderObjectID`), when present.
 field wechat_profile::FavoriteChannelsData::video | core::option::Option<wechat_profile::sns::post_channels::MomentChannelsVideo> | The favorite's single retrievable video, when `<finderFeed>` matches the single-video shape (`feedType` 4, `mediaCount` 1, `mediaType` 4) with valid `objectId` and `objectNonceId`.
 field wechat_profile::FavoriteChannelsData::width | u32 | Width in pixels, or 0 when absent or not positive.

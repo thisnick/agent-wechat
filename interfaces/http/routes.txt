@@ -575,7 +575,7 @@ response Favorite.channels.durationSeconds | integer, required, nullable, min 0,
 response Favorite.channels.hasCover | boolean, required | True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
 response Favorite.channels.height | integer, required, nullable, min 0, format uint32 | Cover or video height in pixels, when known and positive.
 response Favorite.channels.kind | string, required, values video|live | Whether this favorite is a Channels video/post or a live stream.
-response Favorite.channels.liveStatus | string, required, nullable | Live stream status (`live` or `ended`) for live favorites; null otherwise.
+response Favorite.channels.liveStatus | string, required, nullable, values live|ended|unknown | Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
 response Favorite.channels.objectId | string, required, nullable | Channels object ID as a decimal string, when present.
 response Favorite.channels.playable | boolean, required | True when the video can be streamed from `/favorites/{id}/channels/content`.
 response Favorite.channels.width | integer, required, nullable, min 0, format uint32 | Cover or video width in pixels, when known and positive.
@@ -630,7 +630,7 @@ response FavoriteAdd.favorite.channels.durationSeconds | integer, required, null
 response FavoriteAdd.favorite.channels.hasCover | boolean, required | True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
 response FavoriteAdd.favorite.channels.height | integer, required, nullable, min 0, format uint32 | Cover or video height in pixels, when known and positive.
 response FavoriteAdd.favorite.channels.kind | string, required, values video|live | Whether this favorite is a Channels video/post or a live stream.
-response FavoriteAdd.favorite.channels.liveStatus | string, required, nullable | Live stream status (`live` or `ended`) for live favorites; null otherwise.
+response FavoriteAdd.favorite.channels.liveStatus | string, required, nullable, values live|ended|unknown | Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
 response FavoriteAdd.favorite.channels.objectId | string, required, nullable | Channels object ID as a decimal string, when present.
 response FavoriteAdd.favorite.channels.playable | boolean, required | True when the video can be streamed from `/favorites/{id}/channels/content`.
 response FavoriteAdd.favorite.channels.width | integer, required, nullable, min 0, format uint32 | Cover or video width in pixels, when known and positive.

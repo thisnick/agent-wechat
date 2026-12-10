@@ -532,9 +532,9 @@ width: number | null,
  */
 height: number | null,
 /**
- * Live stream status (`live` or `ended`) for live favorites; null otherwise.
+ * Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise.
  */
-liveStatus: string | null,
+liveStatus: ChannelsLiveStatus | null,
 /**
  * True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
  */

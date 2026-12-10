@@ -2370,11 +2370,15 @@
             "description": "Whether this favorite is a Channels video/post or a live stream."
           },
           "liveStatus": {
-            "description": "Live stream status (`live` or `ended`) for live favorites; null otherwise.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChannelsLiveStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live stream status (`live`, `ended`, or `unknown`) for live favorites; null otherwise."
           },
           "objectId": {
             "description": "Channels object ID as a decimal string, when present.",
