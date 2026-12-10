@@ -21,6 +21,7 @@ export type NativeTextMentionOptions = NativeTextSendOptions & { mentions: TextM
 import type {
   AccountSettings,
   ContactCardSendRequest,
+  FavoriteMediaTransferRequest,
   PatSendRequest,
   LoginRequest,
   MediaAsset,
@@ -931,6 +932,15 @@ export class NativeWeChatClient extends NativeSocialMethods {
   /** Start downloading one copy of a forwarded chat-history item's attachment. */
   transferChatHistoryItemMedia(accountId: string, itemId: string, input: MediaTransferRequest): Promise<MediaJob> {
     const path = `v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/items/${id(itemId)}/media-transfers`;
+    return this.request(path, { method: "POST", body: JSON.stringify(input) });
+  }
+  /** List the media copies of one favorite item's picture, video, file or note body (`dataId` from `dataItems`). Never downloads. */
+  favoriteItemMedia(accountId: string, favoriteId: number, dataId: string, signal?: AbortSignal): Promise<NativeMediaAssets> {
+    return this.request(`v1/accounts/${id(accountId)}/favorites/${id(String(favoriteId))}/items/${id(dataId)}/media`, { signal });
+  }
+  /** Start downloading one copy of a favorite item's attachment or note body. */
+  transferFavoriteItemMedia(accountId: string, favoriteId: number, dataId: string, input: FavoriteMediaTransferRequest): Promise<MediaJob> {
+    const path = `v1/accounts/${id(accountId)}/favorites/${id(String(favoriteId))}/items/${id(dataId)}/media-transfers`;
     return this.request(path, { method: "POST", body: JSON.stringify(input) });
   }
   mediaAsset(accountId: string, assetId: string): Promise<MediaAsset> {

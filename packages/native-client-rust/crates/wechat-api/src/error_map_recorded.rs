@@ -279,6 +279,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_details_incomplete",
     ),
     (
+        codes::FAVORITE_ITEM_NOT_FOUND,
+        404,
+        "favorite_item_not_found",
+    ),
+    (
         codes::FAVORITE_MEDIA_TOO_LARGE,
         413,
         "favorite_media_too_large",
@@ -427,6 +432,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::IMAGE_DECODE_FAILED, 500, "operation_failed"),
     (codes::IMAGE_DECODE_LIMIT, 500, "operation_failed"),
+    (codes::IMAGE_SIZE_LIMIT, 413, "image_size_limit"),
     (codes::INCOMPLETE_GROUP_REPLY, 500, "operation_failed"),
     (codes::INVALID_ACCEPTED_MEDIA, 400, "invalid_request"),
     (codes::INVALID_ACCEPTED_TEXT, 400, "invalid_request"),
@@ -637,6 +643,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         503,
         "media_encoder_unavailable",
     ),
+    (codes::MEDIA_EXPIRED, 410, "media_expired"),
     (
         codes::MEDIA_IDENTITY_UNAVAILABLE,
         409,

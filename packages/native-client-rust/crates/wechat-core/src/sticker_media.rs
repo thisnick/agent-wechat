@@ -107,6 +107,7 @@ impl Core {
             id: asset_id.clone(),
             account_id: account.into(),
             message_id: None,
+            favorite_id: None,
             item_id: None,
             kind: MediaKind::Sticker,
             variant: MediaVariant::Original,
@@ -187,6 +188,7 @@ impl Core {
             &format!("plan:{asset_id}"),
             &serde_json::to_vec(&identity::AuthorizedPlan {
                 identity: None,
+                favorite: None,
                 plan: DownloadPlan::SavedSticker {
                     id: id.into(),
                     url: record.cdn_url,

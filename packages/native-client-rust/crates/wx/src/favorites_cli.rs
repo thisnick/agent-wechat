@@ -6,6 +6,11 @@ use clap::{ArgMatches, Args, Command, Error as ClapError, FromArgMatches};
 use std::path::PathBuf;
 use wechat_core::{FavoriteNoteBlock, FavoriteNoteInput};
 
+#[path = "favorites_download_cli.rs"]
+pub(crate) mod download;
+#[path = "favorites_media_cli.rs"]
+pub(crate) mod media;
+
 /// One ordered block passed on the command line for a Favorites note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteBlockArg {
@@ -238,6 +243,13 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
+    /// Retrieve one favorite attachment or note body, or report its availability.
+    Media(Box<media::FavoriteMediaArgs>),
+    /// Download all attachments from one or more stored favorites as a raw file, ZIP archive or
+    /// extracted directory (for a note, includes its pictures, videos, files and note body).
+    /// Use wx favorites media for a single attachment; --detach is not available here yet
+    /// (use wx favorites media --detach for one attachment).
+    Download(Box<download::FavoriteDownloadArgs>),
     /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes). Adding the same message or text again moves its favorite to the top; each note is new.
     Add {
         /// Message ID from wx messages list --json (the id field). Leave out when giving --text or note flags.
@@ -321,6 +333,8 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
+        FavoriteCommand::Media(args) => media::run_media(remote, *args).await,
+        FavoriteCommand::Download(args) => download::run_download(remote, *args).await,
         FavoriteCommand::Add {
             message_id,
             text,

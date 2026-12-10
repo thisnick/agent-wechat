@@ -6,6 +6,7 @@ const wechat_profile::FAVORITE_SEARCH_DATABASE | &str | Path of the Favorites se
 const wechat_profile::MAX_CACHED_FILE_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_CACHED_MEDIA_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_DAT_PLAINTEXT_BYTES | usize | MISSING DOC
+const wechat_profile::MAX_FAVORITE_MEDIA_BYTES | usize | Largest Favorites attachment cached in the official profile (512 MiB).
 const wechat_profile::MAX_MOMENT_CONTENT_BYTES | usize | Largest `SnsTimeLine.content` read or written.
 const wechat_profile::MAX_MOMENT_IMAGE_BYTES | usize | Largest photo or thumbnail cached.
 const wechat_profile::MAX_MOMENT_NOTICES | usize | Most notices one read returns.
@@ -36,6 +37,7 @@ enum wechat_profile::ContactExtValue | #[non_exhaustive] enum | A value of one `
 enum wechat_profile::ContactFoldWrite | #[non_exhaustive] enum | One accepted fold step, as it changes a chat's saved flags.
 enum wechat_profile::DatabaseState | enum | MISSING DOC
 enum wechat_profile::DecodeState | enum | MISSING DOC
+enum wechat_profile::FavoriteMediaSlot | #[non_exhaustive] enum | Subdirectory under `business/favorite/` holding one copy of a Favorites attachment.
 enum wechat_profile::FavoriteSearchReindex | enum | What [`apply_favorite_search_reindex`] did.
 enum wechat_profile::FavoriteSyncKey | enum | Which server sync cursor a `config` row holds.
 enum wechat_profile::FavoriteSyncStatus | enum | `fav_db_item.sync_status`: how much of the item the profile holds.
@@ -713,6 +715,11 @@ field wechat_profile::OpenImWordingRow::pinyin | alloc::string::String | `pinyin
 field wechat_profile::OpenImWordingRow::quan_pin | alloc::string::String | `quan_pin`.
 field wechat_profile::OpenImWordingRow::wording | alloc::string::String | `wording`.
 field wechat_profile::OpenImWordingRow::wording_id | alloc::string::String | `wording_id`.
+field wechat_profile::OpenedFavoriteMedia::byte_length | u64 | Total plaintext size in bytes.
+field wechat_profile::OpenedFavoriteMedia::file_length | u64 | Underlying encrypted file size on disk.
+field wechat_profile::OpenedFavoriteMedia::modified | std::time::SystemTime | Underlying file modification time.
+field wechat_profile::OpenedFavoriteMedia::reader | wechat_profile::favorites::media::FavoriteMediaReader | Streaming V2 decryptor reading only the selected byte range.
+field wechat_profile::OpenedFavoriteMedia::relative_path | alloc::string::String | Relative path under the account directory.
 field wechat_profile::Page::coverage | wechat_profile::model::Coverage | MISSING DOC
 field wechat_profile::Page::items | alloc::vec::Vec<T> | MISSING DOC
 field wechat_profile::Page::next_cursor | core::option::Option<alloc::string::String> | MISSING DOC
@@ -912,6 +919,12 @@ field wechat_profile::TransferRecord::session | alloc::string::String | Conversa
 field wechat_profile::TransferRecord::status | i64 | Stored `paysubtype` status value.
 field wechat_profile::TransferRecord::transaction_id | alloc::string::String | Payment transaction identity. Private.
 field wechat_profile::TransferRecord::transfer_id | alloc::string::String | Transfer identity shared by the request and its receipt. Private.
+field wechat_profile::VerifiedFavoriteMedia::byte_length | u64 | Verified plaintext size in bytes.
+field wechat_profile::VerifiedFavoriteMedia::file_length | u64 | Underlying encrypted file size on disk, used to detect external changes.
+field wechat_profile::VerifiedFavoriteMedia::md5 | alloc::string::String | Plaintext MD5, lowercase hex.
+field wechat_profile::VerifiedFavoriteMedia::modified | std::time::SystemTime | Underlying file modification time, used to detect external changes.
+field wechat_profile::VerifiedFavoriteMedia::relative_path | alloc::string::String | Relative path under the account directory.
+field wechat_profile::VerifiedFavoriteMedia::sha256 | alloc::string::String | Plaintext SHA-256, lowercase hex.
 field wechat_profile::VerifiedHardlink::byte_length | u64 | Size of the file in bytes.
 field wechat_profile::VerifiedHardlink::md5 | alloc::string::String | Lowercase hex MD5 of the file's content.
 field wechat_profile::VerifiedHardlink::modified | std::time::SystemTime | The file's modification time when checked, used to notice a later change.
@@ -1008,6 +1021,7 @@ fn wechat_profile::ProfileReader::moment_notices | fn(&self, before: core::optio
 fn wechat_profile::ProfileReader::moment_sync_notices | fn(&self, writes: &[wechat_profile::sns::sync::MomentSyncWrite]) -> wechat_profile::Result<wechat_profile::sns::notices::MomentSyncNotices> | The notices `writes` name after they were applied with [`apply_moments_sync`](crate::apply_moments_sync): each notice write's stored notice, found as that write finds a stored duplicate, and each deleted comment's notices. Other writes name none. An absent `sns.db` has none.
 fn wechat_profile::ProfileReader::moments | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::MomentRow>> | List up to `limit` (at most [`MAX_MOMENT_ROWS`]) rows of the feed or an album, newest first by unsigned post ID, starting below `before` when given. The caller stops at a row whose flag is set. A listed post with no `SnsTimeLine` row ends the list: the row above it reads as a gap and the post itself is not returned; one at the top of the read is skipped. An absent `sns.db` lists nothing.
 fn wechat_profile::ProfileReader::open | fn(location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<Self> | MISSING DOC
+fn wechat_profile::ProfileReader::open_favorite_media | fn(&self, slot: wechat_profile::favorites::media::FavoriteMediaSlot, file_id: &str, range: core::option::Option<(u64, u64)>) -> wechat_profile::Result<wechat_profile::favorites::media::OpenedFavoriteMedia> | Open a cached Favorites attachment for streaming decryption of either the whole file (`range = None`) or one inclusive plaintext byte range.
 fn wechat_profile::ProfileReader::openim_details | fn(&self, username: &str) -> wechat_profile::Result<core::option::Option<wechat_profile::openim::OpenImContactDetails>> | The WeCom details of one `local_type` 5 or 6 contact, or `None` when the row is missing or not a WeCom contact. A custom-info line whose `desc_type` is 1 and whose `desc` ends in `@im.wxwork` shows the saved Simplified Chinese `openim_wording` text for that ID, when there is one. Malformed custom-info JSON gives no lines; a malformed `extra_buffer` is an error. No network access.
 fn wechat_profile::ProfileReader::openim_wording_update_time | fn(&self, app_id: &str, lang_id: u32, wording_id: &str) -> wechat_profile::Result<core::option::Option<i64>> | `update_time` (Unix seconds) of one saved company label, or `None` when it is not saved or has no time.
 fn wechat_profile::ProfileReader::peer_metadata | fn(&self, peers: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::peer_metadata::PeerMetadata>> | Read one page's saved metadata without refreshing contacts or catalogs. Missing peers are omitted. A malformed extra buffer affects only its peer; an incompatible database schema remains an error.
@@ -1027,6 +1041,7 @@ fn wechat_profile::ProfileReader::thread_pinned | fn(&self, threads: &[alloc::st
 fn wechat_profile::ProfileReader::threads | fn(&self, q: &wechat_profile::model::ListQuery) -> wechat_profile::Result<wechat_profile::model::Page<wechat_profile::model::Thread>> | MISSING DOC
 fn wechat_profile::ProfileReader::transfer_record | fn(&self, transfer_id: &str) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Read one transfer's stored status. None when it isn't recorded.
 fn wechat_profile::ProfileReader::transfer_records | fn(&self, transfer_ids: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::payments::TransferRecord>> | Read the stored status of several transfers at once, keyed by transfer ID. Transfers that aren't recorded are left out. At most [`MAX_PAYMENT_BATCH`] IDs.
+fn wechat_profile::ProfileReader::verified_favorite_media | fn(&self, slot: wechat_profile::favorites::media::FavoriteMediaSlot, file_id: &str) -> wechat_profile::Result<wechat_profile::favorites::media::VerifiedFavoriteMedia> | Verify one Favorites attachment already cached in the official profile (`business/favorite/{data|thumb}/<file_id[0..2]>/<file_id>`), decrypting and hashing it in fixed-size steps. Returns [`ProfileError::NotCached`] when no file is present.
 fn wechat_profile::ProfileReader::verified_hardlink_file | fn(&self, kind: wechat_profile::media::HardlinkKind, md5: &str) -> wechat_profile::Result<wechat_profile::media::media_payload::VerifiedHardlink> | [`Self::cached_hardlink_file`] without reading the file into memory: every candidate row is checked by size and content MD5 in steps, and all candidates must hold the same bytes. Returns the first match.
 fn wechat_profile::ProfileReader::visit_messages_by_server_ids | fn<E>(&self, targets: &[(alloc::string::String, alloc::string::String)], own_username: core::option::Option<&str>, visit: impl core::ops::function::FnMut(wechat_profile::model::Message) -> core::result::Result<(), E>) -> core::result::Result<(), E> where E: core::convert::From<wechat_profile::ProfileError> + core::convert::From<rusqlite::error::Error> | Read quoted originals for one page from this captured snapshot. Group by conversation/shard, decode only matching rows, and retain at most two observations per identity just like the single-reference lookup. The visitor consumes each row before the next, avoiding a page of large bodies.
 fn wechat_profile::SchemaReport::require_writable | fn(&self) -> wechat_profile::Result<()> | No generic writer is authorized merely by a readable or additive schema.
@@ -1052,6 +1067,7 @@ fn wechat_profile::apply_favorite_deletions | fn(location: &wechat_profile::snap
 fn wechat_profile::apply_favorite_details | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, details: &[wechat_profile::favorites::FavoriteDetail], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::FavoriteDetailsApplied> | Store item details from a batch read in one transaction of `favorite.db`, as the official client does: the XML in `content`, the source ID, sender and chat from its `<source>` (each name also added to `Name2Id`), the flag, time and sequence, the edit count as `version`, sync status 3, and the item's tag links rebuilt from its `<tagidlist>`. A listed tag that isn't stored is reported in [`FavoriteDetailsApplied::unknown_tags`] and not linked, and its item stays at sync status 2 so its details are read again; sync tags and then read those details again when that happens. Items without a row are not added, and items marked deleted are skipped. Items whose earlier content was replaced are listed in [`FavoriteDetailsApplied::replaced`]: refresh the search index for them with [`apply_favorite_search_reindex`]. Rows of the same source ID that are not on the server (an add of the same message whose answer was lost) are removed, so the favorite keeps one row.
 fn wechat_profile::apply_favorite_edited | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, edit: &wechat_profile::favorites::edits::FavoriteEdited, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Store an edit the server confirmed on every row of its server ID, in one transaction of `favorite.db`: the XML in `content`, `update_seq` and `update_time` raised when the edit's values are higher, and upload status 2 with no error code. The `version` column (the server's 402 edit count), `sync_status`, source ID, names and tag links stay as they are, so a pending detail read still runs and sets the server's edit count and tag links.
 fn wechat_profile::apply_favorite_item_page | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, changes: &[wechat_profile::favorites::FavoriteItemChange], next_key: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::FavoriteItemPageApplied> | Store one item sync page (selector 1) and its next cursor in one transaction of `favorite.db`, as the official client does: a new item gets a row waiting for its details (sync status 1), an existing item gets the new type, flag, time and sequence and needs its details again (sync status 2, or still 1), and a deleted item ([`FAVORITE_FLAG_DELETED`]) loses its row and its tag links. Call it only for a page whose command list was not empty; a page whose commands were all skipped still stores its cursor.
+fn wechat_profile::apply_favorite_media | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, slot: wechat_profile::favorites::media::FavoriteMediaSlot, file_id: &str, payload: wechat_profile::media::media_payload::MediaPayload<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Write verified Favorites attachment bytes into the official V2 cache under `business/favorite/{data|thumb}/<file_id[0..2]>/<file_id>`.
 fn wechat_profile::apply_favorite_new_item | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, item: &wechat_profile::favorites::adds::FavoriteNewItem, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<i64> | Insert the row of a favorite before it is sent, as the official client does, in one transaction of `favorite.db`: no server ID yet, sync status 3, upload status 1 (uploading), the XML in `content`, the source ID, sender and chat and `update_time`. Like the official client, it leaves the name ID columns 0: the row the item stream brings after the add fills them. Returns the row ID, which with `update_time` forms the add request's client ID; keep both to send the add again. The row is not listed by [`crate::ProfileReader::favorite_items`] until it has a server ID. The official client's search index picks the new row up at its next start, as it does every row added after its indexed range.
 fn wechat_profile::apply_favorite_pending_content | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, local_id: i64, xml: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Replace the XML of a row not on the server yet, before it is sent again: after a refusal named files the server did not find, and once they are uploaded again. Returns false when no such row exists.
 fn wechat_profile::apply_favorite_search_reindex | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::search::FavoriteSearchReindex> | Make the official client index every favorite again, after item content already in its search index was replaced in `favorite.db`.
@@ -1125,6 +1141,7 @@ fn wechat_profile::delete_openim_contact | fn(location: &wechat_profile::snapsho
 fn wechat_profile::delete_projected_message | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, expected_local_type: u64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Delete one message row whose stored type is `expected_local_type`, as the official client does for a recalled pat. Returns `false` when the row is already gone, so a replay succeeds; a row of another type is refused.
 fn wechat_profile::encode_dat_v2 | fn(plaintext: &[u8], key: &wechat_profile::keys::ImageDatKey, layout: core::option::Option<wechat_profile::dat::DatLayout>) -> wechat_profile::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_profile::ensure_managed_layout_version | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Repair only the omitted known v4 marker of this adapter's receipt-bound managed bootstrap. The coordinator must establish that provenance first. No schema migration, UUID generation, stock-scan completion or foreign profile adoption is implied by this helper.
+fn wechat_profile::favorite_media_path | fn(slot: wechat_profile::favorites::media::FavoriteMediaSlot, file_id: &str) -> wechat_profile::Result<alloc::string::String> | Relative path of one Favorites cache file under the account directory: `business/favorite/{data|thumb}/<file_id[0..2]>/<file_id>`.
 fn wechat_profile::file_resource_type | fn(extension: &str) -> u32 | Resource categories from the supported Linux build's extension registry. An unknown extension uses its observed generic category; these are file resource types, independently of the file hardlink table's constant type 1. Supported Linux 4.1.13.26 AMD64: registry 0x7554e70, classifier 0x7558600, resource constructors 0x755c1ca/0x755d66f (category << 16 | 3).
 fn wechat_profile::find_projected_message | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Find one exact server identity in the sole supported ordinary shard. This never adopts a first match from an ambiguous or rotated shard family.
 fn wechat_profile::hardlink_md5_hash | fn(md5: &str) -> wechat_profile::Result<u32> | Native 32-bit SuperFastHash of the 32 ASCII hex characters, not decoded MD5. SQLite stores its unsigned result as a nonnegative 64-bit INTEGER.
@@ -1220,6 +1237,7 @@ impl core::clone::Clone for wechat_profile::FavoriteEdited | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteItem | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteItemChange | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteItemPageApplied | impl | -
+impl core::clone::Clone for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteNewItem | impl | -
 impl core::clone::Clone for wechat_profile::FavoritePage | impl | -
 impl core::clone::Clone for wechat_profile::FavoritePending | impl | -
@@ -1338,6 +1356,7 @@ impl core::clone::Clone for wechat_profile::ThreadReadProjection | impl | -
 impl core::clone::Clone for wechat_profile::TransferQueryUpdate | impl | -
 impl core::clone::Clone for wechat_profile::TransferRecord | impl | -
 impl core::clone::Clone for wechat_profile::TransferSide | impl | -
+impl core::clone::Clone for wechat_profile::VerifiedFavoriteMedia | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedHardlink | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedImageQuality | impl | -
 impl core::clone::Clone for wechat_profile::VideoQuality | impl | -
@@ -1362,6 +1381,7 @@ impl core::cmp::Eq for wechat_profile::FavoriteEdited | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteItem | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteItemChange | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteItemPageApplied | impl | -
+impl core::cmp::Eq for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteNewItem | impl | -
 impl core::cmp::Eq for wechat_profile::FavoritePage | impl | -
 impl core::cmp::Eq for wechat_profile::FavoritePending | impl | -
@@ -1420,6 +1440,7 @@ impl core::cmp::Eq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::Eq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::Eq for wechat_profile::TransferRecord | impl | -
 impl core::cmp::Eq for wechat_profile::TransferSide | impl | -
+impl core::cmp::Eq for wechat_profile::VerifiedFavoriteMedia | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::cmp::Eq for wechat_profile::VideoQuality | impl | -
@@ -1444,6 +1465,7 @@ impl core::cmp::PartialEq for wechat_profile::FavoriteEdited | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteItem | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteItemChange | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteItemPageApplied | impl | -
+impl core::cmp::PartialEq for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteNewItem | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoritePage | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoritePending | impl | -
@@ -1506,6 +1528,7 @@ impl core::cmp::PartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferSide | impl | -
+impl core::cmp::PartialEq for wechat_profile::VerifiedFavoriteMedia | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::cmp::PartialEq for wechat_profile::VideoQuality | impl | -
@@ -1595,6 +1618,7 @@ impl core::fmt::Debug for wechat_profile::FavoriteEdited | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteItem | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteItemChange | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteItemPageApplied | impl | -
+impl core::fmt::Debug for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteNewItem | impl | -
 impl core::fmt::Debug for wechat_profile::FavoritePage | impl | -
 impl core::fmt::Debug for wechat_profile::FavoritePending | impl | -
@@ -1684,15 +1708,18 @@ impl core::fmt::Debug for wechat_profile::ThreadReadProjection | impl | -
 impl core::fmt::Debug for wechat_profile::TransferQueryUpdate | impl | -
 impl core::fmt::Debug for wechat_profile::TransferRecord | impl | -
 impl core::fmt::Debug for wechat_profile::TransferSide | impl | -
+impl core::fmt::Debug for wechat_profile::VerifiedFavoriteMedia | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedHardlink | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedImageQuality | impl | -
 impl core::fmt::Debug for wechat_profile::VideoQuality | impl | -
 impl core::fmt::Debug for wechat_profile::WalConversionReport | impl | -
 impl core::fmt::Debug for wechat_profile::WriteOptions | impl | -
 impl core::fmt::Display for wechat_profile::ProfileError | impl | -
+impl core::hash::Hash for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::Copy for wechat_profile::ContactFoldWrite | impl | -
 impl core::marker::Copy for wechat_profile::DatLayout | impl | -
 impl core::marker::Copy for wechat_profile::DecodeState | impl | -
+impl core::marker::Copy for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::Copy for wechat_profile::FavoritePending | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSyncKey | impl | -
@@ -1735,6 +1762,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::FavoriteEdited | impl
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteItemChange | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteItemPageApplied | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteNewItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoritePage | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoritePending | impl | -
@@ -1797,6 +1825,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::ThreadExitReadOutcome
 impl core::marker::StructuralPartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferSide | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::VerifiedFavoriteMedia | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VideoQuality | impl | -
@@ -1919,6 +1948,8 @@ impl serde_core::ser::Serialize for wechat_profile::ThreadReadProjection | impl 
 impl serde_core::ser::Serialize for wechat_profile::VerifiedImageQuality | impl | -
 impl serde_core::ser::Serialize for wechat_profile::VideoQuality | impl | -
 impl serde_core::ser::Serialize for wechat_profile::WalConversionReport | impl | -
+impl std::io::Read for wechat_profile::FavoriteMediaReader | impl | -
+impl std::io::Seek for wechat_profile::FavoriteMediaReader | impl | -
 mod wechat_profile | - | Readers and narrow opt-in writers for selected official Linux profiles.
 struct wechat_profile::AppliedContact | struct { public fields } | MISSING DOC
 struct wechat_profile::AppliedContactPin | struct { public fields } | MISSING DOC
@@ -1957,6 +1988,7 @@ struct wechat_profile::FavoriteEdited | struct { public fields } | An edit the s
 struct wechat_profile::FavoriteItem | struct { public fields } | One stored favorite. Its XML is returned as stored; reading fields out of it is left to the caller.
 struct wechat_profile::FavoriteItemChange | struct { public fields } | One item change from a Favorites sync page (selector 1).
 struct wechat_profile::FavoriteItemPageApplied | struct { public fields } | What [`apply_favorite_item_page`] changed.
+struct wechat_profile::FavoriteMediaReader | struct { private fields } | Streaming reader that decrypts a WeChat 4.x V2 Favorites cache file in O(1) memory, supporting both full reads and arbitrary byte ranges.
 struct wechat_profile::FavoriteNewItem | struct { public fields } | A favorite about to be sent to the server, from [`apply_favorite_new_item`].
 struct wechat_profile::FavoritePage | struct { public fields } | One page of favorites, newest change first.
 struct wechat_profile::FavoritePending | struct { public fields } | An item whose details need fetching, from [`ProfileReader::favorite_pending_ids`].
@@ -2020,6 +2052,7 @@ struct wechat_profile::OpenImCustomLine | struct { public fields } | One custom 
 struct wechat_profile::OpenImExtData | struct { public fields } | `OpenIMContactExtData`, the `extra_buffer` of a WeCom contact row. Fields 6 and 8 are never filled from a contact record and are written absent.
 struct wechat_profile::OpenImResourceRows | struct { public fields } | The rows one company-label reply (CGI 453) writes for one application and language.
 struct wechat_profile::OpenImWordingRow | struct { public fields } | One `openim_wording` row.
+struct wechat_profile::OpenedFavoriteMedia | struct { public fields } | An opened Favorites cache entry positioned for streaming decryption of the whole file or one inclusive byte range.
 struct wechat_profile::OwnedReaderCache | struct { private fields } | MISSING DOC
 struct wechat_profile::Page | struct<T> { public fields } | MISSING DOC
 struct wechat_profile::PeerBusinessMetadata | struct { public fields } | MISSING DOC
@@ -2061,6 +2094,7 @@ struct wechat_profile::ThreadExitReadProjection | struct { public fields } | MIS
 struct wechat_profile::ThreadReadProjection | struct { public fields } | MISSING DOC
 struct wechat_profile::TransferQueryUpdate | struct { public fields } | A transfer's status as the WeChat Pay service reported it to a query.
 struct wechat_profile::TransferRecord | struct { public fields } | A transfer's stored status and the messages it belongs to.
+struct wechat_profile::VerifiedFavoriteMedia | struct { public fields } | Verified metadata of one Favorites attachment already present in the official profile cache.
 struct wechat_profile::VerifiedHardlink | struct { public fields } | A file or video hardlink whose content was checked in steps.
 struct wechat_profile::WalConversionReport | struct { public fields } | Outcome of one conversion pass; every database lands in exactly one list.
 struct wechat_profile::WriteOptions | struct { public fields } | MISSING DOC
@@ -2083,6 +2117,8 @@ variant wechat_profile::DecodeState::Null | - | MISSING DOC
 variant wechat_profile::DecodeState::UnsupportedCompression | - | MISSING DOC
 variant wechat_profile::DecodeState::Utf8 | - | MISSING DOC
 variant wechat_profile::DecodeState::Zstd | - | MISSING DOC
+variant wechat_profile::FavoriteMediaSlot::Data | - | Full data copy (`business/favorite/data/<file_id[0..2]>/<file_id>`).
+variant wechat_profile::FavoriteMediaSlot::Thumb | - | Thumbnail copy (`business/favorite/thumb/<file_id[0..2]>/<file_id>`).
 variant wechat_profile::FavoriteSearchReindex::NoIndex | - | The profile has no search index, or no key for it. The official client creates and fills one at login, so nothing needs doing.
 variant wechat_profile::FavoriteSearchReindex::NoRange | - | The index has not recorded a range yet, so nothing is marked indexed.
 variant wechat_profile::FavoriteSearchReindex::Reset | - | The indexed range was reset; the official client indexes every item again when it next starts.

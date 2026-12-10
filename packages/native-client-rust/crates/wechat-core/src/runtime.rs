@@ -25,6 +25,7 @@ mod contact_remarks;
 mod contact_sync;
 #[path = "favorites.rs"]
 mod favorites;
+pub(crate) use favorites::data_type as favorite_data_type;
 pub use favorites::{
     Favorite, FavoriteAdd, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage,
     FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,

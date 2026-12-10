@@ -278,7 +278,7 @@ pub(crate) fn preferred_media_filename(msg: &PlannedMessage) -> String {
     sanitize_filename(raw.unwrap_or(kind_fallback_stem(msg.kind)), default_ext)
 }
 
-pub(crate) fn extension_for_mime(mime: Option<&str>, kind: DownloadItemKind) -> &'static str {
+pub fn extension_for_mime(mime: Option<&str>, kind: DownloadItemKind) -> &'static str {
     match mime.unwrap_or("") {
         "image/jpeg" => "jpg",
         "image/png" => "png",
@@ -304,7 +304,7 @@ pub(crate) fn extension_for_mime(mime: Option<&str>, kind: DownloadItemKind) -> 
 }
 
 /// Sanitizes an untrusted WeChat attachment filename into a safe single path component.
-pub(crate) fn sanitize_filename(raw: &str, default_ext: &str) -> String {
+pub fn sanitize_filename(raw: &str, default_ext: &str) -> String {
     let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let mut cleaned: String = leaf
         .chars()
@@ -388,7 +388,7 @@ fn is_windows_reserved(stem: &str) -> bool {
     )
 }
 
-pub(crate) fn deduplicate_name(candidate: String, used: &mut BTreeSet<String>) -> String {
+pub fn deduplicate_name(candidate: String, used: &mut BTreeSet<String>) -> String {
     if used.insert(candidate.to_ascii_lowercase()) {
         return candidate;
     }

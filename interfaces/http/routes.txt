@@ -44,6 +44,9 @@ request FavoriteAddInput.note.blocks[].sourceId | string, required, when kind im
 request FavoriteAddInput.note.blocks[].text | string, required, when kind text | The text to insert. Across all text blocks in the note, at most 100,000 characters total and 10,000 characters per line.
 request FavoriteAddInput.note.text | string, nullable | Plain text for the note. When creating a note, produces a text-only note. When editing a note, replaces its text while keeping every stored media attachment after the text. Each line becomes a paragraph; empty lines are kept. At most 100,000 characters, and 10,000 in one line.
 request FavoriteAddInput.text | string, nullable, default null | Text to save as a text favorite of its own, from no chat, as the official client saves such text (at most 512 KiB). Adding the same text again moves its favorite to the top.
+request FavoriteMediaTransferRequest | object, rejects unknown fields | Request to download one copy of a favorite item's attachment.
+request FavoriteMediaTransferRequest.assetId | string, nullable, default null | ID of the specific attachment to download. When null, the daemon picks the attachment that matches `quality`.
+request FavoriteMediaTransferRequest.quality | string, values best|thumbnail|standard|original|normal|encoded, default best | Which copy to download. The default is `best`.
 request FavoriteNoteInput | object, rejects unknown fields | Content for creating a Favorites note (`POST /v1/accounts/{account}/favorites`) or replacing one (`PUT /v1/accounts/{account}/favorites/{id}/note`). Give either `text` or `blocks`, not both.
 request FavoriteNoteInput.blocks | array of object, nullable | Ordered text and media blocks for the note (at most 30 media attachments).
 request FavoriteNoteInput.blocks[] | object | One ordered block in a Favorites note's `blocks` list.
@@ -493,9 +496,10 @@ response CustomSticker.original.byteLength | integer, required, nullable, min 0,
 response CustomSticker.original.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response CustomSticker.original.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response CustomSticker.original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response CustomSticker.original.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response CustomSticker.original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response CustomSticker.original.id | string, required | Attachment ID, used to fetch or request this copy.
-response CustomSticker.original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response CustomSticker.original.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response CustomSticker.original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response CustomSticker.original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response CustomSticker.original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -528,9 +532,10 @@ response CustomStickerList.items[].original.byteLength | integer, required, null
 response CustomStickerList.items[].original.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response CustomStickerList.items[].original.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response CustomStickerList.items[].original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response CustomStickerList.items[].original.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response CustomStickerList.items[].original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response CustomStickerList.items[].original.id | string, required | Attachment ID, used to fetch or request this copy.
-response CustomStickerList.items[].original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response CustomStickerList.items[].original.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response CustomStickerList.items[].original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response CustomStickerList.items[].original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response CustomStickerList.items[].original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -558,10 +563,11 @@ response Favorite.chatHistory[].time | string, required, nullable | The time tex
 response Favorite.chatHistory[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the message is.
 response Favorite.createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
 response Favorite.dataItems | array of object, required | Attachments and entries, in saved order. Empty when there are none.
-response Favorite.dataItems[] | object | One attachment or entry inside a favorite. Its content is not downloaded.
-response Favorite.dataItems[].dataId | string, required, nullable | WeChat's identifier for this entry (`dataid`). Pass it in an `existing` block when editing a note to keep the attachment. Null when the entry has none.
+response Favorite.dataItems[] | object | One attachment or entry inside a favorite. Use the item's media routes to list and download its copies.
+response Favorite.dataItems[].dataId | string, required, nullable | WeChat's identifier for this entry (`dataid`). Pass it in an `existing` block when editing a note to keep the attachment, or to the item's media routes to list and download its copies. Null when the entry has none.
 response Favorite.dataItems[].description | string, required, nullable | Description or text. Null when there is none.
 response Favorite.dataItems[].format | string, required, nullable | File format, such as `pdf`. Null when there is none.
+response Favorite.dataItems[].htmlId | string, required, nullable | HTML placeholder identifier (`htmlid`), such as `WeNoteHtmlFile` for a note body or `WeNote_1` for an inline attachment in a note. Null when the entry has none.
 response Favorite.dataItems[].size | integer, required, nullable, min 0, format uint64 | Size in bytes. Null when unknown.
 response Favorite.dataItems[].title | string, required, nullable | Title, such as a file name. Null when there is none.
 response Favorite.dataItems[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the entry is.
@@ -601,10 +607,11 @@ response FavoriteAdd.favorite.chatHistory[].time | string, required, nullable | 
 response FavoriteAdd.favorite.chatHistory[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the message is.
 response FavoriteAdd.favorite.createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
 response FavoriteAdd.favorite.dataItems | array of object, required | Attachments and entries, in saved order. Empty when there are none.
-response FavoriteAdd.favorite.dataItems[] | object | One attachment or entry inside a favorite. Its content is not downloaded.
-response FavoriteAdd.favorite.dataItems[].dataId | string, required, nullable | WeChat's identifier for this entry (`dataid`). Pass it in an `existing` block when editing a note to keep the attachment. Null when the entry has none.
+response FavoriteAdd.favorite.dataItems[] | object | One attachment or entry inside a favorite. Use the item's media routes to list and download its copies.
+response FavoriteAdd.favorite.dataItems[].dataId | string, required, nullable | WeChat's identifier for this entry (`dataid`). Pass it in an `existing` block when editing a note to keep the attachment, or to the item's media routes to list and download its copies. Null when the entry has none.
 response FavoriteAdd.favorite.dataItems[].description | string, required, nullable | Description or text. Null when there is none.
 response FavoriteAdd.favorite.dataItems[].format | string, required, nullable | File format, such as `pdf`. Null when there is none.
+response FavoriteAdd.favorite.dataItems[].htmlId | string, required, nullable | HTML placeholder identifier (`htmlid`), such as `WeNoteHtmlFile` for a note body or `WeNote_1` for an inline attachment in a note. Null when the entry has none.
 response FavoriteAdd.favorite.dataItems[].size | integer, required, nullable, min 0, format uint64 | Size in bytes. Null when unknown.
 response FavoriteAdd.favorite.dataItems[].title | string, required, nullable | Title, such as a file name. Null when there is none.
 response FavoriteAdd.favorite.dataItems[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the entry is.
@@ -696,9 +703,10 @@ response MediaAsset.byteLength | integer, required, nullable, min 0, format uint
 response MediaAsset.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response MediaAsset.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response MediaAsset.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response MediaAsset.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response MediaAsset.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response MediaAsset.id | string, required | Attachment ID, used to fetch or request this copy.
-response MediaAsset.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response MediaAsset.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response MediaAsset.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response MediaAsset.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response MediaAsset.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1432,9 +1440,10 @@ response NativeMediaAssets.items[].byteLength | integer, required, nullable, min
 response NativeMediaAssets.items[].contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response NativeMediaAssets.items[].contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response NativeMediaAssets.items[].expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response NativeMediaAssets.items[].favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response NativeMediaAssets.items[].filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response NativeMediaAssets.items[].id | string, required | Attachment ID, used to fetch or request this copy.
-response NativeMediaAssets.items[].itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response NativeMediaAssets.items[].itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response NativeMediaAssets.items[].jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response NativeMediaAssets.items[].kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response NativeMediaAssets.items[].messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1465,9 +1474,10 @@ response NativeMediaBatch.items[].assets[].byteLength | integer, required, nulla
 response NativeMediaBatch.items[].assets[].contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response NativeMediaBatch.items[].assets[].contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response NativeMediaBatch.items[].assets[].expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response NativeMediaBatch.items[].assets[].favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response NativeMediaBatch.items[].assets[].filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response NativeMediaBatch.items[].assets[].id | string, required | Attachment ID, used to fetch or request this copy.
-response NativeMediaBatch.items[].assets[].itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response NativeMediaBatch.items[].assets[].itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response NativeMediaBatch.items[].assets[].jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response NativeMediaBatch.items[].assets[].kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response NativeMediaBatch.items[].assets[].messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2492,9 +2502,10 @@ response StickerPack.cover.byteLength | integer, required, nullable, min 0, form
 response StickerPack.cover.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPack.cover.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPack.cover.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPack.cover.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPack.cover.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPack.cover.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPack.cover.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPack.cover.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPack.cover.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPack.cover.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPack.cover.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2523,9 +2534,10 @@ response StickerPack.icon.byteLength | integer, required, nullable, min 0, forma
 response StickerPack.icon.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPack.icon.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPack.icon.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPack.icon.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPack.icon.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPack.icon.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPack.icon.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPack.icon.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPack.icon.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPack.icon.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPack.icon.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2561,9 +2573,10 @@ response StickerPackList.items[].cover.byteLength | integer, required, nullable,
 response StickerPackList.items[].cover.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPackList.items[].cover.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPackList.items[].cover.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPackList.items[].cover.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPackList.items[].cover.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackList.items[].cover.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPackList.items[].cover.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPackList.items[].cover.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPackList.items[].cover.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackList.items[].cover.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackList.items[].cover.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2592,9 +2605,10 @@ response StickerPackList.items[].icon.byteLength | integer, required, nullable, 
 response StickerPackList.items[].icon.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPackList.items[].icon.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPackList.items[].icon.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPackList.items[].icon.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPackList.items[].icon.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackList.items[].icon.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPackList.items[].icon.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPackList.items[].icon.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPackList.items[].icon.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackList.items[].icon.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackList.items[].icon.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2631,9 +2645,10 @@ response StickerPackSticker.original.byteLength | integer, required, nullable, m
 response StickerPackSticker.original.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPackSticker.original.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPackSticker.original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPackSticker.original.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPackSticker.original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackSticker.original.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPackSticker.original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPackSticker.original.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPackSticker.original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackSticker.original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackSticker.original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2661,9 +2676,10 @@ response StickerPackSticker.thumbnail.byteLength | integer, required, nullable, 
 response StickerPackSticker.thumbnail.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPackSticker.thumbnail.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPackSticker.thumbnail.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPackSticker.thumbnail.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPackSticker.thumbnail.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackSticker.thumbnail.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPackSticker.thumbnail.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPackSticker.thumbnail.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPackSticker.thumbnail.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackSticker.thumbnail.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackSticker.thumbnail.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2697,9 +2713,10 @@ response StickerPackStickers.items[].original.byteLength | integer, required, nu
 response StickerPackStickers.items[].original.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPackStickers.items[].original.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPackStickers.items[].original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPackStickers.items[].original.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPackStickers.items[].original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackStickers.items[].original.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPackStickers.items[].original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPackStickers.items[].original.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPackStickers.items[].original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackStickers.items[].original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackStickers.items[].original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2727,9 +2744,10 @@ response StickerPackStickers.items[].thumbnail.byteLength | integer, required, n
 response StickerPackStickers.items[].thumbnail.contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
 response StickerPackStickers.items[].thumbnail.contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
 response StickerPackStickers.items[].thumbnail.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response StickerPackStickers.items[].thumbnail.favoriteId | integer, nullable, min 0, format uint32 | ID of the favorite the attachment belongs to, when it belongs to a favorite item. Omitted for other attachments.
 response StickerPackStickers.items[].thumbnail.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackStickers.items[].thumbnail.id | string, required | Attachment ID, used to fetch or request this copy.
-response StickerPackStickers.items[].thumbnail.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response StickerPackStickers.items[].thumbnail.itemId | string, nullable | ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to. Omitted for other attachments.
 response StickerPackStickers.items[].thumbnail.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackStickers.items[].thumbnail.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackStickers.items[].thumbnail.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -2834,6 +2852,7 @@ route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, respons
 route GET /v1/accounts/{a}/favorite-tags | scope read, response FavoriteTags, sdk response FavoriteTags | List the saved Favorites tags with how many favorites carry each.
 route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.
 route GET /v1/accounts/{a}/favorites/{id} | scope read, response Favorite, sdk response Favorite | Read one saved favorite with the fields of its type. Attachments are described, not downloaded.
+route GET /v1/accounts/{a}/favorites/{id}/items/{dataId}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one favorite item's picture, video, file or note body, using a `dataId` from the favorite's `dataItems`, and whether each file is available. Never starts a download; text items or items without CDN data list nothing.
 route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, query ForwardKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a message-forward operation using its original idempotency key.
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
 route GET /v1/accounts/{a}/groups/{id} | scope read, response NativeGroup, sdk response NativeGroup | Show one saved group.
@@ -2903,6 +2922,7 @@ route POST /v1/accounts/{a}/disconnect | scope login, response untyped | Close t
 route POST /v1/accounts/{a}/downloads | scope varies, request MessageDownloadRequest, response MessageDownload, status 202, sdk request MessageDownloadRequest, sdk response MessageDownload | Create an ephemeral download bundle for selected messages and retrieve any missing attachments. Scope: Needs read; selecting messages with media attachments also needs media.
 route POST /v1/accounts/{a}/downloads/preview | scope varies, request MessageDownloadRequest, response MessageDownloadPreview, sdk request MessageDownloadRequest, sdk response MessageDownloadPreview | Preview files, resolved variants, fallbacks and likely size for downloading selected messages without starting transfers. Scope: Needs read; selecting messages with media attachments also needs media.
 route POST /v1/accounts/{a}/favorites | scope admin, request FavoriteAddInput, response FavoriteAdd, sdk response FavoriteAdd | Add a chat message (a text, link, location, picture or video) or a piece of text to Favorites on WeChat, or make a note (plain text or ordered blocks with pictures, videos and files). Adding the same message or text again moves its favorite to the top; each note is new.
+route POST /v1/accounts/{a}/favorites/{id}/items/{dataId}/media-transfers | scope media, request FavoriteMediaTransferRequest, response MediaJob, status 202, sdk request FavoriteMediaTransferRequest, sdk response MediaJob | Start downloading one copy of a favorite item's picture, video, file or note body. Takes no idempotency key: a repeat joins the running job or returns immediately when the asset is already available.
 route POST /v1/accounts/{a}/forget-credentials | scope login, idempotency key required, request NativeForgetRequest, response untyped, status 202, sdk response NativeOperation | Delete the saved login credentials of the account. The body must confirm.
 route POST /v1/accounts/{a}/forwards | scope varies, idempotency key required, request MessageForwardRequest, response NativeOperation, status 202, sdk request MessageForwardRequest, sdk response NativeOperation | Forward one or more local messages to a single destination chat, either one by one or combined into a chat-history record. Scope: Needs read and send; forwarding media attachments or stickers one by one also needs media.
 route POST /v1/accounts/{a}/group-sync | scope read, response untyped, status 202, sdk response NativeOperation | Start syncing the group catalog from WeChat. Poll the returned operation.

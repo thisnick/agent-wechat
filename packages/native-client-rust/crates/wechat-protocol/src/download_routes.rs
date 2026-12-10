@@ -4,10 +4,11 @@
 use super::*;
 
 /// Every CDN path this crate posts to, besides the large-file paths.
-pub(super) const CDN_PATHS: [&str; 6] = [
+pub(super) const CDN_PATHS: [&str; 7] = [
     "/download",
     "/downloadbig",
     "/downloadstorage",
+    "/downloadstoragev4",
     "/uploadv3",
     "/uploadstorage",
     "/uploadstoragev4",

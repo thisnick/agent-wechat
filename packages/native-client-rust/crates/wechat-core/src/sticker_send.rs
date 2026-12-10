@@ -384,6 +384,7 @@ impl Core {
             id: asset_id.clone(),
             account_id: account.into(),
             message_id: Some(message_id.clone()),
+            favorite_id: None,
             item_id: None,
             kind: MediaKind::Sticker,
             variant: MediaVariant::Original,
@@ -416,6 +417,7 @@ impl Core {
             &format!("plan:{asset_id}"),
             &serde_json::to_vec(&identity::AuthorizedPlan {
                 identity: Some(identity::capture(&message)?),
+                favorite: None,
                 plan: DownloadPlan::CachedOnly,
             })?,
         )?;

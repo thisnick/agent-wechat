@@ -98,6 +98,21 @@ impl Core {
                     })
                     .await;
                 let again = matches!(&result, Ok(report) if report.wants_another_run());
+                if let Ok(report) = &result {
+                    if !report.detail_applied_ids.is_empty() {
+                        let applied_ids = report.detail_applied_ids.clone();
+                        let core = core.clone();
+                        let owned = account.clone();
+                        if let Ok(guard) = core.lock_account(&owned).await {
+                            let _ = blocking(move || {
+                                let _guard = guard;
+                                core.prefetch_favorite_note_bodies(&owned, &applied_ids);
+                                Ok(())
+                            })
+                            .await;
+                        }
+                    }
+                }
                 core.report_favorites(&account, scene, result);
                 next = core.next_favorites_run(&account, again.then_some(scene));
             }

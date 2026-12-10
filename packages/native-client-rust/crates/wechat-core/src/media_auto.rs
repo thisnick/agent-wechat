@@ -5,12 +5,16 @@ use wechat_error::codes;
 // Keep the existing voice queue readable across daemon upgrades.
 const VOICE_PREFIX: &str = "received-voice:";
 const MEDIA_PREFIX: &str = "received-media:";
+/// Largest Favorites picture downloaded automatically when an item is shown (5 MiB),
+/// matching the official client's threshold.
+const FAVORITE_IMAGE_AUTO_DOWNLOAD_LIMIT: u64 = 5 * 1024 * 1024;
 
 pub(super) fn advertised_length(plan: &DownloadPlan) -> Option<u64> {
     match plan {
         DownloadPlan::Cdn { descriptor } | DownloadPlan::ChatHistoryCdn { descriptor, .. } => {
             descriptor.expected_bytes
         }
+        DownloadPlan::FavoriteCdn { descriptor, .. } => descriptor.expected_bytes,
         DownloadPlan::TpHttp { descriptor } => descriptor.expected_bytes,
         DownloadPlan::Voice { length, .. } => Some(u64::from(*length)),
         DownloadPlan::Sticker { descriptor } => Some(descriptor.expected_bytes),
@@ -18,6 +22,19 @@ pub(super) fn advertised_length(plan: &DownloadPlan) -> Option<u64> {
     }
 }
 pub(super) fn allowed(asset: &MediaAsset, limit: u64) -> bool {
+    if asset.favorite_id.is_some() {
+        if matches!(asset.state.as_str(), "unsupported" | "expired") {
+            return false;
+        }
+        if asset.variant == MediaVariant::Thumbnail {
+            return true;
+        }
+        return asset.kind == MediaKind::Image
+            && asset.variant == MediaVariant::Original
+            && asset
+                .advertised_byte_length
+                .is_some_and(|size| size > 0 && size <= FAVORITE_IMAGE_AUTO_DOWNLOAD_LIMIT);
+    }
     if matches!(
         asset.kind,
         MediaKind::Image | MediaKind::Video | MediaKind::Sticker

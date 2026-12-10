@@ -26,6 +26,7 @@ fn fake_asset(
         id: id.into(),
         account_id: "acct".into(),
         message_id: Some("msg_1".into()),
+        favorite_id: None,
         item_id: None,
         kind,
         variant,
