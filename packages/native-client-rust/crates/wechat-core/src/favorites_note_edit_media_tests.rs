@@ -1055,3 +1055,25 @@ fn message_media_dedup_key_names_the_message_not_the_cached_copy() {
         key(None, standard, "a.jpg")
     );
 }
+
+#[test]
+fn a_rebuilt_conflict_copy_describes_new_media_by_the_retry_file() {
+    // A -399 retry can upload a different cached copy of the same chat message
+    // than the pending copy recorded: its name, format and size must follow
+    // the uploaded file, not the stored XML.
+    let stored = parse_favorite_note(&stored_note(2, OTHER_DEVICE, &stored_media_items())).unwrap();
+    let mut media = stored.media[0].clone();
+    assert_eq!((media.title.as_str(), media.desc.as_str()), ("pic.jpg", "3.99KB"));
+    super::conflict::describe_rebuilt_media(&mut media, "original.png", "png", 0);
+    assert_eq!(
+        (
+            media.title.as_str(),
+            media.format.as_str(),
+            media.desc.as_str(),
+            media.carried_over,
+            media.data.is_none(),
+            media.thumb.is_none()
+        ),
+        ("original.png", "png", "", false, true, true)
+    );
+}

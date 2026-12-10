@@ -415,9 +415,12 @@ impl Core {
                             media.data_id =
                                 super::super::add::unique_data_id(now, &mut used_data_ids);
                             media.data_source_id = source_id.to_owned();
-                            media.carried_over = false;
-                            media.data = None;
-                            media.thumb = None;
+                            describe_rebuilt_media(
+                                &mut media,
+                                &prepared.title,
+                                &prepared.format,
+                                prepared.duration,
+                            );
                             parts.push(FavoriteNotePart::Media(Box::new(media)));
                             media_bytes.push(Some(prepared.as_ref().clone()));
                         }
@@ -694,4 +697,23 @@ impl Core {
             )),
         }
     }
+}
+
+/// Describe a new media item of a rebuilt conflict copy by the caller's file,
+/// not the pending copy's stored XML: a retry may upload a different cached copy
+/// of the same chat message, so the title, format and duration come from that
+/// file, and the size text is cleared so the writer derives it from the upload.
+pub(super) fn describe_rebuilt_media(
+    media: &mut wechat_protocol::favorites::FavoriteNoteMediaItem,
+    title: &str,
+    format: &str,
+    duration: u32,
+) {
+    media.title = title.to_owned();
+    media.format = format.to_owned();
+    media.duration = duration;
+    media.desc.clear();
+    media.carried_over = false;
+    media.data = None;
+    media.thumb = None;
 }
