@@ -1050,5 +1050,8 @@ fn message_media_dedup_key_names_the_message_not_the_cached_copy() {
     );
     // Staged media is still keyed by its bytes.
     assert_ne!(key(None, standard, "a.jpg"), key(None, original, "a.jpg"));
-    assert_ne!(key(Some("msg-1"), standard, "a.jpg"), key(None, standard, "a.jpg"));
+    assert_ne!(
+        key(Some("msg-1"), standard, "a.jpg"),
+        key(None, standard, "a.jpg")
+    );
 }
