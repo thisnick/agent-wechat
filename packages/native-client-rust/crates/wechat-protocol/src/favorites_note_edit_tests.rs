@@ -276,7 +276,7 @@ fn notes_with_more_than_plain_text_are_not_edited_here() {
 }
 
 #[test]
-fn conflict_title_uses_unpadded_date_and_matches_official_prefixes() {
+fn conflict_title_uses_unpadded_date() {
     assert_eq!(
         favorite_note_conflict_title("", 2026, 12, 9).unwrap(),
         "Conflicting edit(2026-12-9)"
@@ -294,33 +294,6 @@ fn conflict_title_uses_unpadded_date_and_matches_official_prefixes() {
     assert!(favorite_note_conflict_title("", 2026, 13, 9).is_err());
     assert!(favorite_note_conflict_title("", 2026, 12, 0).is_err());
     assert!(favorite_note_conflict_title("", 2026, 12, 32).is_err());
-
-    for valid in [
-        "Conflicting edit(2026-12-9)",
-        "Conflicting edit(2026-1-5)",
-        "冲突的修改(2026-12-9)",
-        "衝突的修改(2026-12-9)",
-    ] {
-        assert!(is_favorite_note_conflict_title(valid, ""), "{valid}");
-        assert!(!is_favorite_note_conflict_title(valid, "Other"), "{valid}");
-    }
-    assert!(is_favorite_note_conflict_title(
-        "Conflicting edit(2026-12-9)My note",
-        "My note"
-    ));
-    for invalid in [
-        "",
-        "Conflicting edit",
-        "Conflicting edit (2026-12-9)",
-        "Conflicting edit(2026-12-09)",
-        "Conflicting edit(2026-01-5)",
-        "Conflicting edit(2026-13-9)",
-        "Conflicting edit(2026-12-32)",
-        "Conflicting edit(2026-12-9)extra",
-        "Other(2026-12-9)",
-    ] {
-        assert!(!is_favorite_note_conflict_title(invalid, ""), "{invalid}");
-    }
 }
 
 #[test]
@@ -387,7 +360,8 @@ fn a_conflict_copy_writes_title_fresh_source_rolled_back_version_and_tags() {
     assert_eq!(parsed.tag_ids, [9]);
     assert!(!parsed.is_plain_text());
 
-    // Empty source ID or empty title is rejected.
+    // Empty source ID, original source ID, or empty title is rejected.
     assert!(edit.conflict_copy("", &title).is_err());
+    assert!(edit.conflict_copy(SOURCE, &title).is_err());
     assert!(edit.conflict_copy(COPY_SOURCE, "").is_err());
 }

@@ -1,5 +1,5 @@
-//! Conflict-copy creation when an edited note hits a true `-435` version
-//! conflict (a change made elsewhere, not our own edit).
+//! Conflict-copy creation and deduplication when an edited note hits a true
+//! `-435` version conflict (a change made elsewhere, not our own edit).
 //!
 //! Follows the official Linux client's `GenerateAndAddConflictNote`:
 //! - Keeps the edited text, uploaded body file (reusing its CDN file without
@@ -16,26 +16,44 @@
 //!   daemon has no source for that clicfg value and treats it as unlimited,
 //!   matching the client default.
 //!
-//! To avoid creating a second copy on a retry or repeated request, existing
-//! note rows (both server-assigned and pending `server_id == 0`) with the same
-//! body `fullmd5`, original creation time, account and conflict title are
-//! checked first:
-//! - A server-assigned copy is returned immediately with no CGI 401 sent.
-//! - A pending copy (`server_id == 0`) is resent with CGI 401 using its stored
-//!   `ClientId` (`{local_id}{update_time}`), refreshing its XML first if a
-//!   prior refusal was `-399` (`ADD_MISSING_FILES`).
-//! - Otherwise the copy is stored with `apply_favorite_new_item` (`server_id =
-//!   0`, `sync_status = 3`, `upload_status = 1`, matching the official pending
-//!   stage once upload starts) and sent with CGI 401.
-//! - A lost CGI 401 reply triggers one Favorites sync and looks the copy up by
-//!   its `source_id`.
+//! Each conflict copy is tracked in a bounded operational sidecar record in
+//! `wechat-store` keyed by `(account, original_id, body_full_md5)` holding the
+//! copy's `local_id` and `source_id`. That record is dedup and recovery state
+//! for a request the caller may repeat, not settled Favorites state (which
+//! stays in official `favorite.db`):
+//! - Because every edit refreshes the original note with CGI 402 first, a
+//!   repeated edit after `-435` (retrying a lost, refused or unsent CGI 401,
+//!   or after losing the HTTP response) would otherwise see the newer server
+//!   version, send CGI 426, and overwrite the other device's edit while
+//!   orphaning the pending copy row.
+//! - Checking the sidecar record after the refresh and before CGI 426 avoids
+//!   that:
+//!   - If the copy already has a server ID (found by its `source_id`), return
+//!     `conflict_copy` with that ID, remove the sidecar record, send no CGI 426
+//!     or 401, and leave the original untouched.
+//!   - If the copy row is still pending (`server_id == 0`), resend its CGI 401
+//!     with its stored `ClientId` (`{local_id}{update_time}`), re-uploading the
+//!     body and rebuilding its XML first if its last refusal was `-399`
+//!     (`ADD_MISSING_FILES`).
+//!   - If the copy row is gone (the owner deleted the copy), drop the sidecar
+//!     record and edit the original note normally.
+//! - A lost CGI 401 reply (or an accepted reply without an ID) triggers one
+//!   Favorites sync and looks the copy up by its `source_id`.
 use super::*;
 use chrono::Datelike;
 use wechat_protocol::favorites::{
-    favorite_note_conflict_title, favorite_note_source_id, is_favorite_note_conflict_title,
-    parse_favorite_note, FavoriteAddRequest, FavoriteNoteEdit, FavoriteSourceType,
-    FavoriteStoredNote, ADD_MISSING_FILES,
+    favorite_note_conflict_title, favorite_note_device_id, favorite_note_source_id,
+    parse_favorite_note, FavoriteAddRequest, FavoriteNoteConflictCopy, FavoriteNoteEdit,
+    FavoriteNoteItem, FavoriteSourceType, ADD_MISSING_FILES,
 };
+
+/// Profile write handles threaded through conflict-copy helpers.
+#[derive(Clone, Copy)]
+pub(super) struct ProfileWrite<'a> {
+    pub(super) location: &'a wechat_profile::ProfileLocation,
+    pub(super) keys: &'a wechat_profile::KeyFile,
+    pub(super) options: &'a wechat_profile::WriteOptions,
+}
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -53,123 +71,214 @@ fn local_conflict_title(original_title: &str) -> Result<String> {
     favorite_note_conflict_title(original_title, today.year(), today.month(), today.day())
 }
 
-/// What a conflict-copy save sends (or returns immediately).
-enum ConflictPlan {
-    /// An earlier conflict copy is already on the server.
-    Existing { copy_id: u32 },
-    /// An earlier pending copy is blocked by an ongoing official media copy.
-    Wait,
-    /// Send CGI 401 for `local_id`.
-    Send {
-        local_id: i64,
-        request: FavoriteAddRequest,
-    },
+/// Current state of a recorded conflict copy in official `favorite.db`.
+enum CopyRow<'a> {
+    /// Synced to WeChat with a server ID.
+    Synced(u32),
+    /// Still pending (`server_id == 0`) at its recorded `local_id`.
+    Pending(&'a wechat_profile::FavoriteSourceRow),
+    /// Neither a synced copy nor the pending row exists any more.
+    Gone,
+}
+
+fn find_copy_row(rows: &[wechat_profile::FavoriteSourceRow], local_id: i64) -> CopyRow<'_> {
+    if let Some(synced) = rows.iter().find(|row| row.id != 0) {
+        return CopyRow::Synced(synced.id);
+    }
+    if let Some(pending) = rows
+        .iter()
+        .find(|row| row.id == 0 && row.local_id == local_id)
+    {
+        return CopyRow::Pending(pending);
+    }
+    CopyRow::Gone
 }
 
 impl Core {
-    /// Find an existing conflict copy (synced first, else pending) of
-    /// `original_id` whose body digest, account, creation time and conflict
-    /// title match the edit we tried to save.
-    fn find_existing_conflict_copy(
+    /// Check the operational conflict-copy dedup record after the pre-edit
+    /// refresh and before CGI 426:
+    /// - synced copy -> clear the record and return `conflict_copy`;
+    /// - pending copy -> resend CGI 401 with its stored `ClientId` (re-uploading
+    ///   the body first if its last refusal was `-399`);
+    /// - missing copy -> clear the record and return `None` to edit normally.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resume_conflict_copy_step(
         &self,
         account: &str,
+        call: &mut FavoritesCall,
         original_id: u32,
-        original_title: &str,
-        edit: &FavoriteNoteEdit,
+        text: &str,
         body_full_md5: &str,
-    ) -> Result<Option<(wechat_profile::FavoriteSourceRow, FavoriteStoredNote)>> {
-        if body_full_md5.is_empty() {
+        write: ProfileWrite<'_>,
+        sent: &AtomicBool,
+    ) -> Result<Option<EditStep>> {
+        let Some(record) =
+            self.store
+                .favorite_note_conflict(account, original_id, body_full_md5)?
+        else {
             return Ok(None);
-        }
+        };
         let rows = self
             .profile_reader(account)?
-            .favorite_rows_matching(super::super::view::item_type::NOTE, body_full_md5)?;
-        for row in rows {
-            if row.id == original_id {
-                continue;
+            .favorite_source_rows(&record.source_id)?;
+        let pending = match find_copy_row(&rows, record.local_id) {
+            CopyRow::Synced(copy_id) => {
+                self.store
+                    .clear_favorite_note_conflict(account, original_id, body_full_md5)?;
+                return Ok(Some(EditStep::Done(conflict_copy_outcome(
+                    original_id,
+                    copy_id,
+                ))));
             }
-            let Ok(parsed) = parse_favorite_note(&row.content) else {
-                continue;
-            };
-            if parsed.body_items == 1
-                && parsed.body_full_md5 == body_full_md5
-                && parsed.own_username == edit.item.own_username
-                && parsed.created_at == edit.item.created_at
-                && is_favorite_note_conflict_title(&parsed.title, original_title)
-            {
-                return Ok(Some((row, parsed)));
+            CopyRow::Gone => {
+                self.store
+                    .clear_favorite_note_conflict(account, original_id, body_full_md5)?;
+                return Ok(None);
             }
+            CopyRow::Pending(row) => row.clone(),
+        };
+        if pending
+            .trans_res_status
+            .is_some_and(|status| status.blocks_add())
+        {
+            return Ok(Some(EditStep::Done(note_outcome(
+                original_id,
+                FavoriteNoteChangeOutcome::Unconfirmed,
+            ))));
         }
-        Ok(None)
+        let (pending, rebuilt_xml) = if pending.upload_error_code == i64::from(ADD_MISSING_FILES) {
+            let rebuilt = self.rebuild_missing_conflict_copy(
+                account,
+                call,
+                &record.source_id,
+                text,
+                &pending,
+            )?;
+            // `attach_favorite_note_body` released the account lock; re-check
+            // the copy row before mutating or resending it.
+            let fresh_rows = self
+                .profile_reader(account)?
+                .favorite_source_rows(&record.source_id)?;
+            match find_copy_row(&fresh_rows, record.local_id) {
+                CopyRow::Synced(copy_id) => {
+                    self.store
+                        .clear_favorite_note_conflict(account, original_id, body_full_md5)?;
+                    return Ok(Some(EditStep::Done(conflict_copy_outcome(
+                        original_id,
+                        copy_id,
+                    ))));
+                }
+                CopyRow::Gone => {
+                    self.store
+                        .clear_favorite_note_conflict(account, original_id, body_full_md5)?;
+                    return Ok(None);
+                }
+                CopyRow::Pending(fresh) => {
+                    if fresh
+                        .trans_res_status
+                        .is_some_and(|status| status.blocks_add())
+                    {
+                        return Ok(Some(EditStep::Done(note_outcome(
+                            original_id,
+                            FavoriteNoteChangeOutcome::Unconfirmed,
+                        ))));
+                    }
+                    (fresh.clone(), Some(rebuilt))
+                }
+            }
+        } else {
+            (pending, None)
+        };
+        wechat_profile::apply_favorite_upload_started(
+            write.location,
+            write.keys,
+            pending.local_id,
+            write.options,
+        )?;
+        let xml = match rebuilt_xml {
+            Some(rebuilt) => {
+                wechat_profile::apply_favorite_pending_content(
+                    write.location,
+                    write.keys,
+                    pending.local_id,
+                    &rebuilt,
+                    write.options,
+                )?;
+                rebuilt
+            }
+            None => pending.content,
+        };
+        let note_type = super::super::view::item_type::NOTE;
+        let request = FavoriteAddRequest {
+            client_id: format!("{}{}", pending.local_id, pending.update_time),
+            item_type: u32::try_from(pending.item_type).unwrap_or(note_type as u32),
+            source_type: FavoriteSourceType::Note.code(),
+            source_id: record.source_id,
+            xml,
+        };
+        self.send_conflict_copy_add(
+            account,
+            call,
+            original_id,
+            pending.local_id,
+            request,
+            write,
+            sent,
+            false,
+        )
+        .map(Some)
     }
 
-    /// Decide whether to reuse an existing conflict copy, resend a pending one
-    /// with its stored client ID, or store a new pending copy to send with
-    /// CGI 401.
-    #[allow(clippy::too_many_arguments)]
-    fn plan_conflict_copy(
+    /// Re-upload the body file and rebuild a pending conflict copy's XML after
+    /// a `-399` (`ADD_MISSING_FILES`) refusal, keeping the pending copy's own
+    /// title, source ID, creation time, version and tags.
+    fn rebuild_missing_conflict_copy(
         &self,
         account: &str,
+        call: &mut FavoritesCall,
+        source_id: &str,
+        text: &str,
+        pending: &wechat_profile::FavoriteSourceRow,
+    ) -> Result<String> {
+        let parsed = parse_favorite_note(&pending.content)?;
+        let mut item = FavoriteNoteItem {
+            text: text.to_owned(),
+            own_username: parsed.own_username,
+            device_id: favorite_note_device_id(&call.state.device.device_id)?,
+            source_id: source_id.to_owned(),
+            created_at: parsed.created_at,
+            version: parsed.version.max(1),
+            body_data_id: new_data_id(),
+            body: None,
+            text_data_id: new_data_id(),
+        };
+        self.attach_favorite_note_body(account, call, &mut item)?;
+        FavoriteNoteConflictCopy {
+            item,
+            title: parsed.title,
+            tags: parsed.tags,
+            tag_ids: parsed.tag_ids,
+        }
+        .xml()
+    }
+
+    /// Create and send a new conflict copy after CGI 426 returned a true `-435`,
+    /// reusing the edit's uploaded body file and recording the operational
+    /// dedup entry before sending CGI 401.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn create_conflict_copy_step(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
         original_id: u32,
         original_title: &str,
         edit: &FavoriteNoteEdit,
         body_full_md5: &str,
-        location: &wechat_profile::ProfileLocation,
-        keys: &wechat_profile::KeyFile,
-        options: &wechat_profile::WriteOptions,
-    ) -> Result<ConflictPlan> {
+        write: ProfileWrite<'_>,
+        sent: &AtomicBool,
+    ) -> Result<EditStep> {
         let note_type = super::super::view::item_type::NOTE;
         let source_type = FavoriteSourceType::Note.code();
-        if let Some((row, parsed)) = self.find_existing_conflict_copy(
-            account,
-            original_id,
-            original_title,
-            edit,
-            body_full_md5,
-        )? {
-            if row.id != 0 {
-                return Ok(ConflictPlan::Existing { copy_id: row.id });
-            }
-            if row
-                .trans_res_status
-                .is_some_and(|status| status.blocks_add())
-            {
-                return Ok(ConflictPlan::Wait);
-            }
-            if !parsed.source_id.is_empty() {
-                wechat_profile::apply_favorite_upload_started(
-                    location,
-                    keys,
-                    row.local_id,
-                    options,
-                )?;
-                let xml = if row.upload_error_code == i64::from(ADD_MISSING_FILES) {
-                    let rebuilt = edit
-                        .conflict_copy(&parsed.source_id, &parsed.title)?
-                        .xml()?;
-                    wechat_profile::apply_favorite_pending_content(
-                        location,
-                        keys,
-                        row.local_id,
-                        &rebuilt,
-                        options,
-                    )?;
-                    rebuilt
-                } else {
-                    row.content
-                };
-                return Ok(ConflictPlan::Send {
-                    local_id: row.local_id,
-                    request: FavoriteAddRequest {
-                        client_id: format!("{}{}", row.local_id, row.update_time),
-                        item_type: u32::try_from(row.item_type).unwrap_or(note_type as u32),
-                        source_type,
-                        source_id: parsed.source_id,
-                        xml,
-                    },
-                });
-            }
-        }
         let source_id = favorite_note_source_id(now_ms(), random());
         let title = local_conflict_title(original_title)?;
         let copy = edit.conflict_copy(&source_id, &title)?;
@@ -183,56 +292,68 @@ impl Core {
             xml: xml.clone(),
             update_time,
         };
-        let local_id = wechat_profile::apply_favorite_new_item(location, keys, &new, options)?;
-        Ok(ConflictPlan::Send {
+        let local_id = wechat_profile::apply_favorite_new_item(
+            write.location,
+            write.keys,
+            &new,
+            write.options,
+        )?;
+        // Persist the operational dedup record before sending CGI 401 so a
+        // repeat after a lost, refused or unsent 401 (or a lost HTTP response)
+        // recovers the copy instead of overwriting the original note.
+        let record = wechat_store::FavoriteNoteConflictRecord {
             local_id,
-            request: FavoriteAddRequest {
-                client_id: format!("{local_id}{update_time}"),
-                item_type: note_type as u32,
-                source_type,
-                source_id,
-                xml,
-            },
-        })
+            source_id: source_id.clone(),
+        };
+        if let Err(error) =
+            self.store
+                .put_favorite_note_conflict(account, original_id, body_full_md5, &record)
+        {
+            let _ = wechat_profile::apply_favorite_unsent_removed(
+                write.location,
+                write.keys,
+                local_id,
+                write.options,
+            );
+            return Err(error);
+        }
+        let request = FavoriteAddRequest {
+            client_id: format!("{local_id}{update_time}"),
+            item_type: note_type as u32,
+            source_type,
+            source_id,
+            xml,
+        };
+        self.send_conflict_copy_add(
+            account,
+            call,
+            original_id,
+            local_id,
+            request,
+            write,
+            sent,
+            true,
+        )
     }
 
-    /// Save the edit as a conflict copy after a true `-435`, reusing the edit's
-    /// uploaded body file and deduplicating against existing conflict copies.
+    /// Send CGI 401 for one conflict-copy row and apply its outcome to the
+    /// profile. `already_sent` is true when CGI 426 was already sent earlier in
+    /// the same step so a not-sent 401 does not suppress the background sync
+    /// for the original note.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn save_conflict_copy_step(
+    fn send_conflict_copy_add(
         &self,
         account: &str,
         call: &mut FavoritesCall,
         original_id: u32,
-        original_title: &str,
-        edit: &FavoriteNoteEdit,
-        body_full_md5: &str,
-        location: &wechat_profile::ProfileLocation,
-        keys: &wechat_profile::KeyFile,
-        options: &wechat_profile::WriteOptions,
+        local_id: i64,
+        request: FavoriteAddRequest,
+        write: ProfileWrite<'_>,
+        sent: &AtomicBool,
+        already_sent: bool,
     ) -> Result<EditStep> {
-        let (local_id, request) = match self.plan_conflict_copy(
-            account,
-            original_id,
-            original_title,
-            edit,
-            body_full_md5,
-            location,
-            keys,
-            options,
-        )? {
-            ConflictPlan::Existing { copy_id } => {
-                return Ok(EditStep::Done(conflict_copy_outcome(original_id, copy_id)));
-            }
-            ConflictPlan::Wait => {
-                return Ok(EditStep::Done(note_outcome(
-                    original_id,
-                    FavoriteNoteChangeOutcome::Unconfirmed,
-                )));
-            }
-            ConflictPlan::Send { local_id, request } => (local_id, request),
-        };
         let source_id = request.source_id.clone();
+        sent.store(true, Ordering::Release);
         let reply = call
             .fetch(self, account, |state| {
                 self.account_upstream(account)?
@@ -241,7 +362,12 @@ impl Core {
             .context(codes::FAVORITE_CHANGE_UNCERTAIN)?;
         let reply = match reply {
             Ok(reply) => reply,
-            Err(error) if not_sent(&error) || authentication_required(&error) => return Err(error),
+            Err(error) if not_sent(&error) || authentication_required(&error) => {
+                if not_sent(&error) && !already_sent {
+                    sent.store(false, Ordering::Release);
+                }
+                return Err(error);
+            }
             Err(_) => return Ok(EditStep::UnknownConflictCopy { source_id }),
         };
         let (result, mut change) = if reply.applied() {
@@ -271,7 +397,11 @@ impl Core {
         };
         change.profile_error = profile_error(
             wechat_profile::apply_favorite_upload_result(
-                location, keys, local_id, &result, options,
+                write.location,
+                write.keys,
+                local_id,
+                &result,
+                write.options,
             )
             .map(|_| ())
             .map_err(anyhow::Error::from),
@@ -279,10 +409,11 @@ impl Core {
         Ok(EditStep::Done(change))
     }
 
-    /// After a conflict copy's CGI 401 reply was lost, run one Favorites sync
-    /// and look up the copy by its `source_id`: `conflict_copy` when a row with
-    /// a server ID arrived, otherwise `unconfirmed` leaving the pending row for
-    /// retry with the same client ID.
+    /// After a conflict copy's CGI 401 reply was lost (or accepted without an
+    /// ID), run one Favorites sync and look up the copy by its `source_id`:
+    /// `conflict_copy` when a row with a server ID arrived, otherwise
+    /// `unconfirmed` leaving the pending row and sidecar dedup record for retry
+    /// with the same client ID.
     pub(super) async fn confirm_conflict_copy(
         self: &Arc<Self>,
         account: &str,

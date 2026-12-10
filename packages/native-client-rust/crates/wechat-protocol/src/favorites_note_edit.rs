@@ -33,11 +33,6 @@ pub const EDIT_VERSION_CONFLICT: i32 = -435;
 /// `<title>`.
 pub const CONFLICT_NOTE_TITLE_PREFIX: &str = "Conflicting edit";
 
-/// All localized conflict-copy title prefixes embedded in the official client
-/// (English, Simplified Chinese and Traditional Chinese).
-const CONFLICT_NOTE_TITLE_PREFIXES: &[&str] =
-    &[CONFLICT_NOTE_TITLE_PREFIX, "冲突的修改", "衝突的修改"];
-
 /// `ModFavIndex` key of the whole-object replacement.
 const OBJECT_INDEX: u64 = 1;
 /// `MM_FAV_DATA_TYPE` of a note's body file and text data items.
@@ -69,44 +64,6 @@ pub fn favorite_note_conflict_title(
         "Favorite conflict title is too long"
     );
     Ok(title)
-}
-
-/// True when `title` has the official client's conflict-copy form for a note
-/// whose `<title>` was `original_title`: a known official prefix (English or
-/// Chinese), immediately followed by `({year}-{month}-{day})` with unpadded
-/// numeric fields, immediately followed by `original_title`.
-pub fn is_favorite_note_conflict_title(title: &str, original_title: &str) -> bool {
-    let Some(rest) = CONFLICT_NOTE_TITLE_PREFIXES
-        .iter()
-        .find_map(|prefix| title.strip_prefix(prefix))
-    else {
-        return false;
-    };
-    let Some(after_open) = rest.strip_prefix('(') else {
-        return false;
-    };
-    let Some((date, suffix)) = after_open.split_once(')') else {
-        return false;
-    };
-    if suffix != original_title {
-        return false;
-    }
-    let mut parts = date.split('-');
-    let (Some(year), Some(month), Some(day), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    let unpadded = |part: &str| {
-        !part.is_empty() && !part.starts_with('0') && part.bytes().all(|byte| byte.is_ascii_digit())
-    };
-    if !unpadded(year) || !unpadded(month) || !unpadded(day) {
-        return false;
-    }
-    matches!(
-        (year.parse::<i32>(), month.parse::<u32>(), day.parse::<u32>()),
-        (Ok(y), Ok(m), Ok(d)) if y > 0 && (1..=12).contains(&m) && (1..=31).contains(&d)
-    )
 }
 
 /// The reply to an edit (CGI 426 with the replace-object index).
@@ -189,11 +146,17 @@ impl FavoriteNoteEdit {
     /// true [`EDIT_VERSION_CONFLICT`]: keeps the edited text, uploaded body
     /// file, data IDs, device ID, creation time and tags, rolls `<version>`
     /// back by one (at least 1), sets the fresh `source_id`, and sets
-    /// `<title>` to `title` (from [`favorite_note_conflict_title`]).
+    /// `<title>` to `title` (from [`favorite_note_conflict_title`]). Refuses a
+    /// `source_id` that is empty, too long, or equal to the edited note's own
+    /// `source_id`.
     pub fn conflict_copy(&self, source_id: &str, title: &str) -> Result<FavoriteNoteConflictCopy> {
         ensure!(
             !source_id.is_empty() && source_id.len() <= MAX_ID,
             "Favorite conflict copy source ID is empty or too long"
+        );
+        ensure!(
+            source_id != self.item.source_id,
+            "Favorite conflict copy source ID must differ from the original note"
         );
         ensure!(
             !title.is_empty() && title.len() <= MAX_XML,

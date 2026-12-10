@@ -8,11 +8,11 @@ use crate::runtime::sync_projection::encrypted_roundtrip::state;
 use std::collections::VecDeque;
 use wechat_protocol::{
     favorites::{
-        favorite_note_body_digest, favorite_note_html, is_favorite_note_conflict_title,
-        parse_favorite_note, FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
-        FavoriteEditReply, FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteItemChange,
-        FavoriteObject, FavoriteTagChange, FavoritesInfo, PreparedFavoriteUpload,
-        ADD_MISSING_FILES, EDIT_VERSION_CONFLICT,
+        favorite_note_body_digest, favorite_note_html, parse_favorite_note, FavoriteAddReply,
+        FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile, FavoriteEditReply,
+        FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteItemChange, FavoriteObject,
+        FavoriteTagChange, FavoritesInfo, PreparedFavoriteUpload, ADD_MISSING_FILES,
+        EDIT_VERSION_CONFLICT,
     },
     protobuf as p,
 };
@@ -252,7 +252,13 @@ impl crate::upstream::Upstream for Server {
                 self.set_detail(id, server_copy(xml), seq);
                 Ok(reply(0, String::new(), device_of(xml), seq))
             }
-            Some(Answer::Refused(ret, copy, device)) => Ok(reply(ret, copy, device, 0)),
+            Some(Answer::Refused(ret, copy, device)) => {
+                if ret == EDIT_VERSION_CONFLICT && !copy.is_empty() {
+                    let seq = self.take_seq();
+                    self.set_detail(id, copy.clone(), seq);
+                }
+                Ok(reply(ret, copy, device, 0))
+            }
             Some(Answer::OwnConflict) => {
                 let seq = self.take_seq();
                 let copy = server_copy(xml);
@@ -708,7 +714,7 @@ async fn an_edit_uploads_a_new_body_and_replaces_the_whole_note() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_conflict_with_another_device_saves_a_conflict_copy_and_leaves_original_untouched() {
     let newer = stored_note(2, OTHER_DEVICE, "");
-    let answer = Answer::Refused(EDIT_VERSION_CONFLICT, newer, OTHER_DEVICE.into());
+    let answer = Answer::Refused(EDIT_VERSION_CONFLICT, newer.clone(), OTHER_DEVICE.into());
     let (_temporary, core, server) =
         fixture(18, stored_note(1, OTHER_DEVICE, ""), vec![answer]).await;
     let before = stored(&core);
@@ -724,9 +730,10 @@ async fn a_conflict_with_another_device_saves_a_conflict_copy_and_leaves_origina
     assert_eq!(server.adds().len(), 1);
     assert_eq!(stored(&core).content, before.content);
 
-    // Same device and same version (v2), but a different body dataid: still a
-    // true conflict (saves a conflict copy), not mistaken for our own edit.
-    let other_own = stored_note(2, &own_device(), "");
+    // Same device and same version (v3, after 402 refreshes to v2), but a
+    // different body dataid: still a true conflict (saves a conflict copy),
+    // not mistaken for our own edit.
+    let other_own = stored_note(3, &own_device(), "");
     server.answers.lock().unwrap().push_back(Answer::Refused(
         EDIT_VERSION_CONFLICT,
         other_own,
@@ -740,7 +747,9 @@ async fn a_conflict_with_another_device_saves_a_conflict_copy_and_leaves_origina
         (change.outcome, change.conflict_copy_id, change.service_code),
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(43), None)
     );
-    assert_eq!(stored(&core).content, before.content);
+    // Pre-edit 402 refreshed the original to v2 (`newer`); the conflict copy
+    // left that original untouched.
+    assert_eq!(stored(&core).content, newer);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -375,37 +375,6 @@ impl ProfileReader {
         Ok(rows)
     }
 
-    /// Rows of `item_type` whose stored XML contains `needle`, rows on the
-    /// server first and newest row first within each group, including rows not
-    /// on the server yet (`id == 0`). Used to look up an existing conflict copy
-    /// by its body digest before creating another. Fails with
-    /// [`ProfileError::InvalidQuery`] when `needle` is empty.
-    pub fn favorite_rows_matching(
-        &self,
-        item_type: i32,
-        needle: &str,
-    ) -> Result<Vec<FavoriteSourceRow>> {
-        if needle.is_empty() {
-            return Err(ProfileError::InvalidQuery);
-        }
-        let Some(db) = self.favorite_database()? else {
-            return Ok(Vec::new());
-        };
-        let mut statement = db.prepare(
-            "SELECT local_id,server_id,type,update_time,content,upload_status,trans_res_status,\
-             upload_error_code \
-             FROM fav_db_item WHERE type=?1 AND instr(content,?2)>0 \
-             ORDER BY COALESCE(server_id,0)=0, local_id DESC LIMIT ?3",
-        )?;
-        let rows = statement
-            .query_map(
-                params![item_type, needle, MAX_SOURCE_ROWS as i64],
-                source_row,
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
-    }
-
     /// Stored tags in server sequence order, each with its number of items.
     pub fn favorite_tags(&self) -> Result<Vec<FavoriteTag>> {
         let Some(db) = self.favorite_database()? else {

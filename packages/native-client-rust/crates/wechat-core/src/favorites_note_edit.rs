@@ -39,8 +39,12 @@
 //!   conflict), the edit is saved as a separate conflict-copy note via CGI 401
 //!   titled `Conflicting edit({year}-{month}-{day})` in local time with a fresh
 //!   random source ID, reusing the uploaded body file and keeping the original
-//!   note's creation time and tags, and the original note is left untouched;
-//!   see `favorites_note_conflict.rs`.
+//!   note's creation time and tags, and the original note is left untouched.
+//!   An operational sidecar record keyed by `(account, original_id, body md5)`
+//!   is checked after the pre-edit refresh and before CGI 426 so repeating a
+//!   conflicting edit with the same text returns or resends that conflict copy
+//!   instead of overwriting the refreshed original; see
+//!   `favorites_note_conflict.rs`.
 //! - Refused with another code, such as `-399` (CDN files not found): refused
 //!   with that service code; nothing is stored. Every edit uploads a new body
 //!   file, so editing again sends a fresh one.
@@ -56,8 +60,8 @@
 use super::*;
 use ts_rs::TS;
 use wechat_protocol::favorites::{
-    favorite_data_id, favorite_note_device_id, parse_favorite_note, FavoriteStoredNote,
-    EDIT_VERSION_CONFLICT,
+    favorite_data_id, favorite_note_body_digest, favorite_note_device_id, favorite_note_html,
+    parse_favorite_note, FavoriteStoredNote, EDIT_VERSION_CONFLICT,
 };
 
 #[path = "favorites_note_conflict.rs"]
@@ -353,6 +357,21 @@ impl Core {
             codes::FAVORITE_NOT_A_NOTE
         );
         self.refresh_favorite_for_edit(account, call, id, &location, &keys, &options)?;
+        let body_full_md5 =
+            favorite_note_body_digest(favorite_note_html(text).as_bytes())?.full_md5;
+        let write = conflict::ProfileWrite {
+            location: &location,
+            keys: &keys,
+            options: &options,
+        };
+        // Check the operational conflict-copy dedup record before uploading or
+        // sending CGI 426, so a repeated edit after `-435` returns or resends
+        // the conflict copy instead of overwriting the refreshed original note.
+        if let Some(step) =
+            self.resume_conflict_copy_step(account, call, id, text, &body_full_md5, write, sent)?
+        {
+            return Ok(step);
+        }
         let (snapshot_seq, snapshot_content, note) = self.stored_plain_note(account, id)?;
         let device_id = favorite_note_device_id(&call.state.device.device_id)?;
         let mut edit = note.edit(text, &device_id, &new_data_id(), &new_data_id())?;
@@ -378,12 +397,7 @@ impl Core {
             device_id,
             version: edit.item.version,
             body_data_id: edit.item.body_data_id.clone(),
-            body_full_md5: edit
-                .item
-                .body
-                .as_ref()
-                .map(|body| body.digest.full_md5.clone())
-                .unwrap_or_default(),
+            body_full_md5,
         };
         sent.store(true, Ordering::Release);
         // A failed fence check after the request leaves its outcome unknown.
@@ -411,16 +425,15 @@ impl Core {
         );
         if !reply.applied() && !own_edit {
             if reply.ret == EDIT_VERSION_CONFLICT {
-                return self.save_conflict_copy_step(
+                return self.create_conflict_copy_step(
                     account,
                     call,
                     id,
                     &original_title,
                     &edit,
                     &identity.body_full_md5,
-                    &location,
-                    &keys,
-                    &options,
+                    write,
+                    sent,
                 );
             }
             let mut change = note_outcome(id, FavoriteNoteChangeOutcome::Refused);

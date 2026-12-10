@@ -243,6 +243,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("skipped-control:", Tail::Text, RECEIPT, KEEP, Growth::Archive, "Kind of a skipped command, kept as long as its raw bytes under sync-control: (owner decision 2026-11-19)."),
     kind("recall-control:", Tail::Sha256, 15 + 64, KEEP, Growth::Archive, "Evidence of one incoming recall, kept with its raw command."),
     kind("favorite-skipped:", Tail::Sha256, 17 + 64, KEEP, Growth::Archive, "Sealed raw bytes of a Favorites sync command this build skipped, once per distinct command; kept like skipped message commands (owner decision 2026-11-19)."),
+    kind("favorite-note-conflict:", Tail::Suffixed, ID, R30, Growth::PerTraffic, "Operational dedup and recovery record for a note edit conflict copy, keyed by original favorite ID and body fullmd5; holds the copy's local row ID and source ID so a repeated edit returns or resends the copy instead of overwriting the original. Not settled state; removed once the synced copy is returned on a repeat or when the copy row is gone, capped per account, and aged out after 30 days."),
     // Per-contact, per-group and per-thread state.
     kind("contact-notifications-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's notification setting is still unknown."),
     kind("contact-pinning-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's pin is still unknown."),
