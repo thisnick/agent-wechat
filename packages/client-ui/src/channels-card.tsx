@@ -3,19 +3,21 @@ import { Link2, Play, Radio } from "lucide-react";
 import { channelsVideoSourceLine, channelsVideoTitle, formatChannelsDuration } from "./channels-card-helpers.ts";
 import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
+import { MediaFrame } from "./media-frame.tsx";
 import "./message-summary.css";
 import "./shared-link.css";
 
 /**
  * Shared Channels video card used in both chat messages and Moments posts.
- * Shows the cover art, optional play overlay and duration badge when playable,
- * 2-line title, and `WeChat Channels · <author>` footer.
+ * Shows the cover art (or minimal shimmer/spinner while loading), optional play
+ * overlay and duration badge when playable, 2-line title, and `WeChat Channels · <author>` footer.
  */
 export function ChannelsVideoCard({
   title,
   sourceName,
   durationSeconds,
   thumbnail,
+  loading = false,
   artRef,
   playable = false,
   onPlay,
@@ -25,6 +27,7 @@ export function ChannelsVideoCard({
   sourceName?: string | null;
   durationSeconds?: number | null;
   thumbnail?: ReactNode;
+  loading?: boolean;
   artRef?: Ref<HTMLSpanElement>;
   playable?: boolean;
   onPlay?: () => void;
@@ -35,12 +38,13 @@ export function ChannelsVideoCard({
   const canPlay = playable && Boolean(onPlay);
   const showPlay = compact ? playable : canPlay;
   const sourceLine = channelsVideoSourceLine(t("sharedLink.wechatChannels"), sourceName, duration, showPlay);
+  const loadingCover = loading && !thumbnail;
 
   const content = (
     <>
       <span className="shared-link-art" ref={artRef} aria-hidden="true">
-        {thumbnail ?? <Link2 strokeWidth={1.5} />}
-        {showPlay && (
+        {thumbnail ?? (loading ? <MediaFrame loading compact ariaLabel={t("media.loadingImage")} /> : <Link2 strokeWidth={1.5} />)}
+        {showPlay && !loadingCover && (
           <span className="shared-link-play">
             <Play size={18} fill="currentColor" />
           </span>

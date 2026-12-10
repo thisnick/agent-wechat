@@ -353,6 +353,51 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
   }
 }
 
+/** True when running on Windows WebView2, where Tauri custom protocols use `http://<scheme>.localhost`. */
+export function isWindowsDesktop(userAgent?: string): boolean {
+  if (userAgent !== undefined) return /Windows/i.test(userAgent);
+  const nav = globalThis.navigator as (Navigator & { userAgentData?: { platform?: string } }) | undefined;
+  if (typeof nav?.userAgentData?.platform === "string") return nav.userAgentData.platform === "Windows";
+  return /Windows/i.test(nav?.userAgent ?? "");
+}
+
+/**
+ * Builds a streamable `wxmedia` custom-protocol URL for a desktop hub media
+ * content route (`/v1/accounts/.../content`), matching Tauri's platform scheme
+ * (`wxmedia://localhost...` on macOS/Linux, `http://wxmedia.localhost...` on Windows).
+ */
+export function desktopMediaStreamUrl(connectionId: string, contentPath: string, options?: { windows?: boolean }): string {
+  if (!connectionId || /[\r\n]/.test(connectionId)) throw new Error("Invalid desktop connection ID");
+  if (!contentPath.startsWith("/v1/") || contentPath.startsWith("//") || contentPath.includes("://")) {
+    throw new Error("Invalid desktop media content path");
+  }
+  const parsed = new URL(contentPath, "http://wxmedia.localhost");
+  if (parsed.origin !== "http://wxmedia.localhost" || !parsed.pathname.startsWith("/v1/")) {
+    throw new Error("Invalid desktop media content path");
+  }
+  parsed.searchParams.set("connectionId", connectionId);
+  const windows = options?.windows ?? isWindowsDesktop();
+  const origin = windows ? "http://wxmedia.localhost" : "wxmedia://localhost";
+  return `${origin}${parsed.pathname}${parsed.search}`;
+}
+
+/**
+ * Streams a hub media or download content route directly from the active desktop
+ * hub into a user-chosen file without buffering bytes in WebView memory.
+ * Returns `true` when saved and `false` if the user cancelled the Save dialog.
+ */
+export async function saveDesktopContent(connectionId: string, contentPath: string, name: string): Promise<boolean> {
+  if (!connectionId || /[\r\n]/.test(connectionId)) throw new Error("Invalid desktop connection ID");
+  if (!contentPath.startsWith("/v1/") || contentPath.startsWith("//") || contentPath.includes("://")) {
+    throw new Error("Invalid desktop download content path");
+  }
+  return invoke<boolean>("desktop_save_download", {
+    connectionId,
+    path: contentPath,
+    name,
+  });
+}
+
 /**
  * Streams a ready message download directly from the active desktop hub into a
  * user-chosen file without buffering the download bytes in WebView memory.
@@ -360,9 +405,5 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
  */
 export async function saveDesktopDownload(connectionId: string, account: string, downloadId: string, name: string): Promise<boolean> {
   const path = `/v1/accounts/${encodeURIComponent(account)}/downloads/${encodeURIComponent(downloadId)}/content`;
-  return invoke<boolean>("desktop_save_download", {
-    connectionId,
-    path,
-    name,
-  });
+  return saveDesktopContent(connectionId, path, name);
 }

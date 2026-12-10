@@ -54,6 +54,7 @@ button.channels-video-card {
 }
 .shared-link-play {
   position: relative;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 34px;
@@ -98,7 +99,8 @@ button.channels-video-card {
   color: var(--muted);
   border-right: 1px solid var(--line);
 }
-.shared-link-art img {
+.shared-link-art img,
+.shared-link-art .media-frame {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -163,6 +165,7 @@ button.channels-video-card {
 }
 .shared-link-duration {
   position: absolute;
+  z-index: 2;
   right: 4px;
   bottom: 4px;
   padding: 1px 5px;

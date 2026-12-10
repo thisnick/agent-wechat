@@ -88,6 +88,7 @@ function MomentChannelsVideoCard({
       sourceName={share.source}
       durationSeconds={coverMedia?.durationSeconds}
       thumbnail={coverUrl ? <img src={coverUrl} alt="" onError={() => setBrokenUrl(coverUrl)} /> : undefined}
+      loading={Boolean(coverMedia) && thumb.loading && !coverUrl}
       artRef={element}
       playable={playable}
       onPlay={playable ? () => onOpenLightbox?.(0) : undefined}
@@ -152,7 +153,7 @@ function CompactShareCard({
     <>
       <div className={`moments-compact-art${isAudio ? " is-audio" : ""}`} aria-hidden="true">
         {coverMedia ? (
-          <MomentMediaTile connection={connection} account={account} postId={post.id} index={coverMedia.index} variant="thumb" alt="" />
+          <MomentMediaTile connection={connection} account={account} postId={post.id} index={coverMedia.index} variant="thumb" alt="" compact />
         ) : (
           <CompactKindIcon kind={kind} />
         )}

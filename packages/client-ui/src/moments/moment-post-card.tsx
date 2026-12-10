@@ -1,10 +1,18 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Heart, MapPin, MessageCircle, MoreHorizontal, Trash2 } from "lucide-react";
+import { AlertCircle, Download, Heart, MapPin, MessageCircle, MoreHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import {
+  downloadAllMomentMedia,
+  momentMediaDownloadVariant,
+  momentPostDownloadAction,
+  momentPostHasOverflowMenu,
+  saveMediaToDisk,
+  suggestMediaFilename,
+} from "../media-download.ts";
 import type { Account } from "../session.ts";
 import type { MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { MomentCommentBar, MomentCommentPreview, MomentCommentThread } from "./moment-comments.tsx";
@@ -56,10 +64,21 @@ export function MomentPostCard({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [likePending, setLikePending] = useState<boolean | null>(null);
   const [likeError, setLikeError] = useState("");
+  const [downloadingMedia, setDownloadingMedia] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const [replyTarget, setReplyTarget] = useState<MomentCommentReplyTarget | null>(null);
   const replyInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const isOwnPost = Boolean(account?.ownUsername) && post.author === account?.ownUsername;
+  const downloadAction = momentPostDownloadAction(post);
+  const hasOverflowMenu = momentPostHasOverflowMenu(post, mode, isOwnPost);
+
+  useEffect(() => {
+    return () => {
+      downloadAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -109,6 +128,66 @@ export function MomentPostCard({
     }
   }
 
+  async function handleDownloadMedia() {
+    if (downloadingMedia || !downloadAction) return;
+    setMenuOpen(false);
+    setDownloadError("");
+    setDownloadingMedia(true);
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    try {
+      if (downloadAction.kind === "all") {
+        const result = await downloadAllMomentMedia({
+          connection,
+          accountId,
+          post,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted && result.failed.length > 0) {
+          const firstError = result.failed[0]?.error;
+          setDownloadError(
+            result.failed.length === 1
+              ? momentErrorMessage(firstError)
+              : t("moments.downloadSomeFailed", { failed: result.failed.length, total: post.media.length }),
+          );
+        }
+      } else {
+        const item = post.media[0];
+        if (!item) return;
+        const filename = suggestMediaFilename({
+          kind: "moment",
+          postId: post.id,
+          mediaKind: item.kind,
+          position: 0,
+          total: 1,
+        });
+        await saveMediaToDisk({
+          connection,
+          accountId,
+          target: {
+            kind: "moment",
+            postId: post.id,
+            index: item.index,
+            variant: momentMediaDownloadVariant(item),
+          },
+          filename,
+          signal: controller.signal,
+        });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setDownloadError(momentErrorMessage(error));
+      }
+    } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setDownloadingMedia(false);
+      }
+    }
+  }
+
   const likesSummary = mode === "feed" ? formatLikesSummary(post.likes, contacts, account) : "";
   const rightMeta =
     likesSummary ||
@@ -144,7 +223,7 @@ export function MomentPostCard({
             )}
           </div>
         </div>
-        {(mode === "feed" || isOwnPost) && (
+        {hasOverflowMenu && (
           <div ref={menuRef} className="moments-card-menu-wrap">
             <button
               type="button"
@@ -152,9 +231,10 @@ export function MomentPostCard({
               aria-label={t("moments.postActions")}
               aria-expanded={menuOpen}
               aria-haspopup="menu"
+              aria-busy={downloadingMedia || undefined}
               onClick={() => setMenuOpen((open) => !open)}
             >
-              <MoreHorizontal size={18} strokeWidth={1.8} />
+              {downloadingMedia ? <span className="media-spinner" aria-hidden="true" /> : <MoreHorizontal size={18} strokeWidth={1.8} />}
             </button>
             {menuOpen && (
               <div className="moments-card-menu" role="menu">
@@ -168,6 +248,18 @@ export function MomentPostCard({
                     }}
                   >
                     {t("moments.viewPost")}
+                  </button>
+                )}
+                {downloadAction && (
+                  <button type="button" role="menuitem" disabled={downloadingMedia} onClick={() => void handleDownloadMedia()}>
+                    <Download size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>
+                      {downloadAction.kind === "all"
+                        ? t("moments.downloadAll")
+                        : downloadAction.mediaKind === "video"
+                          ? t("moments.downloadVideo")
+                          : t("moments.downloadPhoto")}
+                    </span>
                   </button>
                 )}
                 {isOwnPost && (
@@ -254,10 +346,10 @@ export function MomentPostCard({
         {rightMeta && <span className="moments-engage-summary">{emojiText(rightMeta)}</span>}
       </div>
 
-      {likeError && (
+      {(likeError || downloadError) && (
         <div className="moments-card-error" role="alert">
           <AlertCircle size={14} aria-hidden="true" />
-          <span>{likeError}</span>
+          <span>{downloadError || likeError}</span>
         </div>
       )}
 

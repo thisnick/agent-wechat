@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
-import { Download, ImageOff, Loader2, RotateCw, X } from "lucide-react";
 import type { FavoriteDataItem } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
 import { t } from "../i18n.ts";
+import { ProgressiveImage } from "../media-frame.tsx";
 import { MediaLightbox } from "../media-lightbox.tsx";
-import { classifyFavoriteMediaError, isFavoriteAssetCached, isFavoritePhotoLoading } from "./favorite-media-store.ts";
-import { saveFavoriteAssetToDisk, useFavoriteAssetBlob, useFavoriteItemMedia } from "./use-favorite-media.ts";
+import { isFavoriteAssetCached, isFavoritePhotoLoading } from "./favorite-media-store.ts";
+import { FavoriteDownloadControl } from "./favorite-media-views.tsx";
+import { useFavoriteAssetBlob, useFavoriteItemMedia } from "./use-favorite-media.ts";
 
 export type FavoritePhotoItem = FavoriteDataItem & { dataId: string };
 
@@ -86,55 +86,12 @@ function FavoriteLightboxTools({
     enabled: true,
     autoDownload: true,
   });
-  const [saving, setSaving] = useState(false);
-  const [saveWhenReady, setSaveWhenReady] = useState(false);
-  const [saveError, setSaveError] = useState("");
 
   const originalAsset = media.original;
   const target = originalAsset ?? media.thumbnail;
-  const targetReady = isFavoriteAssetCached(target);
   const targetView = target === originalAsset ? media.originalView : media.thumbnailView;
-  const downloading = targetView.kind === "downloading";
   const showLoadOriginal = Boolean(originalAsset && !isFavoriteAssetCached(originalAsset) && media.originalView.kind === "pending");
   const originalSize = media.originalView.byteLength;
-
-  useEffect(() => {
-    if (!saveWhenReady || !target || !isFavoriteAssetCached(target)) return;
-    setSaveWhenReady(false);
-    setSaving(true);
-    setSaveError("");
-    void saveFavoriteAssetToDisk(connection.session.client, target, item.title?.trim() || "photo.jpg")
-      .catch((err) => setSaveError(classifyFavoriteMediaError(err).message))
-      .finally(() => setSaving(false));
-  }, [saveWhenReady, target, connection.session.client, item.title]);
-
-  useEffect(() => {
-    if (!saveWhenReady) return;
-    if (targetView.kind === "failed" || targetView.kind === "expired" || targetView.kind === "unsupported" || targetView.kind === "not_found") {
-      setSaveWhenReady(false);
-      if (targetView.error) setSaveError(targetView.error.message);
-    }
-  }, [saveWhenReady, targetView.kind, targetView.error]);
-
-  async function handleDownloadSave() {
-    if (!target || saving || downloading) return;
-    setSaveError("");
-    if (targetReady) {
-      setSaving(true);
-      try {
-        await saveFavoriteAssetToDisk(connection.session.client, target, item.title?.trim() || "photo.jpg");
-      } catch (err) {
-        setSaveError(classifyFavoriteMediaError(err).message);
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
-    if (targetView.kind === "pending" || (targetView.kind === "failed" && targetView.retryable)) {
-      setSaveWhenReady(true);
-      void media.download(target);
-    }
-  }
 
   return (
     <div className="fav-lightbox-tools">
@@ -143,38 +100,16 @@ function FavoriteLightboxTools({
           {originalSize ? t("favorites.loadFullPhotoSize", { size: fileSize(originalSize) }) : t("favorites.loadFullPhoto")}
         </button>
       )}
-      {downloading && target && (
-        <span className="fav-lightbox-progress" role="status">
-          <Loader2 size={13} className="fav-spin" aria-hidden="true" />
-          <span>
-            {targetView.progress !== undefined ? t("favorites.downloadingPercent", { percent: targetView.progress }) : t("favorites.downloadingFile")}
-          </span>
-          {targetView.canCancel && (
-            <button
-              type="button"
-              className="fav-lightbox-cancel"
-              aria-label={t("favorites.cancelDownload")}
-              onClick={() => {
-                setSaveWhenReady(false);
-                void media.cancel(target.id);
-              }}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
-          )}
-        </span>
-      )}
-      {target && (targetReady || targetView.kind === "pending" || (targetView.kind === "failed" && targetView.retryable)) && (
-        <button type="button" className="fav-lightbox-btn" disabled={saving || downloading} onClick={() => void handleDownloadSave()}>
-          <Download size={13} aria-hidden="true" />
-          <span>{saving ? t("favorites.savingFile") : targetReady ? t("favorites.saveFile") : t("favorites.downloadFile")}</span>
-        </button>
-      )}
-      {saveError && (
-        <span className="fav-lightbox-tool-error" role="alert">
-          {saveError}
-        </span>
-      )}
+      <FavoriteDownloadControl
+        connection={connection}
+        account={account}
+        asset={target}
+        view={targetView}
+        mediaKind="image"
+        fallbackName={item.title?.trim()}
+        onDownload={media.download}
+        onCancel={media.cancel}
+      />
     </div>
   );
 }
@@ -195,57 +130,17 @@ function FavoriteLightboxStage({
     autoDownload: true,
   });
 
-  const displayAsset = isFavoriteAssetCached(media.original) ? media.original : isFavoriteAssetCached(media.thumbnail) ? media.thumbnail : undefined;
-  const blob = useFavoriteAssetBlob(connection.favoriteMedia, displayAsset, Boolean(displayAsset));
+  const thumbBlob = useFavoriteAssetBlob(connection.favoriteMedia, media.thumbnail, isFavoriteAssetCached(media.thumbnail));
+  const origBlob = useFavoriteAssetBlob(connection.favoriteMedia, media.original, isFavoriteAssetCached(media.original));
   const primaryAsset = media.original ?? media.thumbnail;
   const primaryView = primaryAsset === media.original ? media.originalView : media.thumbnailView;
 
-  if (blob.url) {
-    return <img className="media-preview" src={blob.url} alt={item.title?.trim() || t("favorites.typeImage")} />;
-  }
+  const hasVisual = Boolean(thumbBlob.url || origBlob.url);
+  const origUpgrading = Boolean(media.original && (media.originalView.kind === "downloading" || (isFavoriteAssetCached(media.original) && origBlob.loading)));
+  const initialLoading =
+    !hasVisual && isFavoritePhotoLoading(media.thumbnail, media.thumbnailView, primaryView, media.state, thumbBlob.loading || origBlob.loading);
 
-  if (isFavoritePhotoLoading(media.thumbnail, media.thumbnailView, primaryView, media.state, blob.loading)) {
-    return (
-      <div className="fav-lightbox-state media-placeholder" role="status" aria-label={t("favorites.loadingPhoto")}>
-        <span className="media-spinner" />
-      </div>
-    );
-  }
-
-  const activeError = blob.error ?? primaryView.error ?? media.state.error;
-  const isTerminal =
-    primaryView.kind === "expired" ||
-    primaryView.kind === "unsupported" ||
-    primaryView.kind === "not_found" ||
-    primaryView.kind === "failed" ||
-    Boolean(blob.error);
-
-  if (isTerminal) {
-    const canRetry = Boolean(blob.error ? blob.error.retryable : primaryView.retryable);
-    const handleRetry = () => {
-      if (blob.error) {
-        blob.retry();
-      } else if (primaryAsset) {
-        void media.download(primaryAsset);
-      } else {
-        void media.refresh();
-      }
-    };
-    return (
-      <div className="fav-lightbox-state" role="status">
-        <ImageOff size={26} strokeWidth={1.6} aria-hidden="true" />
-        <p>{activeError?.message || t("favorites.mediaFailed")}</p>
-        {canRetry && (
-          <button type="button" className="fav-lightbox-btn" onClick={handleRetry}>
-            <RotateCw size={13} aria-hidden="true" />
-            <span>{t("favorites.retry")}</span>
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  if (primaryView.kind === "pending" && primaryAsset) {
+  if (!hasVisual && !initialLoading && !origBlob.error && !thumbBlob.error && primaryView.kind === "pending" && primaryAsset) {
     return (
       <div className="fav-lightbox-state" role="status">
         <button type="button" className="fav-lightbox-btn" onClick={() => void media.download(primaryAsset)}>
@@ -255,10 +150,42 @@ function FavoriteLightboxStage({
     );
   }
 
+  const activeError = origBlob.error ?? (hasVisual ? media.originalView.error : (thumbBlob.error ?? primaryView.error ?? media.state.error));
+  const isTerminal =
+    primaryView.kind === "expired" ||
+    primaryView.kind === "unsupported" ||
+    primaryView.kind === "not_found" ||
+    primaryView.kind === "failed" ||
+    Boolean(origBlob.error) ||
+    Boolean(!hasVisual && thumbBlob.error);
+  const canRetry = Boolean(origBlob.error ? origBlob.error.retryable : thumbBlob.error ? thumbBlob.error.retryable : primaryView.retryable);
+
+  const handleRetry = () => {
+    if (origBlob.error) {
+      origBlob.retry();
+    } else if (thumbBlob.error) {
+      thumbBlob.retry();
+    } else if (primaryAsset) {
+      void media.download(primaryAsset);
+    } else {
+      void media.refresh();
+    }
+  };
+
   return (
-    <div className="fav-lightbox-state media-placeholder" role="status" aria-label={t("favorites.loadingPhoto")}>
-      <span className="media-spinner" />
-    </div>
+    <ProgressiveImage
+      src={origBlob.url}
+      previewSrc={thumbBlob.url}
+      loading={initialLoading || origUpgrading}
+      error={isTerminal ? activeError?.message || t("favorites.mediaFailed") : ""}
+      retryable={canRetry}
+      onRetry={handleRetry}
+      dark
+      fit="contain"
+      alt={item.title?.trim() || t("favorites.typeImage")}
+      loadingLabel={t("favorites.loadingPhoto")}
+      imgClassName="media-preview"
+    />
   );
 }
 
@@ -279,13 +206,7 @@ function FavoriteLightboxThumb({
   });
   const thumbAsset = isFavoriteAssetCached(media.thumbnail) ? media.thumbnail : isFavoriteAssetCached(media.original) ? media.original : undefined;
   const blob = useFavoriteAssetBlob(connection.favoriteMedia, thumbAsset, Boolean(thumbAsset));
+  const loading = !blob.url && (!media.state.loaded || media.thumbnailView.kind === "downloading" || media.originalView.kind === "downloading" || blob.loading);
 
-  if (blob.url) {
-    return <img className="media-preview" src={blob.url} alt="" />;
-  }
-  return (
-    <div className="media-placeholder" aria-hidden="true">
-      <span className="media-spinner" />
-    </div>
-  );
+  return <ProgressiveImage src={blob.url} loading={loading} compact dark alt="" loadingLabel={t("favorites.loadingPhoto")} imgClassName="media-preview" />;
 }

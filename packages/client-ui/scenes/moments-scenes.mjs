@@ -432,9 +432,10 @@ export const momentsScenes = [
       await videoPost.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" }).click();
       const lightbox = page.getByRole("dialog");
       await expect(lightbox).toBeVisible();
+      await expect(lightbox.getByRole("button", { name: "Download" })).toBeVisible();
       const videoEl = lightbox.locator("video.moments-lightbox-video");
       await expect(videoEl).toBeVisible();
-      await expect(videoEl).toHaveAttribute("src", /^blob:/);
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
       await page.keyboard.press("Escape");
       await expect(lightbox).toBeHidden();
       await page.evaluate(() => {

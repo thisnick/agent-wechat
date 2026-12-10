@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import type { Favorite, FavoriteDataItem, FavoriteSummary } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
+import { t } from "../i18n.ts";
+import { MediaFrame } from "../media-frame.tsx";
 import { useVisible } from "../visible.tsx";
 import { isFavoriteAssetCached } from "./favorite-media-store.ts";
 import { findSidebarThumbnailItem } from "./favorites-helpers.ts";
@@ -12,7 +14,8 @@ const THUMB_ELIGIBLE_TYPES = new Set(["image", "video", "sight", "note"]);
 
 /**
  * Lazily loaded rounded square thumbnail for a Favorites sidebar row (`image`, `video`,
- * `sight`, or `note` carrying a picture/video attachment), falling back to `FavoriteTypeIcon`.
+ * `sight`, or `note` carrying a picture/video attachment), showing a shimmer/spinner while
+ * loading and falling back to `FavoriteTypeIcon`.
  */
 export function FavoriteSidebarThumb({
   connection,
@@ -49,6 +52,16 @@ export function FavoriteSidebarThumb({
   const blob = useFavoriteAssetBlob(connection.favoriteMedia, displayAsset, visible);
   const broken = Boolean(blob.url && brokenUrl === blob.url);
   const isVideo = thumbItem?.type === "video" || thumbItem?.type === "sight";
+  const thumbLoading =
+    visible &&
+    !broken &&
+    !blob.url &&
+    (needsDetail ||
+      (Boolean(thumbItem?.dataId) &&
+        (!media.state.loaded ||
+          media.thumbnailView.kind === "loading" ||
+          media.thumbnailView.kind === "downloading" ||
+          (Boolean(displayAsset) && blob.loading))));
 
   if (blob.url && !broken) {
     return (
@@ -59,6 +72,14 @@ export function FavoriteSidebarThumb({
             <Play size={10} fill="currentColor" strokeWidth={1.5} />
           </span>
         )}
+      </span>
+    );
+  }
+
+  if (thumbLoading) {
+    return (
+      <span ref={element} className="fav-row-thumb">
+        <MediaFrame loading compact ariaLabel={t("media.loadingImage")} />
       </span>
     );
   }
@@ -96,6 +117,12 @@ export function FavoriteAttachmentThumb({
       : undefined;
   const blob = useFavoriteAssetBlob(connection.favoriteMedia, displayAsset, isVisual);
   const broken = Boolean(blob.url && brokenUrl === blob.url);
+  const thumbLoading =
+    isVisual &&
+    Boolean(item.dataId) &&
+    !broken &&
+    !blob.url &&
+    (!media.state.loaded || media.thumbnailView.kind === "loading" || media.thumbnailView.kind === "downloading" || (Boolean(displayAsset) && blob.loading));
 
   if (blob.url && !broken) {
     return (
@@ -106,6 +133,14 @@ export function FavoriteAttachmentThumb({
             <Play size={10} fill="currentColor" strokeWidth={1.5} />
           </span>
         )}
+      </span>
+    );
+  }
+
+  if (thumbLoading) {
+    return (
+      <span className="fav-note-att-thumb">
+        <MediaFrame loading compact ariaLabel={t("media.loadingImage")} />
       </span>
     );
   }

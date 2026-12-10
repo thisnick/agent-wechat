@@ -22,7 +22,7 @@ import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
 import { validQuoteReference } from "./reply.ts";
 import { validMentionReceipt } from "./mentions.ts";
-import { previewFetch, previewWebSocketFactory } from "./preview-transport.ts";
+import { previewFetch, previewMediaUrl, previewWebSocketFactory } from "./preview-transport.ts";
 import { BrowserCallTransport, CallController } from "./calls/call-controller.ts";
 import type { CallSessionTransport } from "./calls/media-backend.ts";
 
@@ -30,6 +30,7 @@ export type ConnectOptions = {
   webSocketFactory?: NativeCallWebSocketFactory;
   callTransportFactory?: (account: string, client: NativeWeChatClient) => CallSessionTransport;
   callsDisabled?: boolean;
+  mediaStreamUrl?: (relativePath: string) => string;
 };
 
 export type Connection = {
@@ -39,6 +40,8 @@ export type Connection = {
   clearCache: (account: string) => Promise<void>;
   simulator: boolean;
   endpoint: string;
+  /** Resolve a relative `/v1/...` media stream or download URL (preserving multi-hub preview proxy prefixes when active). */
+  mediaStreamUrl?: (relativePath: string) => string;
   /** The hub's stable identity; the first segment of every route. */
   serverId: string;
   /** Daemon version and build target reported by `/v1/status`. */
@@ -285,6 +288,14 @@ export async function connect(
     },
     simulator,
     endpoint: client.baseUrl.origin,
+    mediaStreamUrl:
+      options?.mediaStreamUrl ??
+      ((relativePath: string) => {
+        if (!relativePath.startsWith("/v1/") || relativePath.startsWith("//") || relativePath.includes("://")) {
+          throw new Error("Invalid media stream path");
+        }
+        return new URL(relativePath.slice(1), client.baseUrl).toString();
+      }),
     serverId: status.serverId,
     hubVersion: status.version,
     close() {
@@ -502,9 +513,11 @@ export async function bootstrap(suppliedKey?: string, selectedHub?: string): Pro
   const data = await response.json();
   let transport: typeof fetch | undefined;
   let webSocketFactory: NativeCallWebSocketFactory | undefined;
+  let mediaStreamUrl: ((relativePath: string) => string) | undefined;
   if (data.proxyPath !== undefined) {
     transport = previewFetch(data.endpoint, location.origin, data.proxyPath);
     webSocketFactory = previewWebSocketFactory(data.endpoint, location.origin, data.proxyPath);
+    mediaStreamUrl = (relativePath) => previewMediaUrl(relativePath, location.origin, data.proxyPath);
   }
   const connection = await connect(
     data.endpoint,
@@ -512,7 +525,7 @@ export async function bootstrap(suppliedKey?: string, selectedHub?: string): Pro
     data.simulator === true,
     transport,
     undefined,
-    webSocketFactory ? { webSocketFactory } : undefined,
+    webSocketFactory || mediaStreamUrl ? { webSocketFactory, mediaStreamUrl } : undefined,
   );
   if (typeof data.hub === "string")
     try {

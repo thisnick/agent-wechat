@@ -192,11 +192,9 @@ function PhotoDownload({ message, connection }: { message: NativeMessage; connec
   useEffect(() => {
     void model.load();
   }, [model]);
-  return (
-    <MediaDownload
-      model={model}
-      connection={connection}
-      asset={downloadAsset(state.assets, isVideoMessage(message) ? videoAsset(state.assets, true) : standardImage(state.assets))}
-    />
-  );
+  const video = isVideoMessage(message);
+  const videoAssets = video ? state.assets.filter((item) => item.kind === "video") : [];
+  const pool = video && videoAssets.length > 0 ? videoAssets : state.assets;
+  const displayed = video ? (videoAsset(pool, true) ?? pool[0]) : standardImage(pool);
+  return <MediaDownload model={model} connection={connection} asset={downloadAsset(pool, displayed)} />;
 }

@@ -57,3 +57,17 @@ export function previewWebSocketFactory(
 ): NativeCallWebSocketFactory {
   return (url) => create(previewWebSocketUrl(url, endpoint, origin, proxyPath)) as unknown as ReturnType<NativeCallWebSocketFactory>;
 }
+
+/** Rewrites a relative hub `/v1/...` media URL (for example a ticketed stream/download URL) onto the preview UI origin via the selected hub proxy. */
+export function previewMediaUrl(relativePath: string, origin: string, proxyPath: string): string {
+  if (!/^\/__hubs\/[a-z0-9-]{1,48}$/.test(proxyPath)) throw Error("Invalid preview proxy");
+  if (!relativePath.startsWith("/v1/") || relativePath.startsWith("//") || relativePath.includes("://")) {
+    throw Error("Unexpected preview hub media path");
+  }
+  const parsed = new URL(relativePath, "http://preview-media.invalid");
+  if (parsed.origin !== "http://preview-media.invalid" || !parsed.pathname.startsWith("/v1/")) {
+    throw Error("Unexpected preview hub media path");
+  }
+  const preview = new URL(origin).origin;
+  return `${preview}${proxyPath}${parsed.pathname}${parsed.search}`;
+}

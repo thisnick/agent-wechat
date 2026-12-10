@@ -101,12 +101,16 @@
 }
 
 .moments-card-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   text-align: left;
   padding: 8px 12px;
   border-radius: 8px;
   font-size: 13px;
   color: var(--ink);
+  white-space: nowrap;
 }
 
 .moments-card-menu button:hover {

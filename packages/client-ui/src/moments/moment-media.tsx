@@ -1,9 +1,14 @@
 import type { Moment, MomentMediaItem, MomentMediaVariant } from "@agent-wechat/shared";
-import { ImageOff, Maximize2, Play, RotateCw } from "lucide-react";
+import { Maximize2, Play } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
+import { MediaDownloadButton } from "../media-download-button.tsx";
+import { momentMediaDownloadVariant, saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
+import { positiveAspectRatio } from "../media-frame-state.ts";
+import { ProgressiveImage } from "../media-frame.tsx";
 import { MediaLightbox } from "../media-lightbox.tsx";
+import { StreamingVideo } from "../streaming-video.tsx";
 import { useVisible } from "../visible.tsx";
 import { isRetryableMediaError, momentErrorMessage } from "./moment-errors.ts";
 import { formatMomentDetailTime, formatMomentDuration, photoCollageLayout } from "./moment-helpers.ts";
@@ -69,62 +74,56 @@ export function useMomentMedia(
   return state;
 }
 
-/** One lazily loaded Moments image tile with loading placeholder and per-tile Retry fallback. */
+/** One lazily loaded Moments image tile with progressive thumb-to-full loading and per-tile Retry. */
 export function MomentMediaTile({
   connection,
   account,
   postId,
   index,
   variant,
+  previewVariant,
+  aspectRatio,
   alt,
   className = "",
   eager = false,
+  compact = false,
 }: {
   connection: Connection;
   account: string;
   postId: string;
   index: number;
   variant: MomentMediaVariant;
+  /** Optional low-res preview variant (e.g. `"thumb"`) shown immediately while `"full"` loads. */
+  previewVariant?: MomentMediaVariant;
+  aspectRatio?: number;
   alt: string;
   className?: string;
   eager?: boolean;
+  compact?: boolean;
 }) {
   const { element, visible } = useVisible<HTMLDivElement>();
   const [retryNonce, setRetryNonce] = useState(0);
   const shouldLoad = eager || visible;
-  const { url, loading, error, retryable } = useMomentMedia(connection, account, postId, index, variant, shouldLoad, retryNonce);
-
-  if (error) {
-    return (
-      <div ref={element} className={`moments-media-error ${className}`} role="status">
-        <span className="moments-media-error-icon" aria-hidden="true">
-          <ImageOff size={18} strokeWidth={1.7} />
-        </span>
-        <div className="moments-media-error-copy">
-          <strong>{t("moments.mediaFailedTitle")}</strong>
-          <span>{error}</span>
-        </div>
-        {retryable && (
-          <button
-            type="button"
-            className="moments-retry-btn"
-            onClick={(event) => {
-              event.stopPropagation();
-              setRetryNonce((value) => value + 1);
-            }}
-          >
-            <RotateCw size={13} aria-hidden="true" />
-            {t("moments.retry")}
-          </button>
-        )}
-      </div>
-    );
-  }
+  const loadPreview = Boolean(previewVariant && previewVariant !== variant);
+  const preview = useMomentMedia(connection, account, postId, index, previewVariant ?? "thumb", shouldLoad && loadPreview, retryNonce);
+  const target = useMomentMedia(connection, account, postId, index, variant, shouldLoad, retryNonce);
 
   return (
-    <div ref={element} className={`moments-media-frame ${loading || !url ? "media-placeholder" : ""} ${className}`}>
-      {url ? <img src={url} alt={alt} className="moments-media-img" /> : <span className="moments-media-skeleton" aria-hidden="true" />}
-    </div>
+    <ProgressiveImage
+      frameRef={element}
+      src={target.url}
+      previewSrc={loadPreview ? preview.url : ""}
+      loading={target.loading || (loadPreview && preview.loading && !preview.url)}
+      error={target.error}
+      retryable={target.retryable}
+      onRetry={() => setRetryNonce((value) => value + 1)}
+      aspectRatio={aspectRatio}
+      compact={compact}
+      alt={alt}
+      loadingLabel={t("moments.loadingMedia")}
+      className={`moments-media-frame${className ? ` ${className}` : ""}`}
+      imgClassName="moments-media-img"
+    />
   );
 }
 
@@ -155,6 +154,8 @@ export function MomentPhotoGrid({
       {visibleItems.map((item, position) => {
         const isLastWithOverflow = overflow > 0 && position === visibleItems.length - 1;
         const variant: MomentMediaVariant = layout === "single" && item.full ? "full" : "thumb";
+        const previewVariant: MomentMediaVariant | undefined = variant === "full" ? "thumb" : undefined;
+        const ratio = layout === "single" ? positiveAspectRatio(item.width, item.height) : undefined;
         const label = isLastWithOverflow
           ? t("moments.openMorePhotos", { count: overflow, total: media.length })
           : t("moments.openPhoto", { index: position + 1, total: media.length });
@@ -166,7 +167,16 @@ export function MomentPhotoGrid({
             aria-label={label}
             onClick={() => onOpenLightbox(position)}
           >
-            <MomentMediaTile connection={connection} account={account} postId={postId} index={item.index} variant={variant} alt="" />
+            <MomentMediaTile
+              connection={connection}
+              account={account}
+              postId={postId}
+              index={item.index}
+              variant={variant}
+              previewVariant={previewVariant}
+              aspectRatio={ratio}
+              alt=""
+            />
             {isLastWithOverflow && (
               <span className="moments-photo-overflow" aria-hidden="true">
                 +{overflow}
@@ -185,7 +195,7 @@ export function MomentPhotoGrid({
   );
 }
 
-/** Inline 16:9 Moments video player with poster preview, full playback and lightbox expand. */
+/** Inline 16:9 Moments video player with progressive poster preview, Range-streamed playback, and lightbox expand. */
 export function MomentVideoPlayer({
   connection,
   account,
@@ -203,70 +213,59 @@ export function MomentVideoPlayer({
   const [playing, setPlaying] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const thumb = useMomentMedia(connection, account, postId, item.index, "thumb", visible, retryNonce);
-  const full = useMomentMedia(connection, account, postId, item.index, "full", playing, retryNonce);
   const duration = formatMomentDuration(item.durationSeconds);
+  const ratio = positiveAspectRatio(item.width, item.height);
 
   return (
     <div ref={element} className="moments-video">
-      {playing && full.url ? (
-        <video className="moments-video-el" controls playsInline autoPlay poster={thumb.url || undefined} src={full.url}>
-          <track kind="captions" />
-        </video>
+      {playing ? (
+        <StreamingVideo
+          connection={connection}
+          accountId={account}
+          target={{ kind: "moment", postId, index: item.index, variant: "full" }}
+          poster={thumb.url || undefined}
+          aspectRatio={ratio}
+          unavailableError={item.full ? undefined : t("moments.errorMediaFullNotOffered")}
+          formatError={momentErrorMessage}
+          isRetryable={isRetryableMediaError}
+          autoPlay
+          controls
+          playsInline
+          videoClassName="moments-video-el"
+        />
       ) : (
         <div className="moments-video-poster-wrap">
-          {thumb.error ? (
-            <div className="moments-media-error moments-video-error" role="status">
-              <span className="moments-media-error-icon" aria-hidden="true">
-                <ImageOff size={18} strokeWidth={1.7} />
-              </span>
-              <div className="moments-media-error-copy">
-                <strong>{t("moments.videoFailedTitle")}</strong>
-                <span>{thumb.error}</span>
-              </div>
-              {thumb.retryable && (
-                <button type="button" className="moments-retry-btn" onClick={() => setRetryNonce((value) => value + 1)}>
-                  <RotateCw size={13} aria-hidden="true" />
-                  {t("moments.retry")}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className={`moments-video-poster${thumb.loading || !thumb.url ? " media-placeholder" : ""}`}>
-              {thumb.url && <img src={thumb.url} alt="" className="moments-media-img" />}
-            </div>
+          <ProgressiveImage
+            src={thumb.url}
+            loading={thumb.loading}
+            error={thumb.error}
+            retryable={thumb.retryable}
+            onRetry={() => setRetryNonce((value) => value + 1)}
+            aspectRatio={ratio}
+            dark
+            alt=""
+            loadingLabel={t("moments.loadingMedia")}
+            className="moments-video-poster"
+            imgClassName="moments-media-img"
+          />
+          {!thumb.error && (
+            <button type="button" className="moments-video-play" aria-label={t("moments.playVideo")} onClick={() => setPlaying(true)}>
+              <Play size={22} fill="currentColor" strokeWidth={1.5} />
+            </button>
           )}
-          <button
-            type="button"
-            className="moments-video-play"
-            aria-label={t("moments.playVideo")}
-            disabled={playing && full.loading}
-            onClick={() => setPlaying(true)}
-          >
-            <Play size={22} fill="currentColor" strokeWidth={1.5} />
-          </button>
           <div className="moments-video-hud">
             <span className="moments-video-duration">{duration}</span>
             <button type="button" className="moments-video-expand" aria-label={t("moments.expandVideo")} onClick={onOpenLightbox}>
               <Maximize2 size={14} strokeWidth={1.8} />
             </button>
           </div>
-          {playing && full.error && (
-            <div className="moments-video-inline-error" role="status">
-              <span>{full.error}</span>
-              {full.retryable && (
-                <button type="button" className="moments-retry-btn" onClick={() => setRetryNonce((value) => value + 1)}>
-                  {t("moments.retry")}
-                </button>
-              )}
-            </div>
-          )}
         </div>
       )}
     </div>
   );
 }
 
-/** Full-screen modal lightbox for a Moments post's photos and videos, reusing `MediaLightbox`. */
+/** Full-screen modal lightbox for a Moments post's photos, regular videos, and Channels videos. */
 export function MomentLightbox({
   connection,
   account,
@@ -287,6 +286,7 @@ export function MomentLightbox({
   const items = post.media;
   const open = index !== null && index >= 0 && index < items.length;
   const activeIndex = open ? index : 0;
+  const current = open ? items[activeIndex] : undefined;
 
   return (
     <MediaLightbox
@@ -305,8 +305,22 @@ export function MomentLightbox({
           </span>
         </>
       }
+      headerTools={
+        current ? (
+          <MomentLightboxDownload
+            key={`${post.id}:${current.index}`}
+            connection={connection}
+            account={account}
+            post={post}
+            item={current}
+            position={activeIndex}
+          />
+        ) : undefined
+      }
       renderStage={(item) => <MomentLightboxStage key={`${post.id}:${item.index}`} connection={connection} account={account} postId={post.id} item={item} />}
-      renderThumbnail={(item) => <MomentMediaTile connection={connection} account={account} postId={post.id} index={item.index} variant="thumb" alt="" eager />}
+      renderThumbnail={(item) => (
+        <MomentMediaTile connection={connection} account={account} postId={post.id} index={item.index} variant="thumb" alt="" eager compact />
+      )}
       canPrevious={activeIndex > 0}
       canNext={activeIndex < items.length - 1}
       onMove={(direction) => {
@@ -319,35 +333,97 @@ export function MomentLightbox({
   );
 }
 
+function MomentLightboxDownload({
+  connection,
+  account,
+  post,
+  item,
+  position,
+}: {
+  connection: Connection;
+  account: string;
+  post: Moment;
+  item: MomentMediaItem;
+  position: number;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const unavailable = item.kind === "video" && !item.full;
+
+  async function handleSave() {
+    if (saving || unavailable) return;
+    setSaving(true);
+    setError("");
+    try {
+      const filename = suggestMediaFilename({
+        kind: "moment",
+        postId: post.id,
+        mediaKind: item.kind,
+        position,
+        total: post.media.length,
+      });
+      await saveMediaToDisk({
+        connection,
+        accountId: account,
+        target: {
+          kind: "moment",
+          postId: post.id,
+          index: item.index,
+          variant: momentMediaDownloadVariant(item),
+        },
+        filename,
+      });
+    } catch (err) {
+      setError(momentErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <MediaDownloadButton state={unavailable ? "unavailable" : saving ? "saving" : "ready"} error={error} onClick={() => void handleSave()} />;
+}
+
 function MomentLightboxStage({ connection, account, postId, item }: { connection: Connection; account: string; postId: string; item: MomentMediaItem }) {
   const [retryNonce, setRetryNonce] = useState(0);
-  const stageVariant: MomentMediaVariant = item.kind === "video" ? "full" : item.full ? "full" : "thumb";
-  const stage = useMomentMedia(connection, account, postId, item.index, stageVariant, true, retryNonce);
-  const poster = useMomentMedia(connection, account, postId, item.index, "thumb", item.kind === "video", retryNonce);
+  const isVideo = item.kind === "video";
+  const thumb = useMomentMedia(connection, account, postId, item.index, "thumb", true, retryNonce);
+  const fullImage = useMomentMedia(connection, account, postId, item.index, "full", !isVideo && item.full, retryNonce);
+  const ratio = positiveAspectRatio(item.width, item.height);
 
-  if (stage.error) {
+  if (isVideo) {
     return (
-      <div className="moments-lightbox-error" role="status">
-        <ImageOff size={24} strokeWidth={1.6} aria-hidden="true" />
-        <p>{stage.error}</p>
-        {stage.retryable && (
-          <button type="button" className="moments-retry-btn" onClick={() => setRetryNonce((value) => value + 1)}>
-            <RotateCw size={13} aria-hidden="true" />
-            {t("moments.retry")}
-          </button>
-        )}
-      </div>
+      <StreamingVideo
+        connection={connection}
+        accountId={account}
+        target={{ kind: "moment", postId, index: item.index, variant: "full" }}
+        poster={thumb.url || undefined}
+        aspectRatio={ratio}
+        unavailableError={item.full ? undefined : t("moments.errorMediaFullNotOffered")}
+        formatError={momentErrorMessage}
+        isRetryable={isRetryableMediaError}
+        autoPlay
+        controls
+        playsInline
+        videoClassName="media-preview moments-lightbox-video"
+      />
     );
   }
-  if (!stage.url) {
-    return <div className="moments-lightbox-loading media-placeholder" role="status" aria-label={t("moments.loadingMedia")} />;
-  }
-  if (item.kind === "video") {
-    return (
-      <video className="media-preview moments-lightbox-video" controls playsInline autoPlay poster={poster.url || undefined} src={stage.url}>
-        <track kind="captions" />
-      </video>
-    );
-  }
-  return <img className="media-preview" src={stage.url} alt="" />;
+
+  const target = item.full ? fullImage : thumb;
+  return (
+    <ProgressiveImage
+      src={target.url}
+      previewSrc={item.full ? thumb.url : ""}
+      loading={target.loading || (item.full && thumb.loading && !thumb.url)}
+      error={target.error}
+      retryable={target.retryable}
+      onRetry={() => setRetryNonce((value) => value + 1)}
+      aspectRatio={ratio}
+      dark
+      fit="contain"
+      alt=""
+      loadingLabel={t("moments.loadingMedia")}
+      imgClassName="media-preview"
+    />
+  );
 }

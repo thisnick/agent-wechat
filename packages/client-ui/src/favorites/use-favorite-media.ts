@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { NATIVE_MAX_SOURCE_BYTES, type MediaAsset } from "@agent-wechat/shared";
-import { desktop, saveDesktopFile } from "../desktop.ts";
+import type { MediaAsset } from "@agent-wechat/shared";
+import { saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
+import type { MediaStreamConnection } from "../use-media-stream.ts";
 import {
   classifyFavoriteMediaError,
   favoriteAssetBlobKey,
@@ -268,21 +269,25 @@ export function useFavoriteNoteHtml(
   return { html, loading, error, retry };
 }
 
-/** Save a verified cached favorite asset using the desktop save dialog or browser download link. */
-export async function saveFavoriteAssetToDisk(client: FavoriteMediaClient, asset: MediaAsset, fallbackName = "attachment"): Promise<void> {
-  const content = await client.mediaContent(asset.accountId, asset.id, { maxBytes: NATIVE_MAX_SOURCE_BYTES });
-  const copy = new Uint8Array(content.bytes.byteLength);
-  copy.set(content.bytes);
-  const blob = new Blob([copy.buffer], { type: content.contentType || "application/octet-stream" });
-  const filename = asset.filename?.trim() || fallbackName;
-  if (desktop) {
-    await saveDesktopFile(blob, filename);
-    return;
-  }
-  const href = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(href), 30_000);
+/** Save a verified cached favorite asset using the unified desktop/web media saver. */
+export async function saveFavoriteAssetToDisk(
+  clientOrConnection: FavoriteMediaClient | MediaStreamConnection,
+  asset: MediaAsset,
+  fallbackName = "attachment",
+): Promise<void> {
+  const connection: MediaStreamConnection = "session" in clientOrConnection ? clientOrConnection : { session: { client: clientOrConnection } };
+  const filename = suggestMediaFilename({
+    kind: "asset",
+    assetId: asset.id,
+    mediaKind: asset.kind,
+    filename: asset.filename,
+    contentType: asset.contentType,
+    fallbackName,
+  });
+  await saveMediaToDisk({
+    connection,
+    accountId: asset.accountId,
+    target: { kind: "asset", assetId: asset.id, representation: "original" },
+    filename,
+  });
 }
