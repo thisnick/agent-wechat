@@ -1,13 +1,10 @@
 //! Standard SQLite WAL checks, independent of SQLite's permissive recovery scan.
 use super::{Family, Member};
 use anyhow::{ensure, Result};
-use std::io::{Read, Seek, SeekFrom};
 
 fn bytes(member: &Member, offset: u64, length: usize) -> Result<Vec<u8>> {
-    let mut file = member.file.try_clone()?;
-    file.seek(SeekFrom::Start(offset))?;
     let mut result = vec![0; length];
-    file.read_exact(&mut result)?;
+    super::read_exact_at(&member.file, &mut result, offset)?;
     Ok(result)
 }
 fn be(data: &[u8]) -> u32 {

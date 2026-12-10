@@ -264,8 +264,8 @@ impl Store {
             let mut guard = db
                 .lock()
                 .map_err(|_| anyhow::anyhow!("read snapshot unavailable"))?;
-            let db = guard.as_mut().context("store is closed")?;
-            return f(db);
+            let held = guard.as_mut().context("store is closed")?;
+            return f(&mut held.db);
         }
         // Serialize sidecar operations through the store lock as well as SQLite.
         let mut guard = self.registry()?;
@@ -295,32 +295,35 @@ impl Store {
         } else {
             admitted.remove(&path);
             if let Some(stale) = controls.remove(&path) {
-                Self::close_without_checkpoint(stale);
+                stale.close_without_checkpoint();
             }
             None
         };
-        let mut db = match cached {
+        let mut held = match cached {
             // The connection was prepared when it was opened. Only
             // `prepare_account` changes the schema version, and any change to
             // the file family since this connection's last call, from another
             // process or connection, would have failed the admission check
             // above and opened it again, so its schema is still current.
-            Some(db) => db,
+            Some(held) => held,
             None => {
-                crate::admission::open_prepared(
+                let (handles, active) = self.pinned_handles(&path);
+                let db = crate::admission::open_prepared(
                     &path,
                     &self.counted(crate::Database::Control),
                     Some(&admitted),
+                    Some((&handles, active)),
                     ACCOUNT_SCHEMA_VERSION,
                     Self::prepare_account,
                 )?
-                .0
+                .0;
+                HeldControl { db, handles }
             }
         };
-        let result = f(&mut db);
+        let result = f(&mut held.db);
         let keep = match &result {
             Ok(_) => true,
-            Err(error) => db.is_autocommit() && !Self::is_fatal_control_error(error),
+            Err(error) => held.db.is_autocommit() && !Self::is_fatal_control_error(error),
         };
         if keep {
             // Evict before `admission::remember` so the evicted account's admission
@@ -330,22 +333,24 @@ impl Store {
                     let _ = Self::close_cached_control(&evicted_path, evicted, &mut admitted);
                 }
             }
-            if let Err(error) = crate::admission::remember(&mut admitted, &path) {
+            if let Err(error) =
+                crate::admission::remember(&mut admitted, &path, Some(&held.handles))
+            {
                 // On-disk family may have changed or vanished during the call; avoid
                 // checkpointing or unlinking companions before closing.
                 admitted.remove(&path);
-                Self::close_without_checkpoint(db);
+                held.close_without_checkpoint();
                 if result.is_ok() {
                     return Err(error);
                 }
                 return result;
             }
-            controls.insert(path, db);
+            controls.insert(path, held);
         } else {
             admitted.remove(&path);
             // A SQLite/I/O error or open transaction may indicate corruption or
             // mid-call tampering; avoid checkpointing or unlinking companions.
-            Self::close_without_checkpoint(db);
+            held.close_without_checkpoint();
             if wechat_platform::use_current_user_default_owner().is_err() {
                 let _ = crate::admission::reclaim_companions(&path);
             }

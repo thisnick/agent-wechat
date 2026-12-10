@@ -57,7 +57,11 @@ impl Store {
             })?;
             let control_path = self.account_dir(account)?.join("agent/control.sqlite");
             let counted = self.counted(Database::Control).for_snapshot();
-            let pinned_control = pin(&control_path, &counted)?;
+            let (handles, _) = self.pinned_handles(&control_path);
+            let pinned_control = HeldControl {
+                db: pin(&control_path, &counted)?,
+                handles,
+            };
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&control_path);
             }
@@ -79,6 +83,7 @@ impl Store {
             db: Mutex::new(Some(registry::Registry::pinned(db))),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
+            active_handles: self.active_handles.clone(),
             _lease: self._lease.clone(),
             snapshot: Some((account.into(), Mutex::new(Some(control)))),
             counters: self.counters.clone(),
