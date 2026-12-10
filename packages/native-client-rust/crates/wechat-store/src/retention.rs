@@ -21,7 +21,7 @@
 //! | Sync, metadata and media writeback operations | unfinished | - | 30 days after finishing; ID retired |
 //! | Calls | active | session and action IDs | kept: calls are rare and IDs guard against reuse |
 //! | Duplicate guards and phase markers in `runtime` (see [`aged_runtime`]) | 30 days, and while their owning batch, metadata receipt, group or contact change is unfinished | - | after 30 days |
-//! | Temporary note conflict-copy dedup records (`favorite-note-conflict:` in `runtime`, at most 64 per account; holds only operational IDs, body digest and timestamps, never note text) | 1 hour after the copy is confirmed with a server ID, or up to 24 hours from creation while pending | - | immediately if the copy row disappears or is permanently refused, on expiry sweep (start-up, note edit start, Favorites sync end), or after 7 days by retention |
+//! | Temporary note conflict-copy dedup notes (`favorite-note-conflict:` in `runtime`, at most 64 per account; holds only operational IDs and timestamps, never note text) | 1 hour after the copy is confirmed with a server ID, or up to 24 hours from creation while pending | - | immediately if the copy row disappears or is permanently refused, on expiry sweep (start-up, note edit start, Favorites sync end), or by retention once expired / at 24 hours |
 //! | Raw replies, applied control bytes, login idempotency keys, superseded login journals and call diagnostics in `runtime` | 7 days (applied controls stay forever when skipped or referenced by recall evidence; login keys stay while their login is active) | - | after 7 days |
 //! | Metadata receipts and hydration checkpoints in `runtime` | while their request is pending | - | once it finishes |
 //! | Login QR images in `runtime` | while their login operation is active | - | once it finishes |
@@ -248,6 +248,9 @@ pub enum RuntimeRetention {
     RemoveFinishedMetadata,
     /// Removed once its login operation has finished; nothing reads it then.
     RemoveFinishedLogin,
+    /// Removed once its JSON `expiresAt` timestamp has passed, or at most 24
+    /// hours after `createdAt` (temporary note conflict-copy dedup notes).
+    RemoveExpiredNoteConflict,
     /// Removed once older than this many days, retiring its key so the same
     /// read notification is never submitted twice.
     Retire(&'static str, i64),
@@ -499,7 +502,8 @@ fn age_runtime(tx: &Transaction, now: i64, after: i64) -> Result<(usize, i64, bo
         let remove = match aged_runtime(&key) {
             RuntimeRetention::Keep
             | RuntimeRetention::RemoveFinishedMetadata
-            | RuntimeRetention::RemoveFinishedLogin => false,
+            | RuntimeRetention::RemoveFinishedLogin
+            | RuntimeRetention::RemoveExpiredNoteConflict => false,
             RuntimeRetention::Remove(days) => {
                 old_enough(rowid, days) && !owners.keeps(tx, rowid, &key)?
             }
@@ -2904,6 +2908,10 @@ mod tests {
             ),
             ("retention-day:2026-01-01".into(), Keep),
             ("forward-projection:fwd-op-1:0".into(), Keep),
+            (
+                format!("favorite-note-conflict:7:{}", "a".repeat(32)),
+                RemoveExpiredNoteConflict,
+            ),
         ] {
             assert_eq!(aged_runtime(&key), expected, "{key}");
         }

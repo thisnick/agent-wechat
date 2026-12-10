@@ -14,8 +14,6 @@ pub mod copy;
 mod event_counts;
 mod event_receipts;
 pub use event_counts::{counts_since, describe_counts, EventCounts};
-mod favorite_conflicts;
-pub use favorite_conflicts::*;
 mod group_mutations;
 pub use contact_mutations::*;
 mod media;

@@ -243,7 +243,6 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("skipped-control:", Tail::Text, RECEIPT, KEEP, Growth::Archive, "Kind of a skipped command, kept as long as its raw bytes under sync-control: (owner decision 2026-11-19)."),
     kind("recall-control:", Tail::Sha256, 15 + 64, KEEP, Growth::Archive, "Evidence of one incoming recall, kept with its raw command."),
     kind("favorite-skipped:", Tail::Sha256, 17 + 64, KEEP, Growth::Archive, "Sealed raw bytes of a Favorites sync command this build skipped, once per distinct command; kept like skipped message commands (owner decision 2026-11-19)."),
-    kind("favorite-note-conflict:", Tail::Suffixed, ID, R7, Growth::PerTraffic, "Temporary operational dedup and recovery record for a note edit conflict copy, keyed by original favorite ID and body fullmd5; holds only account, original ID, body digest, copy local row ID, ClientId, source ID, copy favorite ID once known, and created/expiry timestamps (never note text; never read to show a note; favorite.db stays the sole store for notes). Removed 1 hour after confirmation, immediately if the copy row disappears or WeChat permanently refuses it, at most 24 hours after creation, capped at 64 per account, swept at start-up, note edit start and Favorites sync end, and aged out by retention as fallback."),
     // Per-contact, per-group and per-thread state.
     kind("contact-notifications-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's notification setting is still unknown."),
     kind("contact-pinning-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's pin is still unknown."),
@@ -256,6 +255,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     // Queued work, removed when it finishes.
     kind("big-xml-expand:", Tail::Sha256, 15 + 64, KEEP, Growth::PerJob, "Sealed BigXml expansion job."),
     kind("contact-remark-refresh:", Tail::Sha256, 23 + 64, KEEP, Growth::PerJob, "Queued contact remark lookup."),
+    kind("favorite-note-conflict:", Tail::Suffixed, ID, RuntimeRetention::RemoveExpiredNoteConflict, Growth::PerJob, "Temporary dedup for a repeated conflicting Favorites note edit (at most 64 per account; holds only operational IDs and timestamps, never note text; removed 1 hour after confirmation, immediately if the copy row disappears or WeChat refuses it, and at most 24 hours after creation)."),
     kind("openim-labels:", Tail::Sha256, 14 + 64, KEEP, Growth::PerJob, "Queued WeCom company-label fetch (CGI 453) for one application."),
     kind("openim-labels-fetched:", Tail::Sha256, 22 + 64, KEEP, Growth::PerEntity, "When the last WeCom company-label fetch for one application ran, so reads don't repeat it within 30 minutes."),
     kind("openim-refresh:", Tail::Sha256, 15 + 64, KEEP, Growth::PerJob, "Queued WeCom contact or group lookup (CGI 881 or 407)."),
@@ -536,7 +536,16 @@ mod tests {
                     assert!(issue.starts_with('#'), "{}", kind.pattern());
                     assert_eq!(kind.retention, RuntimeRetention::Keep, "{}", kind.pattern());
                 }
-                Growth::OtherCleanup | Growth::Archive | Growth::PerJob => {
+                Growth::PerJob => assert!(
+                    matches!(
+                        kind.retention,
+                        RuntimeRetention::Keep | RuntimeRetention::RemoveExpiredNoteConflict
+                    ),
+                    "{} is per-job with unexpected retention {:?}",
+                    kind.pattern(),
+                    kind.retention
+                ),
+                Growth::OtherCleanup | Growth::Archive => {
                     assert_eq!(kind.retention, RuntimeRetention::Keep, "{}", kind.pattern())
                 }
                 Growth::Singleton | Growth::PerEntity => {}
@@ -632,5 +641,80 @@ mod tests {
             crate::retention::aged_runtime("not-a-kind:1"),
             RuntimeRetention::Keep
         );
+    }
+
+    #[test]
+    fn favorite_note_conflict_retention_enforces_expiry_and_24_hour_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::Store::open(&dir.path().join("data")).unwrap();
+        store.create_account("one").unwrap();
+        let t0 = 1_800_000_000i64;
+        let hour = 3_600i64;
+        let day = 86_400i64;
+        let confirmed = format!("favorite-note-conflict:7:{}", "a".repeat(32));
+        let pending = format!("favorite-note-conflict:7:{}", "b".repeat(32));
+        let overstated = format!("favorite-note-conflict:7:{}", "c".repeat(32));
+        let corrupt = format!("favorite-note-conflict:7:{}", "d".repeat(32));
+        store
+            .put_runtime(
+                "one",
+                &confirmed,
+                format!(r#"{{"createdAt":{t0},"expiresAt":{}}}"#, t0 + hour).as_bytes(),
+            )
+            .unwrap();
+        store
+            .put_runtime(
+                "one",
+                &pending,
+                format!(r#"{{"createdAt":{t0},"expiresAt":{}}}"#, t0 + day).as_bytes(),
+            )
+            .unwrap();
+        store
+            .put_runtime(
+                "one",
+                &overstated,
+                format!(r#"{{"createdAt":{t0},"expiresAt":{}}}"#, t0 + 9 * day).as_bytes(),
+            )
+            .unwrap();
+        store.put_runtime("one", &corrupt, b"not-json").unwrap();
+
+        let audit = store.control("one", |db| audit_runtime(db)).unwrap();
+        assert_eq!(
+            (
+                audit.unknown_rows,
+                audit.malformed_rows,
+                audit.oversized_rows
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            audit.families["favorite-note-conflict:<…:…>"].growth,
+            "perJob"
+        );
+        assert_eq!(audit.families["favorite-note-conflict:<…:…>"].rows, 4);
+
+        // At t0: corrupt entry is removed; the three live entries stay.
+        store.retention_step("one", t0, 0).unwrap();
+        assert!(store.runtime("one", &corrupt).unwrap().is_none());
+        assert!(store.runtime("one", &confirmed).unwrap().is_some());
+        assert!(store.runtime("one", &pending).unwrap().is_some());
+        assert!(store.runtime("one", &overstated).unwrap().is_some());
+
+        // 1 second before 1 hour: retention changes nothing and takes no write lock.
+        let before = store.counts();
+        store.retention_step("one", t0 + hour - 1, 0).unwrap();
+        assert_eq!(store.counts().since(&before).write_transaction_count(), 0);
+        assert!(store.runtime("one", &confirmed).unwrap().is_some());
+
+        // At 1 hour: confirmed note is removed; pending & overstated stay until 24h.
+        store.retention_step("one", t0 + hour, 0).unwrap();
+        assert!(store.runtime("one", &confirmed).unwrap().is_none());
+        assert!(store.runtime("one", &pending).unwrap().is_some());
+        assert!(store.runtime("one", &overstated).unwrap().is_some());
+
+        // At 24 hours: pending and even an overstated expiresAt are removed.
+        store.retention_step("one", t0 + day, 0).unwrap();
+        assert!(store.runtime("one", &pending).unwrap().is_none());
+        assert!(store.runtime("one", &overstated).unwrap().is_none());
     }
 }

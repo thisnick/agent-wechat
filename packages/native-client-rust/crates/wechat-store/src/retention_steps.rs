@@ -469,8 +469,8 @@ pub(super) fn remove_expired_previews(
 }
 
 /// Remove metadata receipts and hydration checkpoints whose request finished,
-/// QR images whose login finished, and expired pagination views. None is read
-/// again.
+/// QR images whose login finished, expired note conflict-copy dedup notes, and
+/// expired pagination views. None is read again.
 pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
     let mut removed = take(
         budget,
@@ -502,6 +502,20 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
                     WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1"
             ),
             [(*budget).max(0)],
+        )?,
+    );
+    removed += take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
+            "SELECT rowid FROM runtime WHERE key>='favorite-note-conflict:' AND key<'favorite-note-conflict;'
+                AND (NOT json_valid(CAST(value AS TEXT))
+                     OR typeof(json_extract(CAST(value AS TEXT),'$.expiresAt'))!='integer'
+                     OR json_extract(CAST(value AS TEXT),'$.expiresAt')<=?1
+                     OR typeof(json_extract(CAST(value AS TEXT),'$.createdAt'))!='integer'
+                     OR json_extract(CAST(value AS TEXT),'$.createdAt')<=?2) LIMIT ?3",
+            params![now, now.saturating_sub(DAY), (*budget).max(0)],
         )?,
     );
     removed += take(

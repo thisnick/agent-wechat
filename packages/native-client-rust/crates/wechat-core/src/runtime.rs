@@ -542,8 +542,7 @@ impl Core {
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;
-            core.store
-                .sweep_expired_favorite_note_conflicts(&account.id, core.now_unix())?;
+            core.sweep_expired_favorite_note_conflicts(&account.id)?;
             if let Some(call_id) = core.store.unresolved_call(&account.id)? {
                 core.call_service(&account.id)?
                     .recover_unknown(&account.id, &call_id)?;

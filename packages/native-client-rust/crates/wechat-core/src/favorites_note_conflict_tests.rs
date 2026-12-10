@@ -7,12 +7,12 @@
 //! an injectable clock (1h confirmed retry window, 24h pending cap, start-up
 //! sweep, sync-end sweep, edit-start sweep, and 64-record per-account cap).
 //! All data is synthetic.
-use super::*;
-use chrono::Datelike;
-use wechat_store::{
-    FavoriteNoteConflictRecord, FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS,
+use super::conflict::record::{
+    self, FavoriteNoteConflictRecord, FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS,
     FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS, MAX_FAVORITE_NOTE_CONFLICTS,
 };
+use super::*;
+use chrono::Datelike;
 
 const HOUR: i64 = FAVORITE_NOTE_CONFLICT_CONFIRMED_TTL_SECS;
 const DAY: i64 = FAVORITE_NOTE_CONFLICT_MAX_TTL_SECS;
@@ -39,7 +39,7 @@ async fn true_conflict_creates_one_copy_with_official_title_tags_and_reused_body
         with_tag(&stored_note(4, OTHER_DEVICE, ""), 11, "Work"),
         OTHER_DEVICE.into(),
     );
-    let (_temporary, core, server, clock) = fixture_with_clock(18, tagged, vec![conflict]).await;
+    let (temporary, core, server, clock) = fixture_with_clock(18, tagged, vec![conflict]).await;
     // Register tag 11 so pre-edit 402 sees it as known.
     let (location, keys) = core.profile_location_keys("one").unwrap();
     let options = core.write_options("one", "test").unwrap();
@@ -133,21 +133,37 @@ async fn true_conflict_creates_one_copy_with_official_title_tags_and_reused_body
         Some(wechat_profile::FavoriteUploadStatus::Uploaded)
     );
     let now = clock.load(Ordering::SeqCst);
-    let record = core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5(text), now)
+    let stored_record = record::get(&core.store, "one", NOTE_ID, &body_md5(text), now)
         .unwrap()
         .unwrap();
-    assert_eq!(record.account, "one");
-    assert_eq!(record.original_id, NOTE_ID);
-    assert_eq!(record.body_full_md5, body_md5(text));
-    assert_eq!(record.local_id, saved_copy.local_id);
-    assert_eq!(record.client_id, add.client_id);
-    assert_eq!(record.source_id, add.source_id);
-    assert_eq!(record.copy_id, Some(42));
-    assert_eq!(record.created_at, now);
-    assert_eq!(record.expires_at, now + HOUR);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(stored_record.local_id, saved_copy.local_id);
+    assert_eq!(stored_record.client_id, add.client_id);
+    assert_eq!(stored_record.source_id, add.source_id);
+    assert_eq!(stored_record.copy_id, Some(42));
+    assert_eq!(stored_record.created_at, now);
+    assert_eq!(stored_record.expires_at, now + HOUR);
+    // Stored under the registered runtime key with no note text, and recognized
+    // by `audit_runtime` with zero unknown/malformed/oversized rows.
+    let raw_key = record::key(NOTE_ID, &body_md5(text)).unwrap();
+    let raw_value = core.store.runtime("one", &raw_key).unwrap().unwrap();
+    let raw_text = std::str::from_utf8(&raw_value).unwrap();
+    assert!(!raw_text.contains("conflict line"));
+    let db = rusqlite::Connection::open(
+        temporary
+            .path()
+            .join("data/accounts/one/agent/control.sqlite"),
+    )
+    .unwrap();
+    let audit = wechat_store::audit_runtime(&db).unwrap();
+    assert_eq!(
+        (
+            audit.unknown_rows,
+            audit.malformed_rows,
+            audit.oversized_rows
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -170,7 +186,7 @@ async fn repeating_the_same_edit_within_one_hour_returns_existing_copy_without_o
     );
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // Repeat 30 minutes later (within the 1-hour retry window): returns the
     // existing copy without sending 426 or 401 and keeps the original at v2.
@@ -186,7 +202,7 @@ async fn repeating_the_same_edit_within_one_hour_returns_existing_copy_without_o
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
     assert_eq!(stored(&core).content, stored_note(2, OTHER_DEVICE, ""));
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // Still alive 1 second before the 1-hour mark (repeating did not extend expiry).
     clock.store(START_TIME + HOUR - 1, Ordering::SeqCst);
@@ -199,7 +215,7 @@ async fn repeating_the_same_edit_within_one_hour_returns_existing_copy_without_o
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
     );
     assert_eq!(server.edits().len(), 1);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // At exactly 1 hour after confirmation, the start-of-edit sweep removes
     // the expired record and the edit proceeds normally against v2 -> v3.
@@ -213,7 +229,7 @@ async fn repeating_the_same_edit_within_one_hour_returns_existing_copy_without_o
         (FavoriteNoteChangeOutcome::Applied, None)
     );
     assert_eq!(server.edits().len(), 2);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -232,7 +248,7 @@ async fn confirmed_record_is_removed_one_hour_after_confirmation_by_sync_sweep()
         (change.outcome, change.conflict_copy_id),
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
     );
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // 1 second before 1 hour: end-of-sync sweep keeps the record.
     clock.store(START_TIME + HOUR - 1, Ordering::SeqCst);
@@ -240,7 +256,7 @@ async fn confirmed_record_is_removed_one_hour_after_confirmation_by_sync_sweep()
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // At exactly 1 hour after confirmation: end-of-sync sweep removes it.
     clock.store(START_TIME + HOUR, Ordering::SeqCst);
@@ -248,7 +264,7 @@ async fn confirmed_record_is_removed_one_hour_after_confirmation_by_sync_sweep()
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -269,7 +285,7 @@ async fn pending_record_is_removed_at_24_hour_cap() {
         .await
         .unwrap();
     assert_eq!(change.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // Still kept at 23h59m59s across a Favorites sync.
     clock.store(START_TIME + DAY - 1, Ordering::SeqCst);
@@ -277,7 +293,7 @@ async fn pending_record_is_removed_at_24_hour_cap() {
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // Removed at the 24-hour cap by the end-of-sync sweep even while still pending.
     clock.store(START_TIME + DAY, Ordering::SeqCst);
@@ -285,7 +301,7 @@ async fn pending_record_is_removed_at_24_hour_cap() {
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -361,13 +377,17 @@ async fn pending_conflict_copy_is_resent_with_the_same_client_id() {
     assert_eq!(after.len(), 1);
     assert_eq!((after[0].local_id, after[0].id), (pending[0].local_id, 42));
 
-    let record = core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5("retry me"), confirmed_at)
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.copy_id, Some(42));
-    assert_eq!(record.expires_at, confirmed_at + HOUR);
+    let entry = record::get(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &body_md5("retry me"),
+        confirmed_at,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(entry.copy_id, Some(42));
+    assert_eq!(entry.expires_at, confirmed_at + HOUR);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -403,13 +423,17 @@ async fn lost_conflict_copy_reply_that_arrived_by_sync_returns_conflict_copy() {
     assert_eq!(rows[0].id, 88);
 
     // Confirmation recorded copy_id = 88 with 1-hour expiry.
-    let record = core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5("lost but saved"), START_TIME)
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.copy_id, Some(88));
-    assert_eq!(record.expires_at, START_TIME + HOUR);
+    let entry = record::get(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &body_md5("lost but saved"),
+        START_TIME,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(entry.copy_id, Some(88));
+    assert_eq!(entry.expires_at, START_TIME + HOUR);
 
     // Repeating within 1 hour returns 88 without sending 426 or 401.
     clock.store(START_TIME + 60, Ordering::SeqCst);
@@ -423,7 +447,7 @@ async fn lost_conflict_copy_reply_that_arrived_by_sync_returns_conflict_copy() {
     );
     assert_eq!(server.edits().len(), 1);
     assert_eq!(server.adds().len(), 1);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // After 1 hour, sync sweep removes the record.
     clock.store(START_TIME + HOUR, Ordering::SeqCst);
@@ -431,7 +455,7 @@ async fn lost_conflict_copy_reply_that_arrived_by_sync_returns_conflict_copy() {
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -472,13 +496,17 @@ async fn pending_copy_delivered_by_later_sync_is_confirmed_and_returned_on_repea
         .await
         .unwrap();
 
-    let record = core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5("synced later"), synced_at)
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.copy_id, Some(89));
-    assert_eq!(record.expires_at, synced_at + HOUR);
+    let entry = record::get(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &body_md5("synced later"),
+        synced_at,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(entry.copy_id, Some(89));
+    assert_eq!(entry.expires_at, synced_at + HOUR);
 
     // Repeating the edit within the 1-hour retry window returns 89 with no 426 or 401.
     clock.store(synced_at + 120, Ordering::SeqCst);
@@ -500,7 +528,7 @@ async fn pending_copy_delivered_by_later_sync_is_confirmed_and_returned_on_repea
     core.sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -537,7 +565,7 @@ async fn conflict_copy_refused_with_missing_files_refreshes_xml_and_keeps_client
         )
     );
     // Retryable -399 keeps the dedup record so the retry can reuse ClientId.
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
     let first_add = server.adds()[0].clone();
     let second = core
         .edit_favorite_note("one", NOTE_ID, "needs reupload")
@@ -583,7 +611,7 @@ async fn permanent_refusal_removes_conflict_record_immediately() {
         (FavoriteNoteChangeOutcome::Refused, None, Some(-100))
     );
     // WeChat refused the copy for good: dedup record is removed immediately.
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -642,21 +670,30 @@ async fn dedup_recognizes_a_conflict_copy_from_an_earlier_day() {
         &options,
     )
     .unwrap();
-    let record = FavoriteNoteConflictRecord::pending(
-        "one",
-        NOTE_ID,
-        &digest.full_md5,
+    let entry = FavoriteNoteConflictRecord::pending(
         local,
         format!("{local}1800000050"),
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         START_TIME - 600,
     );
-    core.store
-        .put_favorite_note_conflict("one", &record, START_TIME)
-        .unwrap();
-    core.store
-        .confirm_favorite_note_conflict("one", NOTE_ID, &digest.full_md5, 77, START_TIME - 300)
-        .unwrap();
+    record::put(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &digest.full_md5,
+        &entry,
+        START_TIME,
+    )
+    .unwrap();
+    record::confirm(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &digest.full_md5,
+        77,
+        START_TIME - 300,
+    )
+    .unwrap();
 
     let change = core.edit_favorite_note("one", NOTE_ID, text).await.unwrap();
     assert_eq!(
@@ -744,7 +781,7 @@ async fn deleted_conflict_copy_removes_record_immediately_and_edits_normally() {
         (first.outcome, first.conflict_copy_id),
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
     );
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 
     // Owner deletes the conflict copy from favorite.db.
     let (location, keys) = core.profile_location_keys("one").unwrap();
@@ -761,7 +798,7 @@ async fn deleted_conflict_copy_removes_record_immediately_and_edits_normally() {
     assert_eq!(server.edits().len(), 2);
     assert_eq!(server.adds().len(), 1);
     assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -796,7 +833,7 @@ async fn startup_sweep_removes_expired_records_and_keeps_live_ones() {
         .await
         .unwrap();
     assert_eq!(second.outcome, FavoriteNoteChangeOutcome::Unconfirmed);
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 2);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 2);
 
     // Simulate daemon restart 1 hour later: start-up sweep drops the expired
     // confirmed record while keeping the pending record.
@@ -811,7 +848,7 @@ async fn startup_sweep_removes_expired_records_and_keeps_live_ones() {
         Arc::new(move || clock_fn.load(Ordering::SeqCst)),
     )
     .unwrap();
-    assert_eq!(store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&store, "one").unwrap(), 1);
 
     // Simulate another restart at the 24-hour cap: start-up sweep removes the
     // pending record too.
@@ -825,7 +862,7 @@ async fn startup_sweep_removes_expired_records_and_keeps_live_ones() {
         Arc::new(move || clock_fn.load(Ordering::SeqCst)),
     )
     .unwrap();
-    assert_eq!(store.favorite_note_conflict_count("one").unwrap(), 0);
+    assert_eq!(record::count(&store, "one").unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -839,21 +876,24 @@ async fn per_account_cap_of_64_holds_when_creating_conflict_copies() {
     // Fill the account to the 64-record cap with older timestamps.
     for index in 1..=(MAX_FAVORITE_NOTE_CONFLICTS as u32) {
         let created = START_TIME + i64::from(index);
-        let record = FavoriteNoteConflictRecord::pending(
-            "one",
-            NOTE_ID,
-            format!("{index:032x}"),
+        let entry = FavoriteNoteConflictRecord::pending(
             i64::from(index) + 100,
             format!("client-{index}"),
             format!("source_{index:025}"),
             created,
         );
-        core.store
-            .put_favorite_note_conflict("one", &record, created)
-            .unwrap();
+        record::put(
+            &core.store,
+            "one",
+            NOTE_ID,
+            &format!("{index:032x}"),
+            &entry,
+            created,
+        )
+        .unwrap();
     }
     assert_eq!(
-        core.store.favorite_note_conflict_count("one").unwrap(),
+        record::count(&core.store, "one").unwrap(),
         MAX_FAVORITE_NOTE_CONFLICTS
     );
 
@@ -870,20 +910,22 @@ async fn per_account_cap_of_64_holds_when_creating_conflict_copies() {
         (FavoriteNoteChangeOutcome::ConflictCopy, Some(42))
     );
     assert_eq!(
-        core.store.favorite_note_conflict_count("one").unwrap(),
+        record::count(&core.store, "one").unwrap(),
         MAX_FAVORITE_NOTE_CONFLICTS
     );
     assert_eq!(
-        core.store
-            .favorite_note_conflict("one", NOTE_ID, &format!("{:032x}", 1u32), now)
-            .unwrap(),
+        record::get(&core.store, "one", NOTE_ID, &format!("{:032x}", 1u32), now).unwrap(),
         None
     );
-    assert!(core
-        .store
-        .favorite_note_conflict("one", NOTE_ID, &body_md5("sixty-fifth conflict"), now)
-        .unwrap()
-        .is_some());
+    assert!(record::get(
+        &core.store,
+        "one",
+        NOTE_ID,
+        &body_md5("sixty-fifth conflict"),
+        now
+    )
+    .unwrap()
+    .is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -917,7 +959,7 @@ async fn editing_original_with_different_text_after_conflict_works_normally() {
     assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
     assert!(stored(&core).content.contains("merged text"));
     // The earlier conflict record stays intact until its 1-hour expiry.
-    assert_eq!(core.store.favorite_note_conflict_count("one").unwrap(), 1);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

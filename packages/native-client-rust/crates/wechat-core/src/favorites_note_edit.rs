@@ -354,8 +354,7 @@ impl Core {
         text: &str,
         sent: &AtomicBool,
     ) -> Result<EditStep> {
-        self.store
-            .sweep_expired_favorite_note_conflicts(account, self.now_unix())?;
+        self.sweep_expired_favorite_note_conflicts(account)?;
         // Refuse an edit whose result could not be stored, or for a missing or
         // non-note favorite, before talking to WeChat.
         let (location, keys) = self.profile_location_keys(account)?;
