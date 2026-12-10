@@ -230,6 +230,12 @@ impl Core {
     /// `moment_notice.read` when unread notices were updated, and when any
     /// notice with a positive `create_time` exists send cross-device
     /// `statusnotify` opcode 7 (`MomentsUnreadMsgStatus`).
+    ///
+    /// Matches the official Linux 4.1.13.26 client by sending the opcode-7
+    /// notification whenever `MAX(create_time) > 0`, even when `updated == 0`:
+    /// it reuses the deterministic `ClientMsgId` (`MomentsUnreadMsgStatus:<max>`)
+    /// and lets callers retry remote sync after a prior `failed` or `rejected`
+    /// delivery once local rows are already marked read.
     pub async fn mark_moment_notices_read(
         self: &Arc<Self>,
         account: &str,

@@ -369,3 +369,62 @@ fn incoming_opcode_7_succeeds_without_sns_database() {
         }]
     );
 }
+
+#[test]
+fn incoming_opcode_7_skips_when_sns_table_schema_is_unsupported() {
+    use base64::Engine as _;
+
+    let upstream = Arc::new(ReadSyncUpstream::default());
+    let (temp, core) = core_with_upstream(upstream);
+    seed_notices(&core, &[100, 200]);
+
+    // Add an unexpected column to SnsMessage_tmp3 so wechat_profile refuses the write
+    // with ProfileError::UnsupportedSchema.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let exported = temp.path().join("data/exported-keys.json");
+    keys.write_new(&exported).unwrap();
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&exported).unwrap()).unwrap();
+    let encoded = value["databases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["relativePath"] == "sns/sns.db")
+        .unwrap()["rawPageKeyBase64"]
+        .as_str()
+        .unwrap();
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .unwrap();
+    let hex: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+    let db = rusqlite::Connection::open(location.root().join("db_storage/sns/sns.db")).unwrap();
+    db.execute_batch(&format!(
+        "PRAGMA key=\"x'{hex}'\";PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;\
+         ALTER TABLE SnsMessage_tmp3 ADD COLUMN unexpected_extra INTEGER;"
+    ))
+    .unwrap();
+    drop(db);
+
+    let xml = r#"<msg><op id="7"><name>MomentsUnreadMsgStatus</name><arg>200</arg></op></msg>"#;
+    let cmd = status_notify_command(OWN, OWN, xml);
+    let receipt = "projected:batch-schema:0";
+    core.apply_sync_command("one", &cmd, receipt, "live")
+        .unwrap();
+
+    // Command was skipped cleanly with raw bytes sealed so the sync cursor advances.
+    assert!(core.store.runtime("one", receipt).unwrap().is_some());
+    assert!(core
+        .store
+        .runtime("one", &format!("sync-control:{receipt}"))
+        .unwrap()
+        .is_some());
+    let skipped = core
+        .store
+        .runtime("one", &format!("skipped-control:{receipt}"))
+        .unwrap()
+        .expect("skipped control marker");
+    let skipped_json: serde_json::Value = serde_json::from_slice(&skipped).unwrap();
+    assert_eq!(skipped_json["reason"], "unsupported_sync_control");
+    assert_eq!(skipped_json["classification"], "status_notification");
+    assert!(read_events(&core).is_empty());
+}

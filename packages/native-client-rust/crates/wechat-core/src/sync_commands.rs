@@ -260,7 +260,9 @@ impl Core {
             &state.own_username,
         ) {
             self.retain_control_raw(account, command, receipt)?;
-            self.apply_remote_moment_notices_read(account, &read, receipt)?;
+            if !self.apply_remote_moment_notices_read(account, &read, receipt)? {
+                return Err(message_blocker(message).into());
+            }
             return Ok(true);
         }
         if let Some(read) = crate::runtime::read_control::parse_remote_thread_entry_read(
