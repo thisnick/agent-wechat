@@ -155,7 +155,9 @@ impl Core {
                     let media = self.prepare_chat_note_media(account, message_id).await?;
                     prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
                 }
-                FavoriteNoteBlock::Existing { .. } => bail!(codes::INVALID_FAVORITE_NOTE),
+                FavoriteNoteBlock::Existing { data_id } => {
+                    prepared.push(PreparedNoteBlock::Existing(data_id.clone()));
+                }
             }
         }
         Ok(prepared)

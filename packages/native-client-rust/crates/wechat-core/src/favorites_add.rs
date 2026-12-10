@@ -62,7 +62,7 @@ pub(super) use media::{found_file, video_seconds};
 #[path = "favorites_add_note.rs"]
 mod note;
 use super::note_media::{PreparedNoteBlock, PreparedNoteMedia};
-pub(super) use note::check_note_text;
+pub(super) use note::{check_note_text, unique_data_id};
 
 /// Durable intent of the profile writes an add makes.
 const ADD_INTENT: &str = "favorites-add";

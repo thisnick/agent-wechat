@@ -168,8 +168,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
     ("unsupported_favorite_message_type", StatusCode::BAD_REQUEST),
-    // A note this build cannot edit: one with pictures, videos or files, or
-    // with fields an edit of plain text would drop.
+    // A note this build cannot edit verbatim: for example one with voice
+    // notes, locations, Markdown bodies or unmodeled fields an edit would drop.
     ("unsupported_favorite_note", StatusCode::BAD_REQUEST),
     ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
     (

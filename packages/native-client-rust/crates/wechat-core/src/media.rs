@@ -3203,7 +3203,10 @@ fn audio_pcm(bytes: &[u8], cancelled: impl FnMut() -> Result<()>) -> Result<Vec<
         .map(|s| i16::from_le_bytes([s[0], s[1]]))
         .collect())
 }
-pub(crate) fn video_duration(input: &[u8], mut cancelled: impl FnMut() -> Result<()>) -> Result<u32> {
+pub(crate) fn video_duration(
+    input: &[u8],
+    mut cancelled: impl FnMut() -> Result<()>,
+) -> Result<u32> {
     use std::io::Write;
     cancelled()?;
     wechat_media::inspect_video_container(input)?;

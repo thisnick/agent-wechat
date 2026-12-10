@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 use wechat_error::{codes, ErrorCode};
 use wechat_protocol::favorites::{
-    favorite_file_key, favorite_note_body_digest, FavoriteFastUploadCheck,
-    FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType, FavoriteNoteMediaItem,
-    FavoriteNoteMediaKind, FavoriteRichNoteItem, PreparedFavoriteUpload, CHECK_LIMIT,
+    favorite_file_key, favorite_note_body_digest, next_favorite_note_html_id,
+    FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType,
+    FavoriteNoteMediaItem, FavoriteNoteMediaKind, FavoriteNotePart, FavoriteRichNoteEdit,
+    FavoriteRichNoteItem, FavoriteStoredNote, PreparedFavoriteUpload, CHECK_LIMIT,
     FAVORITE_UPLOAD_LIMIT, NOTE_FILE_SIZE_LIMIT, NOTE_LINE_LIMIT, NOTE_MEDIA_LIMIT,
     NOTE_TEXT_LIMIT,
 };
@@ -73,11 +74,11 @@ pub struct FavoriteNoteInput {
     /// attachment after the text. Each line becomes a paragraph; empty lines
     /// are kept. At most 100,000 characters, and 10,000 in one line.
     #[ts(optional)]
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// Ordered text and media blocks for the note (at most 30 media attachments).
     #[ts(optional)]
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocks: Option<Vec<FavoriteNoteBlock>>,
 }
 
@@ -104,6 +105,14 @@ pub(super) struct PreparedNoteMedia {
 pub(super) enum PreparedNoteBlock {
     Text(String),
     NewMedia(Box<PreparedNoteMedia>),
+    Existing(String),
+}
+
+/// Resolved edit input passed into the edit step under the account lock.
+#[derive(Clone)]
+pub(super) enum PreparedNoteEdit {
+    Text(String),
+    Blocks(Vec<PreparedNoteBlock>),
 }
 
 /// Validate a [`FavoriteNoteInput`] before any I/O or lock acquisition.
@@ -388,4 +397,173 @@ pub(super) fn new_note_media_item(
         thumb: None,
         carried_over: false,
     }
+}
+
+/// Build a [`FavoriteRichNoteEdit`] and parallel `media_bytes` list from a
+/// stored editable note and a [`PreparedNoteEdit`]. When `reuse` is provided
+/// (post-upload re-read after the row changed), already-uploaded new media CDN
+/// files and—when `keep_body` is true—the already-uploaded body are reused.
+pub(super) fn build_rich_edit(
+    note: &FavoriteStoredNote,
+    plan: &PreparedNoteEdit,
+    device_id: &str,
+    reuse: Option<(&FavoriteRichNoteEdit, bool)>,
+) -> Result<(FavoriteRichNoteEdit, Vec<Option<PreparedNoteMedia>>)> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64);
+    let mut used_data_ids = BTreeSet::new();
+    let mut used_html_ids = BTreeSet::new();
+    for item in &note.media {
+        used_data_ids.insert(item.data_id.clone());
+        used_html_ids.insert(item.html_id.clone());
+    }
+    let body_data_id = match reuse {
+        Some((prev, true)) => {
+            used_data_ids.insert(prev.item.body_data_id.clone());
+            prev.item.body_data_id.clone()
+        }
+        _ => super::add::unique_data_id(now, &mut used_data_ids),
+    };
+    let text_data_id = match reuse {
+        Some((prev, _)) => {
+            used_data_ids.insert(prev.item.text_data_id.clone());
+            prev.item.text_data_id.clone()
+        }
+        None => super::add::unique_data_id(now, &mut used_data_ids),
+    };
+    match plan {
+        PreparedNoteEdit::Text(text) => {
+            ensure!(
+                note.media.len() <= NOTE_MEDIA_LIMIT,
+                codes::FAVORITE_NOTE_MEDIA_LIMIT
+            );
+            let mut edit =
+                note.edit_text_keeping_media(text, device_id, &body_data_id, &text_data_id)?;
+            if let Some((prev, true)) = reuse {
+                edit.item.body = prev.item.body.clone();
+            }
+            let media_bytes = vec![None; note.media.len()];
+            Ok((edit, media_bytes))
+        }
+        PreparedNoteEdit::Blocks(blocks) => {
+            let prev_new: Vec<&FavoriteNoteMediaItem> = reuse
+                .map(|(prev, _)| {
+                    prev.item
+                        .media_items()
+                        .filter(|item| !item.carried_over)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut prev_new_index = 0usize;
+            let mut parts = Vec::with_capacity(blocks.len());
+            let mut media_bytes = Vec::new();
+            for block in blocks {
+                match block {
+                    PreparedNoteBlock::Text(text) => {
+                        parts.push(FavoriteNotePart::Text(text.clone()))
+                    }
+                    PreparedNoteBlock::Existing(data_id) => {
+                        let stored = note
+                            .media
+                            .iter()
+                            .find(|item| item.data_id == *data_id)
+                            .context(codes::FAVORITE_NOTE_ITEM_NOT_FOUND)?;
+                        let mut kept = stored.clone();
+                        kept.carried_over = true;
+                        parts.push(FavoriteNotePart::Media(Box::new(kept)));
+                        media_bytes.push(None);
+                    }
+                    PreparedNoteBlock::NewMedia(prepared) => {
+                        let reused = prev_new.get(prev_new_index).copied();
+                        prev_new_index += 1;
+                        let data_id = match reused {
+                            Some(prev) if used_data_ids.insert(prev.data_id.clone()) => {
+                                prev.data_id.clone()
+                            }
+                            _ => super::add::unique_data_id(now, &mut used_data_ids),
+                        };
+                        let html_id = match reused {
+                            Some(prev) if used_html_ids.insert(prev.html_id.clone()) => {
+                                prev.html_id.clone()
+                            }
+                            _ => {
+                                let next = next_favorite_note_html_id(
+                                    used_html_ids.iter().map(String::as_str),
+                                );
+                                used_html_ids.insert(next.clone());
+                                next
+                            }
+                        };
+                        let mut item =
+                            new_note_media_item(prepared, &note.source_id, data_id, html_id);
+                        if let Some(prev) = reused {
+                            item.data = prev.data.clone();
+                            item.thumb = prev.thumb.clone();
+                        }
+                        parts.push(FavoriteNotePart::Media(Box::new(item)));
+                        media_bytes.push(Some(prepared.as_ref().clone()));
+                    }
+                }
+            }
+            let mut edit = note.edit_parts(parts, device_id, &body_data_id, &text_data_id)?;
+            if let Some((prev, true)) = reuse {
+                edit.item.body = prev.item.body.clone();
+            }
+            Ok((edit, media_bytes))
+        }
+    }
+}
+
+/// 32-character lowercase hex dedup key for a note edit conflict copy.
+/// Plain-text edits (no media) use `body_full_md5` directly; edits with media
+/// hash the body MD5 together with every attachment's kind, `html_id`, content
+/// digests, metadata and duration so edits with different attachments never
+/// collide on an identical HTML skeleton.
+pub(super) fn edit_dedup_key(
+    item: &FavoriteRichNoteItem,
+    media_bytes: &[Option<PreparedNoteMedia>],
+    body_full_md5: &str,
+) -> String {
+    if item.media_items().next().is_none() {
+        return body_full_md5.to_owned();
+    }
+    let mut material = Vec::with_capacity(256);
+    material.extend_from_slice(b"media-note-v1\0");
+    material.extend_from_slice(body_full_md5.as_bytes());
+    material.push(0);
+    for (idx, media) in item.media_items().enumerate() {
+        let prepared = media_bytes.get(idx).and_then(|slot| slot.as_ref());
+        let data_md5 = media
+            .data
+            .as_ref()
+            .map(|file| file.digest.full_md5.clone())
+            .or_else(|| {
+                prepared.map(|p| crate::media::hex_string(&wechat_protocol::crypto::md5(&p.data)))
+            })
+            .unwrap_or_default();
+        let thumb_md5 = media
+            .thumb
+            .as_ref()
+            .map(|file| file.digest.full_md5.clone())
+            .or_else(|| {
+                prepared
+                    .and_then(|p| p.thumb.as_deref())
+                    .map(|bytes| crate::media::hex_string(&wechat_protocol::crypto::md5(bytes)))
+            })
+            .unwrap_or_default();
+        for field in [
+            media.kind.data_type().to_string(),
+            media.html_id.clone(),
+            data_md5,
+            thumb_md5,
+            media.format.clone(),
+            media.title.clone(),
+            media.duration.to_string(),
+        ] {
+            material.extend_from_slice(field.as_bytes());
+            material.push(0);
+        }
+    }
+    crate::media::hex_string(&wechat_protocol::crypto::md5(&material))
 }

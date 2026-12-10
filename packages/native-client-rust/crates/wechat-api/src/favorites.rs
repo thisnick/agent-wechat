@@ -181,11 +181,9 @@ async fn set_note(
 ) -> ApiResult<Json<FavoriteNoteChange>> {
     c.require(Some(&a), "admin")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
-    let text = match (input.text, input.blocks) {
-        (Some(text), None) => text,
-        _ => return Err(anyhow::Error::from(codes::INVALID_FAVORITE_NOTE).into()),
-    };
-    Ok(Json(app.core.edit_favorite_note(&a, id, &text).await?))
+    Ok(Json(
+        app.core.edit_favorite_note_input(&a, id, &input).await?,
+    ))
 }
 
 async fn rename_tag(

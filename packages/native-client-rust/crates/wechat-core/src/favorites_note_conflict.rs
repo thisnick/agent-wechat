@@ -47,13 +47,24 @@
 //! - Expired or invalid notes are swept at daemon start-up, at the start of
 //!   every note edit, and at the end of each Favorites sync run, using
 //!   `Core::now_unix()`.
+use super::super::note_media::PreparedNoteMedia;
 use super::*;
 use chrono::Datelike;
 use wechat_protocol::favorites::{
     favorite_note_conflict_title, favorite_note_device_id, favorite_note_source_id,
-    parse_favorite_note, FavoriteAddRequest, FavoriteNoteConflictCopy, FavoriteNoteEdit,
-    FavoriteNoteItem, FavoriteSourceType, ADD_MISSING_FILES,
+    parse_favorite_note, FavoriteAddRequest, FavoriteNoteConflictCopy, FavoriteNoteItem,
+    FavoriteRichNoteConflictCopy, FavoriteRichNoteEdit, FavoriteSourceType, ADD_MISSING_FILES,
 };
+
+/// What a pending conflict copy is rebuilt from if WeChat refused it with `-399`.
+#[derive(Clone, Copy)]
+pub(super) enum ConflictRetrySource<'a> {
+    PlainText(&'a str),
+    Rich {
+        edit: &'a FavoriteRichNoteEdit,
+        media_bytes: &'a [Option<PreparedNoteMedia>],
+    },
+}
 
 #[path = "favorites_note_conflict_record.rs"]
 pub(super) mod record;
@@ -183,7 +194,7 @@ impl Core {
         account: &str,
         call: &mut FavoritesCall,
         original_id: u32,
-        text: &str,
+        source: ConflictRetrySource<'_>,
         body_full_md5: &str,
         write: ProfileWrite<'_>,
         sent: &AtomicBool,
@@ -241,7 +252,7 @@ impl Core {
             account,
             call,
             original_id,
-            text,
+            source,
             body_full_md5,
             entry,
             pending,
@@ -258,7 +269,7 @@ impl Core {
         account: &str,
         call: &mut FavoritesCall,
         original_id: u32,
-        text: &str,
+        source: ConflictRetrySource<'_>,
         body_full_md5: &str,
         entry: record::FavoriteNoteConflictRecord,
         pending: wechat_profile::FavoriteSourceRow,
@@ -270,7 +281,7 @@ impl Core {
                 account,
                 call,
                 &entry.source_id,
-                text,
+                source,
                 &pending,
             )?;
             // `attach_favorite_note_body` released the account lock; re-check
@@ -354,42 +365,73 @@ impl Core {
         .map(Some)
     }
 
-    /// Re-upload the body file and rebuild a pending conflict copy's XML after
-    /// a `-399` (`ADD_MISSING_FILES`) refusal, keeping the pending copy's own
-    /// title, source ID, creation time, version and tags.
+    /// Re-upload the body (and any newly added media files) and rebuild a
+    /// pending conflict copy's XML after a `-399` (`ADD_MISSING_FILES`) refusal,
+    /// keeping the pending copy's own title, source ID, creation time, version
+    /// and tags.
     fn rebuild_missing_conflict_copy(
         &self,
         account: &str,
         call: &mut FavoritesCall,
         source_id: &str,
-        text: &str,
+        source: ConflictRetrySource<'_>,
         pending: &wechat_profile::FavoriteSourceRow,
     ) -> Result<String> {
         let parsed = parse_favorite_note(&pending.content)?;
-        let mut item = FavoriteNoteItem {
-            text: text.to_owned(),
-            own_username: parsed.own_username,
-            device_id: favorite_note_device_id(&call.state.device.device_id)?,
-            source_id: source_id.to_owned(),
-            created_at: parsed.created_at,
-            version: parsed.version.max(1),
-            body_data_id: new_data_id(),
-            body: None,
-            text_data_id: new_data_id(),
-        };
-        self.attach_favorite_note_body(account, call, &mut item)?;
-        FavoriteNoteConflictCopy {
-            item,
-            title: parsed.title,
-            tags: parsed.tags,
-            tag_ids: parsed.tag_ids,
+        let device_id = favorite_note_device_id(&call.state.device.device_id)?;
+        match source {
+            ConflictRetrySource::PlainText(text) => {
+                let mut item = FavoriteNoteItem {
+                    text: text.to_owned(),
+                    own_username: parsed.own_username,
+                    device_id,
+                    source_id: source_id.to_owned(),
+                    created_at: parsed.created_at,
+                    version: parsed.version.max(1),
+                    body_data_id: new_data_id(),
+                    body: None,
+                    text_data_id: new_data_id(),
+                };
+                self.attach_favorite_note_body(account, call, &mut item)?;
+                FavoriteNoteConflictCopy {
+                    item,
+                    title: parsed.title,
+                    tags: parsed.tags,
+                    tag_ids: parsed.tag_ids,
+                }
+                .xml()
+            }
+            ConflictRetrySource::Rich { edit, media_bytes } => {
+                let mut item = edit.item.clone();
+                item.own_username = parsed.own_username;
+                item.device_id = device_id;
+                item.source_id = source_id.to_owned();
+                item.created_at = parsed.created_at;
+                item.version = parsed.version.max(1);
+                item.body_data_id = new_data_id();
+                item.body = None;
+                item.text_data_id = new_data_id();
+                for media in item.media_items_mut() {
+                    if !media.carried_over {
+                        media.data = None;
+                        media.thumb = None;
+                    }
+                }
+                self.attach_favorite_rich_note_files(account, call, &mut item, media_bytes)?;
+                FavoriteRichNoteConflictCopy {
+                    item,
+                    title: parsed.title,
+                    tags: parsed.tags,
+                    tag_ids: parsed.tag_ids,
+                }
+                .xml()
+            }
         }
-        .xml()
     }
 
     /// Create and send a new conflict copy after CGI 426 returned a true `-435`,
-    /// reusing the edit's uploaded body file and recording the temporary
-    /// operational dedup entry before sending CGI 401.
+    /// reusing the edit's uploaded body and media files and recording the
+    /// temporary operational dedup entry before sending CGI 401.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn create_conflict_copy_step(
         &self,
@@ -397,7 +439,7 @@ impl Core {
         call: &mut FavoritesCall,
         original_id: u32,
         original_title: &str,
-        edit: &FavoriteNoteEdit,
+        edit: &FavoriteRichNoteEdit,
         body_full_md5: &str,
         write: ProfileWrite<'_>,
         sent: &AtomicBool,

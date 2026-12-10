@@ -582,6 +582,190 @@ fn write_tags(xml: &mut Writer, tags: &[String], tag_ids: &[u32]) -> Result<()> 
     Ok(())
 }
 
+/// Strictly parse one stored media `<dataitem>` (`datatype` 2, 4 or 8) that can
+/// be carried over verbatim on edit. Returns `None` if any attribute or child
+/// element is unmodeled, repeated, malformed, or incomplete so edits refuse
+/// rather than silently dropping fields.
+pub(super) fn parse_stored_media_item(
+    item: roxmltree::Node<'_, '_>,
+) -> Option<FavoriteNoteMediaItem> {
+    for attr in item.attributes() {
+        if !matches!(
+            attr.name(),
+            "datatype" | "dataid" | "datasourceid" | "htmlid"
+        ) {
+            return None;
+        }
+    }
+    let kind = FavoriteNoteMediaKind::from_data_type(
+        item.attribute("datatype")?.trim().parse::<u32>().ok()?,
+    )?;
+    let data_id = item.attribute("dataid").unwrap_or_default().to_owned();
+    let html_id = item.attribute("htmlid").unwrap_or_default().to_owned();
+    let data_source_id = item
+        .attribute("datasourceid")
+        .unwrap_or_default()
+        .to_owned();
+    if data_id.is_empty()
+        || data_id.len() > MAX_ID
+        || data_source_id.len() > MAX_ID
+        || check_media_html_id(&html_id).is_err()
+    {
+        return None;
+    }
+    let mut fields = ParsedMediaFields::default();
+    for child in item.children().filter(|node| node.is_element()) {
+        fields.read_child(child, kind)?;
+    }
+    fields.finish(kind, data_id, html_id, data_source_id)
+}
+
+#[derive(Default)]
+struct ParsedMediaFields {
+    format: Option<String>,
+    title: Option<String>,
+    desc: Option<String>,
+    data_url: Option<String>,
+    data_key: Option<String>,
+    head256md5: Option<String>,
+    full_md5: Option<String>,
+    full_size: Option<u32>,
+    thumb_url: Option<String>,
+    thumb_key: Option<String>,
+    thumb_head256md5: Option<String>,
+    thumb_full_md5: Option<String>,
+    thumb_full_size: Option<u32>,
+    duration: Option<u32>,
+    saw_source: bool,
+}
+
+impl ParsedMediaFields {
+    fn set_text(slot: &mut Option<String>, node: roxmltree::Node<'_, '_>) -> Option<()> {
+        if slot.is_some() {
+            return None;
+        }
+        let value = crate::xml_read::leaf(node)?;
+        if value.len() > MAX_ID {
+            return None;
+        }
+        *slot = Some(value);
+        Some(())
+    }
+
+    fn set_u32(slot: &mut Option<u32>, node: roxmltree::Node<'_, '_>) -> Option<()> {
+        if slot.is_some() {
+            return None;
+        }
+        let value = crate::xml_read::leaf(node)?;
+        *slot = Some(value.trim().parse::<u32>().ok()?);
+        Some(())
+    }
+
+    fn read_child(
+        &mut self,
+        child: roxmltree::Node<'_, '_>,
+        kind: FavoriteNoteMediaKind,
+    ) -> Option<()> {
+        if child.attributes().len() != 0 {
+            return None;
+        }
+        match child.tag_name().name() {
+            "datafmt" => Self::set_text(&mut self.format, child),
+            "datatitle" => Self::set_text(&mut self.title, child),
+            "datadesc" => Self::set_text(&mut self.desc, child),
+            "cdn_dataurl" => Self::set_text(&mut self.data_url, child),
+            "cdn_datakey" => Self::set_text(&mut self.data_key, child),
+            "head256md5" => Self::set_text(&mut self.head256md5, child),
+            "fullmd5" => Self::set_text(&mut self.full_md5, child),
+            "fullsize" => Self::set_u32(&mut self.full_size, child),
+            "cdn_thumburl" if kind != FavoriteNoteMediaKind::File => {
+                Self::set_text(&mut self.thumb_url, child)
+            }
+            "cdn_thumbkey" if kind != FavoriteNoteMediaKind::File => {
+                Self::set_text(&mut self.thumb_key, child)
+            }
+            "thumbhead256md5" if kind != FavoriteNoteMediaKind::File => {
+                Self::set_text(&mut self.thumb_head256md5, child)
+            }
+            "thumbfullmd5" if kind != FavoriteNoteMediaKind::File => {
+                Self::set_text(&mut self.thumb_full_md5, child)
+            }
+            "thumbfullsize" if kind != FavoriteNoteMediaKind::File => {
+                Self::set_u32(&mut self.thumb_full_size, child)
+            }
+            "duration" if kind == FavoriteNoteMediaKind::Video => {
+                Self::set_u32(&mut self.duration, child)
+            }
+            "dataitemsource" => {
+                if self.saw_source
+                    || child.children().any(|node| node.is_element())
+                    || !child
+                        .children()
+                        .filter_map(|node| node.text())
+                        .all(|text| text.trim().is_empty())
+                {
+                    return None;
+                }
+                self.saw_source = true;
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    fn finish(
+        self,
+        kind: FavoriteNoteMediaKind,
+        data_id: String,
+        html_id: String,
+        data_source_id: String,
+    ) -> Option<FavoriteNoteMediaItem> {
+        let data_url = self.data_url.filter(|s| !s.is_empty())?;
+        let data_key = self.data_key.filter(|s| !s.is_empty())?;
+        let full_size = self.full_size.filter(|&n| n > 0)?;
+        let data = FavoriteCdnFile {
+            url: data_url,
+            key: data_key,
+            digest: crate::favorites::FavoriteFileDigest {
+                head256md5: self.head256md5.unwrap_or_default(),
+                full_md5: self.full_md5.unwrap_or_default(),
+                size: full_size,
+            },
+        };
+        let has_any_thumb = self.thumb_url.is_some()
+            || self.thumb_key.is_some()
+            || self.thumb_head256md5.is_some()
+            || self.thumb_full_md5.is_some()
+            || self.thumb_full_size.is_some();
+        let thumb = if has_any_thumb {
+            Some(FavoriteCdnFile {
+                url: self.thumb_url.filter(|s| !s.is_empty())?,
+                key: self.thumb_key.filter(|s| !s.is_empty())?,
+                digest: crate::favorites::FavoriteFileDigest {
+                    head256md5: self.thumb_head256md5.unwrap_or_default(),
+                    full_md5: self.thumb_full_md5.unwrap_or_default(),
+                    size: self.thumb_full_size.filter(|&n| n > 0)?,
+                },
+            })
+        } else {
+            None
+        };
+        Some(FavoriteNoteMediaItem {
+            kind,
+            data_id,
+            html_id,
+            data_source_id,
+            format: self.format.unwrap_or_default(),
+            title: self.title.unwrap_or_default(),
+            desc: self.desc.unwrap_or_default(),
+            duration: self.duration.unwrap_or(0),
+            data: Some(data),
+            thumb,
+            carried_over: true,
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "favorites_note_media_tests.rs"]
 mod tests;

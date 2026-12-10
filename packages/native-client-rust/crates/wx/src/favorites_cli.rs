@@ -1,6 +1,220 @@
-//! Read saved Favorites and their tags; add chat messages, text or notes, edit
-//! a note's text, remove favorites and change tags.
+//! Read saved Favorites and their tags; add chat messages, text or notes
+//! (plain text or ordered blocks with pictures, videos and files), edit notes,
+//! remove favorites and change tags.
 use super::*;
+use clap::{ArgMatches, Args, Command, Error as ClapError, FromArgMatches};
+use std::path::PathBuf;
+use wechat_core::{FavoriteNoteBlock, FavoriteNoteInput};
+
+/// One ordered block passed on the command line for a Favorites note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteBlockArg {
+    Text(String),
+    Image(PathBuf),
+    Video(PathBuf),
+    File(PathBuf),
+    Message(String),
+    Existing(String),
+}
+
+#[derive(Args)]
+struct RawAddNoteArgs {
+    /// Add text to the note: each line is a paragraph. Repeat with media flags in the order they appear in the note. Each add makes a new note.
+    #[arg(long, value_name = "NOTE", action = clap::ArgAction::Append)]
+    note: Vec<String>,
+    /// Upload this local picture and insert it into the note in argument order. Repeat for more.
+    #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
+    image: Vec<PathBuf>,
+    /// Upload this local video and insert it into the note in argument order. Repeat for more.
+    #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
+    video: Vec<PathBuf>,
+    /// Upload this local file and insert it into the note in argument order. Repeat for more.
+    #[arg(long, value_name = "PATH", action = clap::ArgAction::Append)]
+    file: Vec<PathBuf>,
+    /// Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more.
+    #[arg(long = "from-message", value_name = "MESSAGE_ID", action = clap::ArgAction::Append)]
+    from_message: Vec<String>,
+}
+
+/// Ordered note blocks parsed for `wx favorites add`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddNoteArgs {
+    pub blocks: Vec<NoteBlockArg>,
+}
+
+impl Args for AddNoteArgs {
+    fn augment_args(cmd: Command) -> Command {
+        RawAddNoteArgs::augment_args(cmd)
+    }
+
+    fn augment_args_for_update(cmd: Command) -> Command {
+        RawAddNoteArgs::augment_args_for_update(cmd)
+    }
+}
+
+impl FromArgMatches for AddNoteArgs {
+    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, ClapError> {
+        let raw = RawAddNoteArgs::from_arg_matches(matches)?;
+        Ok(Self {
+            blocks: collect_ordered_blocks(
+                matches,
+                raw.note,
+                raw.image,
+                raw.video,
+                raw.file,
+                raw.from_message,
+                vec![],
+            ),
+        })
+    }
+
+    fn update_from_arg_matches(
+        &mut self,
+        matches: &ArgMatches,
+    ) -> std::result::Result<(), ClapError> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+#[derive(Args)]
+struct RawSetNoteArgs {
+    /// Replace the note's text (keeping stored pictures, videos and files when given alone), or add a text block in argument order with --keep or media flags. Not together with tags.
+    #[arg(
+        long,
+        value_name = "NOTE",
+        action = clap::ArgAction::Append,
+        conflicts_with_all = ["add_tags", "remove_tags"]
+    )]
+    note: Vec<String>,
+    /// Upload this local picture and insert it into the note in argument order. Repeat for more. Not together with tags.
+    #[arg(
+        long,
+        value_name = "PATH",
+        action = clap::ArgAction::Append,
+        conflicts_with_all = ["add_tags", "remove_tags"]
+    )]
+    image: Vec<PathBuf>,
+    /// Upload this local video and insert it into the note in argument order. Repeat for more. Not together with tags.
+    #[arg(
+        long,
+        value_name = "PATH",
+        action = clap::ArgAction::Append,
+        conflicts_with_all = ["add_tags", "remove_tags"]
+    )]
+    video: Vec<PathBuf>,
+    /// Upload this local file and insert it into the note in argument order. Repeat for more. Not together with tags.
+    #[arg(
+        long,
+        value_name = "PATH",
+        action = clap::ArgAction::Append,
+        conflicts_with_all = ["add_tags", "remove_tags"]
+    )]
+    file: Vec<PathBuf>,
+    /// Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more. Not together with tags.
+    #[arg(
+        long = "from-message",
+        value_name = "MESSAGE_ID",
+        action = clap::ArgAction::Append,
+        conflicts_with_all = ["add_tags", "remove_tags"]
+    )]
+    from_message: Vec<String>,
+    /// Keep this existing attachment from the note in argument order, by its dataId from wx favorites get --json. Repeat for more. Not together with tags.
+    #[arg(
+        long,
+        value_name = "DATA_ID",
+        action = clap::ArgAction::Append,
+        conflicts_with_all = ["add_tags", "remove_tags"]
+    )]
+    keep: Vec<String>,
+}
+
+/// Ordered note blocks parsed for `wx favorites set`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetNoteArgs {
+    pub blocks: Vec<NoteBlockArg>,
+}
+
+impl Args for SetNoteArgs {
+    fn augment_args(cmd: Command) -> Command {
+        RawSetNoteArgs::augment_args(cmd)
+    }
+
+    fn augment_args_for_update(cmd: Command) -> Command {
+        RawSetNoteArgs::augment_args_for_update(cmd)
+    }
+}
+
+impl FromArgMatches for SetNoteArgs {
+    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, ClapError> {
+        let raw = RawSetNoteArgs::from_arg_matches(matches)?;
+        Ok(Self {
+            blocks: collect_ordered_blocks(
+                matches,
+                raw.note,
+                raw.image,
+                raw.video,
+                raw.file,
+                raw.from_message,
+                raw.keep,
+            ),
+        })
+    }
+
+    fn update_from_arg_matches(
+        &mut self,
+        matches: &ArgMatches,
+    ) -> std::result::Result<(), ClapError> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+fn collect_ordered_blocks(
+    matches: &ArgMatches,
+    notes: Vec<String>,
+    images: Vec<PathBuf>,
+    videos: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+    messages: Vec<String>,
+    keeps: Vec<String>,
+) -> Vec<NoteBlockArg> {
+    let mut indexed: Vec<(usize, NoteBlockArg)> = Vec::new();
+    push_indexed(matches, "note", notes, NoteBlockArg::Text, &mut indexed);
+    push_indexed(matches, "image", images, NoteBlockArg::Image, &mut indexed);
+    push_indexed(matches, "video", videos, NoteBlockArg::Video, &mut indexed);
+    push_indexed(matches, "file", files, NoteBlockArg::File, &mut indexed);
+    push_indexed(
+        matches,
+        "from_message",
+        messages,
+        NoteBlockArg::Message,
+        &mut indexed,
+    );
+    push_indexed(matches, "keep", keeps, NoteBlockArg::Existing, &mut indexed);
+    indexed.sort_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, block)| block).collect()
+}
+
+fn push_indexed<T>(
+    matches: &ArgMatches,
+    id: &str,
+    values: Vec<T>,
+    wrap: fn(T) -> NoteBlockArg,
+    out: &mut Vec<(usize, NoteBlockArg)>,
+) {
+    if values.is_empty() {
+        return;
+    }
+    let indices: Vec<usize> = matches
+        .indices_of(id)
+        .map(|iter| iter.collect())
+        .unwrap_or_default();
+    for (idx, value) in values.into_iter().enumerate() {
+        let position = indices.get(idx).copied().unwrap_or(usize::MAX);
+        out.push((position, wrap(value)));
+    }
+}
 
 #[derive(Subcommand)]
 pub enum FavoriteCommand {
@@ -24,25 +238,26 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
-    /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note. Adding the same message or text again moves its favorite to the top; each note is new.
+    /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note, --image, --video, --file or --from-message. Adding the same message or text again moves its favorite to the top; each note is new.
     Add {
-        /// Message ID from wx messages list --json (the id field). Leave out when giving --text or --note.
-        #[arg(required_unless_present_any = ["text", "note"], conflicts_with_all = ["text", "note"])]
+        /// Message ID from wx messages list --json (the id field). Leave out when giving --text or note flags.
+        #[arg(
+            required_unless_present_any = ["text", "note", "image", "video", "file", "from_message"],
+            conflicts_with_all = ["text", "note", "image", "video", "file", "from_message"]
+        )]
         message_id: Option<String>,
         /// Save this text as a favorite of its own, from no chat.
-        #[arg(long, conflicts_with = "note")]
+        #[arg(long, conflicts_with_all = ["note", "image", "video", "file", "from_message"])]
         text: Option<String>,
-        /// Make a note of this text, as WeChat's note editor does: each line is a paragraph. Each add makes a new note.
-        #[arg(long)]
-        note: Option<String>,
+        #[command(flatten)]
+        note_args: AddNoteArgs,
     },
-    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or replace a note's text with --note.
+    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message.
     Set {
         /// Favorite ID from favorites list.
         id: u32,
-        /// Replace the note's text with this, as WeChat's note editor saves an edit: each line is a paragraph. Only a note of text can be edited, and not together with tags.
-        #[arg(long, conflicts_with_all = ["add_tags", "remove_tags"])]
-        note: Option<String>,
+        #[command(flatten)]
+        note_args: SetNoteArgs,
         /// Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more.
         #[arg(long = "add-tag", value_name = "NAME_OR_ID")]
         add_tags: Vec<String>,
@@ -109,46 +324,29 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         FavoriteCommand::Add {
             message_id,
             text,
-            note,
-        } => {
-            let body = match (message_id, text, note) {
-                (Some(message_id), None, None) => json!({ "messageId": message_id }),
-                (None, Some(text), None) => json!({ "text": text }),
-                (None, None, Some(note)) => json!({ "note": { "text": note } }),
-                _ => bail!("invalid input: give a message ID, --text or --note"),
-            };
-            let value = change(remote, reqwest::Method::POST, "favorites", Some(body)).await?;
-            if let Some(exit) = add_exit(&value)? {
-                outcome::set_exit(exit);
-            }
-            Ok(value)
-        }
+            note_args,
+        } => run_add(remote, message_id, text, note_args.blocks).await,
         FavoriteCommand::Set {
             id,
-            note: Some(note),
-            ..
-        } => {
-            let body = json!({ "text": note });
-            let value = change(
-                remote,
-                reqwest::Method::PUT,
-                &format!("favorites/{id}/note"),
-                Some(body),
-            )
-            .await?;
-            if let Some(exit) = note_exit(&value)? {
-                outcome::set_exit(exit);
-            }
-            Ok(value)
-        }
-        FavoriteCommand::Set {
-            id,
-            note: None,
+            note_args,
             add_tags,
             remove_tags,
+        } if !note_args.blocks.is_empty() => {
+            if !add_tags.is_empty() || !remove_tags.is_empty() {
+                bail!(
+                    "invalid input: note flags cannot be combined with --add-tag or --remove-tag"
+                );
+            }
+            run_set_note(remote, id, note_args.blocks).await
+        }
+        FavoriteCommand::Set {
+            id,
+            add_tags,
+            remove_tags,
+            ..
         } => {
             if add_tags.is_empty() && remove_tags.is_empty() {
-                bail!("invalid input: give --add-tag, --remove-tag or --note");
+                bail!("invalid input: give --add-tag, --remove-tag or note flags");
             }
             let body = json!({
                 "addTags": tag_names(remote, &add_tags).await?,
@@ -168,6 +366,131 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         }
         FavoriteCommand::Remove { ids } => remove(remote, &ids).await,
         FavoriteCommand::Tags { command } => run_tags(remote, command).await,
+    }
+}
+
+async fn run_add(
+    remote: &Remote,
+    message_id: Option<String>,
+    text: Option<String>,
+    note_blocks: Vec<NoteBlockArg>,
+) -> Result<Value> {
+    let (body, uploaded) = match (message_id, text, note_blocks.is_empty()) {
+        (Some(message_id), None, true) => (json!({ "messageId": message_id }), vec![]),
+        (None, Some(text), true) => (json!({ "text": text }), vec![]),
+        (None, None, false) => {
+            let (note, uploaded) = stage_note_input(remote, note_blocks).await?;
+            (json!({ "note": note }), uploaded)
+        }
+        _ => bail!("invalid input: give a message ID, --text or note flags"),
+    };
+    let result = change(remote, reqwest::Method::POST, "favorites", Some(body)).await;
+    release_uploads(remote, &uploaded).await;
+    let value = result?;
+    if let Some(exit) = add_exit(&value)? {
+        outcome::set_exit(exit);
+    }
+    Ok(value)
+}
+
+async fn run_set_note(remote: &Remote, id: u32, note_blocks: Vec<NoteBlockArg>) -> Result<Value> {
+    let (note, uploaded) = stage_note_input(remote, note_blocks).await?;
+    let result = change(
+        remote,
+        reqwest::Method::PUT,
+        &format!("favorites/{id}/note"),
+        Some(serde_json::to_value(note)?),
+    )
+    .await;
+    release_uploads(remote, &uploaded).await;
+    let value = result?;
+    if let Some(exit) = note_exit(&value)? {
+        outcome::set_exit(exit);
+    }
+    Ok(value)
+}
+
+/// Build the API [`FavoriteNoteInput`] for CLI note blocks, uploading any local
+/// files through `POST /uploads` and returning their upload IDs for cleanup.
+/// A single `--note` block produces the compact `{"text": ...}` form.
+async fn stage_note_input(
+    remote: &Remote,
+    blocks: Vec<NoteBlockArg>,
+) -> Result<(FavoriteNoteInput, Vec<String>)> {
+    if let [NoteBlockArg::Text(text)] = blocks.as_slice() {
+        return Ok((
+            FavoriteNoteInput {
+                text: Some(text.clone()),
+                blocks: None,
+            },
+            vec![],
+        ));
+    }
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut uploaded = Vec::new();
+    for block in blocks {
+        let converted = match block {
+            NoteBlockArg::Text(text) => Ok(FavoriteNoteBlock::Text { text }),
+            NoteBlockArg::Message(message_id) => Ok(FavoriteNoteBlock::Message { message_id }),
+            NoteBlockArg::Existing(data_id) => Ok(FavoriteNoteBlock::Existing { data_id }),
+            NoteBlockArg::Image(path) => upload_local_file(remote, &path).await.map(|source_id| {
+                uploaded.push(source_id.clone());
+                FavoriteNoteBlock::Image { source_id }
+            }),
+            NoteBlockArg::Video(path) => upload_local_file(remote, &path).await.map(|source_id| {
+                uploaded.push(source_id.clone());
+                FavoriteNoteBlock::Video { source_id }
+            }),
+            NoteBlockArg::File(path) => upload_local_file(remote, &path).await.map(|source_id| {
+                uploaded.push(source_id.clone());
+                FavoriteNoteBlock::File { source_id }
+            }),
+        };
+        match converted {
+            Ok(item) => out.push(item),
+            Err(error) => {
+                release_uploads(remote, &uploaded).await;
+                return Err(error);
+            }
+        }
+    }
+    Ok((
+        FavoriteNoteInput {
+            text: None,
+            blocks: Some(out),
+        },
+        uploaded,
+    ))
+}
+
+async fn upload_local_file(remote: &Remote, path: &std::path::Path) -> Result<String> {
+    let meta =
+        std::fs::metadata(path).with_context(|| format!("failed to read {}", path.display()))?;
+    if meta.len() == 0 {
+        bail!("file {} is empty", path.display());
+    }
+    if meta.len() > wechat_media::MAX_FILE_BYTES as u64 {
+        bail!("file {} exceeds upload limit", path.display());
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("invalid file name")?;
+    let bytes =
+        std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let source: wechat_store::OwnedMediaSource =
+        serde_json::from_value(remote.upload(bytes, name).await?)
+            .context("upload identity missing")?;
+    Ok(source.id)
+}
+
+async fn release_uploads(remote: &Remote, ids: &[String]) {
+    for id in ids {
+        if let Ok(path) = remote.path(&format!("uploads/{}", encode(id))) {
+            let _ = remote
+                .request(reqwest::Method::DELETE, &path, None, None)
+                .await;
+        }
     }
 }
 
@@ -343,213 +666,5 @@ async fn tag_id(remote: &Remote, tag: &str) -> Result<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn result(outcome: &str) -> Value {
-        json!({"id": 5, "outcome": outcome, "serviceCode": null, "profileError": null})
-    }
-
-    #[test]
-    fn removal_stops_at_a_favorite_wechat_did_not_remove() {
-        assert_eq!(removal_exit(&result("applied")).unwrap(), None);
-        assert_eq!(removal_exit(&result("refused")).unwrap(), Some(9));
-        assert_eq!(removal_exit(&result("unconfirmed")).unwrap(), Some(8));
-        assert!(removal_exit(&json!({"id": 5})).is_err());
-    }
-
-    #[test]
-    fn a_tag_change_exits_with_its_most_serious_tag_outcome() {
-        let tags = |outcomes: &[&str]| {
-            json!({
-                "id": 7,
-                "profileError": null,
-                "tags": outcomes.iter().map(|outcome| json!({
-                    "id": 3, "name": "Work", "action": "add", "outcome": outcome,
-                })).collect::<Vec<_>>(),
-            })
-        };
-        assert_eq!(tags_exit(&tags(&["applied", "applied"])).unwrap(), None);
-        assert_eq!(
-            tags_exit(&tags(&["applied", "unconfirmed"])).unwrap(),
-            Some(8)
-        );
-        assert_eq!(
-            tags_exit(&tags(&["unconfirmed", "refused"])).unwrap(),
-            Some(9)
-        );
-        assert!(tags_exit(&json!({"id": 7})).is_err());
-    }
-
-    #[test]
-    fn an_add_exits_with_its_outcome() {
-        let add = |outcome: &str| json!({"id": null, "outcome": outcome, "serviceCode": null, "favorite": null, "profileError": null});
-        assert_eq!(add_exit(&add("applied")).unwrap(), None);
-        assert_eq!(add_exit(&add("refused")).unwrap(), Some(9));
-        assert_eq!(add_exit(&add("unconfirmed")).unwrap(), Some(8));
-        assert!(add_exit(&json!({"id": 5})).is_err());
-    }
-
-    #[test]
-    fn a_failed_removal_names_earlier_favorites_only_when_there_are_some() {
-        let first = after_earlier(anyhow::anyhow!("daemon request failed"), 5, &[]);
-        assert_eq!(format!("{first:#}"), "daemon request failed");
-        let later = after_earlier(
-            anyhow::anyhow!("daemon request failed"),
-            6,
-            &[result("applied")],
-        );
-        assert!(format!("{later:#}").starts_with("favorites before 6 were handled: [{"));
-    }
-
-    #[test]
-    fn set_note_parses_and_conflicts_with_tag_flags() {
-        let cli = Cli::try_parse_from(["wx", "favorites", "set", "7", "--note", "line 1\nline 2"])
-            .unwrap();
-        match cli.command {
-            Command::Favorites {
-                command:
-                    FavoriteCommand::Set {
-                        id,
-                        note,
-                        add_tags,
-                        remove_tags,
-                    },
-            } => {
-                assert_eq!(id, 7);
-                assert_eq!(note.as_deref(), Some("line 1\nline 2"));
-                assert!(add_tags.is_empty());
-                assert!(remove_tags.is_empty());
-            }
-            _ => panic!("expected favorites set"),
-        }
-
-        for argv in [
-            [
-                "wx",
-                "favorites",
-                "set",
-                "7",
-                "--note",
-                "x",
-                "--add-tag",
-                "Work",
-            ]
-            .as_slice(),
-            [
-                "wx",
-                "favorites",
-                "set",
-                "7",
-                "--note",
-                "x",
-                "--remove-tag",
-                "Work",
-            ]
-            .as_slice(),
-            [
-                "wx",
-                "favorites",
-                "set",
-                "7",
-                "--note",
-                "x",
-                "--add-tag",
-                "A",
-                "--remove-tag",
-                "B",
-            ]
-            .as_slice(),
-        ] {
-            assert!(
-                Cli::try_parse_from(argv).is_err(),
-                "expected conflict for {argv:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn set_note_calls_put_note_route_and_sets_outcome_exit_codes() {
-        use axum::{extract::State, routing::put, Json, Router};
-        use std::sync::{Arc, Mutex};
-
-        #[derive(Clone)]
-        struct MockState {
-            seen: Arc<Mutex<Vec<Value>>>,
-            outcome: Arc<Mutex<&'static str>>,
-        }
-
-        let state = MockState {
-            seen: Arc::new(Mutex::new(vec![])),
-            outcome: Arc::new(Mutex::new("applied")),
-        };
-        let app = Router::new()
-            .route(
-                "/v1/accounts/one/favorites/7/note",
-                put(
-                    |State(state): State<MockState>, Json(body): Json<Value>| async move {
-                        state.seen.lock().unwrap().push(body);
-                        let status = *state.outcome.lock().unwrap();
-                        let copy_id = (status == "conflict_copy").then_some(42);
-                        Json(json!({
-                            "id": 7,
-                            "outcome": status,
-                            "conflictCopyId": copy_id,
-                            "serviceCode": null,
-                            "profileError": null
-                        }))
-                    },
-                ),
-            )
-            .with_state(state.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-
-        let remote = Remote::from_parts(
-            reqwest::Client::new(),
-            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
-            "test-token",
-            Some("one".into()),
-        );
-
-        for (status, expected_exit) in [
-            ("applied", 0),
-            ("conflict_copy", 0),
-            ("refused", 9),
-            ("unconfirmed", 8),
-        ] {
-            *state.outcome.lock().unwrap() = status;
-            outcome::set_exit(0);
-            let value = run(
-                &remote,
-                FavoriteCommand::Set {
-                    id: 7,
-                    note: Some(format!("body-{status}")),
-                    add_tags: vec![],
-                    remove_tags: vec![],
-                },
-            )
-            .await
-            .unwrap();
-            assert_eq!(value["outcome"], status);
-            assert_eq!(outcome::exit(), expected_exit);
-            if status == "conflict_copy" {
-                assert_eq!(value["conflictCopyId"], 42);
-            }
-        }
-        outcome::set_exit(0);
-        assert_eq!(
-            *state.seen.lock().unwrap(),
-            vec![
-                json!({ "text": "body-applied" }),
-                json!({ "text": "body-conflict_copy" }),
-                json!({ "text": "body-refused" }),
-                json!({ "text": "body-unconfirmed" }),
-            ]
-        );
-        server.abort();
-    }
-}
+#[path = "favorites_cli_tests.rs"]
+mod tests;

@@ -1,0 +1,409 @@
+use super::*;
+
+fn result(outcome: &str) -> Value {
+    json!({"id": 5, "outcome": outcome, "serviceCode": null, "profileError": null})
+}
+
+#[test]
+fn removal_stops_at_a_favorite_wechat_did_not_remove() {
+    assert_eq!(removal_exit(&result("applied")).unwrap(), None);
+    assert_eq!(removal_exit(&result("refused")).unwrap(), Some(9));
+    assert_eq!(removal_exit(&result("unconfirmed")).unwrap(), Some(8));
+    assert!(removal_exit(&json!({"id": 5})).is_err());
+}
+
+#[test]
+fn a_tag_change_exits_with_its_most_serious_tag_outcome() {
+    let tags = |outcomes: &[&str]| {
+        json!({
+            "id": 7,
+            "profileError": null,
+            "tags": outcomes.iter().map(|outcome| json!({
+                "id": 3, "name": "Work", "action": "add", "outcome": outcome,
+            })).collect::<Vec<_>>(),
+        })
+    };
+    assert_eq!(tags_exit(&tags(&["applied", "applied"])).unwrap(), None);
+    assert_eq!(
+        tags_exit(&tags(&["applied", "unconfirmed"])).unwrap(),
+        Some(8)
+    );
+    assert_eq!(
+        tags_exit(&tags(&["unconfirmed", "refused"])).unwrap(),
+        Some(9)
+    );
+    assert!(tags_exit(&json!({"id": 7})).is_err());
+}
+
+#[test]
+fn an_add_exits_with_its_outcome() {
+    let add = |outcome: &str| json!({"id": null, "outcome": outcome, "serviceCode": null, "favorite": null, "profileError": null});
+    assert_eq!(add_exit(&add("applied")).unwrap(), None);
+    assert_eq!(add_exit(&add("refused")).unwrap(), Some(9));
+    assert_eq!(add_exit(&add("unconfirmed")).unwrap(), Some(8));
+    assert!(add_exit(&json!({"id": 5})).is_err());
+}
+
+#[test]
+fn a_failed_removal_names_earlier_favorites_only_when_there_are_some() {
+    let first = after_earlier(anyhow::anyhow!("daemon request failed"), 5, &[]);
+    assert_eq!(format!("{first:#}"), "daemon request failed");
+    let later = after_earlier(
+        anyhow::anyhow!("daemon request failed"),
+        6,
+        &[result("applied")],
+    );
+    assert!(format!("{later:#}").starts_with("favorites before 6 were handled: [{"));
+}
+
+#[test]
+fn add_note_preserves_flag_order_and_conflicts_with_message_and_text() {
+    let cli = Cli::try_parse_from([
+        "wx",
+        "favorites",
+        "add",
+        "--note",
+        "intro",
+        "--image",
+        "a.jpg",
+        "--note",
+        "middle",
+        "--video",
+        "b.mp4",
+        "--from-message",
+        "msg-9",
+        "--file",
+        "c.pdf",
+    ])
+    .unwrap();
+    match cli.command {
+        crate::Command::Favorites {
+            command:
+                FavoriteCommand::Add {
+                    message_id,
+                    text,
+                    note_args,
+                },
+        } => {
+            assert_eq!(message_id, None);
+            assert_eq!(text, None);
+            assert_eq!(
+                note_args.blocks,
+                vec![
+                    NoteBlockArg::Text("intro".into()),
+                    NoteBlockArg::Image(PathBuf::from("a.jpg")),
+                    NoteBlockArg::Text("middle".into()),
+                    NoteBlockArg::Video(PathBuf::from("b.mp4")),
+                    NoteBlockArg::Message("msg-9".into()),
+                    NoteBlockArg::File(PathBuf::from("c.pdf")),
+                ]
+            );
+        }
+        _ => panic!("expected favorites add"),
+    }
+
+    for argv in [
+        ["wx", "favorites", "add"].as_slice(),
+        ["wx", "favorites", "add", "msg-1", "--image", "a.jpg"].as_slice(),
+        ["wx", "favorites", "add", "--text", "hi", "--file", "a.pdf"].as_slice(),
+        [
+            "wx",
+            "favorites",
+            "add",
+            "--text",
+            "hi",
+            "--from-message",
+            "m1",
+        ]
+        .as_slice(),
+    ] {
+        assert!(
+            Cli::try_parse_from(argv).is_err(),
+            "expected parse error for {argv:?}"
+        );
+    }
+}
+
+#[test]
+fn set_note_parses_ordered_blocks_and_conflicts_with_tag_flags() {
+    let cli = Cli::try_parse_from([
+        "wx",
+        "favorites",
+        "set",
+        "7",
+        "--keep",
+        "data-1",
+        "--note",
+        "line 1\nline 2",
+        "--image",
+        "new.jpg",
+    ])
+    .unwrap();
+    match cli.command {
+        crate::Command::Favorites {
+            command:
+                FavoriteCommand::Set {
+                    id,
+                    note_args,
+                    add_tags,
+                    remove_tags,
+                },
+        } => {
+            assert_eq!(id, 7);
+            assert_eq!(
+                note_args.blocks,
+                vec![
+                    NoteBlockArg::Existing("data-1".into()),
+                    NoteBlockArg::Text("line 1\nline 2".into()),
+                    NoteBlockArg::Image(PathBuf::from("new.jpg")),
+                ]
+            );
+            assert!(add_tags.is_empty());
+            assert!(remove_tags.is_empty());
+        }
+        _ => panic!("expected favorites set"),
+    }
+
+    for argv in [
+        [
+            "wx",
+            "favorites",
+            "set",
+            "7",
+            "--note",
+            "x",
+            "--add-tag",
+            "Work",
+        ]
+        .as_slice(),
+        [
+            "wx",
+            "favorites",
+            "set",
+            "7",
+            "--note",
+            "x",
+            "--remove-tag",
+            "Work",
+        ]
+        .as_slice(),
+        [
+            "wx",
+            "favorites",
+            "set",
+            "7",
+            "--keep",
+            "d1",
+            "--add-tag",
+            "Work",
+        ]
+        .as_slice(),
+        [
+            "wx",
+            "favorites",
+            "set",
+            "7",
+            "--image",
+            "a.jpg",
+            "--remove-tag",
+            "Work",
+        ]
+        .as_slice(),
+    ] {
+        assert!(
+            Cli::try_parse_from(argv).is_err(),
+            "expected conflict for {argv:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn set_note_calls_put_note_route_and_sets_outcome_exit_codes() {
+    use axum::{extract::State, routing::put, Json, Router};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone)]
+    struct MockState {
+        seen: Arc<Mutex<Vec<Value>>>,
+        outcome: Arc<Mutex<&'static str>>,
+    }
+
+    let state = MockState {
+        seen: Arc::new(Mutex::new(vec![])),
+        outcome: Arc::new(Mutex::new("applied")),
+    };
+    let app = Router::new()
+        .route(
+            "/v1/accounts/one/favorites/7/note",
+            put(
+                |State(state): State<MockState>, Json(body): Json<Value>| async move {
+                    state.seen.lock().unwrap().push(body);
+                    let status = *state.outcome.lock().unwrap();
+                    let copy_id = (status == "conflict_copy").then_some(42);
+                    Json(json!({
+                        "id": 7,
+                        "outcome": status,
+                        "conflictCopyId": copy_id,
+                        "serviceCode": null,
+                        "profileError": null
+                    }))
+                },
+            ),
+        )
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+
+    for (status, expected_exit) in [
+        ("applied", 0),
+        ("conflict_copy", 0),
+        ("refused", 9),
+        ("unconfirmed", 8),
+    ] {
+        *state.outcome.lock().unwrap() = status;
+        outcome::set_exit(0);
+        let value = run(
+            &remote,
+            FavoriteCommand::Set {
+                id: 7,
+                note_args: SetNoteArgs {
+                    blocks: vec![NoteBlockArg::Text(format!("body-{status}"))],
+                },
+                add_tags: vec![],
+                remove_tags: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(value["outcome"], status);
+        assert_eq!(outcome::exit(), expected_exit);
+        if status == "conflict_copy" {
+            assert_eq!(value["conflictCopyId"], 42);
+        }
+    }
+    outcome::set_exit(0);
+    assert_eq!(
+        *state.seen.lock().unwrap(),
+        vec![
+            json!({ "text": "body-applied" }),
+            json!({ "text": "body-conflict_copy" }),
+            json!({ "text": "body-refused" }),
+            json!({ "text": "body-unconfirmed" }),
+        ]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn add_media_note_stages_uploads_sends_blocks_and_releases_uploads() {
+    use axum::{
+        extract::{Path as AxumPath, State},
+        routing::{delete, post},
+        Json, Router,
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct MockState {
+        posted: Arc<Mutex<Vec<Value>>>,
+        released: Arc<Mutex<Vec<String>>>,
+    }
+
+    let state = MockState::default();
+    let app = Router::new()
+        .route(
+            "/v1/accounts/one/uploads",
+            post(|| async {
+                Json(json!({
+                    "id": "up-1",
+                    "name": "doc.bin",
+                    "mediaType": "application/octet-stream",
+                    "byteLength": 5,
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "createdAt": "2026-12-09T00:00:00Z"
+                }))
+            }),
+        )
+        .route(
+            "/v1/accounts/one/uploads/{id}",
+            delete(
+                |State(state): State<MockState>, AxumPath(id): AxumPath<String>| async move {
+                    state.released.lock().unwrap().push(id);
+                    Json(json!({ "id": "up-1", "released": true }))
+                },
+            ),
+        )
+        .route(
+            "/v1/accounts/one/favorites",
+            post(
+                |State(state): State<MockState>, Json(body): Json<Value>| async move {
+                    state.posted.lock().unwrap().push(body);
+                    Json(json!({
+                        "id": 11,
+                        "outcome": "applied",
+                        "serviceCode": null,
+                        "favorite": null,
+                        "profileError": null
+                    }))
+                },
+            ),
+        )
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path().join("doc.bin");
+    std::fs::write(&file_path, b"hello").unwrap();
+
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+    let value = run(
+        &remote,
+        FavoriteCommand::Add {
+            message_id: None,
+            text: None,
+            note_args: AddNoteArgs {
+                blocks: vec![
+                    NoteBlockArg::Text("hello".into()),
+                    NoteBlockArg::File(file_path),
+                    NoteBlockArg::Message("msg-1".into()),
+                ],
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(value["id"], 11);
+    assert_eq!(
+        *state.posted.lock().unwrap(),
+        vec![json!({
+            "note": {
+                "blocks": [
+                    { "kind": "text", "text": "hello" },
+                    { "kind": "file", "sourceId": "up-1" },
+                    { "kind": "message", "messageId": "msg-1" }
+                ]
+            }
+        })]
+    );
+    assert_eq!(*state.released.lock().unwrap(), vec!["up-1".to_string()]);
+    server.abort();
+}

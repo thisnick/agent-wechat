@@ -445,6 +445,12 @@ latitude: number | null,
 longitude: number | null, };
 export type FavoriteDataItem = {
 /**
+ * WeChat's identifier for this entry (`dataid`). Pass it in an `existing`
+ * block when editing a note to keep the attachment. Null when the entry
+ * has none.
+ */
+dataId: string | null,
+/**
  * What the entry is.
  */
 type: FavoriteDataType,
@@ -587,6 +593,44 @@ serviceCode: number | null,
  * updates it.
  */
 profileError: string | null, };
+export type FavoriteNoteBlock = { "kind": "text",
+/**
+ * The text to insert. Across all text blocks in the note, at most
+ * 100,000 characters total and 10,000 characters per line.
+ */
+text: string, } | { "kind": "image",
+/**
+ * Upload ID returned by `POST /v1/accounts/{account}/uploads`.
+ */
+sourceId: string, } | { "kind": "video",
+/**
+ * Upload ID returned by `POST /v1/accounts/{account}/uploads`.
+ */
+sourceId: string, } | { "kind": "file",
+/**
+ * Upload ID returned by `POST /v1/accounts/{account}/uploads`.
+ */
+sourceId: string, } | { "kind": "message",
+/**
+ * Message ID from the message list (picture, video or file message).
+ */
+messageId: string, } | { "kind": "existing",
+/**
+ * Stored attachment `dataId`, from `GET /v1/accounts/{account}/favorites/{id}`.
+ */
+dataId: string, };
+export type FavoriteNoteInput = {
+/**
+ * Plain text for the note. When creating a note, produces a text-only note.
+ * When editing a note, replaces its text while keeping every stored media
+ * attachment after the text. Each line becomes a paragraph; empty lines
+ * are kept. At most 100,000 characters, and 10,000 in one line.
+ */
+text?: string,
+/**
+ * Ordered text and media blocks for the note (at most 30 media attachments).
+ */
+blocks?: Array<FavoriteNoteBlock>, };
 export type FavoriteNoteChangeOutcome = "applied" | "conflict_copy" | "refused" | "unconfirmed";
 export type FavoriteNoteChange = {
 /**

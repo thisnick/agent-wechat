@@ -57,11 +57,14 @@
 //! it again by itself, which this daemon never does, and a pending copy of
 //! the edit on the original row would make the check after a lost reply find
 //! it.
+use super::note_media::{
+    build_rich_edit, edit_dedup_key, validate_note_input, PreparedNoteEdit, ValidatedNoteInput,
+};
 use super::*;
 use ts_rs::TS;
 use wechat_protocol::favorites::{
     favorite_data_id, favorite_note_body_digest, favorite_note_device_id, favorite_note_html,
-    parse_favorite_note, FavoriteStoredNote, EDIT_VERSION_CONFLICT,
+    parse_favorite_note, FavoriteRichNoteEdit, FavoriteStoredNote, EDIT_VERSION_CONFLICT,
 };
 
 #[path = "favorites_note_conflict.rs"]
@@ -132,6 +135,12 @@ enum EditStep {
     },
 }
 
+/// Validated edit input owned by the spawned edit task.
+enum EditInput {
+    Text(String),
+    Blocks(Vec<FavoriteNoteBlock>),
+}
+
 /// The outcome of an edit with no conflict copy, service code or profile error.
 fn note_outcome(id: u32, outcome: FavoriteNoteChangeOutcome) -> FavoriteNoteChange {
     FavoriteNoteChange {
@@ -163,36 +172,81 @@ fn new_data_id() -> String {
 }
 
 impl Core {
-    /// Replace the text of one stored note of plain text, as the official
-    /// note editor saves an edit. The text is held to the editor's limits,
-    /// as for a new note.
+    /// Replace a stored note's content from either plain `text` (keeping every
+    /// stored picture, video and file after the text) or an ordered `blocks`
+    /// list (text, existing attachments by `dataId`, staged uploads and chat
+    /// messages), as the official note editor saves an edit.
+    pub async fn edit_favorite_note_input(
+        self: &Arc<Self>,
+        account: &str,
+        id: u32,
+        input: &FavoriteNoteInput,
+    ) -> Result<FavoriteNoteChange> {
+        let owned_input = match validate_note_input(input, true)? {
+            ValidatedNoteInput::Text(text) => EditInput::Text(text.to_owned()),
+            ValidatedNoteInput::Blocks(blocks) => EditInput::Blocks(blocks.to_vec()),
+        };
+        // Run as a task of its own, like an add: once the request may have
+        // been sent, the caller giving up does not stop the step or the
+        // check that follows.
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::spawn(async move { core.run_note_edit(&account, id, owned_input).await })
+            .await
+            .map_err(|error| anyhow::anyhow!("Favorites note edit stopped: {error}"))?
+    }
+
+    /// Replace the text of one stored note, keeping any rebuildable media
+    /// attachments after the text, as the official note editor saves an edit.
     pub async fn edit_favorite_note(
         self: &Arc<Self>,
         account: &str,
         id: u32,
         text: &str,
     ) -> Result<FavoriteNoteChange> {
-        check_note_text(text)?;
-        // Run as a task of its own, like an add: once the request may have
-        // been sent, the caller giving up does not stop the step or the
-        // check that follows.
-        let core = self.clone();
-        let (account, text) = (account.to_owned(), text.to_owned());
-        tokio::spawn(async move { core.run_note_edit(&account, id, text).await })
-            .await
-            .map_err(|error| anyhow::anyhow!("Favorites note edit stopped: {error}"))?
+        self.edit_favorite_note_input(
+            account,
+            id,
+            &FavoriteNoteInput {
+                text: Some(text.to_owned()),
+                blocks: None,
+            },
+        )
+        .await
     }
 
     async fn run_note_edit(
         self: &Arc<Self>,
         account: &str,
         id: u32,
-        text: String,
+        input: EditInput,
     ) -> Result<FavoriteNoteChange> {
         let _editing = self.lock_operation(account, "favorite_note_edit").await?;
+        let plan = match input {
+            EditInput::Text(text) => PreparedNoteEdit::Text(text),
+            EditInput::Blocks(blocks) => {
+                // Fail fast before downloading chat media when the target is
+                // missing or not a note.
+                let owned = account.to_owned();
+                self.read(account, move |view| {
+                    let item = view
+                        .profile_reader_owned(&owned)?
+                        .favorite_item(id)?
+                        .context(codes::FAVORITE_NOT_FOUND)?;
+                    ensure!(
+                        item.item_type == super::view::item_type::NOTE,
+                        codes::FAVORITE_NOT_A_NOTE
+                    );
+                    Ok(())
+                })
+                .await?;
+                PreparedNoteEdit::Blocks(self.prepare_note_blocks(account, &blocks).await?)
+            }
+        };
         let sent = Arc::new(AtomicBool::new(false));
         let synced = Arc::new(AtomicBool::new(false));
         let (marker, sync_marker) = (sent.clone(), synced.clone());
+        let plan = Arc::new(plan);
         let result = self
             .session_request(account, "favorites", |fence| {
                 let core = self.clone();
@@ -200,7 +254,7 @@ impl Core {
                 async move {
                     let step = core
                         .favorites_step(&account, &fence, move |core, account, call| {
-                            core.note_edit_step(account, call, id, &text, &marker)
+                            core.note_edit_step(account, call, id, &plan, &marker)
                         })
                         .await?;
                     match step {
@@ -319,8 +373,8 @@ impl Core {
     }
 
     /// The stored note `id` (`update_seq`, `content` and parsed fields),
-    /// refused unless it is a complete note of plain text.
-    fn stored_plain_note(
+    /// refused unless it is a complete note this build can rebuild verbatim.
+    fn stored_editable_note(
         &self,
         account: &str,
         id: u32,
@@ -338,9 +392,47 @@ impl Core {
             codes::FAVORITE_DETAILS_INCOMPLETE
         );
         match parse_favorite_note(&item.content) {
-            Ok(note) if note.is_plain_text() => Ok((item.update_seq, item.content, note)),
+            Ok(note) if note.is_editable() => Ok((item.update_seq, item.content, note)),
             _ => bail!(codes::UNSUPPORTED_FAVORITE_NOTE),
         }
+    }
+
+    /// Re-read the note under the account lock after uploads: if the row
+    /// changed while the lock was released, rebuild from the fresh row keeping
+    /// already-uploaded files (and re-uploading only the body if carried-over
+    /// media changed). Returns the final `(edit, original_title, body_full_md5)`.
+    #[allow(clippy::too_many_arguments)]
+    fn refresh_edit_after_upload(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        id: u32,
+        plan: &PreparedNoteEdit,
+        device_id: &str,
+        snapshot: (u32, &str, &FavoriteStoredNote),
+        mut edit: FavoriteRichNoteEdit,
+        mut body_full_md5: String,
+        mut dedup_key: String,
+    ) -> Result<(FavoriteRichNoteEdit, String, String, String)> {
+        let (fresh_seq, fresh_content, fresh_note) = self.stored_editable_note(account, id)?;
+        let original_title = fresh_note.title.clone();
+        if fresh_seq != snapshot.0 || fresh_content != snapshot.1 {
+            let keep_body = fresh_note.media == snapshot.2.media;
+            let (rebuilt, rebuilt_bytes) =
+                build_rich_edit(&fresh_note, plan, device_id, Some((&edit, keep_body)))?;
+            edit = rebuilt;
+            if !keep_body {
+                body_full_md5 = favorite_note_body_digest(edit.item.html()?.as_bytes())?.full_md5;
+                dedup_key = edit_dedup_key(&edit.item, &rebuilt_bytes, &body_full_md5);
+                self.attach_favorite_rich_note_files(
+                    account,
+                    call,
+                    &mut edit.item,
+                    &rebuilt_bytes,
+                )?;
+            }
+        }
+        Ok((edit, original_title, body_full_md5, dedup_key))
     }
 
     /// Build, upload and send one edit within a step, and store what the
@@ -350,7 +442,7 @@ impl Core {
         account: &str,
         call: &mut FavoritesCall,
         id: u32,
-        text: &str,
+        plan: &PreparedNoteEdit,
         sent: &AtomicBool,
     ) -> Result<EditStep> {
         self.sweep_expired_favorite_note_conflicts(account)?;
@@ -367,41 +459,65 @@ impl Core {
             codes::FAVORITE_NOT_A_NOTE
         );
         self.refresh_favorite_for_edit(account, call, id, &location, &keys, &options)?;
-        let body_full_md5 =
-            favorite_note_body_digest(favorite_note_html(text).as_bytes())?.full_md5;
         let write = conflict::ProfileWrite {
             location: &location,
             keys: &keys,
             options: &options,
         };
-        // Check the operational conflict-copy dedup record before uploading or
-        // sending CGI 426, so a repeated edit after `-435` returns or resends
-        // the conflict copy instead of overwriting the refreshed original note.
-        if let Some(step) =
-            self.resume_conflict_copy_step(account, call, id, text, &body_full_md5, write, sent)?
-        {
-            return Ok(step);
-        }
-        let (snapshot_seq, snapshot_content, note) = self.stored_plain_note(account, id)?;
+        // Check a plain-text conflict-copy dedup record before inspecting the
+        // refreshed original note, so a repeated edit recovers its conflict
+        // copy even if the other device later added unsupported items.
+        let early_plain_md5 = match plan {
+            PreparedNoteEdit::Text(text) => {
+                let md5 = favorite_note_body_digest(favorite_note_html(text).as_bytes())?.full_md5;
+                if let Some(step) = self.resume_conflict_copy_step(
+                    account,
+                    call,
+                    id,
+                    conflict::ConflictRetrySource::PlainText(text),
+                    &md5,
+                    write,
+                    sent,
+                )? {
+                    return Ok(step);
+                }
+                Some(md5)
+            }
+            PreparedNoteEdit::Blocks(_) => None,
+        };
+        let (snapshot_seq, snapshot_content, note) = self.stored_editable_note(account, id)?;
         let device_id = favorite_note_device_id(&call.state.device.device_id)?;
-        let mut edit = note.edit(text, &device_id, &new_data_id(), &new_data_id())?;
-        self.attach_favorite_note_body(account, call, &mut edit.item)?;
-        // Re-read under the lock after 8756 and the CDN upload: if the row
-        // changed while the lock was released, rebuild from the fresh row
-        // while keeping the uploaded body.
-        let (fresh_seq, fresh_content, fresh_note) = self.stored_plain_note(account, id)?;
-        let original_title = fresh_note.title.clone();
-        if fresh_seq != snapshot_seq || fresh_content != snapshot_content {
-            let body = edit.item.body.take();
-            let mut rebuilt = fresh_note.edit(
-                text,
-                &device_id,
-                &edit.item.body_data_id,
-                &edit.item.text_data_id,
-            )?;
-            rebuilt.item.body = body;
-            edit = rebuilt;
+        let (mut edit, media_bytes) = build_rich_edit(&note, plan, &device_id, None)?;
+        let body_full_md5 = favorite_note_body_digest(edit.item.html()?.as_bytes())?.full_md5;
+        let dedup_key = edit_dedup_key(&edit.item, &media_bytes, &body_full_md5);
+        if early_plain_md5.as_deref() != Some(dedup_key.as_str()) {
+            if let Some(step) = self.resume_conflict_copy_step(
+                account,
+                call,
+                id,
+                conflict::ConflictRetrySource::Rich {
+                    edit: &edit,
+                    media_bytes: &media_bytes,
+                },
+                &dedup_key,
+                write,
+                sent,
+            )? {
+                return Ok(step);
+            }
         }
+        self.attach_favorite_rich_note_files(account, call, &mut edit.item, &media_bytes)?;
+        let (edit, original_title, body_full_md5, dedup_key) = self.refresh_edit_after_upload(
+            account,
+            call,
+            id,
+            plan,
+            &device_id,
+            (snapshot_seq, &snapshot_content, &note),
+            edit,
+            body_full_md5,
+            dedup_key,
+        )?;
         let xml = edit.xml()?;
         let identity = EditIdentity {
             device_id,
@@ -441,7 +557,7 @@ impl Core {
                     id,
                     &original_title,
                     &edit,
-                    &identity.body_full_md5,
+                    &dedup_key,
                     write,
                     sent,
                 );

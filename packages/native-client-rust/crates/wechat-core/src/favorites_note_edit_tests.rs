@@ -1430,3 +1430,6 @@ async fn only_a_stored_note_of_plain_text_is_edited() {
 
 #[path = "favorites_note_conflict_tests.rs"]
 mod conflict_tests;
+
+#[path = "favorites_note_edit_media_tests.rs"]
+mod media_tests;

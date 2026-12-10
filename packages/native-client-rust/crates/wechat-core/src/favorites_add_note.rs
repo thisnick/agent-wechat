@@ -128,6 +128,7 @@ pub(super) fn rich_note_draft(
                 parts.push(FavoriteNotePart::Media(Box::new(item)));
                 media_bytes.push(Some(media.as_ref().clone()));
             }
+            PreparedNoteBlock::Existing(_) => bail!(codes::INVALID_FAVORITE_NOTE),
         }
     }
     let item = FavoriteRichNoteItem {

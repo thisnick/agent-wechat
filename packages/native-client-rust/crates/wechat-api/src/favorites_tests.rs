@@ -85,6 +85,16 @@ async fn note_edit_uses_its_own_sub_resource_and_patch_stays_tags_only() {
         (r#"{"text":""}"#, "invalid_favorite_text"),
         (r#"{"text":"\n"}"#, "invalid_favorite_text"),
         (r#"{"text":"a\u0000b"}"#, "invalid_favorite_text"),
+        ("{}", "invalid_favorite_note"),
+        (
+            r#"{"text":"a","blocks":[{"kind":"text","text":"b"}]}"#,
+            "invalid_favorite_note",
+        ),
+        (r#"{"blocks":[]}"#, "invalid_favorite_note"),
+        (
+            r#"{"blocks":[{"kind":"existing","dataId":"d1"},{"kind":"existing","dataId":"d1"}]}"#,
+            "invalid_favorite_note",
+        ),
     ] {
         let (status, value) = send(&app, "PUT", "/v1/accounts/one/favorites/5/note", body).await;
         assert_eq!(
