@@ -65,6 +65,38 @@ function clickNode(node) {
 
 function installVisibleDom() {
   const doc = ensureFakeDom();
+  const FakeNodeProto = Object.getPrototypeOf(doc.body);
+  if (typeof FakeNodeProto.querySelector !== "function") {
+    FakeNodeProto.querySelector = () => null;
+  }
+  if (typeof FakeNodeProto.contains !== "function") {
+    FakeNodeProto.contains = () => false;
+  }
+  if (!doc.head) {
+    doc.head = doc.createElement("head");
+    doc.documentElement.appendChild(doc.head);
+  }
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
+  if (typeof doc.getElementsByTagName !== "function") {
+    doc.getElementsByTagName = (tag) => {
+      const upper = String(tag).toUpperCase();
+      if (upper === "HEAD") return [doc.head];
+      return findByTag(doc.documentElement, upper);
+    };
+  }
+  if (typeof globalThis.ResizeObserver !== "function") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+  if (typeof globalThis.addEventListener !== "function") {
+    globalThis.addEventListener = () => {};
+    globalThis.removeEventListener = () => {};
+  }
   const baseCreateElement = doc.createElement;
   doc.createElement = (tag) => {
     const node = baseCreateElement(tag);
@@ -143,6 +175,8 @@ test("channelsVideoSourceLine puts duration in footer only when non-playable", (
   assert.equal(channelsVideoSourceLine("WeChat Channels", "  ", undefined, false), "WeChat Channels");
 });
 
+const STABLE_SESSION_SNAPSHOT = { opening: false };
+
 function makeMessageSource({ coverState = "loaded", playable = true, onOpen } = {}) {
   let resolveCover;
   let retrieveCalls = 0;
@@ -153,6 +187,7 @@ function makeMessageSource({ coverState = "loaded", playable = true, onOpen } = 
     messageId: "msg1",
     kind: "image",
     variant: "thumbnail",
+    actualVariant: coverState === "failed" ? null : "thumbnail",
     state: coverState === "failed" ? "failed" : "available",
     autoDownloadAllowed: true,
     retryable: true,
@@ -164,6 +199,7 @@ function makeMessageSource({ coverState = "loaded", playable = true, onOpen } = 
     messageId: "msg1",
     kind: "video",
     variant: "normal",
+    actualVariant: "normal",
     state: "available",
     contentType: "video/mp4",
     filename: "coastal-fog.mp4",
@@ -189,7 +225,7 @@ function makeMessageSource({ coverState = "loaded", playable = true, onOpen } = 
   };
   const connection = {
     desktopId: "local",
-    session: { subscribe: () => () => {}, snapshot: () => ({ opening: false }), client: {} },
+    session: { subscribe: () => () => {}, snapshot: () => STABLE_SESSION_SNAPSHOT, client: {} },
     incomingMedia: {
       get: () => model,
       previews: {
@@ -235,7 +271,7 @@ function makeMomentSource({ coverState = "loaded", playable = true, live = false
   let resolveCover;
   const connection = {
     desktopId: "local",
-    session: { subscribe: () => () => {}, snapshot: () => ({ opening: false }), client: {} },
+    session: { subscribe: () => () => {}, snapshot: () => STABLE_SESSION_SNAPSHOT, client: {} },
     momentMedia: {
       peek: () => (coverState === "loaded" ? { url: "blob:moment-cover" } : undefined),
       acquire: () => {
@@ -285,7 +321,7 @@ function makeFavoriteSource({ coverState = "loaded", playable = true, live = fal
     endpoint: "https://hub.example:6174",
     session: {
       subscribe: () => () => {},
-      snapshot: () => ({ opening: false }),
+      snapshot: () => STABLE_SESSION_SNAPSHOT,
       client: {
         baseUrl: new URL("https://hub.example:6174/"),
         createMediaTicket: () => {

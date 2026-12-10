@@ -204,14 +204,7 @@ export function useFavorites({
   );
 
   const fetchList = useCallback(
-    async (
-      targetAccount: string,
-      generation: number,
-      targetFilter: FavoriteFilterId,
-      targetTagId: number | null,
-      silent = false,
-      userRefresh = false,
-    ) => {
+    async (targetAccount: string, generation: number, targetFilter: FavoriteFilterId, targetTagId: number | null, silent = false, userRefresh = false) => {
       const request = ++listRequestRef.current;
       loadingMoreRef.current = false;
       const pagesToFetch = silent ? loadedPagesRef.current : 1;

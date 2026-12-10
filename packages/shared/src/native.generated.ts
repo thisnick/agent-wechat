@@ -501,6 +501,48 @@ sentAt: number | null,
  * The message text or description. Null when there is none.
  */
 description: string | null, };
+export type FavoriteChannelsKind = "video" | "live";
+export type FavoriteChannels = {
+/**
+ * Whether this favorite is a Channels video/post or a live stream.
+ */
+kind: FavoriteChannelsKind,
+/**
+ * Channels object ID as a decimal string, when present.
+ */
+objectId: string | null,
+/**
+ * Channels creator display name, when present.
+ */
+author: string | null,
+/**
+ * Channels caption or description, when present.
+ */
+description: string | null,
+/**
+ * Video duration in seconds, when known and positive.
+ */
+durationSeconds: number | null,
+/**
+ * Cover or video width in pixels, when known and positive.
+ */
+width: number | null,
+/**
+ * Cover or video height in pixels, when known and positive.
+ */
+height: number | null,
+/**
+ * Live stream status (`live` or `ended`) for live favorites; null otherwise.
+ */
+liveStatus: string | null,
+/**
+ * True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+ */
+hasCover: boolean,
+/**
+ * True when the video can be streamed from `/favorites/{id}/channels/content`.
+ */
+playable: boolean, };
 export type Favorite = {
 /**
  * The link, for a link favorite. Null otherwise.
@@ -518,6 +560,10 @@ dataItems: Array<FavoriteDataItem>,
  * The messages, for a saved chat history. Null for other types.
  */
 chatHistory: Array<FavoriteChatMessage> | null,
+/**
+ * Channels metadata, for a Channels favorite. Null otherwise.
+ */
+channels: FavoriteChannels | null,
 /**
  * Favorite ID. Pass it to `GET /favorites/{id}`.
  */
@@ -3325,6 +3371,14 @@ postId: string,
  * Zero-based media item index (`0..64`).
  */
 index: number,
+/**
+ * Which variant to serve (`full` or `thumb`). Defaults to `full`.
+ */
+variant?: MomentMediaVariant, } | { "kind": "favorite_channels",
+/**
+ * Positive favorite identifier from `/favorites`.
+ */
+favoriteId: number,
 /**
  * Which variant to serve (`full` or `thumb`). Defaults to `full`.
  */

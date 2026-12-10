@@ -84,22 +84,18 @@ type AdapterCoverState = {
 
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_SESSION = { opening: false };
+const GET_EMPTY_SESSION = () => EMPTY_SESSION;
 const EMPTY_MEDIA = { loaded: false, assets: [] as MediaAsset[], jobs: {}, error: "" };
+const GET_EMPTY_MEDIA = () => EMPTY_MEDIA;
 const EMPTY_STREAM_CONNECTION: MediaStreamConnection = { session: { client: {} } };
 
-function useMessageChannelsAdapter(
-  source: Extract<ChannelsMediaSource, { kind: "message" }> | null,
-  visible: boolean,
-): AdapterCoverState {
+function useMessageChannelsAdapter(source: Extract<ChannelsMediaSource, { kind: "message" }> | null, visible: boolean): AdapterCoverState {
   const opening = useSyncExternalStore(
     source ? source.connection.session.subscribe : NOOP_SUBSCRIBE,
-    source ? source.connection.session.snapshot : () => EMPTY_SESSION,
+    source ? source.connection.session.snapshot : GET_EMPTY_SESSION,
   ).opening;
   const model = source ? source.connection.incomingMedia.get(source.message.accountId, source.message.id) : null;
-  const media = useSyncExternalStore(
-    model ? model.subscribe : NOOP_SUBSCRIBE,
-    model ? model.snapshot : () => EMPTY_MEDIA,
-  );
+  const media = useSyncExternalStore(model ? model.subscribe : NOOP_SUBSCRIBE, model ? model.snapshot : GET_EMPTY_MEDIA);
   const thumbnail = media.assets.find((asset) => asset.kind === "image" && asset.variant === "thumbnail");
   const video = media.assets.find((asset) => asset.kind === "video");
 
@@ -180,9 +176,7 @@ function useMessageChannelsAdapter(
       visible &&
       !coverUrl &&
       !failed &&
-      (!media.loaded ||
-        Boolean(thumbnail && (thumbWorking || (thumbnail.state === "pending" && canAutoRetrieve(thumbnail)))) ||
-        previewLoading),
+      (!media.loaded || Boolean(thumbnail && (thumbWorking || (thumbnail.state === "pending" && canAutoRetrieve(thumbnail)))) || previewLoading),
   );
 
   const retry = useCallback(() => {
@@ -201,9 +195,7 @@ function useMessageChannelsAdapter(
   }, [rawUrl]);
 
   const playable = Boolean(source && isChannelsCard(source.message) && video);
-  const streamTarget: MediaTicketInput | null = video
-    ? { kind: "asset", assetId: video.id, representation: video.preview ? "preview" : "original" }
-    : null;
+  const streamTarget: MediaTicketInput | null = video ? { kind: "asset", assetId: video.id, representation: video.preview ? "preview" : "original" } : null;
   const downloadFilename = source
     ? suggestMediaFilename({
         kind: "asset",
@@ -218,21 +210,19 @@ function useMessageChannelsAdapter(
   return { coverUrl, loading, failed, retry, onCoverError, playable, streamTarget, downloadFilename };
 }
 
-function useMomentChannelsAdapter(
-  source: Extract<ChannelsMediaSource, { kind: "moment" }> | null,
-  visible: boolean,
-): AdapterCoverState {
+function useMomentChannelsAdapter(source: Extract<ChannelsMediaSource, { kind: "moment" }> | null, visible: boolean): AdapterCoverState {
   const isLive = Boolean(source && source.post.kind === "channels_live");
   const coverMedia = source && !isLive ? source.post.media[0] : undefined;
+  const hasCover = Boolean(coverMedia);
   const cache = source?.connection.momentMedia ?? null;
   const account = source?.account ?? "";
   const postId = source?.post.id ?? "";
   const index = coverMedia?.index ?? 0;
-  const activeFetch = Boolean(source && cache && visible && !isLive && coverMedia);
+  const activeFetch = Boolean(cache && visible && hasCover);
 
   const [retryNonce, setRetryNonce] = useState(0);
   const [brokenUrl, setBrokenUrl] = useState("");
-  const peeked = cache && source && coverMedia ? cache.peek(account, postId, index, "thumb") : undefined;
+  const peeked = cache && hasCover ? cache.peek(account, postId, index, "thumb") : undefined;
   const [state, setState] = useState<{ url: string; loading: boolean; failed: boolean }>(() => ({
     url: peeked?.url ?? "",
     loading: Boolean(!peeked && activeFetch),
@@ -240,8 +230,8 @@ function useMomentChannelsAdapter(
   }));
 
   useEffect(() => {
-    if (!cache || !source || !coverMedia || !activeFetch) {
-      const current = cache && source && coverMedia ? cache.peek(account, postId, index, "thumb") : undefined;
+    if (!cache || !hasCover || !activeFetch || retryNonce < 0) {
+      const current = cache && hasCover ? cache.peek(account, postId, index, "thumb") : undefined;
       setState({ url: current?.url ?? "", loading: false, failed: false });
       return;
     }
@@ -266,7 +256,7 @@ function useMomentChannelsAdapter(
       active = false;
       lease.release();
     };
-  }, [cache, source, coverMedia, account, postId, index, activeFetch, retryNonce]);
+  }, [cache, hasCover, account, postId, index, activeFetch, retryNonce]);
 
   const rawUrl = state.url || peeked?.url || "";
   const coverUrl = rawUrl && rawUrl !== brokenUrl ? rawUrl : "";
@@ -298,21 +288,17 @@ function useMomentChannelsAdapter(
   return { coverUrl, loading, failed, retry, onCoverError, playable, streamTarget, downloadFilename };
 }
 
-function useFavoriteChannelsAdapter(
-  source: Extract<ChannelsMediaSource, { kind: "favorite" }> | null,
-  visible: boolean,
-): AdapterCoverState {
+function useFavoriteChannelsAdapter(source: Extract<ChannelsMediaSource, { kind: "favorite" }> | null, visible: boolean): AdapterCoverState {
   const channels = favoriteChannelsOf(source?.favorite);
   const isLive = channels?.kind === "live";
   const hasCover = Boolean(source && !isLive && channels?.hasCover);
-  const [retryNonce, setRetryNonce] = useState(0);
   const [brokenUrl, setBrokenUrl] = useState("");
 
   const cover = useMediaStreamUrl(
     source?.connection ?? EMPTY_STREAM_CONNECTION,
     source?.account ?? "",
     hasCover && source ? { kind: "favorite_channels", favoriteId: source.favorite.id, variant: "thumb" } : null,
-    { enabled: Boolean(visible && hasCover), retryNonce },
+    { enabled: Boolean(visible && hasCover) },
   );
 
   const rawUrl = cover.url;
@@ -322,7 +308,6 @@ function useFavoriteChannelsAdapter(
 
   const retry = useCallback(() => {
     setBrokenUrl("");
-    setRetryNonce((value) => value + 1);
     cover.retry();
   }, [cover.retry]);
 

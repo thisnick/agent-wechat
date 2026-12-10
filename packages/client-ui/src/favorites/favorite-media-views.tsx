@@ -23,7 +23,11 @@ import "./favorite-media.css";
 /** Compact non-interactive metadata fallback for non-downloadable attachments inside notes. */
 function FavoriteAttachmentFallbackRow({ item }: { item: FavoriteDataItem }) {
   const label = item.title?.trim() || item.description?.trim() || favoriteTypeLabel(item.type);
-  const meta = [item.format?.replace(/^\./, "").toUpperCase(), item.size != null && item.size > 0 ? fileSize(item.size) : null, t("messageSummary.viewInWechat")]
+  const meta = [
+    item.format?.replace(/^\./, "").toUpperCase(),
+    item.size != null && item.size > 0 ? fileSize(item.size) : null,
+    t("messageSummary.viewInWechat"),
+  ]
     .filter(Boolean)
     .join(" · ");
   return (

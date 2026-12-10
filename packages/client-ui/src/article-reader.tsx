@@ -48,12 +48,6 @@ export type ArticleReaderDialogProps =
       close: () => void;
     };
 
-function sourceKey(source: ArticleSource): string {
-  if (source.kind === "favorite") return `favorite:${source.accountId}:${source.favoriteId}`;
-  if (source.kind === "moment") return `moment:${source.accountId}:${source.momentId}`;
-  return `message:${source.accountId}:${source.messageId}`;
-}
-
 /**
  * An Official Account article shown in the app (from a chat message, Favorite, or Moments post).
  * The daemon reads the page and returns Markdown; this view never loads the page itself.
@@ -71,14 +65,20 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
   const [copied, setCopied] = useState(false);
   const [reader] = useState(() => new ArticleReader(connection.session.client));
   const view = useSyncExternalStore(reader.subscribe, reader.snapshot);
-  const activeKey = sourceKey(source);
-  const sourceRef = useRef(source);
-  sourceRef.current = source;
+  const sourceKind = source.kind ?? "message";
+  const sourceAccountId = source.accountId;
+  const sourceTargetId = source.kind === "favorite" ? source.favoriteId : source.kind === "moment" ? source.momentId : source.messageId;
 
   useEffect(() => {
-    reader.open(sourceRef.current);
+    const next: ArticleSource =
+      sourceKind === "message"
+        ? { kind: "message", accountId: sourceAccountId, messageId: String(sourceTargetId) }
+        : sourceKind === "favorite"
+          ? { kind: "favorite", accountId: sourceAccountId, favoriteId: Number(sourceTargetId) }
+          : { kind: "moment", accountId: sourceAccountId, momentId: String(sourceTargetId) };
+    reader.open(next);
     return () => reader.close();
-  }, [reader, activeKey]);
+  }, [reader, sourceKind, sourceAccountId, sourceTargetId]);
   useEffect(() => {
     const target = dialog.current;
     const focused = document.activeElement;

@@ -199,7 +199,13 @@ export function FavoriteDetailBody({ connection, account, favorite }: { connecti
       return (
         <>
           <div className="fav-link-card is-article">
-            <button type="button" className="fav-link-anchor fav-link-read-trigger" aria-haspopup="dialog" aria-label={linkTitle} onClick={() => setReadingArticle(true)}>
+            <button
+              type="button"
+              className="fav-link-anchor fav-link-read-trigger"
+              aria-haspopup="dialog"
+              aria-label={linkTitle}
+              onClick={() => setReadingArticle(true)}
+            >
               <span className="fav-link-host">
                 <span>{target.host}</span>
               </span>

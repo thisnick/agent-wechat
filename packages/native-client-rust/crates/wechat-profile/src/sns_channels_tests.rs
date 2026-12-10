@@ -618,7 +618,10 @@ fn favorite_channels_parses_official_style_video_and_redacts_debug() {
     assert_eq!(parsed.live_status, None);
     let video = parsed.video.as_ref().unwrap();
     assert_eq!(video.object_id, 14_200_000_000_000_000_888);
-    assert_eq!(video.object_nonce_id, "9876543210_0_38_12_4_secret-fav-nonce");
+    assert_eq!(
+        video.object_nonce_id,
+        "9876543210_0_38_12_4_secret-fav-nonce"
+    );
 
     let printed = format!("{parsed:?}");
     assert!(!printed.contains("secret-fav-cover"), "{printed}");

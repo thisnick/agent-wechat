@@ -2053,6 +2053,17 @@
       "Favorite": {
         "description": "One favorite with the fields of its type.",
         "properties": {
+          "channels": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FavoriteChannels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Channels metadata, for a Channels favorite. Null otherwise."
+          },
           "chatHistory": {
             "description": "The messages, for a saved chat history. Null for other types.",
             "items": {
@@ -2166,7 +2177,8 @@
           "link",
           "location",
           "dataItems",
-          "chatHistory"
+          "chatHistory",
+          "channels"
         ],
         "type": "object"
       },
@@ -2310,6 +2322,106 @@
           {
             "const": "unconfirmed",
             "description": "WeChat accepted the request but did not report this favorite or tag.\nThe sync that follows shows whether it changed.",
+            "type": "string"
+          }
+        ]
+      },
+      "FavoriteChannels": {
+        "description": "Channels metadata for a saved Channels favorite (`type: \"channels\"`).",
+        "properties": {
+          "author": {
+            "description": "Channels creator display name, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "Channels caption or description, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationSeconds": {
+            "description": "Video duration in seconds, when known and positive.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hasCover": {
+            "description": "True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.",
+            "type": "boolean"
+          },
+          "height": {
+            "description": "Cover or video height in pixels, when known and positive.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FavoriteChannelsKind",
+            "description": "Whether this favorite is a Channels video/post or a live stream."
+          },
+          "liveStatus": {
+            "description": "Live stream status (`live` or `ended`) for live favorites; null otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "objectId": {
+            "description": "Channels object ID as a decimal string, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "playable": {
+            "description": "True when the video can be streamed from `/favorites/{id}/channels/content`.",
+            "type": "boolean"
+          },
+          "width": {
+            "description": "Cover or video width in pixels, when known and positive.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "objectId",
+          "author",
+          "description",
+          "durationSeconds",
+          "width",
+          "height",
+          "liveStatus",
+          "hasCover",
+          "playable"
+        ],
+        "type": "object"
+      },
+      "FavoriteChannelsKind": {
+        "description": "Whether a Channels favorite points to a Channels video/post or a live stream.",
+        "oneOf": [
+          {
+            "const": "video",
+            "description": "A Channels post or video (`<finderFeed>` / `<finderMegaVideo>`).",
+            "type": "string"
+          },
+          {
+            "const": "live",
+            "description": "A Channels live stream (`<finderLive>` / `<finderLiveInvite>`).",
             "type": "string"
           }
         ]
@@ -6582,7 +6694,7 @@
       },
       "MomentMediaQuery": {
         "additionalProperties": false,
-        "description": "Which file of a post's photo or video.",
+        "description": "Which file of a post's photo or video, or a Channels favorite's cover or video.",
         "properties": {
           "download": {
             "default": null,
@@ -9045,6 +9157,39 @@
               "kind",
               "postId",
               "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Authorize `GET`/`HEAD /v1/accounts/{a}/favorites/{favoriteId}/channels/content`.",
+            "properties": {
+              "favoriteId": {
+                "description": "Positive favorite identifier from `/favorites`.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "favorite_channels",
+                "type": "string"
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentMediaVariant"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Which variant to serve (`full` or `thumb`). Defaults to `full`."
+              }
+            },
+            "required": [
+              "kind",
+              "favoriteId"
             ],
             "type": "object"
           }
@@ -15544,6 +15689,130 @@
         ]
       }
     },
+    "/v1/accounts/{a}/favorites/{id}/article": {
+      "get": {
+        "operationId": "getFavoriteArticle",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageArticle"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageArticle"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/channels/content": {
+      "get": {
+        "operationId": "getFavoriteChannelsMedia",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "momentMediaQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MomentMediaQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/* or video/mp4": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
+        "tags": [
+          "favorites"
+        ]
+      }
+    },
     "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media": {
       "get": {
         "operationId": "listFavoriteItemMedia",
@@ -19128,6 +19397,65 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/article": {
+      "get": {
+        "operationId": "getMomentArticle",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageArticle"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageArticle"
           }
         ]
       }

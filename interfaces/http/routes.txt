@@ -125,7 +125,7 @@ request MessageForwardRequest.title | string, nullable | Optional chat-history t
 request MomentCommentBody | object, rejects unknown fields | A comment to post on a Moments post.
 request MomentCommentBody.replyTo | string, nullable | Reply to this comment of the post, by the ID the post's comments give it. Replying to the comment of someone who is not a friend is refused.
 request MomentCommentBody.text | string, required | Comment text.
-request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video.
+request MomentMediaQuery | object, rejects unknown fields | Which file of a post's photo or video, or a Channels favorite's cover or video.
 request MomentMediaQuery.download | boolean, nullable, default null | When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
 request MomentMediaQuery.filename | string, nullable, default null | Optional safe attachment basename used when `download` is enabled.
 request MomentMediaQuery.ticket | string, nullable, default null | Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets` for callers that cannot send an `Authorization` header.
@@ -303,11 +303,12 @@ request NativeMediaJobRetryRequest | object, rejects unknown fields | Options fo
 request NativeMediaJobRetryRequest.reuseCompletedUpload | boolean, nullable | True to reuse the upload a send job already finished instead of uploading again. The retry-completed-upload route requires true here.
 request NativeMediaTicketRequest | object | Request to issue a short-lived, multi-use media stream ticket bound to one media asset or Moments media item on this account.
 request NativeMediaTicketRequest.assetId | string, required, when kind asset | Media asset identifier from `/media` or `/media/lookup`.
+request NativeMediaTicketRequest.favoriteId | integer, required, min 0, format uint32, when kind favorite_channels | Positive favorite identifier from `/favorites`.
 request NativeMediaTicketRequest.index | integer, required, min 0, format uint, when kind moment | Zero-based media item index (`0..64`).
-request NativeMediaTicketRequest.kind | string, required, values asset|moment | asset: Authorize `GET`/`HEAD /v1/accounts/{a}/media/{assetId}/content`; moment: Authorize `GET`/`HEAD /v1/accounts/{a}/moments/{postId}/media/{index}/content`
+request NativeMediaTicketRequest.kind | string, required, values asset|moment|favorite_channels | asset: Authorize `GET`/`HEAD /v1/accounts/{a}/media/{assetId}/content`; moment: Authorize `GET`/`HEAD /v1/accounts/{a}/moments/{postId}/media/{index}/content`; favorite_channels: Authorize `GET`/`HEAD /v1/accounts/{a}/favorites/{favoriteId}/channels/content`
 request NativeMediaTicketRequest.postId | string, required, when kind moment | Decimal Moments post identifier.
 request NativeMediaTicketRequest.representation | string, nullable, values original|preview, default null, when kind asset | Which representation to serve (`original` or `preview`). Defaults to `original`.
-request NativeMediaTicketRequest.variant | string, nullable, values thumb|full, default null, when kind moment | Which variant to serve (`full` or `thumb`). Defaults to `full`.
+request NativeMediaTicketRequest.variant | string, nullable, values thumb|full, default null, when kind moment|favorite_channels | Which variant to serve (`full` or `thumb`). Defaults to `full`.
 request NativeMediaWritebackRequest | object, rejects unknown fields | Request to repair saved media records from bytes the daemon already holds. It never downloads or sends anything.
 request NativeMediaWritebackRequest.limit | integer, required, min 0, format uint | How many saved media records to repair in this request, from 1 to 100.
 request NativeReadRequest | object, rejects unknown fields | Request to mark a chat as read.
@@ -567,6 +568,17 @@ response CustomStickerList.items[].original.state | string, required | `pending`
 response CustomStickerList.items[].original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response CustomStickerList.revision | string, required | Ordered-identity digest, returned as the HTTP entity tag.
 response Favorite | object | One favorite with the fields of its type.
+response Favorite.channels | object, required, nullable | Channels metadata, for a Channels favorite. Null otherwise.
+response Favorite.channels.author | string, required, nullable | Channels creator display name, when present.
+response Favorite.channels.description | string, required, nullable | Channels caption or description, when present.
+response Favorite.channels.durationSeconds | integer, required, nullable, min 0, format uint32 | Video duration in seconds, when known and positive.
+response Favorite.channels.hasCover | boolean, required | True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+response Favorite.channels.height | integer, required, nullable, min 0, format uint32 | Cover or video height in pixels, when known and positive.
+response Favorite.channels.kind | string, required, values video|live | Whether this favorite is a Channels video/post or a live stream.
+response Favorite.channels.liveStatus | string, required, nullable | Live stream status (`live` or `ended`) for live favorites; null otherwise.
+response Favorite.channels.objectId | string, required, nullable | Channels object ID as a decimal string, when present.
+response Favorite.channels.playable | boolean, required | True when the video can be streamed from `/favorites/{id}/channels/content`.
+response Favorite.channels.width | integer, required, nullable, min 0, format uint32 | Cover or video width in pixels, when known and positive.
 response Favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
 response Favorite.chatHistory[] | object | One message of a saved chat history.
 response Favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
@@ -611,6 +623,17 @@ response Favorite.typeCode | integer, required, format int32 | WeChat's number f
 response Favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
 response FavoriteAdd | object | The outcome of adding a chat message to Favorites.
 response FavoriteAdd.favorite | object, required, nullable | The favorite, as `GET /favorites/{id}` returns it. Null when it has no ID yet.
+response FavoriteAdd.favorite.channels | object, required, nullable | Channels metadata, for a Channels favorite. Null otherwise.
+response FavoriteAdd.favorite.channels.author | string, required, nullable | Channels creator display name, when present.
+response FavoriteAdd.favorite.channels.description | string, required, nullable | Channels caption or description, when present.
+response FavoriteAdd.favorite.channels.durationSeconds | integer, required, nullable, min 0, format uint32 | Video duration in seconds, when known and positive.
+response FavoriteAdd.favorite.channels.hasCover | boolean, required | True when a cover image is available from `/favorites/{id}/channels/content?variant=thumb`.
+response FavoriteAdd.favorite.channels.height | integer, required, nullable, min 0, format uint32 | Cover or video height in pixels, when known and positive.
+response FavoriteAdd.favorite.channels.kind | string, required, values video|live | Whether this favorite is a Channels video/post or a live stream.
+response FavoriteAdd.favorite.channels.liveStatus | string, required, nullable | Live stream status (`live` or `ended`) for live favorites; null otherwise.
+response FavoriteAdd.favorite.channels.objectId | string, required, nullable | Channels object ID as a decimal string, when present.
+response FavoriteAdd.favorite.channels.playable | boolean, required | True when the video can be streamed from `/favorites/{id}/channels/content`.
+response FavoriteAdd.favorite.channels.width | integer, required, nullable, min 0, format uint32 | Cover or video width in pixels, when known and positive.
 response FavoriteAdd.favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
 response FavoriteAdd.favorite.chatHistory[] | object | One message of a saved chat history.
 response FavoriteAdd.favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
@@ -2876,6 +2899,8 @@ route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, respons
 route GET /v1/accounts/{a}/favorite-tags | scope read, response FavoriteTags, sdk response FavoriteTags | List the saved Favorites tags with how many favorites carry each.
 route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.
 route GET /v1/accounts/{a}/favorites/{id} | scope read, response Favorite, sdk response Favorite | Read one saved favorite with the fields of its type. Attachments are described, not downloaded.
+route GET /v1/accounts/{a}/favorites/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
+route GET /v1/accounts/{a}/favorites/{id}/channels/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
 route GET /v1/accounts/{a}/favorites/{id}/items/{dataId}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one favorite item's picture, video, file or note body, using a `dataId` from the favorite's `dataItems`, and whether each file is available. Never starts a download; text items or items without CDN data list nothing.
 route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, query ForwardKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a message-forward operation using its original idempotency key.
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
@@ -2898,6 +2923,7 @@ route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, 
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
+route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
 route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
 route GET /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, Moments post, contact or group change, or media writeback repair. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | deprecated alias, scope login, query QrQuery, response image/png | Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}/qr. Get the current QR code of a login operation as a PNG image.

@@ -618,9 +618,16 @@ async fn media_tickets_cleared_on_account_disconnect_only_for_that_account() {
 
     // Disconnecting account `one` immediately invalidates its tickets while leaving `two` untouched.
     assert_eq!(
-        send(&app, "POST", "/v1/accounts/one/auth/disconnect", Some(OWNER), &[], None)
-            .await
-            .0,
+        send(
+            &app,
+            "POST",
+            "/v1/accounts/one/auth/disconnect",
+            Some(OWNER),
+            &[],
+            None
+        )
+        .await
+        .0,
         StatusCode::OK
     );
     assert_eq!(

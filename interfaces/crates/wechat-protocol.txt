@@ -155,6 +155,7 @@ const wechat_protocol::webview_a8key::REASON_MINOR | u32 | Reason that selects t
 const wechat_protocol::webview_a8key::REASON_OPEN | u32 | Reason for a first load of a page.
 const wechat_protocol::webview_a8key::SCENE_CHAT | u32 | Scene of a link opened from a chat message.
 const wechat_protocol::webview_a8key::SCENE_FAVORITES | u32 | Scene of a link opened from Favorites.
+const wechat_protocol::webview_a8key::SCENE_MOMENTS | u32 | Scene of a link opened from Moments.
 enum wechat_protocol::AccountInterrupted | #[non_exhaustive] enum | Why the account owner ended a request or a notification wait. This says nothing about whether bytes were sent; check [`NativeRequestNotSubmitted`](crate::NativeRequestNotSubmitted) for that.
 enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
 enum wechat_protocol::ContactMark | enum | A contact setting kept as one `contact.flag` bit.
@@ -1802,7 +1803,7 @@ field wechat_protocol::transport::ProtocolTransport::streams | alloc::sync::Arc<
 field wechat_protocol::transport::ReadOutcome::Bytes::0 | usize | -
 field wechat_protocol::webview_a8key::WebA8KeyRequest::language | alloc::string::String | Client language tag, such as `zh_CN`.
 field wechat_protocol::webview_a8key::WebA8KeyRequest::reason | u32 | Why the page is loading: [`REASON_OPEN`] for a first load, or [`REASON_MINOR`] for minor mode.
-field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`] or [`SCENE_FAVORITES`].
+field wechat_protocol::webview_a8key::WebA8KeyRequest::scene | u32 | Where the link was opened from: [`SCENE_CHAT`], [`SCENE_MOMENTS`], or [`SCENE_FAVORITES`].
 field wechat_protocol::webview_a8key::WebA8KeyRequest::url | alloc::string::String | The http or https address to authorize.
 field wechat_protocol::webview_a8key::WebA8KeyResponse::action_code | u32 | The server's action code. An authorized article load reports `7`.
 field wechat_protocol::webview_a8key::WebA8KeyResponse::full_url | core::option::Option<alloc::string::String> | The address to load in place of the requested one. `None` when the reply names none.
@@ -2596,7 +2597,7 @@ fn wechat_protocol::media::fetch_sticker_original_async | async fn(url: &str, ex
 fn wechat_protocol::media::fetch_tp_media_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download and decrypt an Enterprise WeChat media object into memory using a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::media::fetch_tp_media_to_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Asynchronously download and decrypt an Enterprise WeChat media object directly into `sink`, verifying range framing, PKCS#7 padding, size limits, and any advertised length or MD5 digest. Until this returns `Ok`, bytes written to `sink` are unverified and must be discarded on error.
 fn wechat_protocol::media::pack_cdn | fn(fields: &wechat_protocol::media::CdnFields) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
-fn wechat_protocol::media::stream_channels_video_range_async | async fn(media: &wechat_protocol::client::channels::ChannelsMedia, range: core::option::Option<(u64, core::option::Option<u64>)>, http: &dyn wechat_protocol::transport::HttpTransport, sink: &mut impl wechat_protocol::media::channels_video::ChannelsRangeSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::channels_video::ChannelsDownloadFacts> | Stream one Channels video (or a byte range of it) without buffering the full object in memory.
+fn wechat_protocol::media::stream_channels_video_range_async | async fn(media: &wechat_protocol::client::channels::ChannelsMedia, range: core::option::Option<(u64, core::option::Option<u64>)>, http: &dyn wechat_protocol::transport::HttpTransport, sink: &mut impl wechat_protocol::media::channels_video::ChannelsRangeSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::channels_video::ChannelsDownloadFacts> | Stream one Channels video (or a byte range of it) into `sink`.
 fn wechat_protocol::media::unpack_cdn | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::media::CdnFields> | MISSING DOC
 fn wechat_protocol::media::validate_avatar_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_link_thumbnail_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
@@ -2827,6 +2828,8 @@ fn wechat_protocol::transport::TokioStreamTransport::new | fn() -> Self | Constr
 fn wechat_protocol::webview_a8key::A8KeyRoute::cgi_id | fn(self) -> u16 | Numeric CGI ID of this route.
 fn wechat_protocol::webview_a8key::A8KeyRoute::path | fn(self) -> &'static str | CGI path of this route.
 fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_chat | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from a chat message.
+fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_favorites | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from Favorites.
+fn wechat_protocol::webview_a8key::WebA8KeyRequest::from_moments | fn(url: impl core::convert::Into<alloc::string::String>) -> Self | A request to open `url` from Moments.
 fn wechat_protocol::webview_a8key::decode_get_a8key_response | fn(input: &[u8], route: wechat_protocol::webview_a8key::A8KeyRoute) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Decode a reply from the CGI `route`. A rejection is a [`ServiceRejected`] for [`Service::WebView`]; any other failure is a [`WebReplyInvalid`].
 fn wechat_protocol::webview_a8key::encode_fields | fn(base_request: &[u8], request: &wechat_protocol::webview_a8key::WebA8KeyRequest, request_id: u32) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body around an already built base request. `request_id` is the account's numeric ID.
 fn wechat_protocol::webview_a8key::encode_get_a8key_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<(wechat_protocol::webview_a8key::A8KeyRoute, alloc::vec::Vec<u8>)> | Encode the request body for an account.

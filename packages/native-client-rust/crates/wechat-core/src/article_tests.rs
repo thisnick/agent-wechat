@@ -470,7 +470,10 @@ async fn moment_article_reads_shared_articles_with_moments_scene() {
         let error = core.moment_article("one", id).await.unwrap_err();
         assert!(codes::MOMENT_NOT_FOUND.is(&error), "{id}: {error:#}");
     }
-    let bad = core.moment_article("one", "not-a-number").await.unwrap_err();
+    let bad = core
+        .moment_article("one", "not-a-number")
+        .await
+        .unwrap_err();
     assert!(codes::INVALID_MOMENTS_REQUEST.is(&bad), "{bad:#}");
     assert_eq!(web.authorized.lock().unwrap().len(), 1);
     assert_eq!(web.fetched.lock().unwrap().len(), 1);

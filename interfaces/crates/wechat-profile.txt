@@ -39,6 +39,7 @@ enum wechat_profile::ContactExtValue | #[non_exhaustive] enum | A value of one `
 enum wechat_profile::ContactFoldWrite | #[non_exhaustive] enum | One accepted fold step, as it changes a chat's saved flags.
 enum wechat_profile::DatabaseState | enum | MISSING DOC
 enum wechat_profile::DecodeState | enum | MISSING DOC
+enum wechat_profile::FavoriteChannelsKind | #[non_exhaustive] enum | Whether a saved Channels favorite points to a Channels video/post or a live stream.
 enum wechat_profile::FavoriteMediaSlot | #[non_exhaustive] enum | Subdirectory under `business/favorite/` holding one copy of a Favorites attachment.
 enum wechat_profile::FavoriteSearchReindex | enum | What [`apply_favorite_search_reindex`] did.
 enum wechat_profile::FavoriteSyncKey | enum | Which server sync cursor a `config` row holds.
@@ -210,6 +211,16 @@ field wechat_profile::DatabaseKey::salt | [u8; 16] | MISSING DOC
 field wechat_profile::DecodedField::compression_flag | core::option::Option<i64> | MISSING DOC
 field wechat_profile::DecodedField::state | wechat_profile::model::DecodeState | MISSING DOC
 field wechat_profile::DecodedField::text | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_profile::FavoriteChannelsData::author | alloc::string::String | Channels creator display name (`<nickname>`), empty when absent.
+field wechat_profile::FavoriteChannelsData::cover_url | alloc::string::String | Cover image address (`coverUrl`, else `thumbUrl`), empty when absent. Callers decide which addresses they accept.
+field wechat_profile::FavoriteChannelsData::description | alloc::string::String | Channels caption or description (`<desc>`), empty when absent.
+field wechat_profile::FavoriteChannelsData::duration_seconds | u32 | Video length in seconds (`videoPlayDuration`), or 0 when absent or not positive.
+field wechat_profile::FavoriteChannelsData::height | u32 | Height in pixels, or 0 when absent or not positive.
+field wechat_profile::FavoriteChannelsData::kind | wechat_profile::sns::post_channels::FavoriteChannelsKind | Whether this favorite is a Channels video/post or a live stream.
+field wechat_profile::FavoriteChannelsData::live_status | core::option::Option<alloc::string::String> | Live stream status (`"live"` or `"ended"`) for live favorites, or `None`.
+field wechat_profile::FavoriteChannelsData::object_id | core::option::Option<u64> | Canonical nonzero Channels object ID (`objectId` or `finderObjectID`), when present.
+field wechat_profile::FavoriteChannelsData::video | core::option::Option<wechat_profile::sns::post_channels::MomentChannelsVideo> | The favorite's single retrievable video, when `<finderFeed>` matches the single-video shape (`feedType` 4, `mediaCount` 1, `mediaType` 4) with valid `objectId` and `objectNonceId`.
+field wechat_profile::FavoriteChannelsData::width | u32 | Width in pixels, or 0 when absent or not positive.
 field wechat_profile::FavoriteDeletionsApplied::deleted | alloc::vec::Vec<u32> | Items whose rows and tag links were removed.
 field wechat_profile::FavoriteDeletionsApplied::missing | alloc::vec::Vec<u32> | Items with no row; nothing was changed for them.
 field wechat_profile::FavoriteDetail::edit_count | u32 | How many times the server says the item has changed: 1 when created, one more for each later change. Stored in `version`, as the official client does; the XML's own `<version>` element is not that column.
@@ -954,6 +965,7 @@ fn wechat_profile::ContactFieldControl::new | fn(group_id: u32, version: u64, fi
 fn wechat_profile::ContactRecordProjection::new | fn(username: alloc::string::String, fields: wechat_profile::model::RawFields, extra: alloc::vec::Vec<wechat_profile::contact_record::ContactExtField>, plan: wechat_profile::contact_record::ContactControlPlan) -> Self | A projection from its parts.
 fn wechat_profile::DatLayout::observed | fn(plain_len: usize) -> wechat_profile::Result<Self> | MISSING DOC
 fn wechat_profile::DatabaseKey::new | fn(relative_path: alloc::string::String, salt: [u8; 16], raw_page_key: [u8; 32]) -> wechat_profile::Result<Self> | MISSING DOC
+fn wechat_profile::FavoriteChannelsData::parse | fn(content: &str) -> wechat_profile::Result<core::option::Option<Self>> | Read the Channels metadata of a stored `<favitem>` XML document: checks direct `<finderFeed>`, `<finderMegaVideo>`, `<finderLive>`, or `<finderLiveInvite>` children of `<favitem>` first, and otherwise checks a single `<dataitem>` inside `<datalist>` whose `datatype` is `22`, `23`, or `25`. Returns `Ok(None)` when the favorite carries no Channels payload.
 fn wechat_profile::FavoriteSyncStatus::from_stored | fn(value: i64) -> core::option::Option<Self> | The status a stored value means, or None for a value the official client does not write.
 fn wechat_profile::FavoriteSyncStatus::stored | fn(self) -> i64 | The value the official client stores for this status.
 fn wechat_profile::FavoriteTransferStatus::blocks_add | fn(self) -> bool | True while the official client's copy is going or after it failed; it neither adds the favorite again nor changes it then.
@@ -1245,6 +1257,8 @@ impl core::clone::Clone for wechat_profile::DatabaseKey | impl | -
 impl core::clone::Clone for wechat_profile::DatabaseState | impl | -
 impl core::clone::Clone for wechat_profile::DecodeState | impl | -
 impl core::clone::Clone for wechat_profile::DecodedField | impl | -
+impl core::clone::Clone for wechat_profile::FavoriteChannelsData | impl | -
+impl core::clone::Clone for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteDeletionsApplied | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteDetail | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteDetailsApplied | impl | -
@@ -1392,6 +1406,8 @@ impl core::cmp::Eq for wechat_profile::ContactProfile | impl | -
 impl core::cmp::Eq for wechat_profile::DatLayout | impl | -
 impl core::cmp::Eq for wechat_profile::DatabaseState | impl | -
 impl core::cmp::Eq for wechat_profile::DecodeState | impl | -
+impl core::cmp::Eq for wechat_profile::FavoriteChannelsData | impl | -
+impl core::cmp::Eq for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteDeletionsApplied | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteDetail | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteDetailsApplied | impl | -
@@ -1479,6 +1495,8 @@ impl core::cmp::PartialEq for wechat_profile::ContactProfile | impl | -
 impl core::cmp::PartialEq for wechat_profile::DatLayout | impl | -
 impl core::cmp::PartialEq for wechat_profile::DatabaseState | impl | -
 impl core::cmp::PartialEq for wechat_profile::DecodeState | impl | -
+impl core::cmp::PartialEq for wechat_profile::FavoriteChannelsData | impl | -
+impl core::cmp::PartialEq for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteDeletionsApplied | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteDetail | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteDetailsApplied | impl | -
@@ -1565,6 +1583,8 @@ impl core::default::Default for wechat_profile::BusinessContactProjection | impl
 impl core::default::Default for wechat_profile::ContactControlPlan | impl | -
 impl core::default::Default for wechat_profile::ContactPinyin | impl | -
 impl core::default::Default for wechat_profile::ContactProfile | impl | -
+impl core::default::Default for wechat_profile::FavoriteChannelsData | impl | -
+impl core::default::Default for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::default::Default for wechat_profile::FavoriteDeletionsApplied | impl | -
 impl core::default::Default for wechat_profile::FavoriteDetailsApplied | impl | -
 impl core::default::Default for wechat_profile::FavoriteItemPageApplied | impl | -
@@ -1637,6 +1657,8 @@ impl core::fmt::Debug for wechat_profile::DatabaseKey | impl | -
 impl core::fmt::Debug for wechat_profile::DatabaseState | impl | -
 impl core::fmt::Debug for wechat_profile::DecodeState | impl | -
 impl core::fmt::Debug for wechat_profile::DecodedField | impl | -
+impl core::fmt::Debug for wechat_profile::FavoriteChannelsData | impl | -
+impl core::fmt::Debug for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteDeletionsApplied | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteDetail | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteDetailsApplied | impl | -
@@ -1748,6 +1770,7 @@ impl core::hash::Hash for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::Copy for wechat_profile::ContactFoldWrite | impl | -
 impl core::marker::Copy for wechat_profile::DatLayout | impl | -
 impl core::marker::Copy for wechat_profile::DecodeState | impl | -
+impl core::marker::Copy for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::Copy for wechat_profile::FavoritePending | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSearchReindex | impl | -
@@ -1785,6 +1808,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::ContactProfile | impl
 impl core::marker::StructuralPartialEq for wechat_profile::DatLayout | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::DatabaseState | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::DecodeState | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::FavoriteChannelsData | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteDeletionsApplied | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteDetail | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteDetailsApplied | impl | -
@@ -2014,6 +2039,7 @@ struct wechat_profile::DatLayout | struct { public fields } | MISSING DOC
 struct wechat_profile::DatabaseInventory | struct { public fields } | MISSING DOC
 struct wechat_profile::DatabaseKey | struct { private fields } | MISSING DOC
 struct wechat_profile::DecodedField | struct { public fields } | MISSING DOC
+struct wechat_profile::FavoriteChannelsData | #[non_exhaustive] struct { public fields } | Channels metadata and playback identifiers of a stored Channels favorite (`<favitem>`). `Debug` output leaves out the cover address and video identifiers.
 struct wechat_profile::FavoriteDeletionsApplied | struct { public fields } | What [`apply_favorite_deletions`] removed.
 struct wechat_profile::FavoriteDetail | struct { public fields } | One item's details from a batch read. Pass only results the server returned with status 0; any other result leaves the item pending.
 struct wechat_profile::FavoriteDetailsApplied | struct { public fields } | What [`apply_favorite_details`] changed.
@@ -2153,6 +2179,8 @@ variant wechat_profile::DecodeState::Null | - | MISSING DOC
 variant wechat_profile::DecodeState::UnsupportedCompression | - | MISSING DOC
 variant wechat_profile::DecodeState::Utf8 | - | MISSING DOC
 variant wechat_profile::DecodeState::Zstd | - | MISSING DOC
+variant wechat_profile::FavoriteChannelsKind::Live | - | A Channels live stream (`<finderLive>` or `<finderLiveInvite>`).
+variant wechat_profile::FavoriteChannelsKind::Video | - | A Channels post or video (`<finderFeed>` or `<finderMegaVideo>`).
 variant wechat_profile::FavoriteMediaSlot::Data | - | Full data copy (`business/favorite/data/<file_id[0..2]>/<file_id>`).
 variant wechat_profile::FavoriteMediaSlot::Thumb | - | Thumbnail copy (`business/favorite/thumb/<file_id[0..2]>/<file_id>`).
 variant wechat_profile::FavoriteSearchReindex::NoIndex | - | The profile has no search index, or no key for it. The official client creates and fills one at login, so nothing needs doing.

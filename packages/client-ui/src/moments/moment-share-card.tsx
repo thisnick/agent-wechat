@@ -192,7 +192,13 @@ function CompactShareCard({
     return (
       <>
         <div className="moments-editorial-card is-article">
-          <button type="button" className="moments-compact-card is-link moments-compact-trigger" aria-haspopup="dialog" aria-label={title} onClick={() => setReading(true)}>
+          <button
+            type="button"
+            className="moments-compact-card is-link moments-compact-trigger"
+            aria-haspopup="dialog"
+            aria-label={title}
+            onClick={() => setReading(true)}
+          >
             {content}
           </button>
           <div className="moments-article-actions">

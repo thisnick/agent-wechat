@@ -164,7 +164,9 @@ async fn fetch_media_slice(
     };
 
     let send_upstream = |forward_if_range: bool| {
-        let mut builder = http.request(req_method.clone(), url.clone()).bearer_auth(bearer);
+        let mut builder = http
+            .request(req_method.clone(), url.clone())
+            .bearer_auth(bearer);
         if let Some(range) = &effective_range {
             builder = builder.header("range", range);
         }

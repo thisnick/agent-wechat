@@ -230,8 +230,7 @@ impl Core {
         let post = reader.moment(id)?.context(codes::MOMENT_NOT_FOUND)?;
         let own = self.profile_username(account)?;
         let cards = crate::moments_view::cards(&reader, [(id, &post)])?;
-        let moment =
-            crate::moments_view::moment(&post, cards.get(&id), None, None, own.as_deref());
+        let moment = crate::moments_view::moment(&post, cards.get(&id), None, None, own.as_deref());
         let share = moment.share.context(codes::ARTICLE_LINK_REQUIRED)?;
         ensure!(
             matches!(share.kind, MomentShareKind::Article | MomentShareKind::Link),

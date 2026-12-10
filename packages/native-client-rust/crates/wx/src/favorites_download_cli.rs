@@ -216,7 +216,8 @@ pub async fn run_download(r: &Remote, args: FavoriteDownloadArgs) -> Result<Valu
         return finalize_early_result(early, packaging, quality, suggested_filename, &groups);
     }
     let mut stage_dir = None;
-    if let Some(early) = stream_channels_items(r, &mut groups, &mut stage_dir, &initial_dest).await?
+    if let Some(early) =
+        stream_channels_items(r, &mut groups, &mut stage_dir, &initial_dest).await?
     {
         return finalize_early_result(early, packaging, quality, suggested_filename, &groups);
     }

@@ -119,7 +119,7 @@ test("suggestMediaFilename formats Chat, Favorites, and Moments filenames cleanl
   assert.equal(suggestMediaFilename({ kind: "moment", postId: "7700", mediaKind: "video", position: 0, total: 1 }), "moment-7700.mp4");
 
   // Favorites Channels video filenames
-  assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16 }), "favorite-16.mp4");
+  assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16 }), "favorite-channels-16.mp4");
   assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16, fallbackName: "Coastal Fog", contentType: "video/mp4" }), "Coastal Fog.mp4");
   assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16, fallbackName: "clip.mov" }), "clip.mov");
 });

@@ -41,6 +41,35 @@ registerHooks({
   },
 });
 
+const { PullToRefreshIndicator, usePullToRefresh } = await import("../src/pull-to-refresh.tsx");
+
+function PullHarness({ error = null, refreshing = false, onRefresh, onRetry, onAttach }) {
+  const ref = useRef(null);
+  const pull = usePullToRefresh({
+    containerRef: ref,
+    refreshing,
+    onRefresh,
+  });
+  return createElement(
+    "div",
+    {
+      ref(node) {
+        if (node) onAttach(node);
+        ref.current = node;
+      },
+      className: "pull-to-refresh-container",
+    },
+    createElement(PullToRefreshIndicator, {
+      pullDistance: pull.pullDistance,
+      phase: pull.phase,
+      refreshing: pull.refreshing,
+      error,
+      onRetry,
+      retryLabel: "Retry",
+    }),
+  );
+}
+
 function walkNodes(node, predicate, out = []) {
   if (!node) return out;
   if (predicate(node)) out.push(node);
@@ -68,18 +97,9 @@ test("dampedPullDistance and pullProgress enforce deadzone, threshold, and cap",
 
 test("pull gesture state machine requires scrollTop <= 0, rejects horizontal swipes, and triggers only past threshold", () => {
   // Refuses to start when scrolled down, already refreshing, or disabled.
-  assert.deepEqual(
-    startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 5, refreshing: false, disabled: false }),
-    IDLE_PULL_GESTURE,
-  );
-  assert.deepEqual(
-    startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: true, disabled: false }),
-    IDLE_PULL_GESTURE,
-  );
-  assert.deepEqual(
-    startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: false, disabled: true }),
-    IDLE_PULL_GESTURE,
-  );
+  assert.deepEqual(startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 5, refreshing: false, disabled: false }), IDLE_PULL_GESTURE);
+  assert.deepEqual(startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: true, disabled: false }), IDLE_PULL_GESTURE);
+  assert.deepEqual(startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: false, disabled: true }), IDLE_PULL_GESTURE);
 
   // Horizontal swipe cancels gesture without preventing default.
   const started = startPullGesture({ touchId: 1, clientX: 50, clientY: 100, scrollTop: 0, refreshing: false, disabled: false });
@@ -105,9 +125,19 @@ test("pull gesture state machine requires scrollTop <= 0, rejects horizontal swi
 test("mergeRefreshedPage prepends new items, removes head deletions, preserves pages 2+, and respects incomingNext === null", () => {
   const id = (x) => x.id;
   // Two pages already loaded: [A, B, C] (page 1) + [D, E] (page 2), next = "c2".
-  const existing = [{ id: "A", v: 1 }, { id: "B", v: 1 }, { id: "C", v: 1 }, { id: "D", v: 1 }, { id: "E", v: 1 }];
+  const existing = [
+    { id: "A", v: 1 },
+    { id: "B", v: 1 },
+    { id: "C", v: 1 },
+    { id: "D", v: 1 },
+    { id: "E", v: 1 },
+  ];
   // Refresh returns Z (new), A (updated), C (B deleted on page 1), with incomingNext = "c1".
-  const incoming = [{ id: "Z", v: 2 }, { id: "A", v: 2 }, { id: "C", v: 2 }];
+  const incoming = [
+    { id: "Z", v: 2 },
+    { id: "A", v: 2 },
+    { id: "C", v: 2 },
+  ];
   const merged = mergeRefreshedPage(existing, incoming, id, "c2", "c1");
   assert.deepEqual(
     merged.items.map((x) => `${x.id}:${x.v}`),
@@ -116,7 +146,16 @@ test("mergeRefreshedPage prepends new items, removes head deletions, preserves p
   assert.equal(merged.next, "c2");
 
   // Completely disjoint fresh page 1 prepends before existing pages and keeps existingNext.
-  const disjoint = mergeRefreshedPage(existing, [{ id: "X", v: 3 }, { id: "Y", v: 3 }], id, "c2", "c1");
+  const disjoint = mergeRefreshedPage(
+    existing,
+    [
+      { id: "X", v: 3 },
+      { id: "Y", v: 3 },
+    ],
+    id,
+    "c2",
+    "c1",
+  );
   assert.deepEqual(
     disjoint.items.map((x) => x.id),
     ["X", "Y", "A", "B", "C", "D", "E"],
@@ -202,63 +241,42 @@ test("MomentNoticesController refresh preserves already-loaded older pages and e
 
 test("usePullToRefresh fires once on touch pull past threshold and PullToRefreshIndicator renders retry on error", async () => {
   const doc = ensureFakeDom();
-  const { PullToRefreshIndicator, usePullToRefresh } = await import("../src/pull-to-refresh.tsx");
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
 
   const listeners = new Map();
   let scrollTop = 0;
   let refreshCount = 0;
   let releaseRefresh = null;
 
-  function Harness({ error = null, refreshing = false }) {
-    const ref = useRef(null);
-    const pull = usePullToRefresh({
-      containerRef: ref,
-      refreshing,
-      onRefresh: () => {
-        refreshCount += 1;
-        return new Promise((resolve) => {
-          releaseRefresh = resolve;
-        });
+  const handleRefresh = () => {
+    refreshCount += 1;
+    return new Promise((resolve) => {
+      releaseRefresh = resolve;
+    });
+  };
+  const handleRetry = () => {
+    refreshCount += 1;
+  };
+  const handleAttach = (node) => {
+    Object.defineProperty(node, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value) => {
+        scrollTop = value;
       },
     });
-    return createElement(
-      "div",
-      {
-        ref(node) {
-          if (node) {
-            Object.defineProperty(node, "scrollTop", {
-              configurable: true,
-              get: () => scrollTop,
-              set: (value) => {
-                scrollTop = value;
-              },
-            });
-            node.addEventListener = (type, fn) => listeners.set(type, fn);
-            node.removeEventListener = (type) => listeners.delete(type);
-          }
-          ref.current = node;
-        },
-        className: "pull-to-refresh-container",
-      },
-      createElement(PullToRefreshIndicator, {
-        pullDistance: pull.pullDistance,
-        phase: pull.phase,
-        refreshing: pull.refreshing,
-        error,
-        onRetry: () => {
-          refreshCount += 1;
-        },
-        retryLabel: "Retry",
-      }),
-    );
-  }
+    node.addEventListener = (type, fn) => listeners.set(type, fn);
+    node.removeEventListener = (type) => listeners.delete(type);
+  };
 
   const host = doc.createElement("div");
   doc.body.appendChild(host);
   const root = createRoot(host);
 
   await act(async () => {
-    root.render(createElement(Harness));
+    root.render(createElement(PullHarness, { onRefresh: handleRefresh, onRetry: handleRetry, onAttach: handleAttach }));
   });
 
   // Pull past threshold from scrollTop === 0 triggers one refresh.
@@ -297,7 +315,7 @@ test("usePullToRefresh fires once on touch pull past threshold and PullToRefresh
 
   // Render error state with Retry button.
   await act(async () => {
-    root.render(createElement(Harness, { error: "Refresh failed" }));
+    root.render(createElement(PullHarness, { error: "Refresh failed", onRefresh: handleRefresh, onRetry: handleRetry, onAttach: handleAttach }));
   });
   assert.equal(findByClass(host, "pull-to-refresh-error").length, 1);
   assert.equal(findByClass(host, "infinite-scroll-retry").length, 1);

@@ -67,7 +67,7 @@ export function usePullToRefresh({ containerRef, refreshing, disabled = false, o
         return;
       }
       const target = event.target;
-      if (target instanceof Element && target.closest(IGNORED_TARGET_SELECTOR)) {
+      if (target instanceof Element && typeof target.closest === "function" && target.closest(IGNORED_TARGET_SELECTOR)) {
         updateGesture(IDLE_PULL_GESTURE);
         return;
       }

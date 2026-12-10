@@ -195,7 +195,9 @@ mod tests {
         assert!(html.contains("id=\"js_content\""));
         assert!(html.contains("https://pictures.simulator.invalid/article/ridge.png"));
         assert!(!html.contains("{PICTURES}"));
-        let moment_page = fetch(&format!("https://{HOST}/s?__biz=sim&mid=1&idx=1&sn=article1"));
+        let moment_page = fetch(&format!(
+            "https://{HOST}/s?__biz=sim&mid=1&idx=1&sn=article1"
+        ));
         assert_eq!(moment_page.status, 200);
         assert!(String::from_utf8(moment_page.body)
             .unwrap()

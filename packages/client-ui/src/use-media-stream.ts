@@ -155,11 +155,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
  * Compute how long to wait before proactively renewing a short-lived media ticket.
  * Returns `null` when `expiresAt` is absent or unparseable.
  */
-export function computeTicketRenewalDelayMs(
-  expiresAt: string | null | undefined,
-  nowMs = Date.now(),
-  leadMs = DEFAULT_TICKET_RENEW_LEAD_MS,
-): number | null {
+export function computeTicketRenewalDelayMs(expiresAt: string | null | undefined, nowMs = Date.now(), leadMs = DEFAULT_TICKET_RENEW_LEAD_MS): number | null {
   if (!expiresAt) return null;
   const expiryMs = Date.parse(expiresAt);
   if (!Number.isFinite(expiryMs)) return null;

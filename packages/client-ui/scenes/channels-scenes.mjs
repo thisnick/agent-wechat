@@ -307,7 +307,9 @@ export const channelsScenes = [
       await page.evaluate((hash) => {
         location.hash = hash;
       }, chatHash);
-      await expect(page.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" }).locator(".shared-link-art img")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" }).locator(".shared-link-art img"),
+      ).toBeVisible();
       await expect(page.locator(".shared-link-art-failed")).toBeVisible();
       await expect(page.locator(".summary-channels-live")).toBeVisible();
     },

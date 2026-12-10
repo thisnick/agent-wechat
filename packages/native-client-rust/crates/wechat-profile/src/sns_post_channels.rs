@@ -87,8 +87,7 @@ impl MomentChannelsPost {
         ) {
             return None;
         }
-        let extracted =
-            extract_video_media(c, content_type == MOMENT_CONTENT_CHANNELS_MEGA_VIDEO);
+        let extracted = extract_video_media(c, content_type == MOMENT_CONTENT_CHANNELS_MEGA_VIDEO);
         if extracted.cover_url.is_empty()
             && extracted.width == 0
             && extracted.height == 0
