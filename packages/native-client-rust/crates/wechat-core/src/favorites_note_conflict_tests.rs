@@ -958,8 +958,21 @@ async fn editing_original_with_different_text_after_conflict_works_normally() {
     assert_eq!(server.edits().len(), 2);
     assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
     assert!(stored(&core).content.contains("merged text"));
-    // The earlier conflict record stays intact until its 1-hour expiry.
-    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
+    // An applied edit ends the earlier conflict: its record is gone.
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+
+    // Editing back to the text that once conflicted changes the note (X -> Y
+    // -> X) instead of returning the old copy.
+    let third = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap();
+    assert_eq!(
+        (third.outcome, third.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::Applied, None)
+    );
+    assert_eq!(server.edits().len(), 3);
+    assert!(stored(&core).content.contains("conflicting draft"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

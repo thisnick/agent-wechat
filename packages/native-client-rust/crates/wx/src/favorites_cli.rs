@@ -40,7 +40,7 @@ pub enum FavoriteCommand {
     Set {
         /// Favorite ID from favorites list.
         id: u32,
-        /// Replace the note's text with this, as WeChat's note editor saves an edit: each line is a paragraph. Only a note of text can be edited, and not together with tags.
+        /// Replace the note's text with this, as WeChat's note editor saves an edit: each line is a paragraph. Only a note of text can be edited, and not together with tags. Exit 0 also covers outcome conflict_copy, where the note changed elsewhere and the text was saved as a new note instead: check outcome.
         #[arg(long, conflicts_with_all = ["add_tags", "remove_tags"])]
         note: Option<String>,
         /// Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more.

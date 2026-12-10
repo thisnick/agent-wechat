@@ -62,6 +62,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_media_upload_failed", StatusCode::BAD_GATEWAY),
     // Only a note's text can be edited; this favorite is not a note.
     ("favorite_not_a_note", StatusCode::BAD_REQUEST),
+    ("favorite_note_conflict_unsaved", StatusCode::CONFLICT),
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
     // WeChat asked for a security check on the phone before returning details.

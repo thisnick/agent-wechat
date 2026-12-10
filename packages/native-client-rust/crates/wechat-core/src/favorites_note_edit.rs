@@ -435,16 +435,27 @@ impl Core {
         );
         if !reply.applied() && !own_edit {
             if reply.ret == EDIT_VERSION_CONFLICT {
-                return self.create_conflict_copy_step(
-                    account,
-                    call,
-                    id,
-                    &original_title,
-                    &edit,
-                    &identity.body_full_md5,
-                    write,
-                    sent,
-                );
+                // The note changed elsewhere. A failure while saving the copy
+                // must still say so: a blind retry would refresh the note and
+                // overwrite that change.
+                return self
+                    .create_conflict_copy_step(
+                        account,
+                        call,
+                        id,
+                        &original_title,
+                        &edit,
+                        &identity.body_full_md5,
+                        write,
+                        sent,
+                    )
+                    .map_err(|error| {
+                        if authentication_required(&error) {
+                            error
+                        } else {
+                            error.context(codes::FAVORITE_NOTE_CONFLICT_UNSAVED)
+                        }
+                    });
             }
             let mut change = note_outcome(id, FavoriteNoteChangeOutcome::Refused);
             change.service_code = Some(reply.ret);
@@ -468,6 +479,10 @@ impl Core {
                     Ok(())
                 }),
         );
+        // An applied edit ends every earlier conflict of this note: a later
+        // edit back to a text that once conflicted must change the note, not
+        // return that old copy.
+        conflict::record::clear_for_note(&self.store, account, id)?;
         Ok(EditStep::Done(change))
     }
 
