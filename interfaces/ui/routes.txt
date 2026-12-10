@@ -17,5 +17,8 @@ route /{server}/{account}/favorites/new | params server, account | The editor fo
 route /{server}/{account}/favorites/{favorite} | params server, account, favorite | One saved favorite with its details and tags.
 route /{server}/{account}/login | params server, account | Sign in to one account with a QR code.
 route /{server}/{account}/minimized | params server, account | Folded chats inside Minimized Groups for one account.
+route /{server}/{account}/moments | params server, account | The Moments feed for an account.
+route /{server}/{account}/moments/album/{username} | params server, account, username | One person's Moments album, including the account's own album.
+route /{server}/{account}/moments/{postId} | params server, account, postId | One Moments post with its media, likes and comments.
 route /{server}/{account}/new-chat | params server, account | The dialog for starting a conversation or creating a group.
 route /{server}/{account}/settings | params server, account | Settings for the app, the hub and the account.

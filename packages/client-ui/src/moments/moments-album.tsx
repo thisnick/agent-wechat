@@ -1,0 +1,242 @@
+import type { Moment, NativeContact } from "@agent-wechat/shared";
+import { AlertCircle, Camera, Images, MessageSquare, Play } from "lucide-react";
+import { useState } from "react";
+import { HubAvatar } from "../avatars.tsx";
+import type { Connection } from "../connection.ts";
+import { emojiText } from "../emoji-text.ts";
+import { t } from "../i18n.ts";
+import type { Account } from "../session.ts";
+import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
+import { MomentMediaTile } from "./moment-media.tsx";
+import { MomentPostCard } from "./moment-post-card.tsx";
+import { MomentsTopbar } from "./moments-topbar.tsx";
+import { useMomentsList } from "./use-moments-data.ts";
+
+/** Own Album (with Grid/Feed toggle) and Friend Album (with Message button and server notice). */
+export function MomentsAlbum({
+  connection,
+  accountId,
+  username,
+  contacts,
+  account,
+  onOpenFeed,
+  onOpenOwnAlbum,
+  onOpenAlbum,
+  onOpenDetail,
+  onOpenChat,
+}: {
+  connection: Connection;
+  accountId: string;
+  username: string;
+  contacts: readonly NativeContact[];
+  account: Account | undefined;
+  onOpenFeed: () => void;
+  onOpenOwnAlbum: () => void;
+  onOpenAlbum: (author: string) => void;
+  onOpenDetail: (postId: string) => void;
+  onOpenChat: (threadId: string) => void;
+}) {
+  const isOwnAlbum = Boolean(account?.ownUsername) && username === account?.ownUsername;
+  const [viewMode, setViewMode] = useState<"grid" | "feed">("grid");
+  const list = useMomentsList(connection, accountId, username);
+
+  const contact = contacts.find((item) => item.id === username || item.username === username);
+  const authorName = resolveMomentAuthor(username, list.items[0]?.authorName, contacts, account);
+  const subtitle = isOwnAlbum
+    ? list.loading && list.items.length === 0
+      ? ""
+      : t("moments.albumPostCount", { count: list.items.length })
+    : contact?.signature?.trim() || (list.items.length > 0 ? t("moments.albumPostCount", { count: list.items.length }) : "");
+
+  const effectiveMode = isOwnAlbum ? viewMode : "feed";
+  const monthGroups = effectiveMode === "grid" ? groupMomentsByMonth(list.items) : [];
+
+  return (
+    <div className="moments-view">
+      <MomentsTopbar
+        mode={
+          isOwnAlbum
+            ? {
+                kind: "tabs",
+                active: "album",
+                canOpenAlbum: Boolean(account?.ownUsername),
+                onOpenFeed,
+                onOpenOwnAlbum,
+              }
+            : {
+                kind: "back",
+                title: authorName,
+                onBack: onOpenFeed,
+              }
+        }
+        refreshing={list.refreshing}
+        onRefresh={list.refresh}
+      />
+
+      <div className="moments-scroll">
+        <div className="moments-column">
+          <section className="moments-album-banner" aria-label={authorName}>
+            <div className="moments-album-identity">
+              <span className="moments-album-avatar">
+                <HubAvatar connection={connection} account={accountId} username={username} name={authorName} />
+              </span>
+              <div className="moments-album-copy">
+                <h2>{emojiText(authorName)}</h2>
+                {subtitle && <p>{emojiText(subtitle)}</p>}
+              </div>
+            </div>
+            <div className="moments-album-actions">
+              {isOwnAlbum ? (
+                <fieldset className="moments-segmented" aria-label={t("moments.albumViewMode")}>
+                  <button
+                    type="button"
+                    className={`moments-segmented-btn${viewMode === "grid" ? " is-active" : ""}`}
+                    aria-pressed={viewMode === "grid"}
+                    onClick={() => setViewMode("grid")}
+                  >
+                    {t("moments.gridView")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`moments-segmented-btn${viewMode === "feed" ? " is-active" : ""}`}
+                    aria-pressed={viewMode === "feed"}
+                    onClick={() => setViewMode("feed")}
+                  >
+                    {t("moments.feedView")}
+                  </button>
+                </fieldset>
+              ) : (
+                <button type="button" className="moments-message-btn" onClick={() => onOpenChat(username)}>
+                  <MessageSquare size={15} strokeWidth={1.8} aria-hidden="true" />
+                  {t("moments.message")}
+                </button>
+              )}
+            </div>
+          </section>
+
+          {list.error && list.items.length > 0 && (
+            <div className="moments-banner-error" role="alert">
+              <AlertCircle size={15} aria-hidden="true" />
+              <span>{list.error}</span>
+              <button type="button" className="moments-retry-btn" onClick={list.refresh}>
+                {t("moments.retry")}
+              </button>
+            </div>
+          )}
+
+          {list.loading && list.items.length === 0 ? (
+            <div className="moments-skeleton-list" role="status" aria-label={t("moments.loading")}>
+              <div className="moments-skeleton-card" />
+              <div className="moments-skeleton-card" />
+            </div>
+          ) : list.error && list.items.length === 0 ? (
+            <div className="moments-state-card" role="alert">
+              <AlertCircle size={24} strokeWidth={1.6} aria-hidden="true" />
+              <h2>{t("moments.loadErrorTitle")}</h2>
+              <p>{list.error}</p>
+              <button type="button" className="moments-btn-primary" onClick={list.refresh}>
+                {t("moments.retry")}
+              </button>
+            </div>
+          ) : list.items.length === 0 ? (
+            <div className="moments-state-card">
+              <Camera size={26} strokeWidth={1.5} aria-hidden="true" />
+              <h2>{t("moments.emptyTitle")}</h2>
+              <p>{isOwnAlbum ? t("moments.emptyOwnAlbum") : t("moments.emptyFriendAlbum")}</p>
+            </div>
+          ) : effectiveMode === "grid" ? (
+            <div className="moments-album-months">
+              {monthGroups.map((group) => (
+                <section key={group.key} className="moments-month-group">
+                  <h3 className="moments-month-heading">{group.label}</h3>
+                  <div className="moments-album-grid">
+                    {group.items.map((post) => (
+                      <AlbumGridTile key={post.id} connection={connection} accountId={accountId} post={post} onOpenDetail={onOpenDetail} />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="moments-feed-list">
+              {list.items.map((post) => (
+                <MomentPostCard
+                  key={post.id}
+                  connection={connection}
+                  accountId={accountId}
+                  post={post}
+                  contacts={contacts}
+                  account={account}
+                  mode="feed"
+                  onOpenAlbum={onOpenAlbum}
+                  onOpenDetail={onOpenDetail}
+                  onPostUpdated={list.updatePost}
+                  onReloadPost={() => void list.refreshPost(post.id)}
+                />
+              ))}
+            </div>
+          )}
+
+          {list.next && (
+            <div className="moments-load-more-wrap">
+              <button type="button" className="moments-load-more" disabled={list.loadingMore} onClick={list.loadMore}>
+                {list.loadingMore ? t("moments.loadingOlder") : t("moments.loadOlder")}
+              </button>
+            </div>
+          )}
+
+          {list.notice && (
+            <footer className="moments-album-notice" role="note">
+              {list.notice}
+            </footer>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AlbumGridTile({
+  connection,
+  accountId,
+  post,
+  onOpenDetail,
+}: {
+  connection: Connection;
+  accountId: string;
+  post: Moment;
+  onOpenDetail: (postId: string) => void;
+}) {
+  const cover = post.media[0];
+  const duration = post.kind === "video" ? formatMomentDuration(cover?.durationSeconds) : "";
+  const snippet = post.text.trim() || post.share?.title.trim() || t("moments.unsupportedPost");
+
+  return (
+    <button
+      type="button"
+      className={`moments-grid-tile${cover ? "" : " is-text"}`}
+      aria-label={t("moments.openPostLabel")}
+      onClick={() => onOpenDetail(post.id)}
+    >
+      {cover ? (
+        <>
+          <MomentMediaTile connection={connection} account={accountId} postId={post.id} index={cover.index} variant="thumb" alt="" />
+          {post.kind === "images" && post.media.length > 1 && (
+            <span className="moments-grid-badge" aria-hidden="true">
+              <Images size={11} strokeWidth={1.9} />
+              {post.media.length}
+            </span>
+          )}
+          {post.kind === "video" && (
+            <span className="moments-grid-badge" aria-hidden="true">
+              <Play size={10} fill="currentColor" strokeWidth={1.6} />
+              {duration}
+            </span>
+          )}
+        </>
+      ) : (
+        <span className="moments-grid-snippet">{emojiText(snippet)}</span>
+      )}
+    </button>
+  );
+}

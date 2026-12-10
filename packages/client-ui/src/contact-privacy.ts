@@ -8,6 +8,7 @@ import {
   type NativeOperation,
 } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
+import { t } from "./i18n.ts";
 
 export type ContactPrivacy = NativeContactPrivacySettings;
 /**

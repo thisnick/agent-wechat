@@ -1,0 +1,69 @@
+import { ArrowLeft, RefreshCw } from "lucide-react";
+import { emojiText } from "../emoji-text.ts";
+import { t } from "../i18n.ts";
+
+export type MomentsTopbarMode =
+  | {
+      kind: "tabs";
+      active: "feed" | "album";
+      canOpenAlbum: boolean;
+      onOpenFeed: () => void;
+      onOpenOwnAlbum: () => void;
+    }
+  | {
+      kind: "back";
+      title: string;
+      onBack: () => void;
+    };
+
+/** Sticky header shared across the Moments feed, albums, and post detail views. */
+export function MomentsTopbar({ mode, refreshing, onRefresh }: { mode: MomentsTopbarMode; refreshing: boolean; onRefresh: () => void }) {
+  return (
+    <header className="moments-topbar">
+      <div className="moments-topbar-left">
+        {mode.kind === "back" ? (
+          <>
+            <button type="button" className="moments-icon-btn" aria-label={t("moments.back")} onClick={mode.onBack}>
+              <ArrowLeft size={18} strokeWidth={1.8} />
+            </button>
+            <h1 className="moments-topbar-title">{emojiText(mode.title)}</h1>
+          </>
+        ) : (
+          <>
+            <h1 className="moments-topbar-title">{t("moments.title")}</h1>
+            <nav className="moments-tabs" aria-label={t("moments.sections")}>
+              <button
+                type="button"
+                className={`moments-tab${mode.active === "feed" ? " is-active" : ""}`}
+                aria-current={mode.active === "feed" ? "page" : undefined}
+                onClick={mode.onOpenFeed}
+              >
+                {t("moments.feedTab")}
+              </button>
+              <button
+                type="button"
+                className={`moments-tab${mode.active === "album" ? " is-active" : ""}`}
+                aria-current={mode.active === "album" ? "page" : undefined}
+                disabled={!mode.canOpenAlbum}
+                onClick={mode.onOpenOwnAlbum}
+              >
+                {t("moments.myAlbumTab")}
+              </button>
+            </nav>
+          </>
+        )}
+      </div>
+      <div className="moments-topbar-right">
+        <button
+          type="button"
+          className={`moments-icon-btn${refreshing ? " is-spinning" : ""}`}
+          aria-label={t("moments.refresh")}
+          disabled={refreshing}
+          onClick={onRefresh}
+        >
+          <RefreshCw size={16} strokeWidth={1.8} />
+        </button>
+      </div>
+    </header>
+  );
+}

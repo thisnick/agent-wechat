@@ -93,7 +93,7 @@ function homeRoute(connection: Connection, accounts: Account[]): Exclude<Route, 
   const returning = accounts.find((account) => account.id === last && account.authenticated === true);
   if (!returning) return { name: "accounts", server };
   const section = connection.cache.view(returning.id).section;
-  const name = section === "contacts" ? "contacts" : section === "favorites" ? "favorites" : "chats";
+  const name = section === "contacts" ? "contacts" : section === "favorites" ? "favorites" : section === "moments" ? "moments" : "chats";
   return { name, server, account: returning.id };
 }
 function App() {
@@ -447,7 +447,6 @@ function Chats({
   const { session, simulator } = connection,
     state = useSyncExternalStore(session.subscribe, session.snapshot);
   const [focusTroubleshoot, setFocusTroubleshoot] = useState(false);
-  const savedView = state.account ? connection.cache.view(state.account) : {};
   const [query] = useState("");
   const [omniScope, setOmniScope] = useState<string | null>(null);
   const [requestSelection, setRequestSelection] = useState<RequestSelection | null>(null);
@@ -521,20 +520,16 @@ function Chats({
   const lastView = useRef<ViewRoute>({ name: "chats", ...here });
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
+  const section: "chats" | "contacts" | "favorites" | "moments" =
+    view.name === "moments" || view.name === "moment-album" || view.name === "moment-detail"
+      ? "moments"
+      : view.name === "contacts" || view.name === "friend-requests" || view.name === "contact-labels"
+        ? "contacts"
+        : view.name === "favorites" || view.name === "favorite" || view.name === "favorite-new"
+          ? "favorites"
+          : "chats";
   const callSplitActive =
-    callStageOpen &&
-    callSplitChat &&
-    view.name !== "friend-requests" &&
-    view.name !== "contact-labels" &&
-    view.name !== "favorites" &&
-    view.name !== "favorite" &&
-    view.name !== "favorite-new";
-  const section: "chats" | "contacts" | "favorites" =
-    view.name === "contacts" || view.name === "friend-requests" || view.name === "contact-labels"
-      ? "contacts"
-      : view.name === "favorites" || view.name === "favorite" || view.name === "favorite-new"
-        ? "favorites"
-        : "chats";
+    callStageOpen && callSplitChat && view.name !== "friend-requests" && view.name !== "contact-labels" && section !== "favorites" && section !== "moments";
   const contactLabels = useContactLabels(connection, state.account, section === "contacts");
   const minimized = useMinimizedSidebar({ view, section: section === "contacts" ? "contacts" : "chats", account: state.account, connection, here, listRoute });
   const selectedFavoriteId = view.name === "favorite" ? parseFavoriteRouteId(view.favorite) : null;
@@ -545,7 +540,13 @@ function Chats({
     selectedId: selectedFavoriteId,
   });
   const routeThread = "thread" in view ? view.thread : null;
-  const mobile = routeThread !== null || view.name === "friend-requests" || view.name === "contact-labels" || view.name === "favorite" || view.name === "favorite-new";
+  const mobile =
+    routeThread !== null ||
+    view.name === "friend-requests" ||
+    view.name === "contact-labels" ||
+    view.name === "favorite" ||
+    view.name === "favorite-new" ||
+    section === "moments";
   const details = view.name === "info";
   const settings = route.name === "settings";
   useEffect(() => {
@@ -921,7 +922,13 @@ function Chats({
   const effectiveCallSplitWidth = clampSplitChatWidth(callSplitWidth, typeof window !== "undefined" ? window.innerWidth : 1280);
   const toggleCallSplitChat = () => {
     if (!callSplitActive && callTargetThreadId) {
-      if (state.selected !== callTargetThreadId || view.name === "friend-requests" || view.name === "contact-labels" || section === "favorites") {
+      if (
+        state.selected !== callTargetThreadId ||
+        view.name === "friend-requests" ||
+        view.name === "contact-labels" ||
+        section === "favorites" ||
+        section === "moments"
+      ) {
         select(callTargetThreadId);
       }
       setCallSplitChat(true);
@@ -954,12 +961,11 @@ function Chats({
           here={here}
           selectedId={selectedFavoriteId}
           favorites={favorites}
-        contactLabels={contactLabels}
           localHubBanner={localHubBanner}
           localHubStatus={localHubStatus}
           setFocusTroubleshoot={setFocusTroubleshoot}
         />
-      ) : (
+      ) : section !== "moments" ? (
         <ChatsSidebar
           connection={connection}
           state={state}
@@ -992,7 +998,7 @@ function Chats({
           localHubStatus={localHubStatus}
           setFocusTroubleshoot={setFocusTroubleshoot}
         />
-      )}
+      ) : null}
       {callController && state.account && ownedCall && callStageOpen && (
         <CallStage
           connection={connection}
@@ -1035,6 +1041,7 @@ function Chats({
         selectedThread={selectedThread}
         selectedName={selectedName}
         name={name}
+        select={select}
         active={active}
         leftGroup={leftGroup}
         localHubBanner={localHubBanner}
@@ -1046,6 +1053,7 @@ function Chats({
         requests={requests}
         setRequestSelection={setRequestSelection}
         favorites={favorites}
+        contactLabels={contactLabels}
         callController={callController}
         callSplitActive={callSplitActive}
         closeCallSplitChat={closeCallSplitChat}
@@ -1093,7 +1101,6 @@ function Chats({
         setMentionOpen={setMentionOpen}
         mentionProblems={mentionProblems}
         setMentionProblems={setMentionProblems}
-        setShareCardTarget={setShareCardTarget}
         openContactCard={openContactCard}
         openMessageSenderCard={openMessageSenderCard}
       />

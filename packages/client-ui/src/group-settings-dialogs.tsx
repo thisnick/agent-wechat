@@ -42,6 +42,8 @@ function groupLabel(action: GroupAction["action"]): string {
       return t("groupSettings.notifications");
     case "pin":
       return t("groupSettings.pinChat");
+    case "fold":
+      return t("threadFold.minimizeGroup");
   }
 }
 

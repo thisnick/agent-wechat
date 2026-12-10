@@ -21,6 +21,9 @@ export type RouteName =
   | "favorites"
   | "favorite-new"
   | "favorite"
+  | "moments"
+  | "moment-album"
+  | "moment-detail"
   | "new-chat"
   | "settings";
 
@@ -40,6 +43,9 @@ export type Route =
   | { name: "favorites"; server: string; account: string }
   | { name: "favorite-new"; server: string; account: string }
   | { name: "favorite"; server: string; account: string; favorite: string }
+  | { name: "moments"; server: string; account: string }
+  | { name: "moment-album"; server: string; account: string; username: string }
+  | { name: "moment-detail"; server: string; account: string; postId: string }
   | { name: "new-chat"; server: string; account: string }
   | { name: "settings"; server: string; account: string };
 
@@ -132,6 +138,21 @@ export const routeTable: readonly RouteEntry[] = [
     pattern: "/{server}/{account}/favorites/{favorite}",
     name: "favorite",
     description: "One saved favorite with its details and tags.",
+  },
+  {
+    pattern: "/{server}/{account}/moments",
+    name: "moments",
+    description: "The Moments feed for an account.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/album/{username}",
+    name: "moment-album",
+    description: "One person's Moments album, including the account's own album.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/{postId}",
+    name: "moment-detail",
+    description: "One Moments post with its media, likes and comments.",
   },
   {
     pattern: "/{server}/{account}/new-chat",

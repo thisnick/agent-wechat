@@ -7,7 +7,7 @@ import { ChatBanners } from "./chat-banners.tsx";
 import { ChatComposer } from "./chat-composer.tsx";
 import { ChatHeader } from "./chat-header.tsx";
 import type { Connection } from "./connection.ts";
-import type { ContactCardDraft, ShareCardTarget } from "./contact-card-helpers.ts";
+import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { StickerDraft } from "./stickers.tsx";
 import { ContactLabelsView } from "./contact-labels-view.tsx";
 import type { useContactLabels } from "./contact-labels-queries.ts";
@@ -21,6 +21,7 @@ import { ForwardContext } from "./forward-context.ts";
 import { t } from "./i18n.ts";
 import type { MentionToken } from "./mentions.ts";
 import type { useMessageSelection } from "./message-selection.ts";
+import { MomentsWorkspace } from "./moments/moments-workspace.tsx";
 import { PhotoViewer } from "./photo-viewer.tsx";
 import { canReply } from "./reply.ts";
 import { ReplyContext } from "./reply-context.ts";
@@ -46,6 +47,7 @@ export type ShellWorkspaceProps = {
   selectedThread: NativeThread | undefined;
   selectedName: string;
   name: (id: string) => string;
+  select: (id: string, history?: "push" | "replace", open?: boolean, keepMinimized?: boolean) => void;
   active: boolean;
   leftGroup: boolean;
   localHubBanner: string | null;
@@ -105,7 +107,6 @@ export type ShellWorkspaceProps = {
   setMentionOpen: Dispatch<SetStateAction<number>>;
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
-  setShareCardTarget: (target: ShareCardTarget | null) => void;
   openContactCard: (contact: ContactCardTarget) => void;
   openMessageSenderCard: (senderId: string, groupId?: string) => void;
 };
@@ -128,6 +129,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     selectedThread,
     selectedName,
     name,
+    select,
     active,
     leftGroup,
     localHubBanner,
@@ -187,10 +189,35 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     setMentionOpen,
     mentionProblems,
     setMentionProblems,
-    setShareCardTarget,
     openContactCard,
     openMessageSenderCard,
   } = props;
+
+  if (view.name === "moments" || view.name === "moment-album" || view.name === "moment-detail") {
+    return (
+      <MomentsWorkspace
+        connection={connection}
+        state={state}
+        account={account}
+        here={here}
+        view={view}
+        onOpenChat={(threadId) => select(threadId, "push", false)}
+      />
+    );
+  }
+
+  if (view.name === "contact-labels" && state.account) {
+    return (
+      <ContactLabelsView
+        connection={connection}
+        account={state.account}
+        contacts={state.contacts}
+        labelsState={contactLabels}
+        onOpenContact={openContactCard}
+        back={() => router.push({ name: "contacts", ...here })}
+      />
+    );
+  }
 
   if (view.name === "friend-requests" && state.account) {
     return (

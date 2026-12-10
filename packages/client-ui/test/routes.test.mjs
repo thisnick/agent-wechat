@@ -18,6 +18,9 @@ const samples = {
   favorites: { server: "hub-1", account: "account-1" },
   "favorite-new": { server: "hub-1", account: "account-1" },
   favorite: { server: "hub-1", account: "account-1", favorite: "1001" },
+  moments: { server: "hub-1", account: "account-1" },
+  "moment-album": { server: "hub-1", account: "account-1", username: "wxid_mei" },
+  "moment-detail": { server: "hub-1", account: "account-1", postId: "900001" },
   "new-chat": { server: "hub-1", account: "account-1" },
   settings: { server: "hub-1", account: "account-1" },
 };
@@ -48,6 +51,9 @@ test("addresses follow the published patterns", () => {
   assert.equal(formatRoute({ name: "favorites", server: "s", account: "a" }), "#/s/a/favorites");
   assert.equal(formatRoute({ name: "favorite-new", server: "s", account: "a" }), "#/s/a/favorites/new");
   assert.equal(formatRoute({ name: "favorite", server: "s", account: "a", favorite: "42" }), "#/s/a/favorites/42");
+  assert.equal(formatRoute({ name: "moments", server: "s", account: "a" }), "#/s/a/moments");
+  assert.equal(formatRoute({ name: "moment-album", server: "s", account: "a", username: "u" }), "#/s/a/moments/album/u");
+  assert.equal(formatRoute({ name: "moment-detail", server: "s", account: "a", postId: "p" }), "#/s/a/moments/p");
   assert.equal(formatRoute({ name: "new-chat", server: "s", account: "a" }), "#/s/a/new-chat");
   assert.equal(formatRoute({ name: "settings", server: "s", account: "a" }), "#/s/a/settings");
 });
@@ -73,6 +79,8 @@ test("an identifier named like a route word is still an identifier", () => {
   assert.deepEqual(parseRoute("#/s/a/chats/chats/info"), { name: "info", server: "s", account: "a", thread: "chats" });
   assert.deepEqual(parseRoute("#/s/a/favorites/new"), { name: "favorite-new", server: "s", account: "a" });
   assert.deepEqual(parseRoute("#/s/a/favorites/1001"), { name: "favorite", server: "s", account: "a", favorite: "1001" });
+  assert.deepEqual(parseRoute("#/s/a/moments/album/sim_mei"), { name: "moment-album", server: "s", account: "a", username: "sim_mei" });
+  assert.deepEqual(parseRoute("#/s/a/moments/90001"), { name: "moment-detail", server: "s", account: "a", postId: "90001" });
 });
 
 test("a trailing slash is ignored and the leading # is optional", () => {
@@ -151,7 +159,11 @@ test("route kinds separate account routes, signed-in routes and full views", () 
     "favorites",
     "favorite-new",
     "favorite",
-  ])
+    "moments",
+    "moment-album",
+    "moment-detail",
+  ]) {
     assert.deepEqual(kinds(name), [true, true, true], name);
+  }
   assert.equal(isAccountRoute(null), false);
 });

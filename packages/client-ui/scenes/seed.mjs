@@ -322,6 +322,52 @@ export function seeder(stack, { templates } = {}) {
       );
       return { items: page.items, tags: tagList.tags };
     },
+    /** Publishes a synthetic Moments post (plain text, photos, video, or shared card) and returns its decimal ID. */
+    async momentPost({ author, text = "", notify = true, location, media, share, contentStyle } = {}) {
+      const result = await stack.control({
+        op: "moment_post",
+        account: ACCOUNT.id,
+        ...(author ? { author } : {}),
+        text,
+        notify,
+        ...(location ? { location } : {}),
+        ...(media ? { media } : {}),
+        ...(share ? { share } : {}),
+        ...(contentStyle !== undefined ? { content_style: contentStyle } : {}),
+      });
+      return result.id;
+    },
+    /** Adds a contact's like, comment, threaded reply, or comment deletion to a Moments post. */
+    async momentAction({ post, from, kind, text, comment, replyTo, imageCount, stickerCount, notify = true }) {
+      return stack.control({
+        op: "moment_action",
+        account: ACCOUNT.id,
+        post,
+        from,
+        kind,
+        ...(text !== undefined ? { text } : {}),
+        ...(comment !== undefined ? { comment } : {}),
+        ...(replyTo !== undefined ? { reply_to: replyTo } : {}),
+        ...(imageCount !== undefined ? { image_count: imageCount } : {}),
+        ...(stickerCount !== undefined ? { sticker_count: stickerCount } : {}),
+        notify,
+      });
+    },
+    /** Sets the album visibility notice returned on the final page of `author`'s Moments album. */
+    momentAlbumNotice: (author, notice) => stack.control({ op: "moment_album_notice", account: ACCOUNT.id, author, notice }),
+    /** Likes a Moments post as the signed-in account through the hub API. */
+    likeMoment: (postId) => client.likeMoment(ACCOUNT.id, postId),
+    /** Comments on a Moments post as the signed-in account through the hub API and waits until committed. */
+    async commentMoment(postId, text, replyTo) {
+      const op = await client.commentMoment(ACCOUNT.id, postId, { text, ...(replyTo ? { replyTo } : {}) }, key("moment-comment"));
+      const done = await until(
+        "the Moments comment to commit",
+        () => client.operation(ACCOUNT.id, op.id),
+        (current) => ["succeeded", "failed", "rejected", "cancelled", "needs_review"].includes(current.state),
+      );
+      if (done.state !== "succeeded") throw new Error(`Moment comment ${done.state}`);
+      return done.result?.commentId ?? null;
+    },
   };
   return sim;
 }

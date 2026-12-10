@@ -415,6 +415,8 @@ impl Upstream for SimulatorUpstream {
                 client_id: comment.client_id.clone(),
                 text: (comment.kind == moments::CommentKind::Comment)
                     .then(|| comment.content.clone()),
+                reply_comment_id: comment.reply.as_ref().map(|r| r.comment_id),
+                reply_username: comment.reply.as_ref().map(|r| r.username.clone()),
             },
             MomentsRequest::ObjectOp(id, moments::ObjectOp::Delete) => {
                 MomentsRpc::DeletePost { id: *id }
@@ -476,6 +478,23 @@ impl Upstream for SimulatorUpstream {
     ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
         self.validate_state(state)?;
         crate::article_fixture::authorize(request)
+    }
+    fn simulator_moment_media(
+        &self,
+        state: &mut AccountState,
+        source: &wechat_protocol::moments::SnsMediaSource,
+        variant: wechat_profile::MomentMediaVariant,
+    ) -> Result<Option<Vec<u8>>> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let encoded: String = self.rpc(&Request::Moments {
+            session: self.session(state)?,
+            request: MomentsRpc::Media {
+                url: source.url.clone(),
+                thumb: variant == wechat_profile::MomentMediaVariant::Thumb,
+                video: variant == wechat_profile::MomentMediaVariant::Video,
+            },
+        })?;
+        Ok(Some(STANDARD.decode(encoded)?))
     }
     fn download_sticker(
         &self,

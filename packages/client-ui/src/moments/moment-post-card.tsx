@@ -1,0 +1,310 @@
+import type { Moment, NativeContact } from "@agent-wechat/shared";
+import { AlertCircle, Heart, MapPin, MessageCircle, MoreHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { HubAvatar } from "../avatars.tsx";
+import type { Connection } from "../connection.ts";
+import { emojiText } from "../emoji-text.ts";
+import { t } from "../i18n.ts";
+import type { Account } from "../session.ts";
+import type { MomentCommentReplyTarget } from "./moment-comment-store.ts";
+import { MomentCommentBar, MomentCommentPreview, MomentCommentThread } from "./moment-comments.tsx";
+import { momentErrorMessage } from "./moment-errors.ts";
+import {
+  formatLikesSummary,
+  formatMomentDetailTime,
+  formatMomentDuration,
+  formatMomentLocation,
+  formatMomentTime,
+  resolveMomentAuthor,
+  shouldCollapseCopy,
+} from "./moment-helpers.ts";
+import { MomentLightbox, MomentPhotoGrid, MomentVideoPlayer } from "./moment-media.tsx";
+import { MomentShareCard } from "./moment-share-card.tsx";
+
+/**
+ * Modern media-first Moments post card shared by Feed, Albums, and Post Detail.
+ */
+export function MomentPostCard({
+  connection,
+  accountId,
+  post,
+  contacts,
+  account,
+  mode = "feed",
+  onOpenAlbum,
+  onOpenDetail,
+  onPostUpdated,
+  onReloadPost,
+}: {
+  connection: Connection;
+  accountId: string;
+  post: Moment;
+  contacts: readonly NativeContact[];
+  account: Account | undefined;
+  mode?: "feed" | "detail";
+  onOpenAlbum: (username: string) => void;
+  onOpenDetail: (postId: string) => void;
+  onPostUpdated: (updated: Moment) => void;
+  onReloadPost: () => void;
+}) {
+  const [expandedCopy, setExpandedCopy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [likePending, setLikePending] = useState<boolean | null>(null);
+  const [likeError, setLikeError] = useState("");
+  const [replyTarget, setReplyTarget] = useState<MomentCommentReplyTarget | null>(null);
+  const replyInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  const authorName = resolveMomentAuthor(post.author, post.authorName, contacts, account);
+  const timeText = mode === "detail" ? formatMomentDetailTime(post.createdAt) : formatMomentTime(post.createdAt);
+  const locationText = formatMomentLocation(post.location);
+  const collapsible = mode === "feed" && shouldCollapseCopy(post.text);
+
+  const displayedLiked = likePending !== null ? likePending : post.likedByMe;
+  const displayedLikeCount =
+    likePending === null
+      ? post.likes.length
+      : likePending && !post.likedByMe
+        ? post.likes.length + 1
+        : !likePending && post.likedByMe
+          ? Math.max(0, post.likes.length - 1)
+          : post.likes.length;
+
+  async function toggleLike() {
+    if (likePending !== null) return;
+    const nextLiked = !post.likedByMe;
+    setLikePending(nextLiked);
+    setLikeError("");
+    try {
+      const updated = nextLiked
+        ? await connection.session.client.likeMoment(accountId, post.id)
+        : await connection.session.client.unlikeMoment(accountId, post.id);
+      onPostUpdated(updated);
+    } catch (error) {
+      setLikeError(momentErrorMessage(error));
+    } finally {
+      setLikePending(null);
+    }
+  }
+
+  const likesSummary = mode === "feed" ? formatLikesSummary(post.likes, contacts, account) : "";
+  const rightMeta =
+    likesSummary ||
+    (post.kind === "images" && post.media.length > 1
+      ? t("moments.photoCount", { count: post.media.length })
+      : post.kind === "video" && post.media[0]?.durationSeconds
+        ? formatMomentDuration(post.media[0].durationSeconds)
+        : "");
+
+  return (
+    <article className={`moments-card${mode === "detail" ? " is-detail" : ""}`} data-moment-id={post.id}>
+      <header className="moments-card-head">
+        <button
+          type="button"
+          className="moments-author-avatar"
+          aria-label={t("moments.openAlbumFor", { name: authorName })}
+          onClick={() => onOpenAlbum(post.author)}
+        >
+          <HubAvatar connection={connection} account={accountId} username={post.author} name={authorName} />
+        </button>
+        <div className="moments-author-meta">
+          <button type="button" className="moments-author-name" onClick={() => onOpenAlbum(post.author)}>
+            {emojiText(authorName)}
+          </button>
+          <div className="moments-post-meta">
+            {timeText && <time>{timeText}</time>}
+            {timeText && locationText && <span aria-hidden="true">·</span>}
+            {locationText && (
+              <span className="moments-location">
+                <MapPin size={11} strokeWidth={1.9} aria-hidden="true" />
+                {emojiText(locationText)}
+              </span>
+            )}
+          </div>
+        </div>
+        {mode === "feed" && (
+          <div ref={menuRef} className="moments-card-menu-wrap">
+            <button
+              type="button"
+              className="moments-more-btn"
+              aria-label={t("moments.postActions")}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal size={18} strokeWidth={1.8} />
+            </button>
+            {menuOpen && (
+              <div className="moments-card-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenDetail(post.id);
+                  }}
+                >
+                  {t("moments.viewPost")}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </header>
+
+      {post.text.trim() && (
+        <div className="moments-copy-wrap">
+          <p className={`moments-copy${collapsible && !expandedCopy ? " is-clamped" : ""}`}>{emojiText(post.text)}</p>
+          {collapsible && (
+            <button type="button" className="moments-copy-toggle" onClick={() => setExpandedCopy((open) => !open)}>
+              {expandedCopy ? t("moments.showLess") : t("moments.showMore")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {post.kind === "images" && (
+        <MomentPhotoGrid
+          connection={connection}
+          account={accountId}
+          postId={post.id}
+          media={post.media}
+          detail={mode === "detail"}
+          onOpenLightbox={(idx) => setLightboxIndex(idx)}
+        />
+      )}
+
+      {post.kind === "video" && post.media[0] && (
+        <MomentVideoPlayer connection={connection} account={accountId} postId={post.id} item={post.media[0]} onOpenLightbox={() => setLightboxIndex(0)} />
+      )}
+
+      {post.kind !== "text" && post.kind !== "images" && post.kind !== "video" && (
+        <div className="moments-share-wrap">
+          <MomentShareCard connection={connection} account={accountId} post={post} />
+        </div>
+      )}
+
+      <div className="moments-engage-row">
+        <div className="moments-engage-actions">
+          <button
+            type="button"
+            className={`moments-pill-btn${displayedLiked ? " is-liked" : ""}`}
+            aria-pressed={displayedLiked}
+            aria-label={displayedLiked ? t("moments.unlike") : t("moments.like")}
+            disabled={likePending !== null}
+            onClick={() => void toggleLike()}
+          >
+            <Heart size={15} strokeWidth={1.8} fill={displayedLiked ? "currentColor" : "none"} aria-hidden="true" />
+            {displayedLikeCount > 0 && <span>{displayedLikeCount}</span>}
+          </button>
+          <button
+            type="button"
+            className="moments-pill-btn"
+            aria-label={t("moments.comment")}
+            onClick={() => {
+              if (mode === "feed") {
+                onOpenDetail(post.id);
+              } else {
+                replyInputRef.current?.focus();
+              }
+            }}
+          >
+            <MessageCircle size={15} strokeWidth={1.8} aria-hidden="true" />
+            {post.comments.length > 0 && <span>{post.comments.length}</span>}
+          </button>
+        </div>
+        {rightMeta && <span className="moments-engage-summary">{emojiText(rightMeta)}</span>}
+      </div>
+
+      {likeError && (
+        <div className="moments-card-error" role="alert">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{likeError}</span>
+        </div>
+      )}
+
+      {mode === "detail" && post.likes.length > 0 && (
+        <section className="moments-detail-likes" aria-label={t("moments.likesHeading")}>
+          <Heart size={13} strokeWidth={1.9} className="moments-detail-likes-icon" aria-hidden="true" />
+          <div className="moments-detail-likes-list">
+            {post.likes.map((like, idx) => {
+              const name = resolveMomentAuthor(like.user, like.name, contacts, account);
+              return (
+                <span key={`${like.user}:${String(like.at)}`} className="moments-detail-like-item">
+                  {idx > 0 && <span className="moments-detail-like-sep">, </span>}
+                  <button type="button" className="moments-inline-author" onClick={() => onOpenAlbum(like.user)}>
+                    {emojiText(name)}
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {mode === "feed" ? (
+        <MomentCommentPreview
+          comments={post.comments}
+          contacts={contacts}
+          account={account}
+          onOpenAlbum={onOpenAlbum}
+          onOpenDetail={() => onOpenDetail(post.id)}
+        />
+      ) : (
+        <>
+          <MomentCommentThread
+            connection={connection}
+            accountId={accountId}
+            post={post}
+            contacts={contacts}
+            account={account}
+            onOpenAlbum={onOpenAlbum}
+            onReply={(target) => {
+              setReplyTarget(target);
+              replyInputRef.current?.focus();
+            }}
+            onPostUpdated={onPostUpdated}
+          />
+          <MomentCommentBar
+            connection={connection}
+            accountId={accountId}
+            post={post}
+            account={account}
+            authorName={authorName}
+            replyTarget={replyTarget}
+            inputRef={replyInputRef}
+            onClearReply={() => setReplyTarget(null)}
+            onReloadPost={onReloadPost}
+          />
+        </>
+      )}
+
+      <MomentLightbox
+        connection={connection}
+        account={accountId}
+        post={post}
+        authorName={authorName}
+        index={lightboxIndex}
+        onSelect={setLightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+      />
+    </article>
+  );
+}
