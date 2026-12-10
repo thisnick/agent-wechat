@@ -1,8 +1,4 @@
 {
-  "packages/client-ui/src/calls/call-controller.ts": {
-    "lines": 1541,
-    "longLines": 0
-  },
   "packages/client-ui/test/session.test.mjs": {
     "lines": 2154,
     "longLines": 0
