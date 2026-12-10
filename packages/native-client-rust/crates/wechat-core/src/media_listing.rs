@@ -17,6 +17,11 @@ pub(super) struct AssetListing<'a> {
     pub(super) sidecar_only: bool,
     /// The account's automatic download limit in bytes.
     pub(super) limit: u64,
+    /// Restore profile-cached voice notes directly to `available` on client
+    /// listing. Kept `false` during receipt-time auto-queueing so newly
+    /// received voice notes still enqueue `received-voice:` for async WAV
+    /// decode and `media.available` events.
+    pub(super) restore_profile_voice: bool,
 }
 
 impl Core {
@@ -209,6 +214,72 @@ impl Core {
         report_renewal(&mut asset);
         Ok(asset)
     }
+}
+
+/// Verified attachment properties already held by the official profile, ready
+/// to bind directly via `profile_key` without writing a sidecar copy.
+struct ProfileAssetSnapshot<'a> {
+    mime: &'a str,
+    byte_length: u64,
+    sha256: String,
+    frames: Option<u32>,
+    preview: Option<MediaImagePreview>,
+    profile_key: &'a str,
+}
+
+impl Core {
+    /// Restore a message attachment directly against bytes the official profile
+    /// already holds, setting `state = "available"` and `officialWriteback =
+    /// "complete"` without copying bytes into `agent/media/` or re-running
+    /// profile writeback.
+    fn restore_profile_backed_asset(
+        &self,
+        account: &str,
+        id: &str,
+        mut asset: MediaAsset,
+        snap: ProfileAssetSnapshot<'_>,
+    ) -> Result<MediaAsset> {
+        asset.state = "available".into();
+        asset.official_writeback = "complete".into();
+        asset.actual_variant = Some(asset.variant);
+        asset.content_type = Some(snap.mime.into());
+        asset.byte_length = Some(snap.byte_length);
+        asset.sha256 = Some(snap.sha256);
+        asset.retryable = false;
+        asset.reason = None;
+        asset.content_url = Some(format!("/v1/accounts/{account}/media/{id}/content"));
+        asset.animation_frames = if snap.mime == "image/x-wxgf" {
+            None
+        } else {
+            snap.frames
+        };
+        asset.preview = snap.preview;
+        if snap.mime == "image/x-wxgf" {
+            asset.filename = Some(format!("{id}.wxgf"));
+        } else if asset.kind == MediaKind::Video
+            && asset.variant == MediaVariant::Original
+            && asset.filename.as_deref() == Some("original.mp4")
+        {
+            let extension = match snap.mime {
+                "video/quicktime" => Some("mov"),
+                "video/3gpp" => Some("3gp"),
+                "video/3gpp2" => Some("3g2"),
+                "video/mj2" => Some("mj2"),
+                _ => None,
+            };
+            if let Some(extension) = extension {
+                asset.filename = Some(format!("original.{extension}"));
+            }
+        }
+        self.authorize_media_record(account, &self.store.media_asset(account, id)?)?;
+        self.store.save_media_asset_in_profile(
+            account,
+            id,
+            &serde_json::to_value(&asset)?,
+            snap.profile_key,
+        )?;
+        Ok(asset)
+    }
 
     /// Use bytes the official profile already holds for an asset that is not
     /// available yet.
@@ -226,6 +297,7 @@ impl Core {
             reader,
             msg,
             sidecar_only,
+            restore_profile_voice,
             ..
         } = listing;
         if asset.state != "available" && kind == MediaKind::Image && !sidecar_only {
@@ -235,76 +307,172 @@ impl Core {
                 _ => wechat_profile::ImageQuality::Standard,
             };
             if let Ok(cached) = reader.cached_image(&msg.id, q) {
-                asset = self.cache_asset(
-                    account,
-                    id,
-                    &cached.media.bytes,
-                    &cached.media.media_type,
-                    match cached.quality {
-                        wechat_profile::VerifiedImageQuality::Original => {
-                            Some(MediaVariant::Original)
+                let verified = match cached.quality {
+                    wechat_profile::VerifiedImageQuality::Original => Some(MediaVariant::Original),
+                    wechat_profile::VerifiedImageQuality::Standard => Some(MediaVariant::Standard),
+                    wechat_profile::VerifiedImageQuality::Thumbnail => {
+                        Some(MediaVariant::Thumbnail)
+                    }
+                    wechat_profile::VerifiedImageQuality::Unknown => None,
+                };
+                if verified == Some(variant) {
+                    let preview = if cached.media.media_type == "image/x-wxgf" {
+                        self.cache_wxgf_preview(account, id, &cached.media.bytes)
+                            .ok()
+                    } else {
+                        None
+                    };
+                    asset = self.restore_profile_backed_asset(
+                        account,
+                        id,
+                        asset,
+                        ProfileAssetSnapshot {
+                            mime: &cached.media.media_type,
+                            byte_length: cached.media.bytes.len() as u64,
+                            sha256: digest(&cached.media.bytes),
+                            frames: None,
+                            preview,
+                            profile_key: "message",
+                        },
+                    )?;
+                } else {
+                    asset = self.cache_asset(
+                        account,
+                        id,
+                        &cached.media.bytes,
+                        &cached.media.media_type,
+                        verified,
+                        None,
+                    )?;
+                }
+            }
+        }
+        if asset.state != "available"
+            && kind == MediaKind::Voice
+            && !sidecar_only
+            && restore_profile_voice
+        {
+            if let Some(encoded) = plan_compaction::profile_voice(reader, msg)
+                .filter(|v| v.len() > 1 && v.len() <= 16 * 1024 * 1024)
+            {
+                let voice_format = msg
+                    .content
+                    .text
+                    .as_deref()
+                    .and_then(|t| voice::parse_voice_xml(t, msg.peer.as_deref()))
+                    .and_then(|v| v.voice_format);
+                let restored =
+                    if voice::validate_encoded_voice(&encoded, voice_format, false, true).is_ok() {
+                        match variant {
+                            MediaVariant::Encoded => {
+                                let mime = voice::detect_voice_format(&encoded, voice_format)
+                                    .content_type();
+                                Some((encoded, mime))
+                            }
+                            MediaVariant::Normal => {
+                                voice::decode_voice_to_wav(&encoded, voice_format, || Ok(()))
+                                    .ok()
+                                    .map(|wav| (wav, "audio/wav"))
+                            }
+                            _ => None,
                         }
-                        wechat_profile::VerifiedImageQuality::Standard => {
-                            Some(MediaVariant::Standard)
-                        }
-                        wechat_profile::VerifiedImageQuality::Thumbnail => {
-                            Some(MediaVariant::Thumbnail)
-                        }
-                        wechat_profile::VerifiedImageQuality::Unknown => None,
-                    },
-                    None,
-                )?;
+                    } else {
+                        None
+                    };
+                if let Some((bytes, mime)) = restored {
+                    asset = self.restore_profile_backed_asset(
+                        account,
+                        id,
+                        asset,
+                        ProfileAssetSnapshot {
+                            mime,
+                            byte_length: bytes.len() as u64,
+                            sha256: digest(&bytes),
+                            frames: None,
+                            preview: None,
+                            profile_key: "message",
+                        },
+                    )?;
+                }
             }
         }
         if asset.state != "available" && matches!(kind, MediaKind::File | MediaKind::Video) {
-            let expected_md5 = match plan {
-                DownloadPlan::Cdn { descriptor } => descriptor.expected_md5.as_deref(),
-                DownloadPlan::TpHttp { descriptor } => descriptor.expected_md5.as_deref(),
-                _ => None,
-            };
-            if let Some(md5) = expected_md5 {
-                let cache_kind = if kind == MediaKind::File {
-                    wechat_profile::HardlinkKind::File
-                } else {
-                    wechat_profile::HardlinkKind::Video
-                };
-                if variant == MediaVariant::Thumbnail {
-                    // A video thumbnail is a small JPEG, checked in memory.
-                    if let Ok(cached) = reader.cached_hardlink_file(cache_kind, md5) {
-                        if let Ok((mime, frames)) =
-                            validate_asset_bytes(kind, variant, &cached.bytes)
-                        {
-                            asset = self.cache_asset(
-                                account,
-                                id,
-                                &cached.bytes,
-                                &mime,
-                                Some(variant),
-                                frames,
-                            )?;
-                        }
-                    }
-                } else if let Ok(cached) = reader.verified_hardlink_file(cache_kind, md5) {
-                    // The profile already holds these bytes, for example after
-                    // the same file was sent or received before. They are
-                    // checked and sealed from the profile file in steps.
-                    let file = PlainFile::existing(
-                        cached.path,
-                        cached.byte_length,
-                        cached.md5,
-                        cached.sha256,
-                    );
-                    if let Ok((mime, frames)) = validate_asset_file(kind, &file) {
-                        asset = self.cache_asset_payload(
-                            account,
-                            id,
-                            Payload::File(&file),
-                            &mime,
-                            Some(variant),
+            asset = self.profile_cached_hardlink_asset(listing, id, kind, variant, plan, asset)?;
+        }
+        Ok(asset)
+    }
+
+    /// Restore a `File` or `Video` attachment directly from the official
+    /// profile's hardlink store when its XML plan provides `expected_md5`.
+    fn profile_cached_hardlink_asset(
+        &self,
+        listing: AssetListing<'_>,
+        id: &str,
+        kind: MediaKind,
+        variant: MediaVariant,
+        plan: &DownloadPlan,
+        mut asset: MediaAsset,
+    ) -> Result<MediaAsset> {
+        let AssetListing {
+            account, reader, ..
+        } = listing;
+        let expected_md5 = match plan {
+            DownloadPlan::Cdn { descriptor } => descriptor.expected_md5.as_deref(),
+            DownloadPlan::TpHttp { descriptor } => descriptor.expected_md5.as_deref(),
+            _ => None,
+        };
+        let Some(md5) = expected_md5 else {
+            return Ok(asset);
+        };
+        let cache_kind = if kind == MediaKind::File {
+            wechat_profile::HardlinkKind::File
+        } else {
+            wechat_profile::HardlinkKind::Video
+        };
+        if variant == MediaVariant::Thumbnail {
+            // A video thumbnail is a small JPEG, checked in memory.
+            if let Ok(cached) = reader.cached_hardlink_file(cache_kind, md5) {
+                if let Ok((mime, frames)) = validate_asset_bytes(kind, variant, &cached.bytes) {
+                    asset = self.restore_profile_backed_asset(
+                        account,
+                        id,
+                        asset,
+                        ProfileAssetSnapshot {
+                            mime: &mime,
+                            byte_length: cached.bytes.len() as u64,
+                            sha256: digest(&cached.bytes),
                             frames,
-                        )?;
-                    }
+                            preview: None,
+                            profile_key: md5,
+                        },
+                    )?;
                 }
+            }
+        } else if let Ok(cached) = reader.verified_hardlink_file(cache_kind, md5) {
+            // The profile already holds these bytes, for example after the same
+            // file was sent or received before. Verify in steps and bind
+            // directly to `profile_key` without copying up to 512 MiB into
+            // `agent/media/`.
+            let file = PlainFile::existing(
+                cached.path,
+                cached.byte_length,
+                cached.md5,
+                cached.sha256.clone(),
+            );
+            if let Ok((mime, frames)) = validate_asset_file(kind, &file) {
+                asset = self.restore_profile_backed_asset(
+                    account,
+                    id,
+                    asset,
+                    ProfileAssetSnapshot {
+                        mime: &mime,
+                        byte_length: cached.byte_length,
+                        sha256: cached.sha256,
+                        frames,
+                        preview: None,
+                        profile_key: md5,
+                    },
+                )?;
             }
         }
         Ok(asset)

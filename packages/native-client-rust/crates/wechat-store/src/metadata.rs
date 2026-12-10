@@ -65,7 +65,11 @@ impl Store {
         })
     }
     pub fn pending_metadata(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        self.control(account,|db|{let mut q=db.prepare("SELECT substr(p.key,18),r.value FROM runtime p JOIN runtime r ON r.key='metadata-receipt:'||substr(p.key,18) WHERE p.key LIKE 'metadata-pending:%' ORDER BY p.key LIMIT 1000")?;let rows=q.query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?;Ok(rows.collect::<rusqlite::Result<_>>()?)})
+        self.control(account, |db| {
+            let mut q = db.prepare(crate::prefix_sql::PENDING_METADATA)?;
+            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
     }
     pub fn finish_metadata(
         &self,

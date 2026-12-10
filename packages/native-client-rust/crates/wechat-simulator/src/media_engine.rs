@@ -331,17 +331,23 @@ pub(super) fn receive(
                 MediaQuality::Thumbnail,
                 &thumbnail_bytes,
             )?;
-            (
-                43,
-                wechat_protocol::media_send::local_video_xml(
-                    &UploadedVideo {
-                        video: primary,
-                        thumbnail,
-                        original: None,
-                    },
-                    1,
-                )?,
-            )
+            let thumb_md5 = thumbnail.md5.clone();
+            let xml = wechat_protocol::media_send::local_video_xml(
+                &UploadedVideo {
+                    video: primary,
+                    thumbnail,
+                    original: None,
+                },
+                1,
+            )?;
+            // Incoming WeChat `<videomsg>` carries `cdnthumbmd5` so profile
+            // hardlinks can be located by MD5 after sidecar asset rows prune.
+            let xml = xml.replacen(
+                "/></msg>",
+                &format!(" cdnthumbmd5=\"{thumb_md5}\"/></msg>"),
+                1,
+            );
+            (43, xml)
         } else {
             let xml = wechat_protocol::media_send::local_file_xml(peer, &primary)?;
             if kind == "uploaded_file" {

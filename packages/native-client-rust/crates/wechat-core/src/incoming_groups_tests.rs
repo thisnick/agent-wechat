@@ -1078,3 +1078,43 @@ fn auth_rejected_propagates_without_holding_and_current_epoch_runs_before_old_ep
         .iter()
         .any(|event| event.kind == "group.refresh_blocked"));
 }
+
+#[test]
+fn sealed_group_receipt_uses_base64_while_pending_stays_4_4_0_compatible() {
+    let (_temp, core) = super::super::groups::tests::fixture();
+    let sample_bytes: Vec<u8> = (0..1024).map(|i| (i % 251) as u8).collect();
+    let job = Refresh {
+        group: ROOM.into(),
+        source: "projected:b1:0".into(),
+        origin: "live".into(),
+        members: true,
+        detail: true,
+        member_version: 2,
+        detail_version: 3,
+        epoch: Some(b"epoch-1".to_vec()),
+        attempts: 1,
+        contact_raw: Some(sample_bytes.clone()),
+        roster_raw: Some(sample_bytes.clone()),
+        detail_raw: Some(sample_bytes.clone()),
+        contact_revision: Some(b"rev-1".to_vec()),
+        not_before: 0,
+    };
+    // Pending job keeps JSON byte arrays so a downgrade to 4.4.0 can still deserialize it.
+    let pending_json = serde_json::to_value(&job).unwrap();
+    assert!(pending_json["contact_raw"].is_array());
+    // Sealed receipt serializes raw bytes as compact base64 (~60% smaller) and still round-trips.
+    let receipt_key =
+        "incoming-group-receipt:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let sealed = sealed_receipt(&core, "one", receipt_key, &job).unwrap();
+    let opened = core.vault.open_record("one", receipt_key, &sealed).unwrap();
+    let receipt_json: serde_json::Value = serde_json::from_slice(&opened).unwrap();
+    assert!(receipt_json["contact_raw"].is_string());
+    assert!(receipt_json["roster_raw"].is_string());
+    assert!(opened.len() * 2 < serde_json::to_vec(&job).unwrap().len());
+    // Refresh deserializes both compact base64 receipts and legacy byte-array records.
+    let from_base64: Refresh = serde_json::from_slice(&opened).unwrap();
+    assert_eq!(from_base64.contact_raw, job.contact_raw);
+    assert_eq!(from_base64.roster_raw, job.roster_raw);
+    let from_legacy: Refresh = serde_json::from_value(pending_json).unwrap();
+    assert_eq!(from_legacy.contact_raw, job.contact_raw);
+}

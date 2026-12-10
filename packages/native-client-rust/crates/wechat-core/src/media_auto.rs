@@ -69,7 +69,7 @@ struct PendingMedia {
 
 impl Core {
     pub(crate) fn queue_received_media(&self, account: &str, message: &str) -> Result<()> {
-        let assets = match self.media_assets(account, message) {
+        let assets = match self.media_assets_for_auto_queue(account, message) {
             Ok(assets) => assets,
             Err(error) => {
                 // None has a message-level attachment yet: application messages without media,

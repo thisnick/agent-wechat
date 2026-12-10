@@ -49,6 +49,7 @@ import { promisify } from "node:util";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import * as counted from "./soak-counts.mjs";
 import { MomentsActivity, findings as momentsFindings } from "./soak-moments.mjs";
+import { formatUnknownFamilies, queryScanFindings, RETENTION_ADVANCE_DAYS, retentionFindings } from "./soak-retention.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const binary =
@@ -97,7 +98,21 @@ const LIMITS = {
 };
 const processes = new Set();
 const checkpoints = [];
-const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0 };
+const totals = {
+  operations: 0,
+  groupChanges: 0,
+  races: 0,
+  crashes: 0,
+  restarts: 0,
+  starts: 0,
+  pins: 0,
+  folds: 0,
+  mutes: 0,
+  sends: 0,
+  media: 0,
+  sidecarOnlyMedia: 0,
+};
+let retentionReport;
 let remote;
 let hub;
 let hubToken;
@@ -271,6 +286,13 @@ async function audit() {
   const { stdout } = await execute(binary, ["audit", "--data-dir", data], { timeout: 60000, maxBuffer: 16 << 20 });
   return JSON.parse(stdout);
 }
+async function retain(advanceDays = RETENTION_ADVANCE_DAYS) {
+  const { stdout } = await execute(binary, ["retain", "--data-dir", data, "--advance-days", advanceDays.join(",")], {
+    timeout: 60000,
+    maxBuffer: 16 << 20,
+  });
+  return JSON.parse(stdout);
+}
 async function finishOperation(label, operation) {
   return waitFor(label, async () => {
     const current = await a.operation(account, operation.id);
@@ -328,19 +350,59 @@ async function round(index) {
     steps.push(() => control({ op: "inbound", account, peer: room, sender: peers[i % 2], body: `Soak group ${seed}.${index}.${i}` }));
   const sends = fixed ? 2 : between(0, 3);
   for (let i = 0; i < sends; i++)
-    steps.push(async () =>
-      settleSend(await a.sendText(account, peers[(index + i) % 2], `Soak reply ${seed}.${index}.${i}`, `soak-send-${seed}-${index}-${i}`)),
-    );
-  if (fixed || random() < 0.5)
+    steps.push(async () => {
+      totals.sends += 1;
+      return settleSend(await a.sendText(account, peers[(index + i) % 2], `Soak reply ${seed}.${index}.${i}`, `soak-send-${seed}-${index}-${i}`));
+    });
+  const mediaKinds = ["file", "image", "voice", "video", "sticker"];
+  if (fixed) {
+    // Cover every media kind (including sidecar-only sticker and failed advertised image) before checkpoint 0.
+    const kinds = index === 0 ? ["file", "image", "voice"] : ["video", "sticker"];
+    for (const kind of kinds) {
+      steps.push(() => {
+        totals.media += 1;
+        if (kind === "sticker") totals.sidecarOnlyMedia += 1;
+        return control(
+          kind === "sticker"
+            ? { op: "receive_media", account, peer: room, sender: peers[index % 2], kind }
+            : { op: "receive_media", account, peer: peers[index % 2], kind },
+        );
+      });
+    }
+    if (index === 1) {
+      steps.push(() => {
+        totals.media += 1;
+        return control({ op: "advertise_image", account, peer: peers[0] });
+      });
+    }
+  } else if (random() < 0.7) {
+    const kind = mediaKinds[index % mediaKinds.length];
     steps.push(() => {
       totals.media += 1;
-      return control({ op: "receive_media", account, peer: peers[index % 2], kind: "file" });
+      if (kind === "sticker") totals.sidecarOnlyMedia += 1;
+      return control(
+        kind === "sticker"
+          ? { op: "receive_media", account, peer: room, sender: peers[index % 2], kind }
+          : { op: "receive_media", account, peer: peers[index % 2], kind },
+      );
     });
+  }
   if (fixed || random() < 0.5)
     steps.push(async () => {
       totals.pins += 1;
       return finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`));
     });
+  if (fixed || random() < 0.5)
+    steps.push(async () => {
+      const folded = index % 2 === 0;
+      if (folded) {
+        totals.mutes += 1;
+        await finishOperation("mute", await a.setThreadMuted(account, room, true, `soak-mute-${seed}-${index}`));
+      }
+      totals.folds += 1;
+      return finishOperation("fold", await a.setThreadFolded(account, room, folded));
+    });
+  if (fixed || random() < 0.5) steps.push(() => control({ op: "status_notification", account, operation_id: index % 2 === 0 ? 2 : 11 }));
   steps.push(...moments.steps(index, fixed, random));
   if (!fixed)
     for (let i = steps.length - 1; i > 0; i--) {
@@ -655,7 +717,7 @@ async function checkpoint(afterRound) {
   );
   checkCost(index, activity);
   await checkMoments();
-  assert.equal(store.unknownRows, 0, `notes of no registered kind: ${JSON.stringify(store.unknownSamples)}`);
+  assert.equal(store.unknownRows, 0, `notes of no registered kind:\n  ${formatUnknownFamilies(store).join("\n  ")}`);
   assert.equal(store.oversizedRows, 0, "notes with oversized keys");
   assert.equal(store.malformedRows, 0, `notes whose key doesn't match its kind: ${JSON.stringify(store.malformedSamples)}`);
   const pending = Object.entries(store.families)
@@ -698,6 +760,138 @@ async function checkpoint(afterRound) {
   await beginActivity();
 }
 
+const largeRuntimeRows = setting("SOAK_LARGE_RUNTIME_ROWS", 200_000);
+const largeMediaRows = setting("SOAK_LARGE_MEDIA_ROWS", 20_000);
+let largeStoreReport = null;
+
+async function seedLargeStore() {
+  const { stdout } = await execute(
+    binary,
+    ["seed-large", "--data-dir", data, "--account", account, "--runtime-rows", String(largeRuntimeRows), "--media-rows", String(largeMediaRows)],
+    { timeout: 60000, maxBuffer: 16 << 20 },
+  );
+  return JSON.parse(stdout);
+}
+
+async function checkExecutedQueryPlans(executedSql) {
+  assert.ok(executedSql.length > 0, "expected #960 trace hook to record executed SQL queries");
+  const planFile = join(data, "observed-queries.json");
+  await writeFile(planFile, JSON.stringify(executedSql));
+  try {
+    const { stdout } = await execute(binary, ["check-plans", "--file", planFile], {
+      timeout: 60000,
+      maxBuffer: 16 << 20,
+    });
+    return JSON.parse(stdout);
+  } catch (error) {
+    const detail = error.stderr || error.stdout || error.message;
+    throw new Error(`query plan guard failed (${executedSql.length} distinct queries checked):\n${detail}`, { cause: error });
+  } finally {
+    await rm(planFile, { force: true }).catch(() => {});
+  }
+}
+
+// Wait until startup `spawn_media_storage_maintenance` finishes its initial
+// sweep/compaction/retention pass on the seeded large store so its one-time
+// startup scans don't race the steady-state workload measurement window.
+async function waitStartupMaintenanceSettled() {
+  const maintenanceFns = new Set([
+    "sweep_media_files",
+    "embedded_media_payloads",
+    "retention_step",
+    "recreatable_plan_candidates_after",
+    "voice_plans_after",
+    "reusable_sticker_acquisitions_after",
+    "old_blocked_batches_after",
+  ]);
+  const maintenanceCount = (report) => {
+    let sum = 0;
+    for (const entry of report.store.statements ?? []) {
+      const fnName = counted.functionOf(entry.label, nativeRoot);
+      if (fnName && maintenanceFns.has(fnName)) sum += entry.count;
+    }
+    return sum;
+  };
+  let prev = -1;
+  let stable = 0;
+  let sawRetention = false;
+  for (let i = 0; i < 60; i++) {
+    const snap = await hubCounts();
+    const cur = maintenanceCount(snap);
+    if (!sawRetention && (snap.store.statements ?? []).some((e) => counted.functionOf(e.label, nativeRoot) === "retention_step")) {
+      sawRetention = true;
+    }
+    if (sawRetention && cur === prev) {
+      stable++;
+      if (stable >= 2) return;
+    } else {
+      stable = 0;
+      prev = cur;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+// Seeds a stopped store to #1209 scale, runs one normal workload round plus
+// a short idle window so 1-second background loops execute against the large
+// tables, and asserts count bounds on SQLite FULLSCAN_STEP and AUTOINDEX plus
+// EXPLAIN QUERY PLAN checks on every SQL statement seen during the entire soak.
+async function checkLargeStoreQueries() {
+  const seeded = await seedLargeStore();
+  await startHub();
+  await waitConnected();
+  await waitStartupMaintenanceSettled();
+  const before = await hubCounts();
+  const largeRoundIndex = rounds % 3 === 2 ? rounds + 1 : rounds;
+  await round(largeRoundIndex);
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  const after = await hubCounts();
+  await stopHub();
+  const delta = counted.since(after, before);
+  const fullscan = counted.named(delta.store.queries.fullscanSteps, nativeRoot);
+  const autoindex = counted.named(delta.store.queries.autoindexRows, nativeRoot);
+  console.error(
+    `large-store soak (${seeded.runtimeRows} runtime, ${seeded.mediaRows} media): fullscanSteps=${counted.describe(fullscan, 10)}; autoindexRows=${counted.describe(autoindex, 10)}`,
+  );
+  const scanFindings = queryScanFindings(delta, nativeRoot);
+  const allSql = ledger.run.store.queries.executedSql;
+  let planError = null;
+  let planResult = null;
+  try {
+    planResult = await checkExecutedQueryPlans(allSql);
+    console.error(`query-plan guard: checked ${planResult.checked} distinct SQL queries across registry.sqlite and control.sqlite (0 findings)`);
+  } catch (error) {
+    planError = error;
+    console.error(error.message);
+  }
+  assert.deepEqual(scanFindings, [], `large-store SQLite scan/autoindex bounds exceeded:\n  ${scanFindings.join("\n  ")}`);
+  if (planError) throw planError;
+  largeStoreReport = {
+    seeded,
+    fullscanSteps: delta.store.queries.fullscanSteps,
+    autoindexRows: delta.store.queries.autoindexRows,
+    checkedQueries: planResult.checked,
+  };
+}
+
+// Runs count-based simulated-time retention passes on the stopped hub store
+// and checks that every runtime family and sidecar table drains to its
+// workload-derived bound.
+async function checkRetention() {
+  const report = await retain();
+  const passes = report.accounts?.[account] ?? [];
+  assert.ok(passes.length === RETENTION_ADVANCE_DAYS.length, `expected ${RETENTION_ADVANCE_DAYS.length} retention passes, got ${passes.length}`);
+  for (const pass of passes) {
+    const tables = Object.fromEntries((pass.audit.storage?.tables ?? []).map((t) => [t.name, t.rows]));
+    console.error(
+      `retention +${pass.days}d: finished=${pass.finished} steps=${pass.steps} compacted=${pass.compacted} runtime=${pass.audit.rows} (unknown=${pass.audit.unknownRows}) media_assets=${tables.media_assets ?? 0} media_jobs=${tables.media_jobs ?? 0} apply_intents=${tables.apply_intents ?? 0} operations=${tables.operations ?? 0} retired_keys=${pass.audit.storage?.retiredKeys ?? 0}`,
+    );
+  }
+  retentionReport = passes;
+  const findings = retentionFindings(passes, totals);
+  assert.deepEqual(findings, [], `sidecar retention bounds exceeded:\n  ${findings.join("\n  ")}`);
+}
+
 try {
   remote = await start("upstream");
   controlToken = (await readFile(remote.ready.controlTokenFile, "utf8")).trim();
@@ -731,9 +925,15 @@ try {
     (counts.room ?? 0) <= totals.groupChanges + totals.races + totals.restarts + totals.crashes + 2,
     `roster lookups ${counts.room} for ${totals.groupChanges} group changes`,
   );
+  await checkRetention();
+  await checkLargeStoreQueries();
   console.log(JSON.stringify({ ok: true, rounds, seed, totals, checkpoints: checkpoints.length }));
 } finally {
-  if (process.env.SOAK_REPORT) await writeFile(process.env.SOAK_REPORT, JSON.stringify({ rounds, seed, totals, checkpoints, runCounts: ledger.run }, null, 2));
+  if (process.env.SOAK_REPORT)
+    await writeFile(
+      process.env.SOAK_REPORT,
+      JSON.stringify({ rounds, seed, totals, checkpoints, retention: retentionReport, largeStore: largeStoreReport, runCounts: ledger.run }, null, 2),
+    );
   if (remote && controlToken) {
     await fetch(`http://${remote.ready.upstream}/shutdown`, {
       method: "POST",

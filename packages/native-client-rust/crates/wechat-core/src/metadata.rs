@@ -79,6 +79,7 @@ struct MetadataReceipt {
 #[derive(Serialize, Deserialize)]
 struct ContactWireReceipt {
     requested: Vec<String>,
+    #[serde(with = "crate::media::plan_bytes::bytes")]
     raw: Vec<u8>,
 }
 #[derive(Serialize, Deserialize)]

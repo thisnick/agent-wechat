@@ -29,12 +29,31 @@ struct Refresh {
     detail: bool,
     member_version: u32,
     detail_version: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::media::plan_bytes::option::deserialize"
+    )]
     epoch: Option<Vec<u8>>,
     attempts: u8,
+    #[serde(
+        default,
+        deserialize_with = "crate::media::plan_bytes::option::deserialize"
+    )]
     contact_raw: Option<Vec<u8>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::media::plan_bytes::option::deserialize"
+    )]
     roster_raw: Option<Vec<u8>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::media::plan_bytes::option::deserialize"
+    )]
     detail_raw: Option<Vec<u8>>,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "crate::media::plan_bytes::option::deserialize"
+    )]
     contact_revision: Option<Vec<u8>>,
     #[serde(default)]
     not_before: i64,
@@ -722,8 +741,52 @@ impl Core {
         Ok(())
     }
 }
+/// Compact receipt view of [`Refresh`] serialized with base64 byte fields for
+/// investigation receipts (`incoming-group-receipt:` and
+/// `incoming-group-superseded:`). In-flight `incoming-group-pending:` jobs
+/// keep [`Refresh`]'s legacy array serialization so a downgrade to 4.4.0 can
+/// still deserialize queued refreshes without error.
+#[derive(Serialize)]
+struct CompactRefreshReceipt<'a> {
+    group: &'a str,
+    source: &'a str,
+    origin: &'a str,
+    members: bool,
+    detail: bool,
+    member_version: u32,
+    detail_version: u32,
+    #[serde(serialize_with = "crate::media::plan_bytes::option::serialize")]
+    epoch: &'a Option<Vec<u8>>,
+    attempts: u8,
+    #[serde(serialize_with = "crate::media::plan_bytes::option::serialize")]
+    contact_raw: &'a Option<Vec<u8>>,
+    #[serde(serialize_with = "crate::media::plan_bytes::option::serialize")]
+    roster_raw: &'a Option<Vec<u8>>,
+    #[serde(serialize_with = "crate::media::plan_bytes::option::serialize")]
+    detail_raw: &'a Option<Vec<u8>>,
+    #[serde(serialize_with = "crate::media::plan_bytes::option::serialize")]
+    contact_revision: &'a Option<Vec<u8>>,
+    not_before: i64,
+}
 fn sealed_receipt(core: &Core, account: &str, key: &str, job: &Refresh) -> Result<Vec<u8>> {
-    core.vault.seal(account, key, &serde_json::to_vec(job)?)
+    let compact = CompactRefreshReceipt {
+        group: &job.group,
+        source: &job.source,
+        origin: &job.origin,
+        members: job.members,
+        detail: job.detail,
+        member_version: job.member_version,
+        detail_version: job.detail_version,
+        epoch: &job.epoch,
+        attempts: job.attempts,
+        contact_raw: &job.contact_raw,
+        roster_raw: &job.roster_raw,
+        detail_raw: &job.detail_raw,
+        contact_revision: &job.contact_revision,
+        not_before: job.not_before,
+    };
+    core.vault
+        .seal(account, key, &serde_json::to_vec(&compact)?)
 }
 
 #[cfg(test)]

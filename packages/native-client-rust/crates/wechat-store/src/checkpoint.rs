@@ -137,7 +137,13 @@ impl Store {
         self.control(account, |db| {
             let tx = db.transaction()?;
             let pending: i64 = tx.query_row(
-                "SELECT (SELECT count(*) FROM apply_intents WHERE state!='projected')+(SELECT count(*) FROM message_recalls WHERE projection_state='pending')+(SELECT count(*) FROM outgoing_recalls WHERE phase IN ('queued','submitting','accepted'))",
+                &format!(
+                    "SELECT (SELECT count(*) FROM apply_intents \
+                     WHERE stream IN ({}) AND state IN ('pending','blocked'))\
+                     +(SELECT count(*) FROM message_recalls WHERE projection_state='pending')\
+                     +(SELECT count(*) FROM outgoing_recalls WHERE phase IN ('queued','submitting','accepted'))",
+                    crate::APPLY_INTENT_STREAMS_SQL
+                ),
                 [],
                 |r| r.get(0),
             )?;
@@ -192,7 +198,17 @@ impl Store {
                 if journal.is_none() && prior.as_deref()==Some(hash.as_bytes()) { return Ok(false); }
                 bail!("cursor publication generation changed");
             }
-            let pending:i64 = tx.query_row("SELECT (SELECT count(*) FROM apply_intents WHERE state!='projected')+(SELECT count(*) FROM message_recalls WHERE projection_state='pending')+(SELECT count(*) FROM outgoing_recalls WHERE phase IN ('queued','submitting','accepted'))", [], |r| r.get(0))?;
+            let pending: i64 = tx.query_row(
+                &format!(
+                    "SELECT (SELECT count(*) FROM apply_intents \
+                     WHERE stream IN ({}) AND state IN ('pending','blocked'))\
+                     +(SELECT count(*) FROM message_recalls WHERE projection_state='pending')\
+                     +(SELECT count(*) FROM outgoing_recalls WHERE phase IN ('queued','submitting','accepted'))",
+                    crate::APPLY_INTENT_STREAMS_SQL
+                ),
+                [],
+                |r| r.get(0),
+            )?;
             if pending != 0 { bail!("cursor publication has unapplied commands"); }
             let received:Option<Vec<u8>> = tx.query_row("SELECT value FROM runtime WHERE key='received-cursor'", [], |r| r.get(0)).optional()?;
             let current = received.as_deref()==Some(expected_received);

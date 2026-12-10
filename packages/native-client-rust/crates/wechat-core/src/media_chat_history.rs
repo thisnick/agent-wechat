@@ -42,6 +42,7 @@ impl Core {
                 .store
                 .account_settings(account)?
                 .auto_download_max_bytes,
+            restore_profile_voice: false,
         };
         discovery::chat_history_item_media(&item, &media)?
             .into_iter()

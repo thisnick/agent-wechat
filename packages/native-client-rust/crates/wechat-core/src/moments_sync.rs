@@ -564,9 +564,10 @@ impl Core {
         .context("account worker stopped")?
     }
 
-    /// Keep a command this build does not apply: its raw bytes sealed under
-    /// `sync-control:` and a label of its kind, never its content, under
-    /// `skipped-control:`, both kept for good, as for NewSync commands.
+    /// Keep a bounded sample of a command this build does not apply: its raw
+    /// bytes sealed under `sync-control:` and a label of its kind, never its
+    /// content, under `skipped-control:`, subject to the same per-form/total/age
+    /// archive caps as NewSync commands.
     fn skip_moments_command(
         &self,
         account: &str,

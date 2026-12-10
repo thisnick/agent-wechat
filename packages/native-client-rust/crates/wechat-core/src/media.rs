@@ -46,6 +46,7 @@ mod identity;
 mod listing;
 #[path = "media_plan_compaction.rs"]
 mod plan_compaction;
+pub(crate) use plan_compaction::plan_bytes;
 #[path = "media_send.rs"]
 mod send;
 #[path = "media_send_projection.rs"]
@@ -1034,13 +1035,22 @@ impl Core {
     }
     pub fn media_assets(&self, account: &str, message_id: &str) -> Result<Vec<MediaAsset>> {
         let reader = self.profile_reader_owned(account)?;
-        self.media_assets_with_reader(account, message_id, &reader)
+        self.media_assets_with_options(account, message_id, &reader, true)
     }
-    fn media_assets_with_reader(
+    pub(super) fn media_assets_for_auto_queue(
+        &self,
+        account: &str,
+        message_id: &str,
+    ) -> Result<Vec<MediaAsset>> {
+        let reader = self.profile_reader_owned(account)?;
+        self.media_assets_with_options(account, message_id, &reader, false)
+    }
+    fn media_assets_with_options(
         &self,
         account: &str,
         message_id: &str,
         reader: &wechat_profile::ProfileReader,
+        restore_profile_voice: bool,
     ) -> Result<Vec<MediaAsset>> {
         self.ensure_message_not_recalled_with_reader(account, message_id, reader)?;
         let own = self.profile_username(account)?;
@@ -1082,6 +1092,7 @@ impl Core {
             item: None,
             sidecar_only,
             limit,
+            restore_profile_voice,
         };
         let mut out = vec![];
         for (kind, variant, plan, filename) in plans {

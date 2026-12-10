@@ -9,24 +9,27 @@
 //!
 //! | Family | Kept whole while | Then kept as | Removed |
 //! | --- | --- | --- | --- |
-//! | Sync batches (`apply_intents`), Moments sync replies included | pending or blocked; a message batch among the newest 256, which recall evidence and the voice fallback read | batch ID, for duplicate detection | 30 days after arrival |
+//! | Sync batches (`apply_intents`), Moments sync replies included | pending or blocked; a message batch among the newest 256, which recall evidence and the voice fallback read | batch ID, for duplicate detection | 7 days after arrival |
 //! | Text sends (`outbox`) | unfinished; accepted but not yet written to the profile; for a day | state, server ID and key | 90 days; key retired |
 //! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released | public job record | 90 days; key retired |
 //! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
 //! | Moments comments (`moment_comments`) | unfinished; for a day | operation record, client ID and key | 7 days after creation whatever their state, unlike the other jobs (owner decision 2026-12-08); a stuck queued or submitting job is ended first; ID retired, key not, so a reused key starts a new comment |
 //! | Moments posts (`moment_posts`) | unfinished; for a day | operation record, client ID and key | 90 days; key retired |
-//! | Downloads | always; they hold no payload | - | kept: the key comes from the attachment, so retiring it would block downloading it again |
+//! | Downloads (`media_jobs`, `kind='download'`) | unfinished; for [`IDLE_ASSET_DAYS`] (7 days) when finished, or [`RECEIPT_DAYS`] (30 days) when retryable | - | after 7 days (30 days if retryable), without retiring the key or ID so the attachment can be fetched again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
-//! | Sync, metadata and media writeback operations | unfinished | - | 30 days after finishing; ID retired |
+//! | Sync, metadata and media writeback operations | unfinished | - | 7 days after finishing; ID retired |
 //! | Calls | active | session and action IDs | kept: calls are rare and IDs guard against reuse |
-//! | Duplicate guards and phase markers in `runtime` (see [`aged_runtime`]) | 30 days, and while their owning batch, metadata receipt, group or contact change is unfinished | - | after 30 days |
+//! | Post-projection batch and contact phase markers in `runtime` (`apply-origin:`, `contact-*`, `partial-thread-*`, `friend-*`, `openim-flag-change:`) | 1 day, and while their owning batch, metadata receipt or mutation is unfinished | - | after 1 day |
+//! | Sync command receipts, group refresh markers, media job events and once-only event receipts in `runtime` (see [`aged_runtime`]) | 7 days, and while their owning batch, metadata receipt, group or contact change is unfinished | - | after 7 days |
+//! | Skipped controls (`skipped-control:` + paired `sync-control:`, and `favorite-skipped:`) | up to [`SKIPPED_CONTROL_PER_FORM`] (32) newest per form, [`SKIPPED_CONTROL_TOTAL`] (512) total, and 30 days (owner decision 2026-12-10) | - | excess immediately, rest after 30 days |
 //! | Temporary note conflict-copy dedup notes (`favorite-note-conflict:` in `runtime`, at most 64 per account; holds only operational IDs and timestamps, never note text) | 1 hour after the copy is confirmed with a server ID, or up to 24 hours from creation while pending | - | immediately if the copy row disappears or is permanently refused, on expiry sweep (start-up, note edit start, Favorites sync end), or by retention once expired / at 24 hours |
-//! | Raw replies, applied control bytes, login idempotency keys, superseded login journals and call diagnostics in `runtime` | 7 days (applied controls stay forever when skipped or referenced by recall evidence; login keys stay while their login is active) | - | after 7 days |
+//! | Raw replies, applied control bytes, login idempotency keys, superseded login journals and call diagnostics in `runtime` | 7 days (applied controls stay while paired with a retained skipped-control or referenced by recall evidence; login keys stay while their login is active) | - | after 7 days |
 //! | Metadata receipts and hydration checkpoints in `runtime` | while their request is pending | - | once it finishes |
 //! | Login QR images in `runtime` | while their login operation is active | - | once it finishes |
 //! | Pagination views | until they expire | - | once expired |
-//! | Message attachment rows never downloaded (`pending` or `expired`), except voice | for [`IDLE_ASSET_DAYS`], while a job or queued automatic download names them, or once they hold bytes | - | ID retired; reading the message's media recreates the row |
+//! | Recreatable message attachment rows (profile-backed `available`, or byte-less `pending`/`expired`/`failed`/`cancelled`/`unsupported`, plus voice without inline audio) | for [`IDLE_ASSET_DAYS`] (7 days), while a job or queued automatic download names them | - | removed without retiring the ID; listing the message's media recreates the same ID from the profile |
+//! | Sidecar-only cached message attachments (`payload_file`, `officialWriteback='unsupported'`: received stickers, link thumbnails, quoted images) | up to [`SIDECAR_MEDIA_MAX_COUNT`] (1,000) newest-accessed, [`SIDECAR_MEDIA_MAX_BYTES`] (128 MiB), and [`SIDECAR_MEDIA_DAYS`] (30 days), while no active job names them | - | row and payload file removed without retiring the ID; listing the message's media shows it as `pending` again |
 //! | Sticker catalog previews (`sticker_preview_*`) | until their one-day preparation window ends, while a queued or running download names them, or while they hold bytes | - | removed without retiring the ID: the catalog lists a new ID each day and never an earlier one, so a retired ID would only grow `retired_keys` |
 //!
 //! Uncertain (`needs_review`) records expire after [`REVIEW_DAYS`] or once
@@ -56,12 +59,14 @@ use super::*;
 use rusqlite::Transaction;
 use std::collections::{BTreeMap, BTreeSet};
 use steps::{
-    compact, expire_reviews, mark_day, remove_expired_previews, remove_finished,
-    remove_idle_assets, retire_receipts,
+    compact, expire_reviews, mark_day, prune_sidecar_media_assets, prune_skipped_controls,
+    remove_download_jobs, remove_expired_previews, remove_finished, remove_idle_assets,
+    retire_receipts,
 };
 
 #[path = "retention_steps.rs"]
 mod steps;
+pub use steps::RecreatableAssetCandidate;
 
 /// Message batches whose payloads are kept for recall evidence and the voice
 /// fallback. Both readers look at no more than these.
@@ -73,9 +78,27 @@ pub const REVIEW_LIMIT: i64 = 100;
 const DAY: i64 = 86_400;
 /// Finished sends, jobs and mutations stay whole for inspection this long.
 const WHOLE_DAYS: i64 = 1;
+/// Days strictly post-projection batch and contact phase markers are kept once
+/// their owning batch, metadata receipt or mutation has finished.
+pub const PHASE_MARKER_DAYS: i64 = 1;
 pub(crate) const RECEIPT_DAYS: i64 = 30;
-/// Raw replies kept for investigating a decoder failure without a new request.
+/// Raw replies, post-projection dedup receipts, event receipts, compacted sync
+/// batch IDs and keyless operations are kept this long.
 pub(crate) const RAW_DAYS: i64 = 7;
+/// Newest skipped-control samples kept per distinct command form (owner
+/// decision 2026-12-10).
+pub const SKIPPED_CONTROL_PER_FORM: i64 = 32;
+/// Hard cap on total skipped-control rows (and favorite-skipped rows) per
+/// account, newest first (owner decision 2026-12-10).
+pub const SKIPPED_CONTROL_TOTAL: i64 = 512;
+/// Days sidecar-only cached message media (`payload_file`) stays before
+/// LRU eviction back to `pending`.
+pub const SIDECAR_MEDIA_DAYS: i64 = 30;
+/// Maximum sidecar-only cached message attachment rows kept per account.
+pub const SIDECAR_MEDIA_MAX_COUNT: i64 = 1_000;
+/// Maximum total advertised bytes across sidecar-only cached message
+/// attachments per account.
+pub const SIDECAR_MEDIA_MAX_BYTES: i64 = 128 * 1024 * 1024;
 const SEND_RECEIPT_DAYS: i64 = 90;
 const MUTATION_RECEIPT_DAYS: i64 = 365;
 const MARK_DAYS: i64 = 400;
@@ -278,7 +301,11 @@ impl RuntimeOwners {
     fn load(tx: &Connection) -> Result<Self> {
         let unfinished_batches = ids(
             tx,
-            "SELECT id FROM apply_intents WHERE state!='projected'",
+            &format!(
+                "SELECT id FROM apply_intents \
+                 WHERE stream IN ({}) AND state IN ('pending','blocked')",
+                crate::APPLY_INTENT_STREAMS_SQL
+            ),
             [],
         )?;
         let pending_metadata = ids(
@@ -375,11 +402,12 @@ impl RuntimeOwners {
         if let Some(tail) = key.strip_prefix("event:contact-mutation-event:") {
             return Ok(self.active_contact_mutations.contains(tail));
         }
-        // Direct contact mutes, thread pins and group edits emit these receipts
-        // from `group_mutations` with a `:{receipt_count}` suffix.
+        // Direct contact mutes, thread pins, thread folds and group edits emit
+        // these receipts from `group_mutations` with a `:{receipt_count}` suffix.
         for prefix in [
             "event:contact-mutation:",
             "event:group-mutation:",
+            "event:thread-fold:",
             "event:thread-pin:",
         ] {
             if let Some(tail) = key.strip_prefix(prefix) {
@@ -426,8 +454,9 @@ impl RuntimeOwners {
                 Err(_) => true,
             });
         }
-        // Raw control bytes stay forever when the command was skipped (owner
-        // decision 2026-11-19) or is referenced by recall evidence.
+        // Raw control bytes stay while paired with a retained skipped-control
+        // (capped to 32/form, 512 total, 30 days; owner decision 2026-12-10)
+        // or referenced by recall evidence.
         if let Some(receipt) = key.strip_prefix("sync-control:") {
             let skipped: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runtime WHERE key=?1)",
@@ -437,20 +466,23 @@ impl RuntimeOwners {
             if skipped {
                 return Ok(true);
             }
-            let controls = match &self.recall_controls {
-                Some(controls) => controls,
-                None => {
-                    let mut query = tx.prepare(
-                        "SELECT value FROM runtime WHERE key>='recall-control:' AND key<'recall-control;'",
-                    )?;
-                    let rows = query.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-                    let loaded: BTreeSet<Vec<u8>> = rows.collect::<rusqlite::Result<_>>()?;
-                    self.recall_controls.insert(loaded)
-                }
-            };
-            return Ok(controls.contains(receipt.as_bytes()));
+            return self.is_recall_control(tx, receipt);
         }
         Ok(false)
+    }
+    fn is_recall_control(&mut self, tx: &Connection, receipt: &str) -> Result<bool> {
+        let controls = match &self.recall_controls {
+            Some(controls) => controls,
+            None => {
+                let mut query = tx.prepare(
+                    "SELECT value FROM runtime WHERE key>='recall-control:' AND key<'recall-control;'",
+                )?;
+                let rows = query.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+                let loaded: BTreeSet<Vec<u8>> = rows.collect::<rusqlite::Result<_>>()?;
+                self.recall_controls.insert(loaded)
+            }
+        };
+        Ok(controls.contains(receipt.as_bytes()))
     }
 }
 
@@ -468,7 +500,7 @@ fn marker_before(tx: &Connection, now: i64, days: i64) -> Result<Option<i64>> {
 /// Returns rows removed, the last row ID examined and whether a full chunk was
 /// read.
 fn age_runtime(tx: &Transaction, now: i64, after: i64) -> Result<(usize, i64, bool)> {
-    let windows: BTreeMap<i64, i64> = [RAW_DAYS, RECEIPT_DAYS]
+    let windows: BTreeMap<i64, i64> = [PHASE_MARKER_DAYS, RAW_DAYS, RECEIPT_DAYS]
         .into_iter()
         .filter_map(|days| {
             marker_before(tx, now, days)
@@ -512,6 +544,18 @@ fn age_runtime(tx: &Transaction, now: i64, after: i64) -> Result<(usize, i64, bo
         };
         if remove {
             removed += tx.execute("DELETE FROM runtime WHERE rowid=?1", [rowid])?;
+            if let Some(receipt) = key.strip_prefix("skipped-control:") {
+                let unfinished = owners
+                    .unfinished_batches
+                    .iter()
+                    .any(|id| receipt.contains(id.as_str()));
+                if !unfinished && !owners.is_recall_control(tx, receipt)? {
+                    removed += tx.execute(
+                        "DELETE FROM runtime WHERE key=?1",
+                        [format!("sync-control:{receipt}")],
+                    )?;
+                }
+            }
         }
     }
     Ok((removed, last, full))
@@ -531,7 +575,8 @@ impl Store {
         if self.is_read_snapshot() {
             return Ok(RetentionStep::default());
         }
-        self.control(account, |db| {
+        let files_dir = self.media_directory(account)?;
+        let (step, evicted_files) = self.control(account, |db| {
             let tx = db.transaction()?;
             mark_day(&tx, now)?;
             let mut budget = STEP_ROWS;
@@ -540,17 +585,26 @@ impl Store {
                 ..Default::default()
             };
             step.compacted = compact(&tx, now, &mut budget)?;
-            step.retired = retire_receipts(&tx, now, &mut budget)?;
+            step.retired = retire_receipts(&tx, now, &mut budget)?
+                + remove_download_jobs(&tx, now, &mut budget)?;
             step.idle_assets = remove_idle_assets(&tx, now, &mut budget)?;
+            let (sidecar_removed, evicted_files) =
+                prune_sidecar_media_assets(&tx, now, &mut budget)?;
+            step.idle_assets += sidecar_removed;
             step.expired_previews = remove_expired_previews(&tx, now, &mut budget)?;
-            let finished = remove_finished(&tx, now, &mut budget)?;
+            let finished =
+                remove_finished(&tx, now, &mut budget)? + prune_skipped_controls(&tx, &mut budget)?;
             let (removed, last, full) = age_runtime(&tx, now, runtime_after)?;
             step.runtime_removed = removed + finished;
             step.runtime_after = last;
             step.more = budget <= 0 || full;
             tx.commit()?;
-            Ok(step)
-        })
+            Ok((step, evicted_files))
+        })?;
+        for file in evicted_files {
+            media_files::remove(&files_dir, &file);
+        }
+        Ok(step)
     }
     /// Voice asset plans of at least `min_bytes`, after `after` in ID order.
     /// The core opens each one and rewrites it without encoded audio that the
@@ -687,135 +741,7 @@ impl Store {
     /// Row counts and stored bytes per table and runtime family, and the
     /// unresolved work that keeps records whole. Reads only.
     pub fn storage_usage(&self, account: &str) -> Result<StorageUsage> {
-        self.control(account, |db| {
-            let pragma = |name: &str| -> Result<i64> {
-                Ok(db.pragma_query_value(None, name, |r| r.get(0))?)
-            };
-            let page = pragma("page_size")?;
-            let count = |name: &str, sql: &str| -> Result<StorageCount> {
-                let (rows, bytes) = db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                Ok(StorageCount {
-                    name: name.into(),
-                    rows,
-                    bytes,
-                })
-            };
-            let mut tables = vec![
-                count("apply_intents", "SELECT count(*),coalesce(sum(length(payload)+length(id)),0) FROM apply_intents")?,
-                count("runtime", "SELECT count(*),coalesce(sum(length(key)+length(value)),0) FROM runtime")?,
-                count("events", "SELECT count(*),coalesce(sum(length(data_json)),0) FROM events")?,
-                count("operations", "SELECT count(*),coalesce(sum(length(result_json)),0) FROM operations")?,
-                count("outbox", "SELECT count(*),coalesce(sum(length(payload)+length(idempotency_key)),0) FROM outbox")?,
-                count("media_jobs", "SELECT count(*),coalesce(sum(length(payload)+length(data_json)),0) FROM media_jobs")?,
-                count("media_assets", "SELECT count(*),coalesce(sum(length(metadata_json)+length(plan)+coalesce(length(payload),0)),0) FROM media_assets")?,
-                count("media_sources", "SELECT count(*),coalesce(sum(length(payload)),0) FROM media_sources")?,
-                count("group_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM group_mutations")?,
-                count("contact_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM contact_mutations")?,
-                count("message_forwards", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM message_forwards")?,
-                count("moment_comments", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(client_id)),0) FROM moment_comments")?,
-                count("moment_posts", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(client_id)),0) FROM moment_posts")?,
-                count("outgoing_recalls", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM outgoing_recalls")?,
-                count("message_recalls", "SELECT count(*),0 FROM message_recalls")?,
-                count("call_actions", "SELECT count(*),coalesce(sum(coalesce(length(encrypted_request),0)+coalesce(length(encrypted_reply),0)),0) FROM call_actions")?,
-                count("pagination_views", "SELECT count(*),coalesce(sum(length(payload)),0) FROM pagination_views")?,
-            ];
-            tables.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.name.cmp(&b.name)));
-            let mut runtime_families = {
-                let mut query = db.prepare(
-                    "SELECT CASE WHEN key LIKE 'event:%' THEN 'event:'||substr(substr(key,7),1,instr(substr(key,7)||':',':')-1) ELSE substr(key,1,instr(key||':',':')-1) END AS family,count(*),sum(length(key)+length(value)) FROM runtime GROUP BY family ORDER BY 3 DESC,1 LIMIT 30",
-                )?;
-                let rows = query.query_map([], |r| {
-                    Ok(StorageCount {
-                        name: r.get(0)?,
-                        rows: r.get(1)?,
-                        bytes: r.get(2)?,
-                    })
-                })?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            runtime_families.truncate(30);
-            let mut unresolved = BTreeMap::new();
-            for (name, sql) in [
-                ("syncBatchesPending", "SELECT count(*) FROM apply_intents WHERE state='pending'"),
-                ("syncBatchesBlocked", "SELECT count(*) FROM apply_intents WHERE state='blocked'"),
-                ("sendsNeedReview", "SELECT count(*) FROM outbox WHERE state='needs_review' AND length(payload)>0"),
-                ("sendsAwaitingProfile", "SELECT count(*) FROM outbox WHERE state='accepted' AND NOT EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id)"),
-                ("mediaJobsNeedReview", "SELECT count(*) FROM media_jobs WHERE state='needs_review' AND coalesce(error_code,'')!='review_expired'"),
-                ("mediaJobsUnfinished", "SELECT count(*) FROM media_jobs WHERE state IN ('queued','running') OR retryable=1"),
-                ("groupMutationsNeedReview", "SELECT count(*) FROM group_mutations WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("contactMutationsNeedReview", "SELECT count(*) FROM contact_mutations WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("contactMutationsAwaitingSync", "SELECT count(*) FROM contact_mutations c JOIN operations o ON o.id=c.operation_id WHERE json_extract(o.result_json,'$.profileProjection')='awaiting_contact_sync'"),
-                ("messageForwardsNeedReview", "SELECT count(*) FROM message_forwards WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("messageForwardsAwaitingProfile", "SELECT count(*) FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE json_extract(o.result_json,'$.profileProjection') IN ('pending','partial')"),
-                ("momentCommentsNeedReview", "SELECT count(*) FROM moment_comments WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("recallsNeedReview", "SELECT count(*) FROM outgoing_recalls WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("momentPostsNeedReview", "SELECT count(*) FROM moment_posts WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("callsUnresolved", "SELECT count(*) FROM call_sessions WHERE state!='ended'"),
-            ] {
-                unresolved.insert(name.to_owned(), db.query_row(sql, [], |r| r.get(0))?);
-            }
-            let blocked_controls = {
-                let mut query = db.prepare(
-                    "SELECT json_extract(CAST(r.value AS TEXT),'$.messageType'),
-                            json_extract(CAST(r.value AS TEXT),'$.operationIds'),
-                            json_extract(CAST(r.value AS TEXT),'$.systemKind'),
-                            json_extract(CAST(r.value AS TEXT),'$.peerKind'),
-                            json_extract(CAST(r.value AS TEXT),'$.reason'),
-                            count(*),count(DISTINCT a.id)
-                     FROM apply_intents a
-                     JOIN runtime r ON r.key>'blocked-control:projected:'||a.id||':'
-                                   AND r.key<'blocked-control:projected:'||a.id||';'
-                     WHERE a.state='blocked' AND json_valid(CAST(r.value AS TEXT))
-                       AND NOT EXISTS (
-                           SELECT 1 FROM runtime applied
-                           WHERE applied.key=substr(r.key,length('blocked-control:')+1)
-                       )
-                     GROUP BY 1,2,3,4,5 ORDER BY 6 DESC LIMIT 50",
-                )?;
-                let rows = query.query_map([], |r| {
-                    Ok(BlockedControlCount {
-                        message_type: r.get(0)?,
-                        operation_ids: r.get(1)?,
-                        system_kind: r.get(2)?,
-                        peer_kind: r.get(3)?,
-                        reason: r.get(4)?,
-                        commands: r.get(5)?,
-                        batches: r.get(6)?,
-                    })
-                })?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            let skipped_controls = {
-                // Receipts end in ":{index}", so trimming digits leaves the batch.
-                let mut query = db.prepare(
-                    "SELECT json_extract(v,'$.commandId'),json_extract(v,'$.messageType'),json_extract(v,'$.classification'),CASE WHEN json_array_length(json_extract(v,'$.operationIds'))>0 THEN json_extract(v,'$.operationIds') END,json_extract(v,'$.systemKind'),json_extract(v,'$.peerKind'),json_extract(v,'$.reason'),count(*),count(DISTINCT rtrim(key,'0123456789')) FROM (SELECT key,CAST(value AS TEXT) AS v FROM runtime WHERE key>='skipped-control:' AND key<'skipped-control;') WHERE json_valid(v) GROUP BY 1,2,3,4,5,6,7 ORDER BY 8 DESC LIMIT 50",
-                )?;
-                let rows = query.query_map([], |r| {
-                    Ok(SkippedControlCount {
-                        command_id: r.get(0)?,
-                        message_type: r.get(1)?,
-                        classification: r.get(2)?,
-                        operation_ids: r.get(3)?,
-                        system_kind: r.get(4)?,
-                        peer_kind: r.get(5)?,
-                        reason: r.get(6)?,
-                        commands: r.get(7)?,
-                        batches: r.get(8)?,
-                    })
-                })?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            Ok(StorageUsage {
-                blocked_controls,
-                skipped_controls,
-                file_bytes: pragma("page_count")? * page,
-                free_bytes: pragma("freelist_count")? * page,
-                tables,
-                runtime_families,
-                unresolved,
-                retired_keys: db.query_row("SELECT count(*) FROM retired_keys", [], |r| r.get(0))?,
-            })
-        })
+        self.control(account, |db| crate::storage_usage::read_storage_usage(db))
     }
 }
 
@@ -1478,34 +1404,47 @@ mod tests {
             .unwrap()
             .is_none());
         store.put_runtime("a", "event:message:m2", b"2").unwrap();
-        // Raw replies and applied controls are kept a week, duplicate guards a month.
-        assert_eq!(settle(&store, now + 9 * DAY).runtime_removed, 2);
-        assert!(store.runtime("a", "metadata-wire:x").unwrap().is_none());
+        // Raw replies, applied controls, projected receipts and event receipts
+        // are kept a week; read notifications and skipped controls stay 30 days.
+        assert_eq!(settle(&store, now + 9 * DAY).runtime_removed, 5);
+        for key in [
+            "metadata-wire:x",
+            "sync-control:projected:done-batch:2",
+            "projected:done-batch:0",
+            "projected:done-batch:0:message-started",
+            "event:message:m1",
+        ] {
+            assert!(
+                store.runtime("a", key).unwrap().is_none(),
+                "{key} should age out after 7 days"
+            );
+        }
+        assert!(store.runtime("a", "event:message:m2").unwrap().is_some());
+        assert!(store.runtime("a", &notification).unwrap().is_some());
         assert!(store
-            .runtime("a", "sync-control:projected:done-batch:2")
+            .runtime("a", "skipped-control:projected:done-batch:1")
             .unwrap()
-            .is_none());
-        assert!(store.runtime("a", "event:message:m1").unwrap().is_some());
+            .is_some());
+        let notification_recent = format!("thread-read-notification:{}", "b".repeat(64));
+        store.put_runtime("a", &notification_recent, b"2").unwrap();
         let step = settle(&store, now + 32 * DAY);
         assert_eq!(step.runtime_removed, 4);
         let kept = |key: &str| store.runtime("a", key).unwrap().is_some();
         for key in [
-            "projected:done-batch:0",
-            "projected:done-batch:0:message-started",
-            "event:message:m1",
             notification.as_str(),
+            "event:message:m2",
+            "skipped-control:projected:done-batch:1",
+            "sync-control:projected:done-batch:1",
         ] {
-            assert!(!kept(key), "{key} should age out");
+            assert!(!kept(key), "{key} should age out after its window");
         }
         for key in [
             "metadata-receipt:running",
             "read-version:thread",
-            "sync-control:projected:done-batch:1",
-            "skipped-control:projected:done-batch:1",
             "event:profile-recovery-pending",
             "projected:open-batch:0",
-            // Written after the first marker, so younger than the window.
-            "event:message:m2",
+            // Written after the day +9 marker, so younger than the 30-day window.
+            notification_recent.as_str(),
         ] {
             assert!(kept(key), "{key} should be kept");
         }
@@ -2148,10 +2087,9 @@ mod tests {
     }
 
     #[test]
-    fn download_jobs_are_kept_so_an_attachment_can_be_fetched_again() {
+    fn download_jobs_are_removed_after_a_week_without_retiring_their_key() {
         let (_temp, store) = fixture();
         let hash = "0".repeat(64);
-        // Downloads hold no payload and their key comes from the attachment.
         for (id, key, state) in [
             ("finished", "download:asset-1", "available"),
             ("waiting", "download:asset-2", "queued"),
@@ -2175,28 +2113,28 @@ mod tests {
                 Ok(())
             });
         }
-        let step = settle(&store, unix_seconds() + 91 * DAY);
-        assert_eq!(step.retired, 0);
+        let step = settle(&store, unix_seconds() + 9 * DAY);
+        assert_eq!(step.retired, 1);
         assert_eq!(store.media_job("a", "waiting").unwrap().state, "queued");
-        // The renewal chain still finds the finished job and starts a new one.
-        let previous = store.media_job_by_key("a", "download:asset-1").unwrap();
-        assert_eq!(previous.id, "finished");
+        assert!(store.media_job("a", "finished").is_err());
+        assert!(!store
+            .is_retired_key("a", MEDIA_KEY, "download:asset-1")
+            .unwrap());
+        assert!(!store.is_retired_key("a", MEDIA_ID, "finished").unwrap());
+        // The same key can start a fresh download without hitting idempotency_key_expired.
         let (again, created) = store
             .create_media_job(
                 "a",
                 "again",
-                "download:asset-1:after:finished",
+                "download:asset-1",
                 &hash,
                 "download",
-                &json!({"assetId":"asset"}),
+                &json!({"assetId":"asset-1"}),
                 b"",
             )
             .unwrap();
         assert!(created);
         assert_eq!(again.state, "queued");
-        assert!(!store
-            .is_retired_key("a", MEDIA_KEY, "download:asset-1")
-            .unwrap());
     }
 
     #[test]
@@ -2227,6 +2165,7 @@ mod tests {
         };
         asset("pending", Some("msg-1"), "pending", 8);
         asset("expired", Some("msg-2"), "expired", 8);
+        asset("failed", Some("msg-8"), "failed", 8);
         asset("recent", Some("msg-3"), "pending", 2);
         asset("downloading", Some("msg-4"), "pending", 8);
         asset("unbound", None, "pending", 8);
@@ -2235,12 +2174,17 @@ mod tests {
         store
             .put_runtime("a", "received-media:queued", b"{}")
             .unwrap();
-        asset("voice", Some("msg-7"), "pending", 8);
+        asset("voice-small", Some("msg-7"), "pending", 8);
+        asset("voice-inline", Some("msg-9"), "pending", 8);
         sql(&store, |db| {
-            db.execute("UPDATE media_assets SET kind='voice' WHERE id='voice'", [])?;
-            Ok(())
-        });
-        sql(&store, |db| {
+            db.execute(
+                "UPDATE media_assets SET kind='voice' WHERE id IN ('voice-small','voice-inline')",
+                [],
+            )?;
+            db.execute(
+                "UPDATE media_assets SET plan=?1 WHERE id='voice-inline'",
+                [vec![1_u8; 2048]],
+            )?;
             db.execute(
                 "UPDATE media_assets SET profile_key='message' WHERE id='in-profile'",
                 [],
@@ -2259,30 +2203,43 @@ mod tests {
             )
             .unwrap();
         let step = settle(&store, unix_seconds());
-        assert_eq!(step.idle_assets, 2);
-        for id in ["pending", "expired"] {
-            assert_eq!(error(store.media_asset("a", id)), "operation_expired");
+        assert_eq!(step.idle_assets, 4);
+        for id in ["pending", "expired", "failed", "in-profile"] {
+            assert!(store.media_asset("a", id).is_err(), "{id} stayed");
+            assert!(
+                !store.is_retired_key("a", MEDIA_ASSET_ID, id).unwrap(),
+                "{id} must not inflate retired_keys"
+            );
         }
+        // Byte-less voice rows stay in `retention_step` (even with small sealed
+        // plans that could hold short inline audio) and are surfaced to
+        // `wechat-core` via `recreatable_plan_candidates_after` so `plan` is
+        // unsealed before deletion.
         for id in [
             "recent",
             "downloading",
             "unbound",
-            "in-profile",
             "queued",
-            "voice",
+            "voice-small",
+            "voice-inline",
         ] {
             assert!(store.media_asset("a", id).is_ok(), "{id} was removed");
         }
+        let candidates: Vec<String> = store
+            .recreatable_plan_candidates_after("a", unix_seconds(), "", 50)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.record.id)
+            .collect();
+        assert_eq!(
+            candidates,
+            vec!["voice-inline".to_string(), "voice-small".to_string()]
+        );
         // Listing the message's media again recreates the same ID.
         asset("pending", Some("msg-1"), "pending", 0);
         assert_eq!(
             store.media_asset("a", "pending").unwrap().metadata["state"],
             "pending"
-        );
-        // An ID that never existed is still just missing.
-        assert_ne!(
-            error(store.media_asset("a", "unknown")),
-            "operation_expired"
         );
     }
 
@@ -2490,17 +2447,17 @@ mod tests {
         for key in finished.iter().chain(guarded.iter()) {
             store.put_runtime("a", key, b"1").unwrap();
         }
-        // Day 0 marks the day; day 9 is still inside the 30-day window.
+        // Day 0 marks the day; day 1 is still inside the 1-day phase window.
         settle(&store, now);
-        settle(&store, now + 9 * DAY);
+        settle(&store, now + DAY);
         for key in finished.iter().chain(guarded.iter()) {
             assert!(
                 store.runtime("a", key).unwrap().is_some(),
                 "{key} too early"
             );
         }
-        // After 30 days, only finished owners' markers expire.
-        settle(&store, now + 32 * DAY);
+        // After 1 day, only finished owners' phase markers expire.
+        settle(&store, now + 2 * DAY);
         for key in finished {
             assert!(store.runtime("a", key).unwrap().is_none(), "{key} leaked");
         }
@@ -2515,7 +2472,7 @@ mod tests {
         store.discard_metadata("a", "meta-open").unwrap();
         set_phase(&store, "cm-open", "succeeded", "succeeded", "complete");
         set_phase(&store, "cm-await", "succeeded", "succeeded", "complete");
-        settle(&store, now + 32 * DAY);
+        settle(&store, now + 2 * DAY);
         for key in guarded {
             assert!(
                 store.runtime("a", key).unwrap().is_none(),
@@ -2666,10 +2623,10 @@ mod tests {
             .unwrap();
 
         settle(&store, now);
-        // Diagnostic bodies expire after 7 days; markers stay 30 days.
-        settle(&store, now + 9 * DAY);
-        assert!(store.runtime("a", &receipt_held).unwrap().is_none());
+        // Day 5 is inside the 7-day window: diagnostic bodies and markers stay.
+        settle(&store, now + 5 * DAY);
         for key in [
+            &receipt_held,
             &done_finished,
             &done_open,
             &done_legacy,
@@ -2682,8 +2639,10 @@ mod tests {
                 "{key} too early"
             );
         }
-        // After 30 days, markers naming finished batches go even while open-batch is unfinished.
-        settle(&store, now + 32 * DAY);
+        // After 7 days, diagnostic bodies and markers naming finished batches go
+        // even while open-batch is unfinished.
+        settle(&store, now + 9 * DAY);
+        assert!(store.runtime("a", &receipt_held).unwrap().is_none());
         assert!(store.runtime("a", &done_finished).unwrap().is_none());
         assert!(store.runtime("a", &held_finished).unwrap().is_none());
         for key in [&done_open, &done_legacy, &held_open, &held_legacy] {
@@ -2694,7 +2653,7 @@ mod tests {
         }
         // Once the unfinished batch finishes, both its markers and legacy opaque markers go.
         store.finish_sync("a", "open-batch").unwrap();
-        settle(&store, now + 32 * DAY);
+        settle(&store, now + 9 * DAY);
         for key in [&done_open, &done_legacy, &held_open, &held_legacy] {
             assert!(
                 store.runtime("a", key).unwrap().is_none(),
@@ -2770,13 +2729,16 @@ mod tests {
             .unwrap()
             .is_none());
 
+        // After 1 day: legacy hashed and unhashed WAL-skip receipts expire.
+        settle(&store, now + 2 * DAY);
+        assert!(store.runtime("a", &wal_skip_hashed).unwrap().is_none());
+        assert!(store.runtime("a", wal_skip_legacy).unwrap().is_none());
+
         // After 7 days: finished login key and superseded journal go; active login key stays.
         settle(&store, now + 9 * DAY);
         assert!(store.runtime("a", &done_key).unwrap().is_none());
         assert!(store.runtime("a", &superseded_journal).unwrap().is_none());
         assert!(store.runtime("a", &active_key).unwrap().is_some());
-        assert!(store.runtime("a", &wal_skip_hashed).unwrap().is_some());
-        assert!(store.runtime("a", wal_skip_legacy).unwrap().is_some());
         // Reusing an expired login key is allowed (not retired).
         assert!(store
             .login_operation_by_key("a", "done-key", "hash-done")
@@ -2789,11 +2751,6 @@ mod tests {
         settle(&store, now + 9 * DAY);
         assert!(store.runtime("a", "qr:login-active").unwrap().is_none());
         assert!(store.runtime("a", &active_key).unwrap().is_none());
-
-        // After 30 days: both hashed and legacy unhashed WAL-skip receipts expire.
-        settle(&store, now + 32 * DAY);
-        assert!(store.runtime("a", &wal_skip_hashed).unwrap().is_none());
-        assert!(store.runtime("a", wal_skip_legacy).unwrap().is_none());
     }
 
     #[test]
@@ -2832,12 +2789,17 @@ mod tests {
                 "{kept} should stay"
             );
         }
-        // Even past 30 days, skipped and recall-referenced controls stay.
+        // Past 30 days, skipped controls and their paired sync-control bytes
+        // expire, while recall-referenced controls stay.
         settle(&store, now + 35 * DAY);
+        assert!(store
+            .runtime("a", "skipped-control:projected:done:1")
+            .unwrap()
+            .is_none());
         assert!(store
             .runtime("a", "sync-control:projected:done:1")
             .unwrap()
-            .is_some());
+            .is_none());
         assert!(store
             .runtime("a", "sync-control:projected:done:2")
             .unwrap()
@@ -2849,39 +2811,59 @@ mod tests {
         use RuntimeRetention::*;
         let hex = "0123456789abcdef".repeat(4);
         for (key, expected) in [
-            ("projected:b:1".into(), Remove(RECEIPT_DAYS)),
-            ("contact-fields:projected:b:1".into(), Remove(RECEIPT_DAYS)),
+            ("projected:b:1".into(), Remove(RAW_DAYS)),
+            ("apply-origin:b".into(), Remove(PHASE_MARKER_DAYS)),
+            (
+                "contact-fields:projected:b:1".into(),
+                Remove(PHASE_MARKER_DAYS),
+            ),
             ("contact-fields:legacy-mute".into(), Keep),
-            ("contact-notifications:r:u".into(), Remove(RECEIPT_DAYS)),
-            ("contact-pinning:r:u".into(), Remove(RECEIPT_DAYS)),
-            ("contact-pinning-time:r".into(), Remove(RECEIPT_DAYS)),
+            (
+                "contact-notifications:r:u".into(),
+                Remove(PHASE_MARKER_DAYS),
+            ),
+            ("contact-pinning:r:u".into(), Remove(PHASE_MARKER_DAYS)),
+            ("contact-pinning-time:r".into(), Remove(PHASE_MARKER_DAYS)),
             (
                 "contact-privacy-observation:r:u".into(),
-                Remove(RECEIPT_DAYS),
+                Remove(PHASE_MARKER_DAYS),
             ),
             (
                 "friend-attention-stage:projected:b:1:h".into(),
-                Remove(RECEIPT_DAYS),
+                Remove(PHASE_MARKER_DAYS),
             ),
-            ("friend-attention-stage:op:h".into(), Remove(RECEIPT_DAYS)),
-            ("event:message:id".into(), Remove(RECEIPT_DAYS)),
-            ("event:message-expanded:id".into(), Remove(RECEIPT_DAYS)),
-            ("event:blocked-v2:b".into(), Remove(RECEIPT_DAYS)),
+            (
+                "friend-attention-stage:op:h".into(),
+                Remove(PHASE_MARKER_DAYS),
+            ),
+            (
+                "openim-flag-change:projected:b:1".into(),
+                Remove(PHASE_MARKER_DAYS),
+            ),
+            ("event:message:id".into(), Remove(RAW_DAYS)),
+            ("event:message-expanded:id".into(), Remove(RAW_DAYS)),
+            ("event:blocked-v2:b".into(), Remove(RAW_DAYS)),
+            ("event:thread-fold:op:1".into(), Remove(RAW_DAYS)),
+            (
+                "event:openim-contact:projected:b:0".into(),
+                Remove(RAW_DAYS),
+            ),
+            ("event:thread-openim:projected:b:1".into(), Remove(RAW_DAYS)),
             (
                 "event:control-skipped:projected:b:1".into(),
-                Remove(RECEIPT_DAYS),
+                Remove(PHASE_MARKER_DAYS),
             ),
-            // Kept as long as the raw bytes under `sync-control:`.
-            ("skipped-control:projected:b:1".into(), Keep),
+            // Bounded to 32/form, 512 total, 30 days (owner decision 2026-12-10).
+            ("skipped-control:projected:b:1".into(), Remove(RECEIPT_DAYS)),
             ("event:profile-recovery-pending".into(), Keep),
             ("event:profile-wal-conversion:x".into(), Keep),
             (
                 format!("event:profile-wal-conversion-skipped:{hex}"),
-                Remove(RECEIPT_DAYS),
+                Remove(PHASE_MARKER_DAYS),
             ),
             (
                 "event:profile-wal-conversion-skipped:legacy raw error".into(),
-                Remove(RECEIPT_DAYS),
+                Remove(PHASE_MARKER_DAYS),
             ),
             ("sync-control:projected:b:1".into(), Remove(RAW_DAYS)),
             ("recall-control:x".into(), Keep),
@@ -2892,9 +2874,9 @@ mod tests {
             (format!("login-key:{hex}"), Remove(RAW_DAYS)),
             ("qr:login-op".into(), RemoveFinishedLogin),
             (format!("saved-login-superseded:{hex}"), Remove(RAW_DAYS)),
-            (format!("incoming-group-done:{hex}"), Remove(RECEIPT_DAYS)),
-            (format!("incoming-group-held:{hex}"), Remove(RECEIPT_DAYS)),
-            ("incoming-group-held:x".into(), Remove(RECEIPT_DAYS)),
+            (format!("incoming-group-done:{hex}"), Remove(RAW_DAYS)),
+            (format!("incoming-group-held:{hex}"), Remove(RAW_DAYS)),
+            ("incoming-group-held:x".into(), Remove(RAW_DAYS)),
             ("incoming-group-pending:x".into(), Keep),
             (
                 format!("incoming-group-superseded:{hex}:1"),

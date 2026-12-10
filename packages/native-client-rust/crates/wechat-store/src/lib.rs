@@ -43,12 +43,16 @@ mod retention;
 pub mod runtime_keys;
 mod storage_usage;
 pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
+mod queries;
+pub mod query_plan_guard;
+pub(crate) use queries as prefix_sql;
+pub(crate) use queries::APPLY_INTENT_STREAMS_SQL;
 #[cfg(test)]
 mod schema_interface_tests;
 mod settings;
 mod store_counts;
 pub use store_counts::{
-    AdmissionCounts, Database, Label, StoreCounts, TransactionKind, TransactionLabel,
+    AdmissionCounts, Database, ExecutedSql, Label, StoreCounts, TransactionKind, TransactionLabel,
 };
 pub mod vault;
 use anyhow::{bail, Context, Result};
@@ -63,13 +67,18 @@ pub use outgoing_recall::*;
 pub use pagination::*;
 pub use recalls::*;
 pub use retention::{
-    aged_runtime, key_digest, RetentionStep, RuntimeRetention, IDLE_ASSET_DAYS, READ_NOTIFICATION,
-    RECENT_MESSAGE_BATCHES, REVIEW_DAYS, REVIEW_LIMIT,
+    aged_runtime, key_digest, RecreatableAssetCandidate, RetentionStep, RuntimeRetention,
+    IDLE_ASSET_DAYS, PHASE_MARKER_DAYS, READ_NOTIFICATION, RECENT_MESSAGE_BATCHES, REVIEW_DAYS,
+    REVIEW_LIMIT, SIDECAR_MEDIA_DAYS, SIDECAR_MEDIA_MAX_BYTES, SIDECAR_MEDIA_MAX_COUNT,
+    SKIPPED_CONTROL_PER_FORM, SKIPPED_CONTROL_TOTAL,
 };
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 pub use settings::AccountSettings;
-pub use storage_usage::{BlockedControlCount, SkippedControlCount, StorageCount, StorageUsage};
+pub use storage_usage::{
+    read_storage_usage, runtime_family_name, BlockedControlCount, SkippedControlCount,
+    StorageCount, StorageUsage,
+};
 use wechat_error::codes;
 /// Events the log keeps, newest first.
 pub const EVENT_LIMIT: i64 = 10_000;
@@ -78,6 +87,18 @@ pub const EVENT_LIMIT: i64 = 10_000;
 /// keep fewer rows than the limit. A reader whose cursor is older than the
 /// oldest kept event gets `event_cursor_expired`.
 pub(crate) fn trim_events(db: &Connection) -> rusqlite::Result<usize> {
+    // Fast path: `sequence` is an INTEGER PRIMARY KEY, so when
+    // `MAX(sequence) - MIN(sequence) < EVENT_LIMIT` the table cannot hold more
+    // than `EVENT_LIMIT` rows. Each scalar subquery is an O(log N) B-Tree seek
+    // with zero full-table scan steps.
+    let span: Option<i64> = db.query_row(
+        "SELECT (SELECT MAX(sequence) FROM events) - (SELECT MIN(sequence) FROM events)",
+        [],
+        |r| r.get(0),
+    )?;
+    if span.is_none_or(|s| s < EVENT_LIMIT) {
+        return Ok(0);
+    }
     db.execute(
         "DELETE FROM events WHERE sequence<(SELECT sequence FROM events ORDER BY sequence DESC LIMIT 1 OFFSET ?1)",
         [EVENT_LIMIT - 1],
@@ -104,6 +125,24 @@ impl std::fmt::Display for MediaQueueFullError {
 }
 
 impl std::error::Error for MediaQueueFullError {}
+
+/// Smallest UTF-8 string strictly greater than every string starting with
+/// `prefix` under SQLite's `BINARY` collation, so `col >= prefix AND col < end`
+/// uses the primary-key index instead of a full-table `substr()` or `LIKE` scan.
+pub(crate) fn prefix_upper_bound(prefix: &str) -> Option<String> {
+    let mut chars: Vec<char> = prefix.chars().collect();
+    while let Some(ch) = chars.pop() {
+        let mut next = u32::from(ch) + 1;
+        if (0xD800..=0xDFFF).contains(&next) {
+            next = 0xE000;
+        }
+        if let Some(upper) = char::from_u32(next) {
+            chars.push(upper);
+            return Some(chars.into_iter().collect());
+        }
+    }
+    None
+}
 
 /// Reject overlapping source/control roots before a caller initializes the store.
 pub fn validate_source_placement(data_dir: &Path, source: &Path) -> Result<()> {
@@ -611,7 +650,11 @@ impl Store {
             .open(&control_path)?;
         let control = Connection::open(&control_path)?;
         self.counted(Database::Control).attach(&control);
-        control.execute_batch("CREATE TABLE copy_receipts(id INTEGER PRIMARY KEY,manifest_json TEXT NOT NULL); PRAGMA user_version=1;")?;
+        control.execute_batch(
+            "PRAGMA auto_vacuum=INCREMENTAL; \
+             CREATE TABLE copy_receipts(id INTEGER PRIMARY KEY,manifest_json TEXT NOT NULL); \
+             PRAGMA user_version=1;",
+        )?;
         if let Some(m) = manifest {
             control.execute(
                 "INSERT INTO copy_receipts(manifest_json) VALUES(?1)",

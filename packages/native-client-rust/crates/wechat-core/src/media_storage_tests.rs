@@ -728,3 +728,38 @@ fn wxgf_original_without_a_readable_first_frame_is_kept_without_a_preview() {
     assert!(available.preview.is_none());
     assert_eq!(core.media_content("one", &asset.id).unwrap().bytes, raw);
 }
+
+#[test]
+fn unsupported_readback_send_keeps_upload_in_use_for_reuse() {
+    let (dir, core) = tests::test_core();
+    let source = core
+        .upload_source("one", "photo.jpg", "image/jpeg", b"synthetic image")
+        .unwrap();
+    let mut plan = tests::file_plan();
+    plan.request.source_id = source.id.clone();
+    tests::plan_job(&core, "send-unsupported", &plan);
+    let mut row = core.store.media_job("one", "send-unsupported").unwrap();
+    row.state = "unsupported".into();
+    row.phase = "readback".into();
+    row.error_code = Some("unsupported_media".into());
+    row.retryable = false;
+    row.data = json!({"sourceId": source.id});
+    core.store.save_media_job("one", &row).unwrap();
+    control(&dir)
+        .execute(
+            "UPDATE media_jobs SET updated_at='2020-01-01T00:00:00+00:00' WHERE id='send-unsupported'",
+            [],
+        )
+        .unwrap();
+
+    let err = core.release_upload("one", &source.id).unwrap_err();
+    assert!(codes::UPLOAD_IN_USE.is(&err), "{err:#}");
+    assert_eq!(
+        core.maintain_media_storage("one").unwrap()["removedUploads"],
+        0
+    );
+    assert_eq!(
+        core.source_bytes("one", &source.id).unwrap().0.id,
+        source.id
+    );
+}

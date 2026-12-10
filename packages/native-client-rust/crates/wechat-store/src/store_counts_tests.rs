@@ -524,3 +524,78 @@ fn recovery_and_clean_up_with_nothing_to_do_take_no_write_lock() {
     assert!(store.touch_media_asset("a", "asset").unwrap());
     assert!(updated_at(&store).unwrap() > old);
 }
+
+#[test]
+fn trace_hook_counts_fullscan_steps_and_autoindex_rows_per_caller() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(&directory.path().join("data")).unwrap();
+    store.create_account("a").unwrap();
+    for i in 0..200usize {
+        store
+            .put_runtime("a", &format!("event:message:m{i:04}"), b"1")
+            .unwrap();
+        store
+            .control("a", |db| {
+                db.execute(
+                    "INSERT INTO operations(id,kind,state,result_json,created_at,updated_at) \
+                     VALUES(?1,'sync','succeeded','{}',?2,?2)",
+                    rusqlite::params![format!("op-{i:04}"), format!("2026-01-01T00:00:{i:02}Z")],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let before = store.counts();
+    // Indexed prefix query does zero full-table scans.
+    let _ = store.runtime_prefix("a", "received-media:", 10).unwrap();
+    let indexed = store.counts().since(&before);
+    assert!(
+        indexed.fullscan_steps.is_empty(),
+        "indexed runtime_prefix should have 0 fullscan_steps: {}",
+        indexed.describe()
+    );
+
+    // Reverted substr() query steps every row in `runtime`.
+    let before_scan = store.counts();
+    store
+        .control("a", |db| {
+            let mut q = db.prepare(
+                "SELECT key,value FROM runtime WHERE substr(key,1,length(?1))=?1 ORDER BY key LIMIT ?2",
+            )?;
+            let _ = q
+                .query_map(rusqlite::params!["received-media:", 10i64], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(())
+        })
+        .unwrap();
+    let scanned = store.counts().since(&before_scan);
+    let scan_steps: u64 = scanned.fullscan_steps.values().sum();
+    assert!(
+        scan_steps >= 199,
+        "reverted substr() scan should record >= 199 fullscan_steps: {}",
+        scanned.describe()
+    );
+
+    // Unindexed join triggers SQLite's transient automatic index.
+    let before_auto = store.counts();
+    store
+        .control("a", |db| {
+            let mut q = db.prepare(
+                "SELECT a.id FROM operations a JOIN operations b ON a.created_at=b.updated_at LIMIT 5",
+            )?;
+            let _ = q
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(())
+        })
+        .unwrap();
+    let auto = store.counts().since(&before_auto);
+    let auto_rows: u64 = auto.autoindex_rows.values().sum();
+    assert!(
+        auto_rows >= 199,
+        "unindexed join should record autoindex_rows: {}",
+        auto.describe()
+    );
+}

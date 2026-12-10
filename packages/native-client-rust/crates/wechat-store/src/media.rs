@@ -250,7 +250,7 @@ pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> 
     Ok(ids.len())
 }
 impl Store {
-    fn media_directory(&self, account: &str) -> Result<PathBuf> {
+    pub(crate) fn media_directory(&self, account: &str) -> Result<PathBuf> {
         Ok(media_files::directory(&self.account_dir(account)?))
     }
     #[allow(clippy::too_many_arguments)]
@@ -453,11 +453,15 @@ impl Store {
             codes::INVALID_LIMIT
         );
         self.control(account, |db| {
-            let mut q = db.prepare(
-                "SELECT id FROM media_sources WHERE substr(id,1,length(?1))=?1 ORDER BY id LIMIT ?2",
-            )?;
-            let rows = q.query_map(params![prefix, limit], |r| r.get(0))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+            if let Some(end) = crate::prefix_upper_bound(prefix) {
+                let mut q = db.prepare(crate::prefix_sql::MEDIA_SOURCE_IDS_BOUNDED)?;
+                let rows = q.query_map(params![prefix, end, limit as i64], |r| r.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            } else {
+                let mut q = db.prepare(crate::prefix_sql::MEDIA_SOURCE_IDS_UNBOUNDED)?;
+                let rows = q.query_map(params![prefix, limit as i64], |r| r.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            }
         })
     }
     pub fn media_source_metadata(&self, account: &str, id: &str) -> Result<OwnedMediaSource> {
@@ -1145,9 +1149,7 @@ impl Store {
         anyhow::ensure!(settled_seconds >= 0, codes::INVALID_LIMIT);
         let before = (chrono::Utc::now() - chrono::Duration::seconds(settled_seconds)).to_rfc3339();
         self.control(account, |db| {
-            let mut q = db.prepare(
-                "SELECT id,finished FROM (SELECT j.id AS id,(j.retryable=0 AND j.updated_at<=?1 AND (j.state IN ('failed','cancelled') OR (j.state='needs_review' AND coalesce(j.error_code,'')='review_expired') OR (j.state='accepted' AND coalesce(json_extract(j.data_json,'$.result.profileProjection'),'') IN ('complete','not_applicable') AND coalesce(json_extract(j.data_json,'$.result.officialMediaWriteback'),'') IN ('complete','not_applicable')))) AS finished,json_extract(j.data_json,'$.sourceId') AS source FROM media_jobs j WHERE j.kind='send') WHERE finished=0 OR EXISTS(SELECT 1 FROM media_sources s WHERE s.id=source) ORDER BY id",
-            )?;
+            let mut q = db.prepare(crate::queries::SEND_JOBS_FOR_SOURCE_RELEASE)?;
             let rows = q.query_map([before], |r| Ok((r.get(0)?, r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
@@ -1163,9 +1165,9 @@ impl Store {
         anyhow::ensure!(settled_seconds >= 0, codes::INVALID_LIMIT);
         let before = (chrono::Utc::now() - chrono::Duration::seconds(settled_seconds)).to_rfc3339();
         self.control(account, |db| {
-            let mut query = db.prepare("SELECT json_extract(data_json,'$.sourceId'), (retryable=0 AND updated_at<=?1 AND (((state IN ('failed','cancelled','unsupported','expired') OR (state='available' AND (kind='sticker_prepare' OR json_extract(data_json,'$.profileWriteback')='complete'))) AND (coalesce(json_extract(data_json,'$.serverAcceptance'),'')!='accepted' OR coalesce(json_extract(data_json,'$.profileWriteback'),'')='complete')) OR (state='needs_review' AND coalesce(error_code,'')='review_expired'))) FROM media_jobs WHERE kind IN ('sticker_prepare','sticker_send') AND json_type(data_json,'$.sourceId')='text'")?;
-            let rows = query.query_map([before], |r| Ok((r.get(0)?,r.get(1)?)))?;
-            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            let mut query = db.prepare(crate::queries::STICKER_PREP_SOURCES_FOR_RELEASE)?;
+            let rows = query.query_map([before], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
     /// Release expired local preparation outputs, retaining job/idempotency
@@ -1182,7 +1184,7 @@ impl Store {
         self.control(account, |db| {
             let tx = db.transaction()?;
             let expired = {
-                let mut query = tx.prepare("SELECT a.id,a.payload_file,a.metadata_json FROM media_assets a WHERE json_extract(a.metadata_json,'$.preparationExpiresAt')<=?1 AND json_extract(a.metadata_json,'$.state')='available' AND NOT EXISTS(SELECT 1 FROM media_jobs j WHERE json_extract(j.data_json,'$.preparationId')=json_extract(a.metadata_json,'$.jobId') AND (j.state IN ('queued','running') OR (j.state='needs_review' AND coalesce(j.error_code,'')!='review_expired') OR j.retryable=1 OR (j.kind IN ('sticker_saved','sticker_acquire') AND length(j.payload)>0 AND json_extract(j.data_json,'$.serverAcceptance')='accepted' AND coalesce(json_extract(j.data_json,'$.profileWriteback'),'')!='complete'))) LIMIT ?2")?;
+                let mut query = tx.prepare(crate::queries::EXPIRE_STICKER_PREP_ASSETS)?;
                 let rows = query.query_map(params![now,limit], |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?)))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };

@@ -308,6 +308,10 @@ fn scan_store_file(rel: &str, source: &str) -> Vec<String> {
                     Some("lock" | "open_inner" | "register"),
                     "OpenOptions::new(" | "sync_file(",
                 ) => true,
+                // `query_plan_guard.rs` reads `.rs` source files in tests and
+                // `wx-dev check-plans` to resolve caller function names; it
+                // never touches live SQLite databases.
+                ("query_plan_guard.rs", Some("resolve_function"), "fs::read_to_string(") => true,
                 _ => false,
             };
             if !allowed {

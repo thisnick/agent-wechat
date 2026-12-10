@@ -168,6 +168,8 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         empty_writes: one.clone(),
         rollbacks: one.clone(),
         abandoned: one.clone(),
+        fullscan_steps: one.clone(),
+        autoindex_rows: one.clone(),
         admission: AdmissionCounts {
             raw_fd_opens: one.clone(),
             raw_fd_closes_while_open: one.clone(),
@@ -209,7 +211,13 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
     let store = json!({
         "opens": entry, "snapshotOpens": entry, "closes": entry, "statements": entry,
         "transactions": transaction, "rowsChanged": entry, "emptyWrites": entry,
-        "rollbacks": entry, "abandoned": entry, "admission": admission,
+        "rollbacks": entry, "abandoned": entry,
+        "queries": {
+            "fullscanSteps": entry,
+            "autoindexRows": entry,
+            "executedSql": [],
+        },
+        "admission": admission,
     });
     let lock = json!([{"label": "crates/wechat-core/src/push.rs:174:34", "count": 1}]);
     let stream = json!([{"label": "eventStream", "count": 1}]);
