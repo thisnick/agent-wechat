@@ -159,6 +159,8 @@ enum DownloadPlan {
         descriptor: wechat_protocol::favorites::FavoriteDownloadDescriptor,
         #[serde(default)]
         note_body: bool,
+        #[serde(default)]
+        markdown: bool,
     },
     /// Enterprise WeChat (WeCom) encrypted HTTP media (`tpurl`/`tphdurl`/`tpthumburl`/`tpvideourl`).
     TpHttp {
@@ -1703,17 +1705,21 @@ impl Core {
         row.retryable = !uncertain
             && row.phase != "rejected"
             && row.attempts < 3
-            && (matches!(
-                code,
-                "transport_unavailable"
-                    | "media_worker_stopping"
-                    | "worker_interrupted"
-                    | "media_cancelled"
-                    | "media_disconnected"
-                    | "auth_required"
-                    | "channels_download_failed"
-                    | "channels_integrity_failed"
-            ) || (favorite_download && code == "media_integrity_failed"));
+            && if favorite_download {
+                code == "media_cancelled" || favorites::favorite_failure_retryable(Some(code))
+            } else {
+                matches!(
+                    code,
+                    "transport_unavailable"
+                        | "media_worker_stopping"
+                        | "worker_interrupted"
+                        | "media_cancelled"
+                        | "media_disconnected"
+                        | "auth_required"
+                        | "channels_download_failed"
+                        | "channels_integrity_failed"
+                )
+            };
         row.error_code = Some(code.into());
         if matches!(
             row.kind.as_str(),
@@ -1798,7 +1804,8 @@ impl Core {
             DownloadPlan::FavoriteCdn {
                 descriptor,
                 note_body,
-            } => self.download_favorite_media(job, permit, descriptor, note_body)?,
+                markdown,
+            } => self.download_favorite_media(job, permit, descriptor, note_body, markdown)?,
             DownloadPlan::TpHttp { descriptor } => {
                 self.download_tp_http_media(job, permit, descriptor)?
             }
@@ -2416,19 +2423,12 @@ fn renews_failed_download(kind: MediaKind) -> bool {
 /// The stored asset mirrors its job's retryability. A new request can still renew a failed
 /// download of a renewable kind, so the API reports it as retryable.
 fn report_renewal(asset: &mut MediaAsset) {
-    let fav_renewable = asset.favorite_id.is_some()
-        && matches!(
-            asset.reason.as_deref(),
-            Some(
-                "media_integrity_failed"
-                    | "transport_unavailable"
-                    | "media_worker_stopping"
-                    | "worker_interrupted"
-                    | "media_disconnected"
-                    | "auth_required"
-            )
-        );
-    if asset.state == "failed" && (renews_failed_download(asset.kind) || fav_renewable) {
+    if asset.state != "failed" {
+        return;
+    }
+    if asset.favorite_id.is_some() {
+        asset.retryable = favorites::favorite_failure_retryable(asset.reason.as_deref());
+    } else if renews_failed_download(asset.kind) {
         asset.retryable = true;
     }
 }

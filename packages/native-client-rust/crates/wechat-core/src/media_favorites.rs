@@ -24,14 +24,30 @@ mod xml;
 
 use xml::{
     discover_favorite_copies, find_data_item, note_body_data_ids, unsupported_code_for_reason,
-    validate_note_body_bytes, validate_note_body_file, PlannedFavoriteCopy,
-    MAX_NOTE_BODY_MEMORY_BYTES,
+    validate_note_body_file, validate_note_body_reader, PlannedFavoriteCopy,
+    MAX_FAVORITE_IMAGE_BYTES,
 };
 pub(super) use xml::{favorite_profile_key, parse_favorite_profile_key};
 
 /// Maximum number of uncached `WeNoteHtmlFile` bodies prefetched in one
 /// Favorites sync pass.
 pub(crate) const MAX_NOTE_BODY_PREFETCH_PER_SYNC: usize = 10;
+
+/// Single renewability rule for failed Favorites media downloads, shared by
+/// `fail_media_job`, `report_renewal` and `start_favorite_media_transfer`.
+pub(super) fn favorite_failure_retryable(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some(
+            "media_integrity_failed"
+                | "transport_unavailable"
+                | "media_worker_stopping"
+                | "worker_interrupted"
+                | "media_disconnected"
+                | "auth_required"
+        )
+    )
+}
 
 pub(super) type FavoriteDownloadOutcome = (
     OwnedPayload,
@@ -222,7 +238,15 @@ impl Core {
             )?;
             asset
         };
-        if asset.state != "available" {
+        let has_active_job = asset
+            .job_id
+            .as_deref()
+            .and_then(|jid| self.store.media_job(account, jid).ok())
+            .is_some_and(|job| matches!(job.state.as_str(), "queued" | "running"));
+        if asset.state != "available"
+            && !has_active_job
+            && copy.unsupported_reason != Some(codes::UNSUPPORTED_MEDIA)
+        {
             asset = self.adopt_official_favorite_cache(account, reader, &id, &copy, asset)?;
         }
         if asset.state == "available" && asset.official_writeback != "complete" {
@@ -237,6 +261,10 @@ impl Core {
 
     /// Adopt verified bytes already present in `<account_dir>/business/favorite/`
     /// before any download. Never clobbers or downloads.
+    ///
+    /// WeChat's V2 file format has no authentication tag, so a file on disk is
+    /// adopted only when the XML declares a valid MD5 and the decrypted bytes
+    /// match it (plus `fullsize`/`thumbfullsize` when present).
     fn adopt_official_favorite_cache(
         &self,
         account: &str,
@@ -245,16 +273,16 @@ impl Core {
         copy: &PlannedFavoriteCopy,
         mut asset: MediaAsset,
     ) -> Result<MediaAsset> {
+        let Some(expected_md5) = copy.expected_md5.as_deref() else {
+            return Ok(asset);
+        };
         let Ok(verified) = reader.verified_favorite_media(copy.slot, &copy.file_key) else {
             return Ok(asset);
         };
-        if copy
-            .expected_bytes
-            .is_some_and(|expected| expected != verified.byte_length)
+        if !expected_md5.eq_ignore_ascii_case(&verified.md5)
             || copy
-                .expected_md5
-                .as_deref()
-                .is_some_and(|expected| !expected.eq_ignore_ascii_case(&verified.md5))
+                .expected_bytes
+                .is_some_and(|expected| expected != verified.byte_length)
         {
             return Ok(asset);
         }
@@ -270,6 +298,7 @@ impl Core {
         asset.sha256 = Some(verified.sha256);
         asset.reason = None;
         asset.retryable = false;
+        asset.job_id = None;
         asset.content_url = Some(format!("/v1/accounts/{account}/media/{id}/content"));
         asset.animation_frames = frames;
         asset.official_writeback = "complete".into();
@@ -291,22 +320,7 @@ impl Core {
     ) -> Result<(String, Option<u32>)> {
         let mut opened = reader.open_favorite_media(copy.slot, &copy.file_key, None)?;
         if copy.note_body {
-            if byte_length <= MAX_NOTE_BODY_MEMORY_BYTES {
-                let mut bytes = Vec::with_capacity(byte_length as usize);
-                opened.reader.read_to_end(&mut bytes)?;
-                return validate_note_body_bytes(&bytes);
-            }
-            let mut prefix = [0u8; 64];
-            let n = opened.reader.read(&mut prefix)?;
-            let start = std::str::from_utf8(&prefix[..n])
-                .ok()
-                .map(str::trim_start)
-                .unwrap_or_default();
-            ensure!(
-                !start.starts_with("<favitem"),
-                codes::MEDIA_INTEGRITY_FAILED
-            );
-            return Ok(("text/html".into(), None));
+            return validate_note_body_reader(&mut opened.reader, copy.markdown);
         }
         if matches!(copy.kind, MediaKind::File | MediaKind::Video)
             && copy.variant != MediaVariant::Thumbnail
@@ -323,8 +337,8 @@ impl Core {
             };
         }
         ensure!(
-            byte_length <= wechat_media::MAX_FILE_BYTES as u64,
-            codes::MEDIA_INTEGRITY_FAILED
+            byte_length <= MAX_FAVORITE_IMAGE_BYTES as u64,
+            codes::IMAGE_SIZE_LIMIT
         );
         let mut bytes = Vec::with_capacity(byte_length as usize);
         opened.reader.read_to_end(&mut bytes)?;
@@ -333,9 +347,11 @@ impl Core {
 
     /// Start downloading one copy of a favorite item's attachment.
     ///
-    /// No idempotency key is required: a repeat joins the running job, or
-    /// returns immediately with `state: "available"` if the asset is already
-    /// cached. A failed attempt is renewed on a new request.
+    /// No idempotency key is required: a repeat joins a running job, returns
+    /// immediately with `state: "available"` if the asset is already cached
+    /// (including when adopted after an earlier failure or expiry), renews
+    /// cancelled and retryable failed attempts under a new job key, and honors
+    /// `retryable: false` by not starting new jobs for non-retryable failures.
     pub(crate) fn start_favorite_media_transfer(
         self: &Arc<Self>,
         account: &str,
@@ -364,12 +380,34 @@ impl Core {
         if asset.state == "unsupported" {
             bail!(unsupported_code_for_reason(asset.reason.as_deref()));
         }
+        let failed_renewable =
+            asset.state == "failed" && favorite_failure_retryable(asset.reason.as_deref());
         let mut key = format!("download:{}", asset.id);
         while let Ok(previous) = self.store.media_job_by_key(account, &key) {
-            if previous.state != "failed" {
+            let advance = match previous.state.as_str() {
+                "available" | "queued" | "running" => false,
+                "cancelled" => true,
+                "expired" => asset.state == "available",
+                "failed" => asset.state == "available" || failed_renewable,
+                _ => false,
+            };
+            if !advance {
                 break;
             }
             key = format!("download:{}:after:{}", asset.id, previous.id);
+        }
+        // Honor `retryable: false`: never start a new job for a non-retryable failure.
+        if asset.state == "failed" && !failed_renewable {
+            if let Ok(existing) = self.store.media_job_by_key(account, &key).or_else(|_| {
+                asset
+                    .job_id
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!(codes::MEDIA_JOB_NOT_RETRYABLE))
+                    .and_then(|jid| self.store.media_job(account, jid))
+            }) {
+                return Ok(public_job(account, &existing));
+            }
+            bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
         }
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let hash = digest(asset.id.as_bytes());
@@ -417,6 +455,7 @@ impl Core {
         permit: Option<&mut MediaAccountPermit>,
         descriptor: FavoriteDownloadDescriptor,
         note_body: bool,
+        markdown: bool,
     ) -> Result<FavoriteDownloadOutcome> {
         let download::DownloadJob {
             account,
@@ -434,15 +473,18 @@ impl Core {
         let fence = unlocked
             .then(|| self.media_authorization_fence(account))
             .transpose()?;
-        let streamed = (matches!(asset.kind, MediaKind::File | MediaKind::Video)
-            && asset.variant != MediaVariant::Thumbnail
-            && !note_body)
-            || (note_body
-                && descriptor
-                    .expected_bytes
-                    .is_some_and(|n| n > MAX_NOTE_BODY_MEMORY_BYTES));
+        // Stream every file, full video and note body (including unknown-size
+        // note bodies) to a private file in O(1) RAM. Only pictures and
+        // thumbnails (capped at `MAX_FAVORITE_IMAGE_BYTES`) stay in memory.
+        let streamed = matches!(asset.kind, MediaKind::File | MediaKind::Video)
+            && asset.variant != MediaVariant::Thumbnail;
         let (payload, receipt, mime, frames) =
             cdn_transfer(if unlocked { permit } else { None }, self, account, || {
+                // Integrity rule: when the XML carries an MD5, require an exact
+                // MD5 match (and exact size when present). Without an MD5, the
+                // file is never adopted from disk and a CDN download is accepted
+                // only on an exact size match when `fullsize`/`thumbfullsize` is
+                // present (or as decrypted when neither MD5 nor size exists).
                 if streamed {
                     let mut got = None;
                     let file = PlainFile::write_with("wechat-fav-download-", |output| {
@@ -466,7 +508,7 @@ impl Core {
                         codes::MEDIA_INTEGRITY_FAILED
                     );
                     let (mime, frames) = if note_body {
-                        validate_note_body_file(&file)?
+                        validate_note_body_file(&file, markdown)?
                     } else {
                         validate_asset_file(asset.kind, &file)?
                     };
@@ -477,6 +519,10 @@ impl Core {
                     .map_err(map_favorite_cdn_error)?
                     .into_parts();
                 ensure!(
+                    bytes.len() <= MAX_FAVORITE_IMAGE_BYTES,
+                    codes::IMAGE_SIZE_LIMIT
+                );
+                ensure!(
                     descriptor
                         .expected_bytes
                         .is_none_or(|n| n == bytes.len() as u64)
@@ -486,15 +532,13 @@ impl Core {
                             .is_none_or(|m| m.eq_ignore_ascii_case(&receipt.md5)),
                     codes::MEDIA_INTEGRITY_FAILED
                 );
-                let (mime, frames) = if note_body {
-                    validate_note_body_bytes(&bytes)?
-                } else {
-                    validate_asset_bytes(asset.kind, asset.variant, &bytes)?
-                };
+                let (mime, frames) = validate_asset_bytes(asset.kind, asset.variant, &bytes)?;
                 Ok((OwnedPayload::Bytes(bytes), receipt, mime, frames))
             })?;
         if let Some(fence) = fence {
             self.resume_media_state(account, id, &fence)?;
+        } else {
+            self.active_media_job(account, id)?;
         }
         ensure!(
             receipt.byte_length == payload.as_payload().len(),
@@ -681,3 +725,7 @@ impl Core {
 #[cfg(test)]
 #[path = "media_favorites_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "media_favorites_edge_tests.rs"]
+mod edge_tests;

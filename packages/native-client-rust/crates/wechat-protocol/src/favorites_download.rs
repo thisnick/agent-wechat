@@ -9,6 +9,7 @@
 use super::*;
 use crate::favorites::{
     is_favorite_media_expired_code, is_favorite_media_retryable_code, FavoriteDownloadDescriptor,
+    FavoriteDownloadKind,
 };
 
 /// Build the TLV request fields for one Favorites storage download range.
@@ -55,6 +56,7 @@ struct FavoriteDownloadState<'a> {
     descriptor: &'a FavoriteDownloadDescriptor,
     path: &'static str,
     chunk_bytes: usize,
+    plaintext_limit: usize,
     ciphertext_limit: usize,
     expected_ciphertext: Option<usize>,
     max_ranges: u32,
@@ -68,10 +70,26 @@ struct FavoriteDownloadState<'a> {
 }
 
 impl<'a> FavoriteDownloadState<'a> {
-    fn new(descriptor: &'a FavoriteDownloadDescriptor) -> Result<Self> {
+    fn new(descriptor: &'a FavoriteDownloadDescriptor, max_plaintext_bytes: usize) -> Result<Self> {
         descriptor.validate()?;
+        let kind_limit = if descriptor.thumbnail || descriptor.kind == FavoriteDownloadKind::Image {
+            MAX_NATIVE_UPLOAD_BYTES
+        } else {
+            MAX_LARGE_FILE_BYTES
+        };
+        let plaintext_limit = kind_limit.min(max_plaintext_bytes);
+        if let Some(expected) = descriptor.expected_bytes {
+            ensure!(
+                expected <= plaintext_limit as u64,
+                if descriptor.thumbnail || descriptor.kind == FavoriteDownloadKind::Image {
+                    "image_size_limit"
+                } else {
+                    "Advertised media size outside limit"
+                }
+            );
+        }
         let chunk_bytes = descriptor.chunk_bytes();
-        let ciphertext_limit = (MAX_LARGE_FILE_BYTES / 16 + 1) * 16;
+        let ciphertext_limit = (plaintext_limit / 16 + 1) * 16;
         let expected_ciphertext = descriptor
             .expected_bytes
             .map(|n| -> Result<usize> {
@@ -84,6 +102,7 @@ impl<'a> FavoriteDownloadState<'a> {
             descriptor,
             path: descriptor.route_path(),
             chunk_bytes,
+            plaintext_limit,
             ciphertext_limit,
             expected_ciphertext,
             max_ranges,
@@ -126,13 +145,26 @@ impl<'a> FavoriteDownloadState<'a> {
         let data = reply
             .get("filedata")
             .ok_or_else(|| anyhow::anyhow!("Missing CDN payload"))?;
+        let is_image =
+            self.descriptor.thumbnail || self.descriptor.kind == FavoriteDownloadKind::Image;
         ensure!(
-            size > 0 && size <= self.ciphertext_limit && size.is_multiple_of(16),
+            size > 0 && size.is_multiple_of(16),
             "Invalid CDN ciphertext"
+        );
+        ensure!(
+            size <= self.ciphertext_limit,
+            if is_image {
+                "image_size_limit"
+            } else {
+                "Invalid CDN ciphertext"
+            }
         );
         if let Some(expected) = self.expected_ciphertext {
             ensure!(size == expected, "Advertised media size mismatch");
         }
+        let done = self.position.checked_add(data.len()) == Some(size);
+        // Non-final chunks must be a multiple of 16 bytes so the next
+        // `rangestart` stays block-aligned for AES-128-ECB decryption.
         ensure!(
             start == self.position
                 && !data.is_empty()
@@ -140,7 +172,8 @@ impl<'a> FavoriteDownloadState<'a> {
                 && data.len() <= size - self.position
                 && end <= requested_end
                 && (self.total == 0 || self.total == size)
-                && end == start + data.len() - 1,
+                && end == start + data.len() - 1
+                && (done || data.len().is_multiple_of(16)),
             "Inconsistent CDN range response"
         );
         self.total = size;
@@ -149,12 +182,16 @@ impl<'a> FavoriteDownloadState<'a> {
         let count = self.decryptor.update(data, &mut self.plain)?;
         self.plaintext_bytes += count;
         ensure!(
-            self.plaintext_bytes <= MAX_LARGE_FILE_BYTES,
-            "Decoded CDN body too large"
+            self.plaintext_bytes <= self.plaintext_limit,
+            if is_image {
+                "image_size_limit"
+            } else {
+                "Decoded CDN body too large"
+            }
         );
         self.plaintext_md5.update(&self.plain[..count])?;
         self.plaintext_sha256.update(&self.plain[..count])?;
-        Ok((count, self.position == self.total))
+        Ok((count, done))
     }
 
     fn finalize_plaintext(&mut self) -> Result<usize> {
@@ -165,9 +202,14 @@ impl<'a> FavoriteDownloadState<'a> {
         self.plain.resize(32, 0);
         let count = self.decryptor.finalize(&mut self.plain)?;
         self.plaintext_bytes += count;
+        ensure!(self.plaintext_bytes > 0, "media_integrity_failed");
         ensure!(
-            self.plaintext_bytes > 0 && self.plaintext_bytes <= MAX_LARGE_FILE_BYTES,
-            "media_integrity_failed"
+            self.plaintext_bytes <= self.plaintext_limit,
+            if self.descriptor.thumbnail || self.descriptor.kind == FavoriteDownloadKind::Image {
+                "image_size_limit"
+            } else {
+                "media_integrity_failed"
+            }
         );
         self.plaintext_md5.update(&self.plain[..count])?;
         self.plaintext_sha256.update(&self.plain[..count])?;
@@ -175,6 +217,8 @@ impl<'a> FavoriteDownloadState<'a> {
     }
 
     fn into_receipt(mut self) -> Result<DownloadReceipt> {
+        // Check exact plaintext size whenever advertised; when MD5 is absent
+        // in the XML, size is the only available server-side integrity check.
         let size_matches = self
             .descriptor
             .expected_bytes
@@ -206,6 +250,11 @@ impl CdnClient {
     /// Asynchronously download a Favorites attachment into memory using
     /// `/downloadstorage` or `/downloadstoragev4`, decrypting with the item's
     /// AES-128-ECB key and checking advertised size and MD5 when present.
+    ///
+    /// Bounded to [`MAX_NATIVE_UPLOAD_BYTES`] (25 MiB minus 17 bytes) so
+    /// in-memory downloads never buffer large files; use
+    /// [`Self::download_favorite_to_with_progress_async`] to stream larger
+    /// attachments.
     pub async fn download_favorite_with_progress_async(
         &self,
         descriptor: &FavoriteDownloadDescriptor,
@@ -215,7 +264,14 @@ impl CdnClient {
     ) -> Result<DownloadedMedia> {
         let mut bytes = vec![];
         let receipt = self
-            .download_favorite_to_with_progress_async(descriptor, http, clock, progress, &mut bytes)
+            .download_favorite_bounded(
+                descriptor,
+                MAX_NATIVE_UPLOAD_BYTES,
+                http,
+                clock,
+                progress,
+                &mut bytes,
+            )
             .await?;
         Ok(DownloadedMedia::from_receipt(receipt, bytes))
     }
@@ -228,10 +284,30 @@ impl CdnClient {
         descriptor: &FavoriteDownloadDescriptor,
         http: &dyn HttpTransport,
         clock: &dyn Clock,
+        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+        sink: &mut (impl AsyncDownloadSink + ?Sized),
+    ) -> Result<DownloadReceipt> {
+        self.download_favorite_bounded(
+            descriptor,
+            MAX_LARGE_FILE_BYTES,
+            http,
+            clock,
+            progress,
+            sink,
+        )
+        .await
+    }
+
+    async fn download_favorite_bounded(
+        &self,
+        descriptor: &FavoriteDownloadDescriptor,
+        max_plaintext_bytes: usize,
+        http: &dyn HttpTransport,
+        clock: &dyn Clock,
         mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
         sink: &mut (impl AsyncDownloadSink + ?Sized),
     ) -> Result<DownloadReceipt> {
-        let mut state = FavoriteDownloadState::new(descriptor)?;
+        let mut state = FavoriteDownloadState::new(descriptor, max_plaintext_bytes)?;
         let mut session = self.async_session(http, clock);
         let mut sequence = 0u32;
         let mut accepted_ranges = 0u32;

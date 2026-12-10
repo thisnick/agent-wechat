@@ -6,8 +6,8 @@
 //! the wire. Pictures, files, note bodies and thumbnails use `filetype = 10001`
 //! on `/downloadstorage` up to [`super::FAVORITE_V4_THRESHOLD`] (25 MiB) and
 //! `filetype = 10007` on `/downloadstoragev4` above 25 MiB (thumbnails always
-//! stay on `10001`). Full videos always use `filetype = 10002` on
-//! `/downloadstorage`, including above 25 MiB.
+//! stay on `10001`). Full videos use `filetype = 10002` and full sights (short
+//! videos) use `filetype = 6` on `/downloadstorage`, including above 25 MiB.
 use super::FAVORITE_V4_THRESHOLD;
 use crate::media::{MediaQuality, MAX_LARGE_FILE_BYTES};
 use anyhow::{ensure, Result};
@@ -15,12 +15,15 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use zeroize::Zeroize;
 
+/// CDN `filetype` for Favorites short videos (sights, `datatype = 15`),
+/// including above [`super::FAVORITE_V4_THRESHOLD`] (25 MiB).
+pub const FAVORITE_DOWNLOAD_FILETYPE_SIGHT: u32 = 6;
 /// CDN `filetype` for Favorites pictures, files, note bodies and thumbnails up
 /// to [`super::FAVORITE_V4_THRESHOLD`] (25 MiB).
 pub const FAVORITE_DOWNLOAD_FILETYPE_DATA: u32 = 10001;
 /// CDN `filetype` for Favorites full videos (including above 25 MiB).
 pub const FAVORITE_DOWNLOAD_FILETYPE_VIDEO: u32 = 10002;
-/// CDN `filetype` for Favorites non-video objects above
+/// CDN `filetype` for Favorites non-video, non-sight objects above
 /// [`super::FAVORITE_V4_THRESHOLD`] (25 MiB), served on `/downloadstoragev4`.
 pub const FAVORITE_DOWNLOAD_FILETYPE_V4: u32 = 10007;
 
@@ -81,6 +84,8 @@ pub enum FavoriteDownloadKind {
     Image,
     /// A video (`datatype = 4`).
     Video,
+    /// A short video (sight, `datatype = 15`).
+    Sight,
     /// A file (`datatype = 8`).
     File,
     /// A note body (`datatype = 8`, `htmlid = "WeNoteHtmlFile"`).
@@ -134,11 +139,14 @@ impl fmt::Debug for FavoriteDownloadDescriptor {
 
 impl FavoriteDownloadDescriptor {
     /// True when this download routes to `/downloadstoragev4` (`filetype = 10007`):
-    /// non-thumbnail, non-video objects whose advertised plaintext size exceeds
-    /// [`FAVORITE_V4_THRESHOLD`] (25 MiB).
+    /// non-thumbnail, non-video, non-sight objects whose advertised plaintext
+    /// size exceeds [`FAVORITE_V4_THRESHOLD`] (25 MiB).
     pub fn uses_v4(&self) -> bool {
         !self.thumbnail
-            && self.kind != FavoriteDownloadKind::Video
+            && !matches!(
+                self.kind,
+                FavoriteDownloadKind::Video | FavoriteDownloadKind::Sight
+            )
             && self
                 .expected_bytes
                 .is_some_and(|size| size > FAVORITE_V4_THRESHOLD as u64)
@@ -154,14 +162,17 @@ impl FavoriteDownloadDescriptor {
         }
     }
 
-    /// Wire `filetype` for this download: `10001` for thumbnails and non-video
-    /// objects up to 25 MiB, `10002` for full videos (including over 25 MiB),
-    /// and `10007` for non-video objects over 25 MiB.
+    /// Wire `filetype` for this download: `10001` for thumbnails and non-video,
+    /// non-sight objects up to 25 MiB, `10002` for full videos (including over
+    /// 25 MiB), `6` for full sights (including over 25 MiB), and `10007` for
+    /// non-video, non-sight objects over 25 MiB.
     pub fn filetype(&self) -> u32 {
         if self.thumbnail {
             FAVORITE_DOWNLOAD_FILETYPE_DATA
         } else if self.kind == FavoriteDownloadKind::Video {
             FAVORITE_DOWNLOAD_FILETYPE_VIDEO
+        } else if self.kind == FavoriteDownloadKind::Sight {
+            FAVORITE_DOWNLOAD_FILETYPE_SIGHT
         } else if self.uses_v4() {
             FAVORITE_DOWNLOAD_FILETYPE_V4
         } else {
@@ -191,7 +202,7 @@ impl FavoriteDownloadDescriptor {
         } else {
             match self.kind {
                 FavoriteDownloadKind::Image => MediaQuality::Original,
-                FavoriteDownloadKind::Video => MediaQuality::Video,
+                FavoriteDownloadKind::Video | FavoriteDownloadKind::Sight => MediaQuality::Video,
                 FavoriteDownloadKind::File | FavoriteDownloadKind::NoteBody => MediaQuality::File,
             }
         }

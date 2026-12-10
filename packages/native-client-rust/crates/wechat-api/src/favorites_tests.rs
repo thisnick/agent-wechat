@@ -288,3 +288,143 @@ async fn favorite_item_media_routes_return_html_id_404s_and_202_without_idempote
         (404, "favorite_item_not_found")
     );
 }
+
+#[tokio::test]
+async fn favorite_media_http_returns_410_media_expired_and_serves_range_content() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+    let core = Core::new(store.clone(), None).unwrap();
+    core.create_account("one").unwrap();
+    let (location, mut keys) = crate::test_accounts::profile(&core);
+    keys.image_dat = Some(wechat_profile::ImageDatKey::new(*b"0123456789abcdef", 0x5a));
+    let keyfile = store.root.join("accounts/one/agent/profile-keys.json");
+    std::fs::remove_file(&keyfile).unwrap();
+    keys.write_new(&keyfile).unwrap();
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "api-fav-range-exp".into(),
+    };
+    let payload: Vec<u8> = (0..2048).map(|i| (i % 251) as u8).collect();
+    // MD5 of `payload` and `md5("d_cached" + md5 + "_data")` (official Favorites filekey).
+    let md5 = "1544ef7a46131a30cf328f55979db73d";
+    let fk = "dda8d9361e642b838e5e21751e83eabb";
+    let key = "0123456789abcdef0123456789abcdef";
+    let xml = format!(
+        "<favitem type=\"18\"><version>1</version><datalist>\
+         <dataitem datatype=\"8\" dataid=\"d_cached\"><datatitle>doc.bin</datatitle>\
+           <cdn_dataurl>cid-cached</cdn_dataurl><cdn_datakey>{key}</cdn_datakey>\
+           <fullmd5>{md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
+         <dataitem datatype=\"8\" dataid=\"d_expired\"><datatitle>old.bin</datatitle>\
+           <cdn_dataurl>cid-exp</cdn_dataurl><cdn_datakey>{key}</cdn_datakey>\
+           <fullmd5>{md5}</fullmd5><fullsize>{}</fullsize></dataitem>\
+         </datalist></favitem>",
+        payload.len(),
+        payload.len(),
+    );
+    wechat_profile::apply_favorite_item_page(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteItemChange {
+            id: 43,
+            item_type: 18,
+            flag: 0,
+            update_time: 1_700_000_043,
+            update_seq: 43,
+        }],
+        &[43],
+        &options,
+    )
+    .unwrap();
+    wechat_profile::apply_favorite_details(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteDetail {
+            id: 43,
+            flag: 0,
+            update_time: 1_700_000_043,
+            update_seq: 43,
+            edit_count: 1,
+            xml,
+        }],
+        &options,
+    )
+    .unwrap();
+    // Write verified V2 official cache file for `d_cached`.
+    wechat_profile::apply_favorite_media(
+        &location,
+        &keys,
+        wechat_profile::FavoriteMediaSlot::Data,
+        fk,
+        wechat_profile::MediaPayload::Bytes(&payload),
+        &options,
+    )
+    .unwrap();
+
+    let app = router(core.clone(), OWNER);
+
+    // 1. Adopted cached asset serves 206 Partial Content across the 1024-byte V2 boundary.
+    let (status, media) = send(
+        &app,
+        "GET",
+        "/v1/accounts/one/favorites/43/items/d_cached/media",
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{media}");
+    let asset_id = media["items"][0]["id"].as_str().unwrap();
+    assert_eq!(media["items"][0]["state"], "available");
+
+    let range_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/accounts/one/media/{asset_id}/content"))
+                .header("authorization", format!("Bearer {OWNER}"))
+                .header("range", "bytes=1000-1049")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(range_resp.status().as_u16(), 206);
+    assert_eq!(
+        range_resp
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes 1000-1049/2048")
+    );
+    let body = range_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], &payload[1000..=1049]);
+
+    // 2. Expired Favorite asset returns 410 `media_expired` on POST media-transfers.
+    let (status, exp_media) = send(
+        &app,
+        "GET",
+        "/v1/accounts/one/favorites/43/items/d_expired/media",
+        "",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let exp_id = exp_media["items"][0]["id"].as_str().unwrap();
+    let mut rec = store.media_asset("one", exp_id).unwrap();
+    rec.metadata["state"] = serde_json::json!("expired");
+    rec.metadata["reason"] = serde_json::json!("media_expired");
+    rec.metadata["retryable"] = serde_json::json!(false);
+    store
+        .save_media_asset("one", exp_id, &rec.metadata, None)
+        .unwrap();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/favorites/43/items/d_expired/media-transfers",
+        r#"{"assetId":null,"quality":"original"}"#,
+    )
+    .await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str().unwrap_or_default()),
+        (410, "media_expired")
+    );
+}

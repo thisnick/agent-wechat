@@ -432,6 +432,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::IMAGE_DECODE_FAILED, 500, "operation_failed"),
     (codes::IMAGE_DECODE_LIMIT, 500, "operation_failed"),
+    (codes::IMAGE_SIZE_LIMIT, 413, "image_size_limit"),
     (codes::INCOMPLETE_GROUP_REPLY, 500, "operation_failed"),
     (codes::INVALID_ACCEPTED_MEDIA, 400, "invalid_request"),
     (codes::INVALID_ACCEPTED_TEXT, 400, "invalid_request"),

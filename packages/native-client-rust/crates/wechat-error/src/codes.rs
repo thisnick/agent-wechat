@@ -143,6 +143,7 @@ codes! {
     IDEMPOTENCY_KEY_EXPIRED = "idempotency_key_expired",
     IMAGE_DECODE_FAILED = "image_decode_failed",
     IMAGE_DECODE_LIMIT = "image_decode_limit",
+    IMAGE_SIZE_LIMIT = "image_size_limit",
     INCOMPLETE_GROUP_REPLY = "incomplete_group_reply",
     INVALID_ACCEPTED_MEDIA = "invalid_accepted_media",
     INVALID_ACCEPTED_TEXT = "invalid_accepted_text",

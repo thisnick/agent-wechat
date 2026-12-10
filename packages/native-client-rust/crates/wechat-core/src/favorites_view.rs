@@ -37,6 +37,7 @@ pub(crate) mod data_type {
     pub(crate) const SIGHT: i32 = 15;
     pub(crate) const CHAT_HISTORY: i32 = 17;
     pub(crate) const MINI_PROGRAM: i32 = 19;
+    pub(crate) const NOTE_VOICE: i32 = 20;
     pub(crate) const NOTE: i32 = 21;
     pub(crate) const CHANNELS: i32 = 22;
 }

@@ -20,10 +20,10 @@ use wechat_protocol::{
     Service, ServiceRejected,
 };
 
-const KEY: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const KEY: &str = "0123456789abcdef0123456789abcdef";
 
 #[derive(Clone)]
-enum ScriptedReply {
+pub(super) enum ScriptedReply {
     Bytes(Vec<u8>),
     /// Stream a synthetic MP4 (`mp4 = true`) or raw file of `len` bytes without
     /// buffering multiple copies.
@@ -32,26 +32,29 @@ enum ScriptedReply {
         mp4: bool,
     },
     CdnCode(i32),
+    HttpStatus(u16),
     NetworkError,
 }
 
 #[derive(Default)]
-struct ScriptedFavCdn {
+pub(super) struct ScriptedFavCdn {
     replies: Mutex<BTreeMap<String, VecDeque<ScriptedReply>>>,
     seen: Mutex<Vec<FavoriteDownloadDescriptor>>,
     calls: AtomicUsize,
+    streamed_calls: AtomicUsize,
+    memory_calls: AtomicUsize,
     gate: Arc<(Mutex<bool>, Condvar)>,
     started: Mutex<Option<std::sync::mpsc::Sender<String>>>,
 }
 
 impl ScriptedFavCdn {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         let cdn = Arc::new(Self::default());
         *cdn.gate.0.lock().unwrap() = true;
         cdn
     }
 
-    fn push(&self, file_id: &str, reply: ScriptedReply) {
+    pub(super) fn push(&self, file_id: &str, reply: ScriptedReply) {
         self.replies
             .lock()
             .unwrap()
@@ -60,23 +63,31 @@ impl ScriptedFavCdn {
             .push_back(reply);
     }
 
-    fn hold(&self) -> std::sync::mpsc::Receiver<String> {
+    pub(super) fn hold(&self) -> std::sync::mpsc::Receiver<String> {
         *self.gate.0.lock().unwrap() = false;
         let (tx, rx) = std::sync::mpsc::channel();
         *self.started.lock().unwrap() = Some(tx);
         rx
     }
 
-    fn release(&self) {
+    pub(super) fn release(&self) {
         *self.gate.0.lock().unwrap() = true;
         self.gate.1.notify_all();
     }
 
-    fn call_count(&self) -> usize {
+    pub(super) fn call_count(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
 
-    fn take_seen(&self) -> Vec<FavoriteDownloadDescriptor> {
+    pub(super) fn streamed_call_count(&self) -> usize {
+        self.streamed_calls.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn memory_call_count(&self) -> usize {
+        self.memory_calls.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn take_seen(&self) -> Vec<FavoriteDownloadDescriptor> {
         std::mem::take(&mut *self.seen.lock().unwrap())
     }
 }
@@ -124,6 +135,11 @@ impl ScriptedFavTransport {
         match reply {
             ScriptedReply::CdnCode(code) => {
                 Err(ServiceRejected::new(Service::CdnDownload, code).into())
+            }
+            ScriptedReply::HttpStatus(status) => {
+                Err(anyhow::Error::new(wechat_protocol::CdnHttpStatus {
+                    status,
+                }))
             }
             ScriptedReply::NetworkError => Err(anyhow::Error::new(TransportError::Disconnected)),
             ScriptedReply::Bytes(bytes) => {
@@ -205,6 +221,7 @@ impl MediaTransport for ScriptedFavTransport {
         descriptor: &FavoriteDownloadDescriptor,
         progress: crate::upstream::media::Progress<'_>,
     ) -> Result<DownloadedMedia> {
+        self.0.memory_calls.fetch_add(1, Ordering::SeqCst);
         let mut bytes = Vec::new();
         let receipt = self.serve(descriptor, progress, &mut bytes)?;
         Ok(DownloadedMedia {
@@ -223,11 +240,12 @@ impl MediaTransport for ScriptedFavTransport {
         progress: crate::upstream::media::Progress<'_>,
         sink: &mut (dyn Write + Send),
     ) -> Result<DownloadReceipt> {
+        self.0.streamed_calls.fetch_add(1, Ordering::SeqCst);
         self.serve(descriptor, progress, sink)
     }
 }
 
-fn synthetic_jpeg() -> Vec<u8> {
+pub(super) fn synthetic_jpeg() -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(4, 4)
         .write_to(&mut out, image::ImageFormat::Jpeg)
@@ -235,7 +253,7 @@ fn synthetic_jpeg() -> Vec<u8> {
     out.into_inner()
 }
 
-fn synthetic_png() -> Vec<u8> {
+pub(super) fn synthetic_png() -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(4, 4)
         .write_to(&mut out, image::ImageFormat::Png)
@@ -259,13 +277,13 @@ fn synthetic_mp4_header(total_len: u64) -> Vec<u8> {
     out
 }
 
-fn synthetic_mp4(total_len: usize) -> Vec<u8> {
+pub(super) fn synthetic_mp4(total_len: usize) -> Vec<u8> {
     let mut out = synthetic_mp4_header(total_len as u64);
     out.resize(total_len, 0x33);
     out
 }
 
-fn large_synthetic_md5(len: u64, mp4: bool) -> String {
+pub(super) fn large_synthetic_md5(len: u64, mp4: bool) -> String {
     use md5::Digest;
     let mut h = md5::Md5::new();
     let mut written = 0u64;
@@ -310,7 +328,7 @@ fn accepted_state() -> wechat_protocol::AccountState {
     }
 }
 
-fn fixture() -> (tempfile::TempDir, Arc<Core>, Arc<ScriptedFavCdn>) {
+pub(super) fn fixture() -> (tempfile::TempDir, Arc<Core>, Arc<ScriptedFavCdn>) {
     let tmp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
     let cdn = ScriptedFavCdn::new();
@@ -332,7 +350,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>, Arc<ScriptedFavCdn>) {
     (tmp, core, cdn)
 }
 
-fn seed_favorite(core: &Core, id: u32, item_type: i32, xml: &str) {
+pub(super) fn seed_favorite(core: &Core, id: u32, item_type: i32, xml: &str) {
     let (location, keys) = core.profile_location_keys("one").unwrap();
     let options = core
         .write_options("one", &format!("seed-fav-{id}"))
@@ -525,7 +543,7 @@ async fn lists_copies_auto_download_rules_missing_key_and_unknown_ids() {
     assert!(codes::MEDIA_KEY_MISSING.is(&err), "{err:#}");
 }
 
-fn transfer_request(quality: MediaVariant) -> FavoriteMediaTransferRequest {
+pub(super) fn transfer_request(quality: MediaVariant) -> FavoriteMediaTransferRequest {
     FavoriteMediaTransferRequest {
         asset_id: None,
         quality,

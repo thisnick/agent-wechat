@@ -2,8 +2,9 @@ use super::super::tests::{client, PostHttp, RecordingClock};
 use super::*;
 use crate::favorites::{
     favorite_file_key, favorite_note_body_file_key, FavoriteDownloadDescriptor,
-    FavoriteDownloadKind, FAVORITE_DOWNLOAD_FILETYPE_DATA, FAVORITE_DOWNLOAD_FILETYPE_V4,
-    FAVORITE_DOWNLOAD_FILETYPE_VIDEO, FAVORITE_MEDIA_EXPIRED_CODES, FAVORITE_V4_THRESHOLD,
+    FavoriteDownloadKind, FAVORITE_DOWNLOAD_FILETYPE_DATA, FAVORITE_DOWNLOAD_FILETYPE_SIGHT,
+    FAVORITE_DOWNLOAD_FILETYPE_V4, FAVORITE_DOWNLOAD_FILETYPE_VIDEO, FAVORITE_MEDIA_EXPIRED_CODES,
+    FAVORITE_V4_THRESHOLD,
 };
 use crate::transport::{HttpResponse, TransportError};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -458,4 +459,315 @@ async fn retryable_server_and_network_errors_retry_and_recover() {
         .unwrap();
     assert_eq!(downloaded.bytes, b"Hello Favorites download!");
     assert_eq!(http.calls.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn rejects_unaligned_non_final_chunk_to_keep_ecb_offsets_aligned() {
+    let key = hex::decode("2b7e151628aed2a6abf7158809cf4f3c").unwrap();
+    let plaintext = vec![0x42u8; 500];
+    let ciphertext = ecb_encrypt(&plaintext, &key).unwrap();
+    assert_eq!(ciphertext.len(), 512);
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let ct = ciphertext.clone();
+    // Server returns a short non-final chunk of 100 bytes (not a multiple of 16).
+    let http = PostHttp::new(move |_, fields| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let mut reply = CdnFields::new();
+        for (k, v) in [
+            ("ver", 0i64),
+            ("seq", integer(fields, "seq").unwrap()),
+            ("retcode", 0),
+            ("rangestart", 0),
+            ("rangeend", 99),
+            ("totalsize", ct.len() as i64),
+        ] {
+            put(&mut reply, k, v);
+        }
+        reply.insert("filedata".into(), ct[..100].to_vec());
+        Ok(reply)
+    });
+    let descriptor = FavoriteDownloadDescriptor {
+        file_id: "fav-unaligned".into(),
+        aes_key: key,
+        file_key: favorite_file_key("d6", "", false),
+        kind: FavoriteDownloadKind::File,
+        thumbnail: false,
+        expected_bytes: Some(plaintext.len() as u64),
+        expected_md5: None,
+    };
+    let err = client()
+        .download_favorite_with_progress_async(
+            &descriptor,
+            &http,
+            &RecordingClock::new(1_700_000_000),
+            |_, _| Ok(()),
+        )
+        .await
+        .err()
+        .expect("unaligned non-final chunk must fail");
+    assert!(
+        err.to_string().contains("Inconsistent CDN range response"),
+        "{err}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn enforces_image_and_in_memory_plaintext_bounds() {
+    let key = hex::decode("2b7e151628aed2a6abf7158809cf4f3c").unwrap();
+
+    // 1. Advertised picture over MAX_NATIVE_UPLOAD_BYTES fails before any HTTP request.
+    let pre_calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = pre_calls.clone();
+    let http = PostHttp::new(move |_, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        anyhow::bail!("must not reach transport")
+    });
+    let oversized_image = FavoriteDownloadDescriptor {
+        file_id: "fav-big-img".into(),
+        aes_key: key.clone(),
+        file_key: favorite_file_key("d7", "", false),
+        kind: FavoriteDownloadKind::Image,
+        thumbnail: false,
+        expected_bytes: Some(MAX_NATIVE_UPLOAD_BYTES as u64 + 1),
+        expected_md5: None,
+    };
+    let mut sink = Vec::new();
+    let err = client()
+        .download_favorite_to_with_progress_async(
+            &oversized_image,
+            &http,
+            &RecordingClock::new(1_700_000_000),
+            |_, _| Ok(()),
+            &mut sink,
+        )
+        .await
+        .expect_err("oversized image must fail before downloading");
+    assert!(err.to_string().contains("image_size_limit"), "{err}");
+    assert_eq!(pre_calls.load(Ordering::SeqCst), 0);
+
+    // 2. Unknown-size image whose server claims totalsize above MAX_NATIVE_UPLOAD_BYTES
+    //    is rejected on the first chunk without buffering more chunks.
+    let reply_calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = reply_calls.clone();
+    let oversize_ct = ((MAX_NATIVE_UPLOAD_BYTES / 16 + 2) * 16) as i64;
+    let http = PostHttp::new(move |_, fields| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let mut reply = CdnFields::new();
+        for (k, v) in [
+            ("ver", 0i64),
+            ("seq", integer(fields, "seq").unwrap()),
+            ("retcode", 0),
+            ("rangestart", 0),
+            ("rangeend", 15),
+            ("totalsize", oversize_ct),
+        ] {
+            put(&mut reply, k, v);
+        }
+        reply.insert("filedata".into(), vec![0u8; 16]);
+        Ok(reply)
+    });
+    let unknown_image = FavoriteDownloadDescriptor {
+        file_id: "fav-unknown-img".into(),
+        aes_key: key,
+        file_key: favorite_file_key("d8", "", false),
+        kind: FavoriteDownloadKind::Image,
+        thumbnail: false,
+        expected_bytes: None,
+        expected_md5: None,
+    };
+    let err = client()
+        .download_favorite_with_progress_async(
+            &unknown_image,
+            &http,
+            &RecordingClock::new(1_700_000_000),
+            |_, _| Ok(()),
+        )
+        .await
+        .err()
+        .expect("oversized server reply must be rejected");
+    assert!(err.to_string().contains("image_size_limit"), "{err}");
+    assert_eq!(reply_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn exact_25_mib_boundary_routes_and_chunk_sizes() {
+    let key = hex::decode("2b7e151628aed2a6abf7158809cf4f3c").unwrap();
+    let make = |kind, size| FavoriteDownloadDescriptor {
+        file_id: "fav-boundary".into(),
+        aes_key: key.clone(),
+        file_key: favorite_file_key("d9", "", false),
+        kind,
+        thumbnail: false,
+        expected_bytes: Some(size),
+        expected_md5: None,
+    };
+    let below = make(FavoriteDownloadKind::File, FAVORITE_V4_THRESHOLD as u64 - 1);
+    assert_eq!(
+        (
+            below.uses_v4(),
+            below.route_path(),
+            below.filetype(),
+            below.chunk_bytes()
+        ),
+        (
+            false,
+            "/downloadstorage",
+            FAVORITE_DOWNLOAD_FILETYPE_DATA,
+            256 * 1024
+        )
+    );
+    let exact = make(FavoriteDownloadKind::File, FAVORITE_V4_THRESHOLD as u64);
+    assert_eq!(
+        (
+            exact.uses_v4(),
+            exact.route_path(),
+            exact.filetype(),
+            exact.chunk_bytes()
+        ),
+        (
+            false,
+            "/downloadstorage",
+            FAVORITE_DOWNLOAD_FILETYPE_DATA,
+            512 * 1024
+        )
+    );
+    let above = make(FavoriteDownloadKind::File, FAVORITE_V4_THRESHOLD as u64 + 1);
+    assert_eq!(
+        (
+            above.uses_v4(),
+            above.route_path(),
+            above.filetype(),
+            above.chunk_bytes()
+        ),
+        (
+            true,
+            "/downloadstoragev4",
+            FAVORITE_DOWNLOAD_FILETYPE_V4,
+            512 * 1024
+        )
+    );
+    let big_video = make(
+        FavoriteDownloadKind::Video,
+        FAVORITE_V4_THRESHOLD as u64 + 1,
+    );
+    assert_eq!(
+        (
+            big_video.uses_v4(),
+            big_video.route_path(),
+            big_video.filetype(),
+            big_video.chunk_bytes(),
+        ),
+        (
+            false,
+            "/downloadstorage",
+            FAVORITE_DOWNLOAD_FILETYPE_VIDEO,
+            512 * 1024
+        )
+    );
+    let sight = make(FavoriteDownloadKind::Sight, 1024 * 1024);
+    assert_eq!(
+        (
+            sight.uses_v4(),
+            sight.route_path(),
+            sight.filetype(),
+            sight.chunk_bytes(),
+        ),
+        (
+            false,
+            "/downloadstorage",
+            FAVORITE_DOWNLOAD_FILETYPE_SIGHT,
+            256 * 1024
+        )
+    );
+    let big_sight = make(
+        FavoriteDownloadKind::Sight,
+        FAVORITE_V4_THRESHOLD as u64 + 1,
+    );
+    assert_eq!(
+        (
+            big_sight.uses_v4(),
+            big_sight.route_path(),
+            big_sight.filetype(),
+            big_sight.chunk_bytes(),
+        ),
+        (
+            false,
+            "/downloadstorage",
+            FAVORITE_DOWNLOAD_FILETYPE_SIGHT,
+            512 * 1024
+        )
+    );
+    let mut sight_thumb = make(FavoriteDownloadKind::Sight, 4096);
+    sight_thumb.thumbnail = true;
+    assert_eq!(
+        (
+            sight_thumb.uses_v4(),
+            sight_thumb.route_path(),
+            sight_thumb.filetype(),
+            sight_thumb.chunk_bytes(),
+        ),
+        (
+            false,
+            "/downloadstorage",
+            FAVORITE_DOWNLOAD_FILETYPE_DATA,
+            256 * 1024
+        )
+    );
+}
+
+#[tokio::test]
+async fn http_403_and_404_fail_without_retrying() {
+    struct StatusHttp {
+        status: u16,
+        calls: AtomicUsize,
+    }
+    impl HttpTransport for StatusHttp {
+        fn send<'a>(
+            &'a self,
+            _: HttpRequest,
+        ) -> crate::transport::TransportFuture<'a, Result<HttpResponse>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let status = self.status;
+            Box::pin(async move {
+                Ok(HttpResponse {
+                    status,
+                    headers: vec![],
+                    body: vec![],
+                })
+            })
+        }
+    }
+    let key = hex::decode("2b7e151628aed2a6abf7158809cf4f3c").unwrap();
+    for status in [403u16, 404u16] {
+        let http = StatusHttp {
+            status,
+            calls: AtomicUsize::new(0),
+        };
+        let descriptor = FavoriteDownloadDescriptor {
+            file_id: format!("fav-http-{status}"),
+            aes_key: key.clone(),
+            file_key: favorite_file_key("d10", "", false),
+            kind: FavoriteDownloadKind::Image,
+            thumbnail: false,
+            expected_bytes: Some(128),
+            expected_md5: None,
+        };
+        let err = client()
+            .download_favorite_with_progress_async(
+                &descriptor,
+                &http,
+                &RecordingClock::new(1_700_000_000),
+                |_, _| Ok(()),
+            )
+            .await
+            .err()
+            .expect("HTTP 403/404 must fail");
+        let http_err = err
+            .downcast_ref::<crate::CdnHttpStatus>()
+            .expect("CdnHttpStatus expected");
+        assert_eq!(http_err.status, status);
+        assert_eq!(http.calls.load(Ordering::SeqCst), 1);
+    }
 }

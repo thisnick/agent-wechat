@@ -4,15 +4,22 @@ use crate::runtime::favorite_data_type as data_type;
 use std::io::Read;
 use wechat_error::codes;
 use wechat_profile::FavoriteMediaSlot;
-use wechat_protocol::favorites::{
-    favorite_file_key, favorite_note_body_file_key, FavoriteDownloadDescriptor,
-    FavoriteDownloadKind, FAVORITE_V4_THRESHOLD, NOTE_BODY_HTML_ID,
+use wechat_protocol::{
+    favorites::{
+        favorite_file_key, favorite_note_body_file_key, FavoriteDownloadDescriptor,
+        FavoriteDownloadKind, NOTE_BODY_HTML_ID,
+    },
+    media::MAX_NATIVE_UPLOAD_BYTES,
 };
 
 const MAX_FAV_XML: usize = 4 * 1024 * 1024;
 const MAX_FAV_NODES: u32 = 200_000;
 const MAX_FAV_DEPTH: usize = 64;
-pub(super) const MAX_NOTE_BODY_MEMORY_BYTES: u64 = FAVORITE_V4_THRESHOLD as u64;
+/// Largest Favorites picture or thumbnail accepted in memory and by
+/// `wechat_media::inspect_image` (25 MiB minus 17 bytes, matching JPEG's bound).
+pub(super) const MAX_FAVORITE_IMAGE_BYTES: usize = MAX_NATIVE_UPLOAD_BYTES;
+const NOTE_BODY_CHUNK_BYTES: usize = 8192;
+const MAX_NOTE_BODY_PROLOG_BYTES: usize = 4096;
 
 /// Encode a Favorites official cache reference stored in `media_assets.profile_key`.
 pub(in crate::media) fn favorite_profile_key(slot: FavoriteMediaSlot, file_key: &str) -> String {
@@ -43,7 +50,7 @@ pub(in crate::media) fn parse_favorite_profile_key(key: &str) -> Option<(Favorit
 #[derive(Clone, Debug)]
 pub(super) struct ParsedFavoriteDataItem {
     pub(super) data_id: String,
-    pub(super) data_type: i32,
+    pub(super) data_type: Option<i32>,
     pub(super) html_id: Option<String>,
     pub(super) format: Option<String>,
     pub(super) title: Option<String>,
@@ -65,6 +72,7 @@ impl ParsedFavoriteDataItem {
             &self.data_id,
             self.data_type,
             &self.html_id,
+            &self.format,
             &self.data_url,
             &self.data_key,
             &self.full_md5,
@@ -77,7 +85,8 @@ impl ParsedFavoriteDataItem {
     }
 
     pub(super) fn is_note_body(&self) -> bool {
-        self.data_type == data_type::FILE && self.html_id.as_deref() == Some(NOTE_BODY_HTML_ID)
+        self.data_type == Some(data_type::FILE)
+            && self.html_id.as_deref() == Some(NOTE_BODY_HTML_ID)
     }
 
     pub(super) fn is_markdown_note(&self) -> bool {
@@ -183,7 +192,7 @@ fn parse_data_item(node: roxmltree::Node<'_, '_>) -> Option<ParsedFavoriteDataIt
         .filter(|s| !s.is_empty())?;
     let data_type = node
         .attribute("datatype")
-        .and_then(|v| v.trim().parse::<i32>().ok())?;
+        .and_then(|v| v.trim().parse::<i32>().ok());
     let html_id = node
         .attribute("htmlid")
         .map(str::trim)
@@ -267,7 +276,22 @@ pub(super) struct PlannedFavoriteCopy {
     pub(super) expected_bytes: Option<u64>,
     pub(super) expected_md5: Option<String>,
     pub(super) note_body: bool,
+    pub(super) markdown: bool,
     pub(super) unsupported_reason: Option<wechat_error::ErrorCode>,
+}
+
+/// An MD5 tag, which must be 32 hex digits whenever it is present (matching
+/// `media_discovery::md5_attr`).
+fn parse_md5_tag(
+    raw: Option<&str>,
+) -> std::result::Result<Option<String>, wechat_error::ErrorCode> {
+    match raw.filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Ok(Some(s.to_ascii_lowercase()))
+        }
+        Some(_) => Err(codes::MEDIA_METADATA_INVALID),
+    }
 }
 
 fn build_copy(
@@ -296,10 +320,11 @@ fn build_copy(
         return None;
     }
     let note_body = !thumbnail && item.is_note_body();
+    let markdown = !thumbnail && item.is_markdown_note();
     let file_key = if thumbnail {
         favorite_file_key(&item.data_id, md5.unwrap_or(""), true)
     } else if note_body {
-        favorite_note_body_file_key(&item.data_id, md5.unwrap_or(""), item.is_markdown_note())
+        favorite_note_body_file_key(&item.data_id, md5.unwrap_or(""), markdown)
     } else {
         favorite_file_key(&item.data_id, md5.unwrap_or(""), false)
     };
@@ -308,48 +333,56 @@ fn build_copy(
     } else {
         FavoriteMediaSlot::Data
     };
-    let expected_md5 = md5
-        .filter(|m| m.len() == 32 && m.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase);
+    let parsed_md5 = parse_md5_tag(md5);
+    let expected_md5 = parsed_md5.as_ref().ok().cloned().flatten();
     let filename = item.filename(thumbnail);
+    let is_image_copy = thumbnail || kind == MediaKind::Image;
 
-    let (plan, unsupported_reason) = match (url, key_hex) {
-        (None, _) => (
-            DownloadPlan::CachedOnly,
-            Some(codes::MEDIA_METADATA_UNAVAILABLE),
-        ),
-        (Some(_), None) => (DownloadPlan::CachedOnly, Some(codes::MEDIA_KEY_MISSING)),
-        (Some(file_id), Some(key_str)) => match hex_decode(key_str) {
-            Ok(aes_key) => {
-                let descriptor = FavoriteDownloadDescriptor {
-                    file_id: file_id.to_owned(),
-                    aes_key,
-                    file_key: file_key.clone(),
-                    kind: dl_kind,
-                    thumbnail,
-                    expected_bytes: size,
-                    expected_md5: expected_md5.clone(),
-                };
-                if descriptor.validate().is_ok() {
-                    (
-                        DownloadPlan::FavoriteCdn {
-                            descriptor,
-                            note_body,
-                        },
-                        None,
-                    )
-                } else {
-                    (
-                        DownloadPlan::CachedOnly,
-                        Some(codes::MEDIA_METADATA_INVALID),
-                    )
-                }
-            }
-            Err(_) => (
+    let (plan, unsupported_reason) = if let Err(code) = parsed_md5 {
+        (DownloadPlan::CachedOnly, Some(code))
+    } else if is_image_copy && size.is_some_and(|n| n > MAX_FAVORITE_IMAGE_BYTES as u64) {
+        // Refuse pictures/thumbnails above `inspect_image`'s ceiling before downloading.
+        (DownloadPlan::CachedOnly, Some(codes::IMAGE_SIZE_LIMIT))
+    } else {
+        match (url, key_hex) {
+            (None, _) => (
                 DownloadPlan::CachedOnly,
-                Some(codes::MEDIA_METADATA_INVALID),
+                Some(codes::MEDIA_METADATA_UNAVAILABLE),
             ),
-        },
+            (Some(_), None) => (DownloadPlan::CachedOnly, Some(codes::MEDIA_KEY_MISSING)),
+            (Some(file_id), Some(key_str)) => match hex_decode(key_str) {
+                Ok(aes_key) => {
+                    let descriptor = FavoriteDownloadDescriptor {
+                        file_id: file_id.to_owned(),
+                        aes_key,
+                        file_key: file_key.clone(),
+                        kind: dl_kind,
+                        thumbnail,
+                        expected_bytes: size,
+                        expected_md5: expected_md5.clone(),
+                    };
+                    if descriptor.validate().is_ok() {
+                        (
+                            DownloadPlan::FavoriteCdn {
+                                descriptor,
+                                note_body,
+                                markdown,
+                            },
+                            None,
+                        )
+                    } else {
+                        (
+                            DownloadPlan::CachedOnly,
+                            Some(codes::MEDIA_METADATA_INVALID),
+                        )
+                    }
+                }
+                Err(_) => (
+                    DownloadPlan::CachedOnly,
+                    Some(codes::MEDIA_METADATA_INVALID),
+                ),
+            },
+        }
     };
 
     Some(PlannedFavoriteCopy {
@@ -362,7 +395,53 @@ fn build_copy(
         expected_bytes: size,
         expected_md5,
         note_body,
+        markdown,
         unsupported_reason,
+    })
+}
+
+fn build_unsupported_copy(
+    item: &ParsedFavoriteDataItem,
+    kind: MediaKind,
+    variant: MediaVariant,
+    thumbnail: bool,
+) -> Option<PlannedFavoriteCopy> {
+    let (url, key_hex, md5, size) = if thumbnail {
+        (
+            item.thumb_url.as_deref(),
+            item.thumb_key.as_deref(),
+            item.thumb_full_md5.as_deref(),
+            item.thumb_full_size,
+        )
+    } else {
+        (
+            item.data_url.as_deref(),
+            item.data_key.as_deref(),
+            item.full_md5.as_deref(),
+            item.full_size,
+        )
+    };
+    if url.is_none() && key_hex.is_none() {
+        return None;
+    }
+    let file_key = favorite_file_key(&item.data_id, md5.unwrap_or(""), thumbnail);
+    let slot = if thumbnail {
+        FavoriteMediaSlot::Thumb
+    } else {
+        FavoriteMediaSlot::Data
+    };
+    Some(PlannedFavoriteCopy {
+        kind,
+        variant,
+        plan: DownloadPlan::CachedOnly,
+        filename: item.filename(thumbnail),
+        file_key,
+        slot,
+        expected_bytes: size,
+        expected_md5: None,
+        note_body: false,
+        markdown: false,
+        unsupported_reason: Some(codes::UNSUPPORTED_MEDIA),
     })
 }
 
@@ -372,7 +451,7 @@ pub(super) fn discover_favorite_copies(item: &ParsedFavoriteDataItem) -> Vec<Pla
     }
     let mut copies = Vec::new();
     match item.data_type {
-        data_type::IMAGE => {
+        Some(data_type::IMAGE) => {
             if let Some(thumb) = build_copy(
                 item,
                 MediaKind::Image,
@@ -392,7 +471,7 @@ pub(super) fn discover_favorite_copies(item: &ParsedFavoriteDataItem) -> Vec<Pla
                 copies.push(orig);
             }
         }
-        data_type::VIDEO => {
+        Some(data_type::VIDEO) => {
             if let Some(thumb) = build_copy(
                 item,
                 MediaKind::Video,
@@ -412,7 +491,27 @@ pub(super) fn discover_favorite_copies(item: &ParsedFavoriteDataItem) -> Vec<Pla
                 copies.push(orig);
             }
         }
-        data_type::FILE => {
+        Some(data_type::SIGHT) => {
+            if let Some(thumb) = build_copy(
+                item,
+                MediaKind::Video,
+                MediaVariant::Thumbnail,
+                FavoriteDownloadKind::Sight,
+                true,
+            ) {
+                copies.push(thumb);
+            }
+            if let Some(orig) = build_copy(
+                item,
+                MediaKind::Video,
+                MediaVariant::Original,
+                FavoriteDownloadKind::Sight,
+                false,
+            ) {
+                copies.push(orig);
+            }
+        }
+        Some(data_type::FILE) => {
             let dl_kind = if item.is_note_body() {
                 FavoriteDownloadKind::NoteBody
             } else {
@@ -428,43 +527,197 @@ pub(super) fn discover_favorite_copies(item: &ParsedFavoriteDataItem) -> Vec<Pla
                 copies.push(orig);
             }
         }
-        _ => {}
+        _ => {
+            // Missing, zero (`datatype="0"`), or other unsupported `datatype`
+            // values that carry CDN attachment fields stay visible as
+            // `unsupported` (`unsupported_media`) instead of returning an empty
+            // list. The official client's download builder does not fall back
+            // to `<favitem type>` when `datatype` is missing or zero.
+            let kind = match item.data_type {
+                Some(data_type::VOICE | data_type::NOTE_VOICE) => MediaKind::Voice,
+                _ => MediaKind::File,
+            };
+            if let Some(thumb) = build_unsupported_copy(item, kind, MediaVariant::Thumbnail, true) {
+                copies.push(thumb);
+            }
+            if let Some(orig) = build_unsupported_copy(item, kind, MediaVariant::Original, false) {
+                copies.push(orig);
+            }
+        }
     }
     copies
 }
 
-/// Validate decrypted note body bytes: must be non-empty UTF-8 and never a raw
-/// `<favitem>` envelope.
-pub(super) fn validate_note_body_bytes(bytes: &[u8]) -> Result<(String, Option<u32>)> {
-    ensure!(!bytes.is_empty(), codes::MEDIA_INTEGRITY_FAILED);
-    let text =
-        std::str::from_utf8(bytes).map_err(|_| anyhow::anyhow!(codes::MEDIA_INTEGRITY_FAILED))?;
+#[derive(Default)]
+struct NoteBodyPrefixChecker {
+    bom_checked: bool,
+    decided_ok: bool,
+    prefix: String,
+}
+
+impl NoteBodyPrefixChecker {
+    fn feed(&mut self, mut text: &str) -> Result<()> {
+        if self.decided_ok || text.is_empty() {
+            return Ok(());
+        }
+        if !self.bom_checked {
+            self.bom_checked = true;
+            text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+        }
+        while !text.is_empty() && !self.decided_ok {
+            if self.prefix.is_empty() {
+                text = text.trim_start();
+                if text.is_empty() {
+                    break;
+                }
+            }
+            let room = (MAX_NOTE_BODY_PROLOG_BYTES + 16).saturating_sub(self.prefix.len());
+            let mut cut = room.min(text.len());
+            while cut > 0 && !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            ensure!(cut > 0, codes::MEDIA_INTEGRITY_FAILED);
+            self.prefix.push_str(&text[..cut]);
+            text = &text[cut..];
+            self.advance(false)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        if self.decided_ok {
+            return Ok(());
+        }
+        self.advance(true)
+    }
+
+    fn advance(&mut self, eof: bool) -> Result<()> {
+        const XML_PI: &str = "<?xml";
+        const FAVITEM: &str = "<favitem";
+        loop {
+            let trimmed = self.prefix.trim_start();
+            if trimmed.len() != self.prefix.len() {
+                self.prefix = trimmed.to_owned();
+            }
+            if self.prefix.is_empty() {
+                return Ok(());
+            }
+            if self.prefix.len() < XML_PI.len() {
+                if XML_PI[..self.prefix.len()].eq_ignore_ascii_case(&self.prefix) {
+                    if eof {
+                        self.decided_ok = true;
+                    }
+                    return Ok(());
+                }
+            } else if self.prefix[..XML_PI.len()].eq_ignore_ascii_case(XML_PI) {
+                let after_pi = self.prefix.as_bytes().get(XML_PI.len()).copied();
+                if after_pi.is_none()
+                    || matches!(after_pi, Some(b' ' | b'\t' | b'\r' | b'\n' | b'?'))
+                {
+                    if let Some(end) = self.prefix.find("?>") {
+                        self.prefix.drain(..end + 2);
+                        continue;
+                    }
+                    if eof || self.prefix.len() >= MAX_NOTE_BODY_PROLOG_BYTES {
+                        bail!(codes::MEDIA_INTEGRITY_FAILED);
+                    }
+                    return Ok(());
+                }
+            }
+            if self.prefix.len() < FAVITEM.len() {
+                if FAVITEM[..self.prefix.len()].eq_ignore_ascii_case(&self.prefix) && !eof {
+                    return Ok(());
+                }
+                self.decided_ok = true;
+                self.prefix.clear();
+                return Ok(());
+            }
+            if self.prefix[..FAVITEM.len()].eq_ignore_ascii_case(FAVITEM) {
+                bail!(codes::MEDIA_INTEGRITY_FAILED);
+            }
+            self.decided_ok = true;
+            self.prefix.clear();
+            return Ok(());
+        }
+    }
+}
+
+/// Validate a streamed note body in fixed-size chunks: must be non-empty valid
+/// UTF-8 throughout (carrying up to 3 trailing bytes across chunk boundaries),
+/// stripping an optional BOM, leading whitespace and `<?xml ...?>` prolog(s),
+/// and rejecting any raw `<favitem` envelope.
+pub(super) fn validate_note_body_reader(
+    reader: &mut dyn Read,
+    markdown: bool,
+) -> Result<(String, Option<u32>)> {
+    validate_note_body_reader_chunked(reader, markdown, NOTE_BODY_CHUNK_BYTES)
+}
+
+pub(super) fn validate_note_body_reader_chunked(
+    reader: &mut dyn Read,
+    markdown: bool,
+    chunk_bytes: usize,
+) -> Result<(String, Option<u32>)> {
+    let step = chunk_bytes.max(4);
+    let mut buf = vec![0u8; step + 3];
+    let mut pending = 0usize;
+    let mut total_bytes = 0u64;
+    let mut prefix = NoteBodyPrefixChecker::default();
+    loop {
+        let read = match reader.read(&mut buf[pending..pending + step]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        total_bytes += read as u64;
+        let len = pending + read;
+        match std::str::from_utf8(&buf[..len]) {
+            Ok(valid) => {
+                prefix.feed(valid)?;
+                pending = 0;
+            }
+            Err(error) => {
+                if error.error_len().is_some() {
+                    bail!(codes::MEDIA_INTEGRITY_FAILED);
+                }
+                let valid_up_to = error.valid_up_to();
+                let valid = std::str::from_utf8(&buf[..valid_up_to])
+                    .map_err(|_| anyhow::anyhow!(codes::MEDIA_INTEGRITY_FAILED))?;
+                prefix.feed(valid)?;
+                let rem = len - valid_up_to;
+                ensure!(rem <= 3, codes::MEDIA_INTEGRITY_FAILED);
+                buf.copy_within(valid_up_to..len, 0);
+                pending = rem;
+            }
+        }
+    }
     ensure!(
-        !text.trim_start().starts_with("<favitem"),
+        total_bytes > 0 && pending == 0,
         codes::MEDIA_INTEGRITY_FAILED
     );
-    Ok(("text/html".into(), None))
+    prefix.finish()?;
+    let mime = if markdown {
+        "text/markdown"
+    } else {
+        "text/html"
+    };
+    Ok((mime.into(), None))
 }
 
 /// Validate a streamed note body file in fixed-size steps.
-pub(super) fn validate_note_body_file(file: &PlainFile) -> Result<(String, Option<u32>)> {
+pub(super) fn validate_note_body_file(
+    file: &PlainFile,
+    markdown: bool,
+) -> Result<(String, Option<u32>)> {
     ensure!(file.byte_length > 0, codes::MEDIA_INTEGRITY_FAILED);
     let mut reader = file.open()?;
-    let mut prefix = [0u8; 64];
-    let n = reader.read(&mut prefix)?;
-    let start = std::str::from_utf8(&prefix[..n])
-        .ok()
-        .map(str::trim_start)
-        .unwrap_or_default();
-    ensure!(
-        !start.starts_with("<favitem"),
-        codes::MEDIA_INTEGRITY_FAILED
-    );
-    Ok(("text/html".into(), None))
+    validate_note_body_reader(&mut reader, markdown)
 }
 
 pub(super) fn unsupported_code_for_reason(reason: Option<&str>) -> wechat_error::ErrorCode {
     match reason {
+        Some("image_size_limit") => codes::IMAGE_SIZE_LIMIT,
         Some("media_key_missing") => codes::MEDIA_KEY_MISSING,
         Some("media_metadata_invalid") => codes::MEDIA_METADATA_INVALID,
         Some("media_metadata_unavailable") => codes::MEDIA_METADATA_UNAVAILABLE,

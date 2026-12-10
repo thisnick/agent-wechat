@@ -148,7 +148,19 @@ impl Read for FavoriteMediaReader {
         } else {
             max_take.min((self.tail_start - self.pos) as usize)
         };
-        let read = self.file.read(&mut buf[..limit])?;
+        let read = loop {
+            match self.file.read(&mut buf[..limit]) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "truncated favorite media cache file",
+                    ));
+                }
+                Ok(n) => break n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        };
         if in_tail {
             for byte in &mut buf[..read] {
                 *byte ^= self.xor_key;
@@ -217,7 +229,7 @@ pub fn apply_favorite_media(
     let mut temp = wechat_platform::private_tempfile_in(parent, ".wx-fav-")?;
     {
         let mut output = io::BufWriter::with_capacity(STREAM_STEP, &mut temp);
-        encode_v2_stream(&mut payload.reader()?, plain_len, key, &mut output)?;
+        encode_v2_payload(payload, plain_len, key, &mut output)?;
         output.flush()?;
     }
     temp.as_file().sync_all()?;
@@ -334,6 +346,55 @@ fn ensure_cache_directories<'a>(root: &Path, target: &'a Path) -> Result<&'a Pat
     Ok(parent)
 }
 
+fn open_regular_readonly(path: &Path) -> io::Result<fs::File> {
+    let mut opts = wechat_platform::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    opts.open(path)
+}
+
+fn read_retry_interrupted(reader: &mut dyn Read, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+fn encode_v2_payload(
+    payload: MediaPayload<'_>,
+    plain_len: u64,
+    key: &ImageDatKey,
+    output: &mut dyn Write,
+) -> Result<()> {
+    match payload {
+        MediaPayload::Bytes(mut bytes) => {
+            if bytes.len() as u64 != plain_len {
+                return Err(ProfileError::SourceChanged);
+            }
+            encode_v2_stream(&mut bytes, plain_len, key, output)
+        }
+        MediaPayload::File { path, length } => {
+            if length != plain_len {
+                return Err(ProfileError::SourceChanged);
+            }
+            let mut file = open_regular_readonly(path)?;
+            if file.metadata()?.len() != plain_len {
+                return Err(ProfileError::SourceChanged);
+            }
+            encode_v2_stream(&mut file, plain_len, key, output)?;
+            if file.metadata()?.len() != plain_len {
+                return Err(ProfileError::SourceChanged);
+            }
+            Ok(())
+        }
+    }
+}
+
 fn encode_v2_stream(
     input: &mut dyn Read,
     plain_len: u64,
@@ -366,7 +427,7 @@ fn encode_v2_stream(
 
     // Refuse a source that grew past `plain_len`.
     let mut extra = [0u8; 1];
-    if input.read(&mut extra)? != 0 {
+    if read_retry_interrupted(input, &mut extra)? != 0 {
         return Err(ProfileError::SourceChanged);
     }
     Ok(())
@@ -417,8 +478,9 @@ fn open_v2_reader(
     range: Option<(u64, u64)>,
 ) -> Result<(FavoriteMediaReader, u64, u64, SystemTime)> {
     let path = root.join(relative);
+    let components = relative.components().collect::<Vec<_>>();
     let mut current = root.to_path_buf();
-    for component in relative.components() {
+    for (idx, component) in components.iter().enumerate() {
         current.push(component.as_os_str());
         let meta = match fs::symlink_metadata(&current) {
             Ok(meta) => meta,
@@ -427,29 +489,29 @@ fn open_v2_reader(
             }
             Err(error) => return Err(error.into()),
         };
-        if wechat_platform::is_link(&meta) {
+        let is_leaf = idx + 1 == components.len();
+        if wechat_platform::is_link(&meta)
+            || (is_leaf && !meta.is_file())
+            || (!is_leaf && !meta.is_dir())
+        {
             return Err(ProfileError::UnsupportedFile);
         }
     }
-    let meta = fs::symlink_metadata(&path).map_err(|error| {
+    let max_encoded = MAX_FAVORITE_MEDIA_BYTES as u64 + 31;
+    let mut file = open_regular_readonly(&path).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             ProfileError::NotCached
         } else {
             ProfileError::Io(error)
         }
     })?;
-    if !meta.is_file() || wechat_platform::is_link(&meta) {
-        return Err(ProfileError::UnsupportedFile);
+    let before = file.metadata()?;
+    let file_length = before.len();
+    if !before.is_file() || !wechat_platform::same_path_file(&path, &file)? {
+        return Err(ProfileError::SourceChanged);
     }
-    let max_encoded = MAX_FAVORITE_MEDIA_BYTES as u64 + 31;
-    let file_length = meta.len();
     if file_length < V2_HEADER_LEN as u64 || file_length > max_encoded {
         return Err(ProfileError::InvalidDat);
-    }
-    let mut file = fs::File::open(&path)?;
-    let before = file.metadata()?;
-    if !wechat_platform::same_path_file(&path, &file)? || before.len() != file_length {
-        return Err(ProfileError::SourceChanged);
     }
     let mut header = [0u8; V2_HEADER_LEN];
     file.read_exact(&mut header)
@@ -535,13 +597,13 @@ fn existing_matches(
     let mut expected = payload.reader()?;
     let (mut a, mut b) = (vec![0u8; STREAM_STEP], vec![0u8; STREAM_STEP]);
     loop {
-        let n = expected.read(&mut a)?;
+        let n = read_retry_interrupted(&mut *expected, &mut a)?;
         if n == 0 {
-            return Ok(existing.read(&mut b[..1])? == 0);
+            return Ok(read_retry_interrupted(&mut existing, &mut b[..1])? == 0);
         }
         let mut filled = 0;
         while filled < n {
-            let m = existing.read(&mut b[filled..n])?;
+            let m = read_retry_interrupted(&mut existing, &mut b[filled..n])?;
             if m == 0 {
                 return Ok(false);
             }
