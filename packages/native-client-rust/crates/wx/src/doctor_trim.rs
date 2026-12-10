@@ -2,14 +2,14 @@
 //! execution (`wx daemon doctor --fix`).
 //!
 //! Plain `wx daemon doctor` stays strictly read-only: it never takes `owner.lock`
-//! and delegates stopped previews to [`wechat_store::preview_account_trim_readonly`]
-//! (which operates on a private copy in `$TMPDIR`).
+//! and delegates stopped previews to [`wechat_core::preview_account_trim_offline`]
+//! (which runs the exact same sidecar-only pipeline on a private copy in `$TMPDIR`).
 //!
 //! `wx daemon doctor --fix` requires the daemon to be stopped, acquires
 //! `owner.lock` through [`wechat_store::Store::open_existing`], applies the
-//! daemon's own retention code with no hourly step budget, and runs `VACUUM`.
-//! It never deletes `.sqlite-recovery-*` backups, official profile files, or
-//! damaged databases.
+//! daemon's own retention and sidecar compaction code with no hourly step budget,
+//! and runs `VACUUM`. It never deletes `.sqlite-recovery-*` backups, official
+//! profile files, or damaged databases.
 use super::*;
 use wechat_store::{AccountTrimReport, Store};
 
@@ -78,32 +78,64 @@ pub(super) fn run_folder_trim(
                 store_trims,
             );
         }
-    } else if data_dir_exists && data_dir_ok && !daemon_running {
+    } else if data_dir_exists && data_dir_ok && registry_ok && !daemon_running {
+        let default_key = raw_data_dir.join("storage-key");
+        let key_path = storage_key_file.unwrap_or(&default_key);
         for account_id in healthy_account_ids {
-            let control_path = raw_data_dir
-                .join("accounts")
-                .join(account_id)
-                .join("agent/control.sqlite");
-            preview_stopped_account(&control_path, account_id, now, checks, store_trims);
+            if !registered_ids.contains(account_id) {
+                continue;
+            }
+            let agent_dir = raw_data_dir.join("accounts").join(account_id).join("agent");
+            let control_path = agent_dir.join("control.sqlite");
+            let media_dir = agent_dir.join("media");
+            preview_stopped_account(
+                &control_path,
+                &media_dir,
+                key_path,
+                account_id,
+                now,
+                checks,
+                store_trims,
+            );
         }
     }
 }
 
-/// Preview what `--fix` would trim on one stopped, healthy account without
-/// writing to the data folder or acquiring `owner.lock`.
+/// Preview what `--fix` would trim on one stopped, healthy registered account
+/// without writing to the data folder or acquiring `owner.lock`.
 fn preview_stopped_account(
     control_path: &Path,
+    media_dir: &Path,
+    storage_key: &Path,
     account_id: &str,
     now: i64,
     checks: &mut Vec<Check>,
     store_trims: &mut Vec<AccountTrimEntry>,
 ) {
-    match wechat_store::preview_account_trim_readonly(control_path, account_id, now) {
+    match wechat_core::preview_account_trim_offline(
+        control_path,
+        media_dir,
+        storage_key,
+        account_id,
+        now,
+    ) {
         Ok(Some(report)) => {
             let file_before = format_bytes(report.file_bytes_before.max(0) as u64);
             let free_before = format_bytes(report.free_bytes_before.max(0) as u64);
             let reclaim = format_bytes(report.reclaimed_bytes.max(0) as u64);
-            if report.reclaimed_bytes >= WARN_TRIM_RECLAIM_BYTES
+            if let Some(warning) = &report.vault_warning {
+                checks.push(Check::warn(
+                    format!("account.{account_id}.trim"),
+                    format!(
+                        "Account {account_id} control.sqlite is {file_before} ({free_before} free); partial trim preview ({} row(s), about {reclaim}): {warning}",
+                        report.total_rows_removed
+                    ),
+                    Some(
+                        "Check storage-key permissions and integrity, then run `wx daemon doctor --fix` while stopped."
+                            .into(),
+                    ),
+                ));
+            } else if report.reclaimed_bytes >= WARN_TRIM_RECLAIM_BYTES
                 || report.total_rows_removed >= WARN_TRIM_REMOVED_ROWS
             {
                 checks.push(Check::warn(
@@ -117,7 +149,10 @@ fn preview_stopped_account(
                             .into(),
                     ),
                 ));
-            } else if report.total_rows_removed > 0 || report.reclaimed_bytes > 0 {
+            } else if report.total_rows_removed > 0
+                || report.reclaimed_bytes > 0
+                || report.media_files_removed > 0
+            {
                 checks.push(Check::ok(
                     format!("account.{account_id}.trim"),
                     format!(
@@ -144,7 +179,7 @@ fn preview_stopped_account(
                 format!("account.{account_id}.trim"),
                 format!("Could not preview store trim for account {account_id}: {err}"),
                 Some(
-                    "Ensure temporary disk space is available, or run `wx daemon doctor --fix` while stopped."
+                    "Set TMPDIR to a drive with enough free space to preview, or run `wx daemon doctor --fix` while stopped."
                         .into(),
                 ),
             ));
@@ -252,17 +287,31 @@ pub(super) fn apply_stopped_store_trims(
                 let after = format_bytes(report.file_bytes_after.max(0) as u64);
                 let free_after = format_bytes(report.free_bytes_after.max(0) as u64);
                 let reclaimed = format_bytes(report.reclaimed_bytes.max(0) as u64);
-                if let Some(reason) = &report.vacuum_skipped_reason {
+                if report.vacuum_skipped_reason.is_some() || report.vault_warning.is_some() {
+                    let mut notes = Vec::new();
+                    if let Some(reason) = &report.vacuum_skipped_reason {
+                        notes.push(format!("VACUUM was skipped: {reason}"));
+                    }
+                    if let Some(warning) = &report.vault_warning {
+                        notes.push(warning.clone());
+                    }
+                    let next = if report.vacuum_skipped_reason.is_some()
+                        && report.vault_warning.is_some()
+                    {
+                        "Check storage-key permissions/integrity, free disk space, and run `wx daemon doctor --fix` again."
+                    } else if report.vacuum_skipped_reason.is_some() {
+                        "Free disk space and run `wx daemon doctor --fix` again to run VACUUM."
+                    } else {
+                        "Check storage-key permissions and integrity, then run `wx daemon doctor --fix` again."
+                    };
                     checks.push(Check::warn(
                         format!("account.{account_id}.trim"),
                         format!(
-                            "Trimmed account {account_id} control.sqlite ({} row(s) removed; {before} -> {after}), but VACUUM was skipped: {reason}",
-                            report.total_rows_removed
+                            "Trimmed account {account_id} control.sqlite ({} row(s) removed; {before} -> {after}), with warnings: {}",
+                            report.total_rows_removed,
+                            notes.join("; ")
                         ),
-                        Some(
-                            "Free disk space and run `wx daemon doctor --fix` again to run VACUUM."
-                                .into(),
-                        ),
+                        Some(next.into()),
                     ));
                 } else {
                     checks.push(Check::ok(
@@ -321,6 +370,9 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
                         r.media_files_removed
                     );
                 }
+                if let Some(warning) = &r.vault_warning {
+                    let _ = writeln!(out, "  Warning: {warning}");
+                }
             }
             TrimMode::Applied => {
                 let vacuum_label = if r.vacuumed { "complete" } else { "skipped" };
@@ -336,6 +388,9 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
                         "  Cached media files removed: {}",
                         r.media_files_removed
                     );
+                }
+                if let Some(warning) = &r.vault_warning {
+                    let _ = writeln!(out, "  Warning: {warning}");
                 }
             }
         }

@@ -69,7 +69,7 @@ mod steps;
 #[path = "retention_trim.rs"]
 mod trim;
 pub use steps::RecreatableAssetCandidate;
-pub use trim::{preview_account_trim_readonly, AccountTrimReport, TrimCount};
+pub use trim::{AccountTrimReport, PreviewAccountStore, TrimCount, TrimOutcome};
 
 /// Message batches whose payloads are kept for recall evidence and the voice
 /// fallback. Both readers look at no more than these.

@@ -348,17 +348,6 @@ impl Core {
         let _ = self.run_plan_compaction(account)?;
         self.run_retention_at(account, now)
     }
-    /// Run full offline store trim for one stopped account using the exact same
-    /// sidecar retention, sticker-preparation expiry, upload-release, sealed
-    /// plan compaction, recreatable-plan pruning, and `VACUUM` logic as the
-    /// daemon, without opening or modifying official WeChat profiles.
-    pub fn trim_account_store(
-        &self,
-        account: &str,
-        now: i64,
-    ) -> Result<wechat_store::AccountTrimReport> {
-        trim_account_store_with(&self.store, Some(&self.vault), account, now)
-    }
     /// Run sidecar retention, verified recreatable media-asset pruning, and
     /// incremental compaction at timestamp `now`.
     fn run_retention_at(
@@ -665,7 +654,7 @@ fn upload_use_with(
     Ok(Some((needed, finished)))
 }
 
-fn release_finished_uploads_with(
+pub(super) fn release_finished_uploads_with(
     store: &Store,
     vault: &wechat_store::vault::Vault,
     account: &str,
@@ -681,97 +670,4 @@ fn release_finished_uploads_with(
         }
     }
     Ok(removed)
-}
-
-/// Offline sidecar-only store trim entry point for `wx daemon doctor --fix`.
-///
-/// Opens only `storage-key` (never creating key files, never opening
-/// `cursor-key`, never acquiring profile leases, never running startup crash
-/// recovery across other registered accounts, and never opening or writing
-/// official WeChat profiles). Runs the exact same sidecar retention,
-/// sticker-preparation expiry, upload release, sticker-plan compaction,
-/// blocked-batch slimming, recreatable-plan pruning, and `VACUUM` code as the
-/// daemon on `account` alone.
-pub fn trim_account_store_offline(
-    store: &Store,
-    account: &str,
-    storage_key: Option<&std::path::Path>,
-    now: i64,
-) -> Result<wechat_store::AccountTrimReport> {
-    let default = store.root.join("storage-key");
-    let key_path = storage_key.unwrap_or(&default);
-    let vault = if key_path.is_file() {
-        wechat_store::vault::Vault::open(key_path, false).ok()
-    } else {
-        None
-    };
-    trim_account_store_with(store, vault.as_ref(), account, now)
-}
-
-fn trim_account_store_with(
-    store: &Store,
-    vault: Option<&wechat_store::vault::Vault>,
-    account: &str,
-    now: i64,
-) -> Result<wechat_store::AccountTrimReport> {
-    let before = store.all_storage_usage(account)?;
-    let swept = store.sweep_media_files(account)?;
-    let expired_stickers = store.expire_all_sticker_preparation_assets(account, now)?;
-    let mut released_uploads = 0usize;
-    if let Some(vault) = vault {
-        released_uploads = release_finished_uploads_with(store, vault, account)?;
-        let mut after = String::new();
-        for _ in 0..plan_compaction::PLAN_STEPS {
-            let step = plan_compaction::compact_sticker_plans_with(
-                store,
-                vault,
-                account,
-                now,
-                &after,
-                plan_compaction::PLAN_STEP,
-            )?;
-            let Some(next) = step.next else { break };
-            after = next;
-        }
-        after.clear();
-        for _ in 0..plan_compaction::PLAN_STEPS {
-            let step = plan_compaction::slim_blocked_batches_with(
-                store,
-                vault,
-                account,
-                &after,
-                plan_compaction::PLAN_STEP,
-            )?;
-            let Some(next) = step.next else { break };
-            after = next;
-        }
-    }
-
-    let mut total_steps = 0usize;
-    let mut evicted_files = 0usize;
-    for _ in 0..16 {
-        let (_, steps, evicted) = store.trim_account_retention(account, now)?;
-        total_steps += steps;
-        evicted_files += evicted;
-        let plan_pruned = if let Some(vault) = vault {
-            plan_compaction::run_recreatable_plan_pruning_with(store, vault, account, now)?
-        } else {
-            0
-        };
-        if plan_pruned == 0 {
-            break;
-        }
-    }
-
-    let (vacuumed, vacuum_skipped_reason) = store.vacuum_control_or_note(account)?;
-    let after = store.all_storage_usage(account)?;
-    Ok(wechat_store::AccountTrimReport::from_diff(
-        account,
-        &before,
-        &after,
-        total_steps,
-        vacuumed,
-        vacuum_skipped_reason,
-        evicted_files + swept + expired_stickers + released_uploads,
-    ))
 }

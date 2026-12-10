@@ -47,6 +47,8 @@ mod listing;
 #[path = "media_plan_compaction.rs"]
 mod plan_compaction;
 pub(crate) use plan_compaction::plan_bytes;
+#[path = "media_offline_trim.rs"]
+mod offline_trim;
 #[path = "media_send.rs"]
 mod send;
 #[path = "media_send_projection.rs"]
@@ -71,9 +73,9 @@ mod sticker_projection;
 mod sticker_send;
 #[path = "sticker_sync.rs"]
 mod sticker_sync;
+pub use offline_trim::{preview_account_trim_offline, trim_account_store_offline};
 #[path = "media_storage.rs"]
 mod storage;
-pub use storage::trim_account_store_offline;
 #[path = "media_video.rs"]
 pub(crate) mod video;
 #[path = "media_voice.rs"]

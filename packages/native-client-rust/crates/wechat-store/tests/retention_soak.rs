@@ -937,8 +937,43 @@ fn retryable_failed_download_jobs_age_out_after_thirty_days_with_their_assets() 
     assert_eq!(job_event, 0);
 }
 
+fn run_store_preview(
+    db_path: &Path,
+    account: &str,
+    now: i64,
+) -> Option<wechat_store::AccountTrimReport> {
+    let preview = wechat_store::PreviewAccountStore::open(db_path, account).unwrap()?;
+    let before = preview.store().all_storage_usage(account).unwrap();
+    let (_, steps, _) = preview
+        .store()
+        .trim_account_retention(account, now)
+        .unwrap();
+    let media_dir = db_path.parent().unwrap().join("media");
+    let media_files_removed = preview
+        .store()
+        .count_sweepable_media_files_in(account, &media_dir)
+        .unwrap();
+    let after = preview.store().all_storage_usage(account).unwrap();
+    Some(
+        preview
+            .finish_preview(
+                account,
+                &before,
+                &after,
+                wechat_store::TrimOutcome {
+                    steps,
+                    vacuumed: false,
+                    vacuum_skipped_reason: None,
+                    media_files_removed,
+                    vault_warning: None,
+                },
+            )
+            .unwrap(),
+    )
+}
+
 #[test]
-fn preview_account_trim_readonly_matches_store_trim_without_touching_source() {
+fn preview_store_matches_retention_trim_without_touching_source() {
     let temp = tempfile::tempdir().unwrap();
     let hub = temp.path().join("hub");
     let now = unix_seconds();
@@ -953,13 +988,12 @@ fn preview_account_trim_readonly_matches_store_trim_without_touching_source() {
     }
 
     let before_bytes = std::fs::read(&db_path).unwrap();
-    let preview = wechat_store::preview_account_trim_readonly(&db_path, "a", now + 35 * DAY)
-        .unwrap()
+    let preview = run_store_preview(&db_path, "a", now + 35 * DAY)
         .expect("seeded store must produce a trim preview");
     assert_eq!(
         before_bytes,
         std::fs::read(&db_path).unwrap(),
-        "preview_account_trim_readonly must not modify control.sqlite"
+        "PreviewAccountStore must not modify control.sqlite"
     );
     assert!(!preview.vacuumed);
     assert!(preview.total_rows_removed > 0);
@@ -967,9 +1001,27 @@ fn preview_account_trim_readonly_matches_store_trim_without_touching_source() {
 
     let applied = {
         let store = Store::open_existing(&hub).unwrap();
-        let report = store.trim_account_store("a", now + 35 * DAY).unwrap();
+        let before = store.all_storage_usage("a").unwrap();
+        let media_before = store.count_media_files("a").unwrap();
+        let _ = store.sweep_media_files("a").unwrap();
+        let (_, steps, _) = store.trim_account_retention("a", now + 35 * DAY).unwrap();
+        let _ = store.sweep_media_files("a").unwrap();
+        let media_after = store.count_media_files("a").unwrap();
+        let (vacuumed, vacuum_skipped_reason) = store.vacuum_control_or_note("a").unwrap();
+        let after = store.all_storage_usage("a").unwrap();
         store.close().unwrap();
-        report
+        wechat_store::AccountTrimReport::from_diff(
+            "a",
+            &before,
+            &after,
+            wechat_store::TrimOutcome {
+                steps,
+                vacuumed,
+                vacuum_skipped_reason,
+                media_files_removed: media_before.saturating_sub(media_after),
+                vault_warning: None,
+            },
+        )
     };
     assert!(applied.vacuumed);
     assert_eq!(applied.free_bytes_after, 0);
@@ -999,9 +1051,7 @@ fn preview_handles_clean_db_compaction_only_and_uncheckpointed_wal() {
 
     // 1. Clean DB with no retention-day marker yet: preview must not claim
     //    file_bytes_after > file_bytes_before when mark_day adds today's marker.
-    let clean = wechat_store::preview_account_trim_readonly(&db_path, "a", now)
-        .unwrap()
-        .unwrap();
+    let clean = run_store_preview(&db_path, "a", now).unwrap();
     assert_eq!(clean.total_rows_removed, 0);
     assert_eq!(clean.reclaimed_bytes, 0);
     assert_eq!(clean.file_bytes_after, clean.file_bytes_before);
@@ -1057,9 +1107,7 @@ fn preview_handles_clean_db_compaction_only_and_uncheckpointed_wal() {
         "test fixture should have an uncheckpointed -wal"
     );
     let wal_before = std::fs::read(&wal_path).unwrap();
-    let compact_preview = wechat_store::preview_account_trim_readonly(&db_path, "a", now)
-        .unwrap()
-        .unwrap();
+    let compact_preview = run_store_preview(&db_path, "a", now).unwrap();
     assert_eq!(
         wal_before,
         std::fs::read(&wal_path).unwrap(),

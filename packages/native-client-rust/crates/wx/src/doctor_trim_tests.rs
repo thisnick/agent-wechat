@@ -669,3 +669,177 @@ async fn doctor_fix_refuses_invalid_config_symlink_data_dir_and_reports_fix_stat
         "got:\n{human}"
     );
 }
+
+#[tokio::test]
+async fn doctor_preview_matches_fix_with_sticker_prep_orphans_and_skips_unregistered() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    wechat_platform::private_dir(&data_dir).unwrap();
+    write_private(&data_dir.join("storage-key"), &[11u8; 32]);
+    let now = chrono::Utc::now().timestamp();
+    {
+        let store = Store::open(&data_dir).unwrap();
+        store.create_account("acct1").unwrap();
+        store.put_runtime("acct1", "desired", b"connected").unwrap();
+        let prep_meta = json!({
+            "id": "sticker_prep_expired",
+            "accountId": "acct1",
+            "kind": "sticker",
+            "variant": "original",
+            "state": "available",
+            "jobId": "prep_job_1",
+            "preparationExpiresAt": now - 3600
+        });
+        store
+            .put_media_asset(
+                "acct1",
+                &wechat_store::MediaAssetRecord {
+                    id: "sticker_prep_expired".into(),
+                    message_id: None,
+                    variant: "original".into(),
+                    kind: "sticker".into(),
+                    metadata: prep_meta.clone(),
+                    plan: vec![],
+                    payload: None,
+                },
+            )
+            .unwrap();
+        store
+            .save_media_asset(
+                "acct1",
+                "sticker_prep_expired",
+                &prep_meta,
+                Some(&[b'p'; 64]),
+            )
+            .unwrap();
+        store.close().unwrap();
+    }
+
+    let media_dir = data_dir.join("accounts/acct1/agent/media");
+    write_private(
+        &media_dir.join(format!("{}.bin", "a".repeat(32))),
+        b"orphan",
+    );
+    write_private(&media_dir.join(".tmp-crash"), b"partial");
+
+    // Add an unregistered account folder (valid control.sqlite, not in registry.sqlite).
+    let unreg_db = data_dir.join("accounts/unreg/agent/control.sqlite");
+    let acct1_db_bytes = fs::read(data_dir.join("accounts/acct1/agent/control.sqlite")).unwrap();
+    write_private(&unreg_db, &acct1_db_bytes);
+    let unreg_before = snapshot_tree(&data_dir.join("accounts/unreg"));
+
+    let env = Environment {
+        home: Some(temp.path().to_path_buf()),
+        ..Default::default()
+    };
+    let overrides = Overrides {
+        data_dir: Some(data_dir.clone()),
+        listen: Some("127.0.0.1:19997".parse().unwrap()),
+        ..Default::default()
+    };
+
+    // 1. Plain doctor preview must skip unregistered `unreg`, stay read-only,
+    //    and count all 3 removable media files (expired sticker prep + orphan + tmp).
+    let tree_before = snapshot_tree(&data_dir);
+    let preview_report = diagnose(
+        &overrides,
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(tree_before, snapshot_tree(&data_dir));
+    assert_eq!(preview_report.store_trims.len(), 1);
+    let preview = &preview_report.store_trims[0];
+    assert_eq!(preview.report.account_id, "acct1");
+    assert!(preview.report.vault_warning.is_none());
+    assert_eq!(preview.report.media_files_removed, 3);
+    assert!(
+        !preview_report
+            .checks
+            .iter()
+            .any(|c| c.id == "account.unreg.trim"),
+        "preview must skip unregistered account folders"
+    );
+
+    // 2. `--fix` must match preview counts exactly and skip `unreg` untouched.
+    let fix_report = diagnose(
+        &overrides,
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fix_report.store_trims.len(), 1);
+    let applied = &fix_report.store_trims[0];
+    assert_eq!(applied.report.account_id, "acct1");
+    assert!(applied.report.vault_warning.is_none());
+    assert_eq!(
+        applied.report.total_rows_removed,
+        preview.report.total_rows_removed
+    );
+    assert_eq!(
+        applied.report.media_files_removed,
+        preview.report.media_files_removed
+    );
+    assert_eq!(applied.report.tables, preview.report.tables);
+    assert_eq!(
+        applied.report.runtime_families,
+        preview.report.runtime_families
+    );
+    assert_eq!(
+        unreg_before,
+        snapshot_tree(&data_dir.join("accounts/unreg"))
+    );
+}
+
+#[tokio::test]
+async fn doctor_warns_when_storage_key_cannot_be_opened() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    wechat_platform::private_dir(&data_dir).unwrap();
+    {
+        let store = Store::open(&data_dir).unwrap();
+        store.create_account("acct1").unwrap();
+        store.put_runtime("acct1", "desired", b"connected").unwrap();
+        store.close().unwrap();
+    }
+    write_private(&data_dir.join("storage-key"), b"short");
+
+    let env = Environment {
+        home: Some(temp.path().to_path_buf()),
+        ..Default::default()
+    };
+    let overrides = Overrides {
+        data_dir: Some(data_dir),
+        listen: Some("127.0.0.1:19998".parse().unwrap()),
+        ..Default::default()
+    };
+
+    for fix in [false, true] {
+        let report = diagnose(
+            &overrides,
+            &env,
+            temp.path(),
+            &DoctorOptions { all: false, fix },
+        )
+        .await
+        .unwrap();
+        assert!(report.store_trims[0].report.vault_warning.is_some());
+        let check = report
+            .checks
+            .iter()
+            .find(|c| c.id == "account.acct1.trim")
+            .unwrap();
+        assert_eq!(check.status, CheckStatus::Warn);
+        assert!(format_human(&report).contains("Warning:"));
+    }
+}

@@ -1,10 +1,12 @@
-//! Full unbounded sidecar retention, `VACUUM`, and strictly read-only trim
-//! preview for `wx daemon doctor` / `wx daemon doctor --fix`.
+//! Full unbounded sidecar retention, `VACUUM`, and private temp-copy support
+//! for `wx daemon doctor` / `wx daemon doctor --fix`.
 //!
-//! All three paths (`Store::retention_step`, `Store::trim_account_retention`,
-//! and [`preview_account_trim_readonly`]) call the same single transaction
-//! implementation ([`retention_step_on_db`]) so preview and `--fix` never
-//! diverge from the daemon's own retention rules.
+//! `Store::retention_step` and `Store::trim_account_retention` share the same
+//! single transaction implementation ([`retention_step_on_db`]), and
+//! [`PreviewAccountStore`] gives `wechat_core::preview_account_trim_offline` a
+//! private copy of one stopped account's `control.sqlite` backed by a real
+//! [`Store`] in `$TMPDIR`, so read-only preview and `--fix` execute the exact
+//! same code path without touching the data folder.
 use super::*;
 use std::path::Path;
 
@@ -51,6 +53,22 @@ pub struct TrimCount {
     pub bytes_removed: i64,
 }
 
+/// Summary fields collected while running an offline trim or preview.
+#[derive(Debug, Default, Clone)]
+pub struct TrimOutcome {
+    /// Number of retention steps executed.
+    pub steps: usize,
+    /// Whether `VACUUM` ran on the real database.
+    pub vacuumed: bool,
+    /// Reason `VACUUM` was skipped (for example insufficient disk space), if any.
+    pub vacuum_skipped_reason: Option<String>,
+    /// Cached sidecar media files removed (or eligible for removal in preview).
+    pub media_files_removed: usize,
+    /// Warning recorded when `storage-key` exists on disk but could not be
+    /// opened, so vault-dependent steps were skipped.
+    pub vault_warning: Option<String>,
+}
+
 /// Before/after measurements for trimming (or previewing a trim of) one
 /// account's `control.sqlite`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -83,6 +101,10 @@ pub struct AccountTrimReport {
     pub vacuum_skipped_reason: Option<String>,
     /// Cached sidecar media payload files removed (or eligible for removal in preview).
     pub media_files_removed: usize,
+    /// Warning recorded when `storage-key` exists on disk but could not be opened,
+    /// so vault-dependent cleanup steps were skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_warning: Option<String>,
 }
 
 impl AccountTrimReport {
@@ -91,10 +113,7 @@ impl AccountTrimReport {
         account_id: impl Into<String>,
         before: &StorageUsage,
         after: &StorageUsage,
-        steps: usize,
-        vacuumed: bool,
-        vacuum_skipped_reason: Option<String>,
-        media_files_removed: usize,
+        outcome: TrimOutcome,
     ) -> Self {
         let tables = diff_counts(&before.tables, &after.tables);
         let runtime_families = diff_counts(&before.runtime_families, &after.runtime_families);
@@ -110,10 +129,11 @@ impl AccountTrimReport {
             tables,
             runtime_families,
             total_rows_removed,
-            steps,
-            vacuumed,
-            vacuum_skipped_reason,
-            media_files_removed,
+            steps: outcome.steps,
+            vacuumed: outcome.vacuumed,
+            vacuum_skipped_reason: outcome.vacuum_skipped_reason,
+            media_files_removed: outcome.media_files_removed,
+            vault_warning: outcome.vault_warning,
         }
     }
 }
@@ -166,8 +186,6 @@ fn step_changes(step: &RetentionStep) -> usize {
         + step.expired_previews
 }
 
-/// Shared outer/inner retention settling loop used by both
-/// [`preview_account_trim_readonly`] and [`Store::trim_account_retention`].
 fn run_retention_passes(
     mut run_step: impl FnMut(i64) -> Result<(RetentionStep, usize)>,
 ) -> Result<(RetentionStep, usize, usize)> {
@@ -195,8 +213,8 @@ fn run_retention_passes(
     Ok((total, steps, files_removed))
 }
 
-/// Single transaction implementation shared by [`Store::retention_step`],
-/// [`Store::trim_account_retention`], and [`preview_account_trim_readonly`].
+/// Single transaction implementation shared by [`Store::retention_step`] and
+/// [`Store::trim_account_retention`].
 pub(super) fn retention_step_on_db(
     db: &mut Connection,
     account: &str,
@@ -250,120 +268,176 @@ fn page_sizes(db: &Connection) -> Result<(i64, i64)> {
     Ok((total.saturating_mul(page), free.saturating_mul(page)))
 }
 
-/// Preview what running full unbounded retention and `VACUUM` (`wx daemon doctor --fix`)
-/// would trim on a stopped account's `control.sqlite`, without modifying the data folder.
+/// Private temporary copy of one stopped account's `control.sqlite` backed by a
+/// real [`Store`] rooted in `$TMPDIR`.
 ///
-/// Copies the database family into a private temporary directory via
-/// [`admission::copy_family_readonly`] (re-validating the copied WAL before opening),
-/// runs the exact same retention logic as the daemon on that copy, and diffs before/after
-/// counts. Returns `Ok(None)` when the database has not been populated with account tables yet.
-pub fn preview_account_trim_readonly(
-    control_path: &Path,
-    account_id: &str,
-    now: i64,
-) -> Result<Option<AccountTrimReport>> {
-    let inspect = admission::inspect_readonly(control_path, ACCOUNT_SCHEMA_VERSION);
-    anyhow::ensure!(
-        inspect.exists && inspect.valid_sqlite_header,
-        "control.sqlite is missing or has an invalid SQLite header"
-    );
-    anyhow::ensure!(
-        matches!(
-            inspect.wal,
-            admission::WalInspection::Valid {
-                retain_recovery: false
-            }
-        ),
-        "control.sqlite has a WAL or recovery warning; skipping preview"
-    );
-    anyhow::ensure!(
-        inspect
-            .schema_version
-            .is_some_and(|v| (1..=ACCOUNT_SCHEMA_VERSION).contains(&v)),
-        "control.sqlite schema version is unsupported for preview"
-    );
-    anyhow::ensure!(
-        inspect
-            .members
-            .iter()
-            .all(|m| m.is_regular_file && m.private && m.read_error.is_none()),
-        "control.sqlite family is not private regular files"
-    );
+/// Used by `wechat_core::preview_account_trim_offline` so read-only trim
+/// previews execute the exact same retention, upload-release, sticker-expiry,
+/// and plan-compaction steps as `--fix` without touching the real data folder.
+pub struct PreviewAccountStore {
+    store: Store,
+    _temp: wechat_platform::PrivateTempDir,
+    file_bytes_before: i64,
+    free_bytes_before: i64,
+}
 
-    let temp = wechat_platform::private_tempdir("store-trim-preview-")?;
-    let temp_db_path = temp.path().join("control.sqlite");
-    admission::copy_family_readonly(control_path, &temp_db_path)?;
-
-    let mut db = Connection::open_with_flags(
-        &temp_db_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
-    if !has_base_account_tables(&db)? {
-        return Ok(None);
+impl Drop for PreviewAccountStore {
+    fn drop(&mut self) {
+        let _ = self.store.close();
     }
-    // Fold any copied WAL pages into the temp copy so pre-migration sizes
-    // reflect the real stopped database before retention.
-    crate::media::checkpoint(&db)?;
-    let (file_bytes_before, free_bytes_before) = page_sizes(&db)?;
-    Store::prepare_account(&mut db)?;
-    let before = crate::storage_usage::read_all_storage_usage(&db)?;
+}
 
-    let (_, steps, media_files_removed) = run_retention_passes(|after| {
-        let (step, evicted) = retention_step_on_db(
-            &mut db,
-            account_id,
-            now,
-            after,
-            TRIM_STEP_ROWS,
-            TRIM_RUNTIME_SCAN,
-        )?;
-        Ok((step, evicted.len()))
-    })?;
+impl PreviewAccountStore {
+    /// Inspect `control_path` strictly read-only, copy its database family into
+    /// a private temporary directory, validate the copied WAL, and mount it in
+    /// a fresh temporary [`Store`] under `account_id`.
+    ///
+    /// Returns `Ok(None)` when the database has not been populated with account
+    /// tables yet.
+    pub fn open(control_path: &Path, account_id: &str) -> Result<Option<Self>> {
+        let inspect = admission::inspect_readonly(control_path, ACCOUNT_SCHEMA_VERSION);
+        anyhow::ensure!(
+            inspect.exists && inspect.valid_sqlite_header,
+            "control.sqlite is missing or has an invalid SQLite header"
+        );
+        anyhow::ensure!(
+            matches!(
+                inspect.wal,
+                admission::WalInspection::Valid {
+                    retain_recovery: false
+                }
+            ),
+            "control.sqlite has a WAL or recovery warning; skipping preview"
+        );
+        anyhow::ensure!(
+            inspect
+                .schema_version
+                .is_some_and(|v| (1..=ACCOUNT_SCHEMA_VERSION).contains(&v)),
+            "control.sqlite schema version is unsupported for preview"
+        );
+        anyhow::ensure!(
+            inspect
+                .members
+                .iter()
+                .all(|m| m.is_regular_file && m.private && m.read_error.is_none()),
+            "control.sqlite family is not private regular files"
+        );
 
-    let after_retention = crate::storage_usage::read_all_storage_usage(&db)?;
-    let tables = diff_counts(&before.tables, &after_retention.tables);
-    let runtime_families = diff_counts(&before.runtime_families, &after_retention.runtime_families);
-    let total_rows_removed: i64 = tables.iter().map(|t| t.rows_removed).sum();
-    let total_bytes_removed: i64 = tables.iter().map(|t| t.bytes_removed).sum();
-    let has_reclaimable_work = total_rows_removed > 0
-        || total_bytes_removed > 0
-        || free_bytes_before > 0
-        || after_retention.free_bytes > 0;
+        let temp = wechat_platform::private_tempdir("store-trim-preview-")?;
+        let staged = temp.path().join("staged-control.sqlite");
+        admission::copy_family_readonly(control_path, &staged)?;
 
-    let (file_bytes_after, free_bytes_after) = if !has_reclaimable_work {
-        // On an already-clean store, `mark_day` may append today's marker row;
-        // do not report a synthetic 1-page growth as the post-trim expectation.
-        (file_bytes_before, free_bytes_before)
-    } else if file_bytes_before <= PREVIEW_EXACT_VACUUM_MAX_BYTES {
-        db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;VACUUM;")?;
-        crate::media::checkpoint(&db)?;
-        page_sizes(&db)?
-    } else {
-        // Estimate post-VACUUM size as allocated pages minus freelist pages
-        // after all retention deletes, avoiding a second large copy in $TMPDIR.
-        let used_after = after_retention
-            .file_bytes
-            .saturating_sub(after_retention.free_bytes)
+        let (file_bytes_before, free_bytes_before) = {
+            let db = Connection::open_with_flags(
+                &staged,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )?;
+            if !has_base_account_tables(&db)? {
+                return Ok(None);
+            }
+            // Fold any copied WAL frames into the staged copy so pre-migration
+            // sizes reflect the real stopped database before retention.
+            crate::media::checkpoint(&db)?;
+            page_sizes(&db)?
+        };
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let _ =
+                std::fs::remove_file(temp.path().join(format!("staged-control.sqlite{suffix}")));
+        }
+
+        let store_root = temp.path().join("data");
+        {
+            let init = Store::open(&store_root)?;
+            init.create_account(account_id)?;
+            init.close()?;
+        }
+        let target_dir = store_root.join("accounts").join(account_id).join("agent");
+        wechat_platform::private_dir(&target_dir)?;
+        for name in [
+            "control.sqlite",
+            "control.sqlite-wal",
+            "control.sqlite-shm",
+            "control.sqlite-journal",
+        ] {
+            let _ = std::fs::remove_file(target_dir.join(name));
+        }
+        std::fs::rename(&staged, target_dir.join("control.sqlite"))?;
+
+        let store = Store::open_existing(&store_root)?;
+        Ok(Some(Self {
+            store,
+            _temp: temp,
+            file_bytes_before,
+            free_bytes_before,
+        }))
+    }
+
+    /// Borrow the temporary [`Store`] holding the private copy of the account.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Finalize a read-only preview report from `before` and `after` usage
+    /// snapshots, running exact `VACUUM` on small copies (<= 16 MiB) and
+    /// estimating from post-retention freelist pages on larger copies.
+    pub fn finish_preview(
+        &self,
+        account_id: &str,
+        before: &StorageUsage,
+        after: &StorageUsage,
+        outcome: TrimOutcome,
+    ) -> Result<AccountTrimReport> {
+        let tables = diff_counts(&before.tables, &after.tables);
+        let runtime_families = diff_counts(&before.runtime_families, &after.runtime_families);
+        let total_rows_removed: i64 = tables.iter().map(|t| t.rows_removed).sum();
+        let total_bytes_removed: i64 = tables.iter().map(|t| t.bytes_removed).sum();
+        let has_reclaimable_work = total_rows_removed > 0
+            || total_bytes_removed > 0
+            || self.free_bytes_before > 0
+            || after.free_bytes > 0;
+
+        let estimate_after = || {
+            let used_after = after.file_bytes.saturating_sub(after.free_bytes).max(0);
+            (used_after.min(self.file_bytes_before), 0)
+        };
+
+        let (file_bytes_after, free_bytes_after) = if !has_reclaimable_work {
+            // On an already-clean store, `mark_day` may append today's marker row;
+            // do not report a synthetic 1-page growth as the post-trim expectation.
+            (self.file_bytes_before, self.free_bytes_before)
+        } else if self.file_bytes_before <= PREVIEW_EXACT_VACUUM_MAX_BYTES {
+            let (vacuumed, _) = self.store.vacuum_control_or_note(account_id)?;
+            if vacuumed {
+                self.store.control(account_id, |db| page_sizes(db))?
+            } else {
+                estimate_after()
+            }
+        } else {
+            estimate_after()
+        };
+        let reclaimed_bytes = self
+            .file_bytes_before
+            .saturating_sub(file_bytes_after)
             .max(0);
-        (used_after.min(file_bytes_before), 0)
-    };
-    let reclaimed_bytes = file_bytes_before.saturating_sub(file_bytes_after).max(0);
 
-    Ok(Some(AccountTrimReport {
-        account_id: account_id.to_owned(),
-        file_bytes_before,
-        free_bytes_before,
-        file_bytes_after,
-        free_bytes_after,
-        reclaimed_bytes,
-        tables,
-        runtime_families,
-        total_rows_removed,
-        steps,
-        vacuumed: false,
-        vacuum_skipped_reason: None,
-        media_files_removed,
-    }))
+        Ok(AccountTrimReport {
+            account_id: account_id.to_owned(),
+            file_bytes_before: self.file_bytes_before,
+            free_bytes_before: self.free_bytes_before,
+            file_bytes_after,
+            free_bytes_after,
+            reclaimed_bytes,
+            tables,
+            runtime_families,
+            total_rows_removed,
+            steps: outcome.steps,
+            vacuumed: false,
+            vacuum_skipped_reason: None,
+            media_files_removed: outcome.media_files_removed,
+            vault_warning: outcome.vault_warning,
+        })
+    }
 }
 
 impl Store {
@@ -395,6 +469,18 @@ impl Store {
         self.control(account, |db| {
             crate::storage_usage::read_all_storage_usage(db)
         })
+    }
+
+    /// Count payload and temporary media files currently on disk for `account`.
+    pub fn count_media_files(&self, account: &str) -> Result<usize> {
+        media_files::count_ours(&self.media_directory(account)?)
+    }
+
+    /// Count payload and temporary files in `media_dir` that are not referenced
+    /// by any row in `account`'s store, without modifying `media_dir`.
+    pub fn count_sweepable_media_files_in(&self, account: &str, media_dir: &Path) -> Result<usize> {
+        let referenced = self.control(account, |db| crate::media::referenced_media_files(db))?;
+        media_files::count_sweepable(media_dir, &referenced)
     }
 
     /// Expire every aged sticker preparation asset for `account` at `now`
@@ -430,11 +516,7 @@ impl Store {
         })
     }
 
-    /// Rewrite `control.sqlite` with `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`
-    /// and truncate its WAL so every freed page is returned to the filesystem.
-    /// Requires `2 * file_bytes` of free disk space; otherwise leaves the file
-    /// intact and returns `control_compaction_needs_space`.
-    pub fn vacuum_control(&self, account: &str) -> Result<bool> {
+    fn vacuum_control(&self, account: &str) -> Result<bool> {
         if self.is_read_snapshot() {
             return Ok(false);
         }
@@ -453,8 +535,10 @@ impl Store {
         })
     }
 
-    /// Run [`Self::vacuum_control`], turning `control_compaction_needs_space`
-    /// into `(false, Some(reason))` so callers still return a full trim report.
+    /// Rewrite `control.sqlite` with `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`
+    /// and truncate its WAL so freed pages return to the filesystem. Turns
+    /// `control_compaction_needs_space` into `(false, Some(reason))` so callers
+    /// still return a complete trim report.
     pub fn vacuum_control_or_note(&self, account: &str) -> Result<(bool, Option<String>)> {
         match self.vacuum_control(account) {
             Ok(done) => Ok((done, None)),
@@ -463,26 +547,5 @@ impl Store {
             }
             Err(err) => Err(err),
         }
-    }
-
-    /// Run full store-level retention (unbounded), sticker preparation expiry,
-    /// orphan media-file sweep, and `VACUUM` for one stopped account, returning
-    /// before/after counts and sizes.
-    pub fn trim_account_store(&self, account: &str, now: i64) -> Result<AccountTrimReport> {
-        let before = self.all_storage_usage(account)?;
-        let swept = self.sweep_media_files(account)?;
-        let expired_stickers = self.expire_all_sticker_preparation_assets(account, now)?;
-        let (_, steps, evicted) = self.trim_account_retention(account, now)?;
-        let (vacuumed, vacuum_skipped_reason) = self.vacuum_control_or_note(account)?;
-        let after = self.all_storage_usage(account)?;
-        Ok(AccountTrimReport::from_diff(
-            account,
-            &before,
-            &after,
-            steps,
-            vacuumed,
-            vacuum_skipped_reason,
-            evicted + swept + expired_stickers,
-        ))
     }
 }

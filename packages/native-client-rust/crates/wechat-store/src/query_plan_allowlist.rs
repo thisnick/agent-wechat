@@ -325,6 +325,13 @@ pub const QUERY_PLAN_EXCEPTIONS: &[QueryPlanException] = &[
     },
     QueryPlanException {
         database: "control.sqlite",
+        function: "count_sweepable_media_files_in",
+        issue: "SCAN",
+        sql_contains: "SELECT payload_file FROM media_assets WHERE payload_file IS NOT NULL",
+        reason: "offline read-only trim preview enumerates referenced payload_file names on its temp copy to count sweepable files",
+    },
+    QueryPlanException {
+        database: "control.sqlite",
         function: "recover_interrupted_operations",
         issue: "SCAN",
         sql_contains: "FROM operations WHERE kind IN ('login','metadata','sync','media-writeback')",

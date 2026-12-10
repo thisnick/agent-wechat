@@ -46,7 +46,7 @@ pub use music_cards::{LinkMusic, MusicSendRequest, SUBTYPE_MUSIC_VIDEO};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
-pub use media::trim_account_store_offline;
+pub use media::{preview_account_trim_offline, trim_account_store_offline};
 mod media_handle;
 pub use media_handle::MediaAccount;
 mod message_enrichment;

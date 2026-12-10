@@ -1079,12 +1079,7 @@ impl Store {
     pub fn sweep_media_files(&self, account: &str) -> Result<usize> {
         let files = self.media_directory(account)?;
         self.control(account, |db| {
-            let mut q = db.prepare(
-                "SELECT payload_file FROM media_assets WHERE payload_file IS NOT NULL UNION ALL SELECT payload_file FROM media_sources WHERE payload_file IS NOT NULL",
-            )?;
-            let referenced = q
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+            let referenced = referenced_media_files(db)?;
             media_files::sweep(&files, &referenced)
         })
     }
@@ -1204,6 +1199,16 @@ impl Store {
     pub fn media_sync_receipts(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.recent_message_batches(account)
     }
+}
+
+pub(crate) fn referenced_media_files(db: &Connection) -> Result<BTreeSet<String>> {
+    let mut q = db.prepare(
+        "SELECT payload_file FROM media_assets WHERE payload_file IS NOT NULL UNION ALL SELECT payload_file FROM media_sources WHERE payload_file IS NOT NULL",
+    )?;
+    let rows = q
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]
