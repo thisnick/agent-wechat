@@ -802,6 +802,12 @@ wx moments comment <ID> | position 1, required | Post ID from wx moments list
 wx moments comment <TEXT> | position 2, required | Comment text
 wx moments delete | - | Delete one of your own posts. Deleting it again leaves it deleted
 wx moments delete <ID> | position 1, required | Post ID from wx moments list
+wx moments download | - | Download all photos or videos from one or more Moments posts as a raw file, ZIP archive or extracted directory
+wx moments download --dry-run | switch | Preview included posts, media items and planned paths without downloading media or writing files
+wx moments download --format | takes <FORMAT>, default zip, values zip|dir | Output format for multi-item downloads: zip archive (default) or extracted directory
+wx moments download --output | takes <PATH>, short -o | Save the downloaded file, archive or directory to this new path; existing paths are not overwritten
+wx moments download --thumb | switch | Save thumbnails (or video covers) instead of full photos and videos
+wx moments download <ID> | position 1, required, repeatable | One or more post IDs from wx moments list
 wx moments get | - | Show one Moments post with its likes and comments
 wx moments get --refresh | switch | Read the post from WeChat again even when it is stored
 wx moments get <ID> | position 1, required | Post ID from wx moments list
@@ -817,10 +823,11 @@ wx moments media --output | required, takes <OUTPUT>, short -o | File to create;
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video
 wx moments media <ID> | position 1, required | Post ID from wx moments list
 wx moments media <INDEX> | position 2, required | Position of the photo or video in the post, from 0
-wx moments notices | - | List the likes, comments, replies and mentions on your posts and comments that the Moments sync stored, newest first
+wx moments notices | - | List the likes, comments, replies and mentions on your posts and comments that the Moments sync stored, newest first, or mark all stored notices read with `read`
 wx moments notices --before | takes <BEFORE> | Continue below this notice ID: the previous page's `next`
 wx moments notices --limit | takes <LIMIT> | Return at most this many notices (1-100, default 20)
 wx moments notices --unread | switch | Only unread notices
+wx moments notices read | - | Mark all stored Moments notices read and notify other devices
 wx moments post | - | Publish a post. It is sent once: when its outcome is unknown it is not sent again; check your album before posting again
 wx moments post --account | takes <ID> | The article's Official Account WeChat ID (gh_…)
 wx moments post --account-name | takes <NAME> | The article's Official Account name

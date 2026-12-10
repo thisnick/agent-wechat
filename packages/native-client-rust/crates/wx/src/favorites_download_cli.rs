@@ -157,7 +157,7 @@ pub async fn run_download(r: &Remote, args: FavoriteDownloadArgs) -> Result<Valu
             &format!("wait must be at most {MAX_DOWNLOAD_WAIT_SECS} seconds"),
         ));
     }
-    let favorite_ids = deduplicate_ids(&args.favorite_ids);
+    let favorite_ids = downloads_cli::deduplicate_ordered(&args.favorite_ids);
     let quality = if args.standard {
         DownloadQuality::Standard
     } else {
@@ -553,11 +553,6 @@ async fn write_ready_output(
     downloads_cli::write_media_entries_output(r, &entries, packaging, want_dir, dest).await
 }
 
-fn deduplicate_ids(ids: &[u32]) -> Vec<u32> {
-    let mut seen = BTreeSet::new();
-    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
-}
-
 fn assign_archive_paths(groups: &mut [PlannedFavoriteGroup], packaging: DownloadPackaging) {
     for group in groups {
         for item in &mut group.items {
@@ -633,15 +628,12 @@ fn count_ready_items(groups: &[PlannedFavoriteGroup]) -> usize {
 }
 
 fn failure_reason_for_empty(groups: &[PlannedFavoriteGroup]) -> String {
-    let reasons: BTreeSet<&str> = groups
-        .iter()
-        .flat_map(|g| g.items.iter())
-        .filter_map(|i| i.reason.as_deref())
-        .collect();
-    if reasons.len() == 1 {
-        return (*reasons.iter().next().unwrap()).to_owned();
-    }
-    "no_downloadable_items".into()
+    downloads_cli::single_failure_reason(
+        groups
+            .iter()
+            .flat_map(|g| g.items.iter())
+            .filter_map(|i| i.reason.as_deref()),
+    )
 }
 
 fn summarize_groups(groups: &[PlannedFavoriteGroup]) -> FavoriteDownloadSummary {

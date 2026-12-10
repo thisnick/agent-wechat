@@ -182,7 +182,7 @@ pub(crate) async fn retrieve_media_item(
         private_media_output(
             &path,
             response,
-            media_output_limit_for_kind(asset.kind),
+            media_output_limit_for_kind(asset.kind) as usize,
             asset.byte_length,
             asset.sha256.as_deref(),
         )
@@ -222,9 +222,9 @@ fn chat_history_item_hint(message: &str, history: &Value) -> String {
 
 /// Saved files and videos use the daemon's 512 MiB download ceiling; the
 /// output writer streams to disk and still checks size and SHA-256.
-pub(crate) fn media_output_limit_for_kind(kind: MediaKind) -> usize {
+pub(crate) fn media_output_limit_for_kind(kind: MediaKind) -> u64 {
     match kind {
-        MediaKind::File | MediaKind::Video => wechat_core::MAX_SOURCE_BYTES,
+        MediaKind::File | MediaKind::Video => wechat_core::MAX_SOURCE_BYTES as u64,
         MediaKind::Image | MediaKind::Voice | MediaKind::Sticker => 128 * 1024 * 1024,
     }
 }
@@ -242,7 +242,7 @@ fn media_output_limit(kind: Option<&str>) -> usize {
 pub(crate) async fn stream_asset_to_tempfile(
     parent: &Path,
     response: reqwest::Response,
-    limit: usize,
+    limit: u64,
     expected_bytes: Option<u64>,
     expected_sha256: Option<&str>,
 ) -> Result<(tempfile::NamedTempFile, u64)> {
@@ -250,7 +250,7 @@ pub(crate) async fn stream_asset_to_tempfile(
     use sha2::{Digest, Sha256};
     use std::io::Write;
     let expected = expected_bytes
-        .filter(|n| *n > 0 && *n <= limit as u64)
+        .filter(|n| *n > 0 && *n <= limit)
         .context("invalid media size")?;
     let expected_sha256 = expected_sha256
         .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -290,8 +290,14 @@ pub(crate) async fn private_media_output(
     expected_sha256: Option<&str>,
 ) -> Result<()> {
     let parent = downloads_cli::parent_dir(path);
-    let (temp, _) =
-        stream_asset_to_tempfile(parent, response, limit, expected_bytes, expected_sha256).await?;
+    let (temp, _) = stream_asset_to_tempfile(
+        parent,
+        response,
+        limit as u64,
+        expected_bytes,
+        expected_sha256,
+    )
+    .await?;
     downloads_cli::persist_tempfile_noclobber(temp, path, parent)
 }
 

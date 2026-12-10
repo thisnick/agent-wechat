@@ -5,6 +5,7 @@ use clap::{Args, Subcommand};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -356,6 +357,76 @@ pub(crate) fn write_zip_stream_noclobber(dest: &Path, specs: Vec<ZipEntrySpec>) 
     Ok(written)
 }
 
+/// Sanitizes a title or author label for use inside a multi-item folder name.
+pub(crate) fn clean_folder_label(raw: &str) -> String {
+    let replaced: String = raw
+        .chars()
+        .map(|ch| {
+            if ch == '/' || ch == '\\' || ch.is_control() {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let collapsed = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(['.', ' ', '-']);
+    if trimmed.len() <= 60 {
+        return trimmed.to_owned();
+    }
+    let mut end = 60;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].trim_matches(['.', ' ', '-']).to_owned()
+}
+
+/// Deduplicates IDs while preserving the first-seen order.
+pub(crate) fn deduplicate_ordered<T: Eq + Ord + Clone>(ids: &[T]) -> Vec<T> {
+    let mut seen = BTreeSet::new();
+    ids.iter()
+        .filter(|id| seen.insert((*id).clone()))
+        .cloned()
+        .collect()
+}
+
+/// Returns the shared failure reason when every skipped/failed item failed for
+/// the same reason, or `"no_downloadable_items"` otherwise.
+pub(crate) fn single_failure_reason<'a>(reasons: impl Iterator<Item = &'a str>) -> String {
+    let unique: BTreeSet<&str> = reasons.collect();
+    if unique.len() == 1 {
+        return (*unique.iter().next().unwrap()).to_owned();
+    }
+    "no_downloadable_items".into()
+}
+
+/// Strips parameters such as `; charset=...` from an HTTP `Content-Type` header.
+pub(crate) fn strip_mime_params(content_type: &str) -> Option<&str> {
+    let base = content_type.split(';').next()?.trim();
+    (!base.is_empty()).then_some(base)
+}
+
+/// Creates a private staging directory in `parent_dir(dest)` so staged files sit
+/// on the same filesystem as `dest` for atomic no-clobber install.
+pub(crate) fn create_staging_dir(dest: &Path) -> Result<tempfile::TempDir> {
+    let parent = parent_dir(dest);
+    tempfile::Builder::new()
+        .prefix(".wx-download-stage-")
+        .tempdir_in(parent)
+        .context("cannot create download staging directory")
+}
+
+/// One already-streamed private temporary file ready to persist into a raw file,
+/// directory tree, or streaming ZIP archive.
+pub(crate) struct StagedOutputEntry {
+    pub folder: String,
+    pub filename: String,
+    pub archive_path: String,
+    pub mtime: (u16, u16),
+    pub byte_length: u64,
+    pub temp: tempfile::NamedTempFile,
+}
+
 /// One verified media asset ready to stream into a raw file, directory, or ZIP archive.
 pub(crate) struct MediaOutputEntry<'a> {
     pub folder: &'a str,
@@ -374,14 +445,53 @@ pub(crate) async fn write_media_entries_output(
     want_dir: bool,
     dest: &Path,
 ) -> Result<u64> {
+    check_output_noclobber(dest)?;
+    let stage_dir = create_staging_dir(dest)?;
+    let mut staged = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let response = fetch_asset_content(r, &entry.asset.id).await?;
+        let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
+        let (temp, size) = media_cli::stream_asset_to_tempfile(
+            stage_dir.path(),
+            response,
+            limit,
+            entry.asset.byte_length,
+            entry.asset.sha256.as_deref(),
+        )
+        .await?;
+        staged.push(StagedOutputEntry {
+            folder: entry.folder.to_owned(),
+            filename: entry.filename.to_owned(),
+            archive_path: entry.archive_path.to_owned(),
+            mtime: entry.mtime,
+            byte_length: size,
+            temp,
+        });
+    }
+    let written = write_staged_entries_output(staged, packaging, want_dir, dest).await?;
+    drop(stage_dir);
+    Ok(written)
+}
+
+/// Persists already-streamed private tempfiles into a raw file, per-folder
+/// directory tree, or streaming ZIP archive with no-clobber install.
+pub(crate) async fn write_staged_entries_output(
+    staged: Vec<StagedOutputEntry>,
+    packaging: DownloadPackaging,
+    want_dir: bool,
+    dest: &Path,
+) -> Result<u64> {
     if packaging == DownloadPackaging::SingleFile {
-        let entry = entries.first().context("ready download item missing")?;
-        return write_single_media_entry(r, entry, want_dir, dest).await;
+        let entry = staged
+            .into_iter()
+            .next()
+            .context("ready download item missing")?;
+        return write_single_staged_entry(entry, want_dir, dest);
     }
     if want_dir {
-        write_directory_media_entries(r, entries, dest).await
+        write_directory_staged_entries(staged, dest)
     } else {
-        write_zip_media_entries(r, entries, dest).await
+        write_zip_staged_entries(staged, dest).await
     }
 }
 
@@ -396,70 +506,42 @@ async fn fetch_asset_content(r: &Remote, asset_id: &str) -> Result<reqwest::Resp
     .await
 }
 
-async fn write_single_media_entry(
-    r: &Remote,
-    entry: &MediaOutputEntry<'_>,
-    want_dir: bool,
-    dest: &Path,
-) -> Result<u64> {
+fn write_single_staged_entry(entry: StagedOutputEntry, want_dir: bool, dest: &Path) -> Result<u64> {
     check_output_noclobber(dest)?;
-    let response = fetch_asset_content(r, &entry.asset.id).await?;
-    let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
     let parent = parent_dir(dest);
-    let (temp, size) = media_cli::stream_asset_to_tempfile(
-        parent,
-        response,
-        limit,
-        entry.asset.byte_length,
-        entry.asset.sha256.as_deref(),
-    )
-    .await?;
     let final_file = if want_dir {
         std::fs::create_dir(dest).context("cannot create output directory")?;
-        dest.join(safe_leaf_name(entry.filename, "wechat-download"))
+        dest.join(safe_leaf_name(&entry.filename, "wechat-download"))
     } else {
         dest.to_path_buf()
     };
     let sync_dir = if want_dir { dest } else { parent };
-    if let Err(err) = persist_tempfile_noclobber(temp, &final_file, sync_dir) {
+    if let Err(err) = persist_tempfile_noclobber(entry.temp, &final_file, sync_dir) {
         if want_dir {
             let _ = std::fs::remove_dir(dest);
         }
         return Err(err);
     }
-    Ok(size)
+    Ok(entry.byte_length)
 }
 
-async fn write_directory_media_entries(
-    r: &Remote,
-    entries: &[MediaOutputEntry<'_>],
-    dest: &Path,
-) -> Result<u64> {
+fn write_directory_staged_entries(staged: Vec<StagedOutputEntry>, dest: &Path) -> Result<u64> {
     check_output_noclobber(dest)?;
     std::fs::create_dir(dest).context("cannot create output directory")?;
     let mut total = 0u64;
-    let write_res: Result<()> = async {
-        for entry in entries {
-            let folder_path = dest.join(entry.folder);
+    let write_res: Result<()> = (|| {
+        for entry in staged {
+            let folder = safe_leaf_name(&entry.folder, "item");
+            let filename = safe_leaf_name(&entry.filename, "wechat-download");
+            let folder_path = dest.join(folder);
             std::fs::create_dir_all(&folder_path)?;
-            let response = fetch_asset_content(r, &entry.asset.id).await?;
-            let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
-            let target = folder_path.join(entry.filename);
-            let (temp, size) = media_cli::stream_asset_to_tempfile(
-                &folder_path,
-                response,
-                limit,
-                entry.asset.byte_length,
-                entry.asset.sha256.as_deref(),
-            )
-            .await?;
-            persist_tempfile_noclobber(temp, &target, &folder_path)?;
-            total = total.saturating_add(size);
+            let target = folder_path.join(filename);
+            persist_tempfile_noclobber(entry.temp, &target, &folder_path)?;
+            total = total.saturating_add(entry.byte_length);
         }
         wechat_platform::sync_dir(parent_dir(dest))?;
         Ok(())
-    }
-    .await;
+    })();
     if let Err(err) = write_res {
         let _ = std::fs::remove_dir_all(dest);
         return Err(err);
@@ -467,45 +549,10 @@ async fn write_directory_media_entries(
     Ok(total)
 }
 
-struct StagedZipEntry {
-    archive_path: String,
-    mtime: (u16, u16),
-    byte_length: u64,
-    temp: tempfile::NamedTempFile,
-}
-
-async fn write_zip_media_entries(
-    r: &Remote,
-    entries: &[MediaOutputEntry<'_>],
-    dest: &Path,
-) -> Result<u64> {
+async fn write_zip_staged_entries(staged: Vec<StagedOutputEntry>, dest: &Path) -> Result<u64> {
     check_output_noclobber(dest)?;
-    let parent = parent_dir(dest);
-    let stage_dir = tempfile::Builder::new()
-        .prefix(".wx-download-stage-")
-        .tempdir_in(parent)
-        .context("cannot create download staging directory")?;
-    let mut staged = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let response = fetch_asset_content(r, &entry.asset.id).await?;
-        let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
-        let (temp, size) = media_cli::stream_asset_to_tempfile(
-            stage_dir.path(),
-            response,
-            limit,
-            entry.asset.byte_length,
-            entry.asset.sha256.as_deref(),
-        )
-        .await?;
-        staged.push(StagedZipEntry {
-            archive_path: entry.archive_path.to_owned(),
-            mtime: entry.mtime,
-            byte_length: size,
-            temp,
-        });
-    }
     let dest_owned = dest.to_path_buf();
-    let written = tokio::task::spawn_blocking(move || -> Result<u64> {
+    tokio::task::spawn_blocking(move || -> Result<u64> {
         let mut specs = Vec::with_capacity(staged.len());
         for entry in &staged {
             let file = std::fs::File::open(entry.temp.path())?;
@@ -526,9 +573,7 @@ async fn write_zip_media_entries(
         Ok(bytes)
     })
     .await
-    .context("archive worker failed")??;
-    drop(stage_dir);
-    Ok(written)
+    .context("archive worker failed")?
 }
 
 async fn stream_response_to_tempfile(

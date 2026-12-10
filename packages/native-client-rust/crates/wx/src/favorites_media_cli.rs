@@ -376,34 +376,11 @@ pub(super) fn favorite_folder_name(favorite: &Favorite, used: &mut BTreeSet<Stri
         .summary
         .title
         .as_deref()
-        .map(clean_folder_label)
+        .map(downloads_cli::clean_folder_label)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| fallback.to_owned());
     let candidate = sanitize_filename(&format!("{}-{raw_label}", favorite.summary.id), "");
     deduplicate_name(candidate, used)
-}
-
-fn clean_folder_label(raw: &str) -> String {
-    let replaced: String = raw
-        .chars()
-        .map(|ch| {
-            if ch == '/' || ch == '\\' || ch.is_control() {
-                '-'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let collapsed = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = collapsed.trim_matches(['.', ' ', '-']);
-    if trimmed.len() <= 60 {
-        return trimmed.to_owned();
-    }
-    let mut end = 60;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    trimmed[..end].trim_matches(['.', ' ', '-']).to_owned()
 }
 
 pub(super) fn favorite_item_filename(
