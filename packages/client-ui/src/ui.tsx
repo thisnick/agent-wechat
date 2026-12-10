@@ -30,6 +30,7 @@ import {
   Eye,
   Forward,
   ListOrdered,
+  Bookmark,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
@@ -95,6 +96,7 @@ export function Icon({ name }: { name: string }) {
       eye: Eye,
       forward: Forward,
       "list-ordered": ListOrdered,
+      bookmark: Bookmark,
     } as Record<string, typeof MessageSquareX>
   )[name];
   if (component) {

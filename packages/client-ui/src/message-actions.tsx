@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { NativeMessage } from "@agent-wechat/shared";
+import { isFavoritableMessage, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
+import { readableError } from "./session.ts";
 import { canRecall } from "./message-recall.ts";
 import { messagePresentation } from "./message-presentation.ts";
 import { useMediaViewer } from "./media-viewer-context.ts";
@@ -25,8 +26,10 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
   const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
+  const favoritable = isFavoritableMessage(message);
   const saveKey = useRef(crypto.randomUUID()),
-    saveBusy = useRef(false);
+    saveBusy = useRef(false),
+    favoriteBusy = useRef(false);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
@@ -39,8 +42,8 @@ export function MessageActions({ message, connection }: { message: NativeMessage
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [open]);
   useEffect(() => {
-    if (!status) return;
-    const timer = setTimeout(() => setStatus(""), 2000);
+    if (!status || status === t("favorites.savingToFavorites") || status === t("stickers.saving")) return;
+    const timer = setTimeout(() => setStatus(""), 2500);
     return () => clearTimeout(timer);
   }, [status]);
   if (forward?.selecting) return null;
@@ -52,7 +55,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
         )}
         {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
-        {(copyable || photo || sticker || selectable) && (
+        {(copyable || photo || sticker || selectable || favoritable) && (
           <details
             key="more"
             className="message-menu"
@@ -70,6 +73,31 @@ export function MessageActions({ message, connection }: { message: NativeMessage
               <Icon name="more" />
             </summary>
             <div className="message-menu-items">
+              {favoritable && (
+                <button
+                  key="favorite-message"
+                  type="button"
+                  onClick={() => {
+                    if (favoriteBusy.current) return;
+                    favoriteBusy.current = true;
+                    setStatus(t("favorites.savingToFavorites"));
+                    void connection.session.client
+                      .addFavorite(message.accountId, { messageId: message.id })
+                      .then((result) => {
+                        if (result.outcome === "applied") setStatus(t("favorites.savedToFavorites"));
+                        else if (result.outcome === "unconfirmed") setStatus(t("favorites.saveUnconfirmedShort"));
+                        else setStatus(t("favorites.saveRefused"));
+                      })
+                      .catch((error) => setStatus(readableError(error)))
+                      .finally(() => {
+                        favoriteBusy.current = false;
+                      });
+                    if (menu.current) menu.current.open = false;
+                  }}
+                >
+                  {t("favorites.favoriteAction")}
+                </button>
+              )}
               {selectable && (
                 <button
                   key="select-messages"

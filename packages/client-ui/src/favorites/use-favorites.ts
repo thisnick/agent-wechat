@@ -1,0 +1,431 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  NativeApiError,
+  isEventKind,
+  type Favorite,
+  type FavoriteAdd,
+  type FavoriteChange,
+  type FavoriteSummary,
+  type FavoriteTag,
+  type FavoriteTagName,
+  type FavoriteTagsChange,
+  type FavoriteUsage,
+} from "@agent-wechat/shared";
+import type { Connection } from "../connection.ts";
+import { readableError } from "../session.ts";
+import { apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
+
+export type FavoritesState = {
+  items: FavoriteSummary[];
+  nextCursor: string | null;
+  usage: FavoriteUsage | null;
+  tags: FavoriteTag[];
+  loading: boolean;
+  loadingMore: boolean;
+  error: string | null;
+  securityCheckRequired: boolean;
+  filter: FavoriteFilterId;
+  selectedTagId: number | null;
+  searchQuery: string;
+  detailsById: Record<number, Favorite>;
+  activeDetail: Favorite | null;
+  detailLoading: boolean;
+  detailError: string | null;
+  notice: string | null;
+  clearNotice: () => void;
+  setFilter: (filter: FavoriteFilterId) => void;
+  setSelectedTagId: (tagId: number | null) => void;
+  setSearchQuery: (query: string) => void;
+  loadMore: () => Promise<void>;
+  retry: () => void;
+  addFavorite: (input: { text: string } | { note: { text: string } }, tagNames?: string[]) => Promise<{ result: FavoriteAdd; tagError: string | null }>;
+  deleteFavorite: (favoriteId: number) => Promise<FavoriteChange>;
+  updateItemTags: (favoriteId: number, change: { addTags?: FavoriteTagName[]; removeTags?: FavoriteTagName[] }) => Promise<FavoriteTagsChange>;
+  renameTag: (tagId: number, name: string) => Promise<FavoriteChange>;
+  deleteTag: (tagId: number) => Promise<FavoriteChange>;
+};
+
+export function useFavorites({
+  connection,
+  account,
+  active,
+  selectedId,
+}: {
+  connection: Connection;
+  account: string | null;
+  active: boolean;
+  selectedId: number | null;
+}): FavoritesState {
+  const { session } = connection;
+  const [items, setItems] = useState<FavoriteSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [usage, setUsage] = useState<FavoriteUsage | null>(null);
+  const [tags, setTags] = useState<FavoriteTag[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [securityCheckRequired, setSecurityCheckRequired] = useState(false);
+  const [filter, setFilter] = useState<FavoriteFilterId>("all");
+  const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [detailsById, setDetailsById] = useState<Record<number, Favorite>>({});
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const generationRef = useRef(0);
+  const listRequestRef = useRef(0);
+  const tagsRequestRef = useRef(0);
+  const detailRequestRef = useRef(0);
+  const usageRef = useRef<FavoriteUsage | null>(null);
+  usageRef.current = usage;
+  const usageRetriedRef = useRef(false);
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const tagRef = useRef(selectedTagId);
+  tagRef.current = selectedTagId;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+
+  const resetAll = useCallback(() => {
+    generationRef.current += 1;
+    listRequestRef.current += 1;
+    tagsRequestRef.current += 1;
+    detailRequestRef.current += 1;
+    usageRetriedRef.current = false;
+    setItems([]);
+    setNextCursor(null);
+    setUsage(null);
+    setTags([]);
+    setLoading(false);
+    setLoadingMore(false);
+    setError(null);
+    setSecurityCheckRequired(false);
+    setFilter("all");
+    setSelectedTagId(null);
+    setSearchQuery("");
+    setDetailsById({});
+    setDetailLoading(false);
+    setDetailError(null);
+    setNotice(null);
+  }, []);
+
+  const lastScopeRef = useRef<string | null>(null);
+  useEffect(() => {
+    const scope = `${connection.serverId}:${account ?? ""}`;
+    if (lastScopeRef.current === scope) return;
+    lastScopeRef.current = scope;
+    resetAll();
+  }, [account, connection, resetAll]);
+
+  const fetchTags = useCallback(
+    async (targetAccount: string, generation: number) => {
+      const request = ++tagsRequestRef.current;
+      try {
+        const reply = await session.client.favoriteTags(targetAccount);
+        if (generation !== generationRef.current || request !== tagsRequestRef.current) return;
+        setTags(reply.tags);
+      } catch (err) {
+        if (generation !== generationRef.current || request !== tagsRequestRef.current) return;
+        if (err instanceof NativeApiError && err.code === "favorites_security_check_required") {
+          setSecurityCheckRequired(true);
+        }
+      }
+    },
+    [session.client],
+  );
+
+  const fetchList = useCallback(
+    async (targetAccount: string, generation: number, targetFilter: FavoriteFilterId, targetTagId: number | null, silent = false) => {
+      const request = ++listRequestRef.current;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const page = await session.client.favorites(targetAccount, {
+          type: apiTypeForFilter(targetFilter),
+          tag: targetTagId ?? undefined,
+          limit: 50,
+        });
+        if (generation !== generationRef.current || request !== listRequestRef.current) return;
+        setItems(page.items);
+        setNextCursor(page.nextCursor);
+        if (page.usage) setUsage(page.usage);
+        setError(null);
+        setLoading(false);
+      } catch (err) {
+        if (generation !== generationRef.current || request !== listRequestRef.current) return;
+        if (err instanceof NativeApiError && err.code === "favorites_security_check_required") {
+          setSecurityCheckRequired(true);
+        }
+        setError(readableError(err));
+        setLoading(false);
+      }
+    },
+    [session.client],
+  );
+
+  const fetchDetail = useCallback(
+    async (targetAccount: string, generation: number, favoriteId: number, silent = false) => {
+      const request = ++detailRequestRef.current;
+      if (!silent) {
+        setDetailLoading(true);
+        setDetailError(null);
+      }
+      try {
+        const detail = await session.client.favorite(targetAccount, favoriteId);
+        if (generation !== generationRef.current || request !== detailRequestRef.current) return;
+        setDetailsById((current) => ({ ...current, [detail.id]: detail }));
+        setDetailError(null);
+        setDetailLoading(false);
+      } catch (err) {
+        if (generation !== generationRef.current || request !== detailRequestRef.current) return;
+        if (err instanceof NativeApiError && err.code === "favorites_security_check_required") {
+          setSecurityCheckRequired(true);
+        }
+        setDetailError(readableError(err));
+        setDetailLoading(false);
+      }
+    },
+    [session.client],
+  );
+
+  useEffect(() => {
+    if (!active || !account) return;
+    const generation = generationRef.current;
+    void fetchList(account, generation, filter, selectedTagId);
+    void fetchTags(account, generation);
+  }, [active, account, filter, selectedTagId, fetchList, fetchTags]);
+
+  useEffect(() => {
+    if (!active || !account || selectedId == null) {
+      setDetailLoading(false);
+      setDetailError(null);
+      return;
+    }
+    const generation = generationRef.current;
+    void fetchDetail(account, generation, selectedId);
+  }, [active, account, selectedId, fetchDetail]);
+
+  useEffect(() => {
+    if (!account) return;
+    const generation = generationRef.current;
+    const offEvent = session.onEvent((event, eventAccount) => {
+      if (eventAccount !== account || !isEventKind(event, "favorites.sync")) return;
+      const decision = shouldRefreshAfterFavoritesSync(event.data, usageRef.current !== null, usageRetriedRef.current);
+      if (decision.securityCheckRequired) {
+        setSecurityCheckRequired(true);
+        return;
+      }
+      if (event.data.state === "complete") {
+        setSecurityCheckRequired(false);
+      }
+      if (!active || !decision.refresh) return;
+      if (decision.retryUsage) usageRetriedRef.current = true;
+      void fetchList(account, generation, filterRef.current, tagRef.current, true);
+      void fetchTags(account, generation);
+      if (selectedIdRef.current != null) {
+        void fetchDetail(account, generation, selectedIdRef.current, true);
+      }
+    });
+    const offGap = session.onEventGap((gapAccount) => {
+      if (gapAccount !== account || !active) return;
+      void fetchList(account, generation, filterRef.current, tagRef.current, true);
+      void fetchTags(account, generation);
+      if (selectedIdRef.current != null) {
+        void fetchDetail(account, generation, selectedIdRef.current, true);
+      }
+    });
+    const offSignOut = session.onSignedOut((signedOutAccount) => {
+      if (signedOutAccount === account) resetAll();
+    });
+    return () => {
+      offEvent();
+      offGap();
+      offSignOut();
+    };
+  }, [account, active, session, fetchList, fetchTags, fetchDetail, resetAll]);
+
+  const loadMore = useCallback(async () => {
+    if (!account || !nextCursor || loadingMore || loading) return;
+    const generation = generationRef.current;
+    const request = listRequestRef.current;
+    setLoadingMore(true);
+    try {
+      const page = await session.client.favorites(account, {
+        type: apiTypeForFilter(filter),
+        tag: selectedTagId ?? undefined,
+        cursor: nextCursor,
+        limit: 50,
+      });
+      if (generation !== generationRef.current || request !== listRequestRef.current) return;
+      setItems((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        const appended = page.items.filter((item) => !seen.has(item.id));
+        return [...current, ...appended];
+      });
+      setNextCursor(page.nextCursor);
+      if (page.usage) setUsage(page.usage);
+    } catch (err) {
+      if (generation !== generationRef.current) return;
+      setError(readableError(err));
+    } finally {
+      if (generation === generationRef.current) setLoadingMore(false);
+    }
+  }, [account, nextCursor, loadingMore, loading, filter, selectedTagId, session.client]);
+
+  const retry = useCallback(() => {
+    if (!account) return;
+    usageRetriedRef.current = false;
+    setSecurityCheckRequired(false);
+    setError(null);
+    setDetailError(null);
+    setNotice(null);
+    const generation = generationRef.current;
+    void fetchList(account, generation, filterRef.current, tagRef.current);
+    void fetchTags(account, generation);
+    if (selectedIdRef.current != null) {
+      void fetchDetail(account, generation, selectedIdRef.current);
+    }
+  }, [account, fetchList, fetchTags, fetchDetail]);
+
+  const addFavorite = useCallback(
+    async (input: { text: string } | { note: { text: string } }, tagNames?: string[]) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      setNotice(null);
+      const generation = generationRef.current;
+      const result = await session.client.addFavorite(account, input);
+      let tagError: string | null = null;
+      if (result.outcome === "applied") {
+        const created = result.favorite;
+        if (created && generation === generationRef.current) {
+          setDetailsById((current) => ({ ...current, [created.id]: created }));
+        }
+        if (result.id != null && tagNames && tagNames.length > 0) {
+          try {
+            await session.client.updateFavoriteTags(account, result.id, { addTags: tagNames });
+            if (generation === generationRef.current) {
+              await fetchDetail(account, generation, result.id, true);
+            }
+          } catch (err) {
+            tagError = readableError(err);
+            if (generation === generationRef.current) setNotice(tagError);
+          }
+        }
+        if (generation === generationRef.current) {
+          void fetchList(account, generation, filterRef.current, tagRef.current, true);
+          void fetchTags(account, generation);
+        }
+      }
+      return { result, tagError };
+    },
+    [account, session.client, fetchDetail, fetchList, fetchTags],
+  );
+
+  const deleteFavorite = useCallback(
+    async (favoriteId: number) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      const generation = generationRef.current;
+      const result = await session.client.deleteFavorite(account, favoriteId);
+      if (result.outcome === "applied" && generation === generationRef.current) {
+        setItems((current) => current.filter((item) => item.id !== favoriteId));
+        setDetailsById((current) => {
+          const next = { ...current };
+          delete next[favoriteId];
+          return next;
+        });
+        void fetchTags(account, generation);
+        void fetchList(account, generation, filterRef.current, tagRef.current, true);
+      }
+      return result;
+    },
+    [account, session.client, fetchTags, fetchList],
+  );
+
+  const updateItemTags = useCallback(
+    async (favoriteId: number, change: { addTags?: FavoriteTagName[]; removeTags?: FavoriteTagName[] }) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      setNotice(null);
+      const generation = generationRef.current;
+      const result = await session.client.updateFavoriteTags(account, favoriteId, change);
+      if (generation === generationRef.current) {
+        await Promise.all([
+          fetchDetail(account, generation, favoriteId, true),
+          fetchTags(account, generation),
+          fetchList(account, generation, filterRef.current, tagRef.current, true),
+        ]);
+      }
+      return result;
+    },
+    [account, session.client, fetchDetail, fetchTags, fetchList],
+  );
+
+  const renameTag = useCallback(
+    async (tagId: number, name: string) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      const generation = generationRef.current;
+      const result = await session.client.renameFavoriteTag(account, tagId, name);
+      if (result.outcome === "applied" && generation === generationRef.current) {
+        void fetchTags(account, generation);
+        void fetchList(account, generation, filterRef.current, tagRef.current, true);
+        if (selectedIdRef.current != null) {
+          void fetchDetail(account, generation, selectedIdRef.current, true);
+        }
+      }
+      return result;
+    },
+    [account, session.client, fetchTags, fetchList, fetchDetail],
+  );
+
+  const deleteTag = useCallback(
+    async (tagId: number) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      const generation = generationRef.current;
+      const result = await session.client.deleteFavoriteTag(account, tagId);
+      if (result.outcome === "applied" && generation === generationRef.current) {
+        const nextTag = tagRef.current === tagId ? null : tagRef.current;
+        if (tagRef.current === tagId) setSelectedTagId(null);
+        void fetchTags(account, generation);
+        void fetchList(account, generation, filterRef.current, nextTag, true);
+        if (selectedIdRef.current != null) {
+          void fetchDetail(account, generation, selectedIdRef.current, true);
+        }
+      }
+      return result;
+    },
+    [account, session.client, fetchTags, fetchList, fetchDetail],
+  );
+
+  const clearNotice = useCallback(() => setNotice(null), []);
+
+  return {
+    items,
+    nextCursor,
+    usage,
+    tags,
+    loading,
+    loadingMore,
+    error,
+    securityCheckRequired,
+    filter,
+    selectedTagId,
+    searchQuery,
+    detailsById,
+    activeDetail: selectedId != null ? (detailsById[selectedId] ?? null) : null,
+    detailLoading,
+    detailError,
+    notice,
+    clearNotice,
+    setFilter,
+    setSelectedTagId,
+    setSearchQuery,
+    loadMore,
+    retry,
+    addFavorite,
+    deleteFavorite,
+    updateItemTags,
+    renameTag,
+    deleteTag,
+  };
+}

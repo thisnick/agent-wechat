@@ -25,6 +25,7 @@ import { ContactQueries } from "./contact-queries.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 import { ContactCardSendError } from "./contact-card-helpers.ts";
 import { ForwardError } from "./forward-helpers.ts";
+import { FavoriteActionError } from "./favorites/favorites-helpers.ts";
 
 export type Account = {
   id: string;
@@ -102,6 +103,7 @@ export function readableError(error: unknown): string {
   if (error instanceof StickerJobError) return error.message;
   if (error instanceof ContactCardSendError) return error.message;
   if (error instanceof ForwardError) return error.message;
+  if (error instanceof FavoriteActionError) return error.message;
   if (error instanceof NativeApiError)
     return (
       (
@@ -151,6 +153,17 @@ export function readableError(error: unknown): string {
           operation_cannot_cancel: t("session.changeHasStartedCanNo"),
           invalid_group_text: t("session.useNameMost512Utf"),
           pagination_cursor_expired: t("session.historyViewExpiredReopenConversation"),
+          favorite_not_found: t("session.favoriteNotFound"),
+          favorite_tag_not_found: t("session.favoriteTagNotFound"),
+          favorite_change_rejected: t("session.favoriteChangeRejected"),
+          favorite_change_uncertain: t("session.favoriteChangeUncertain"),
+          favorite_media_unavailable: t("session.favoriteMediaUnavailable"),
+          favorite_media_upload_failed: t("session.favoriteMediaUploadFailed"),
+          favorites_security_check_required: t("session.favoritesSecurityCheckRequired"),
+          invalid_favorite_tag: t("session.invalidFavoriteTag"),
+          invalid_favorite_text: t("session.invalidFavoriteText"),
+          invalid_favorite_type: t("session.invalidFavoriteType"),
+          unsupported_favorite_message_type: t("session.unsupportedFavoriteMessageType"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );

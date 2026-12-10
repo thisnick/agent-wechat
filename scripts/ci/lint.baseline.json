@@ -36,7 +36,7 @@
     "correctness/useExhaustiveDependencies": 149,
     "correctness/useYield": 2,
     "performance/useDomNodeTextContent": 1,
-    "style/noNonNullAssertion": 93,
+    "style/noNonNullAssertion": 91,
     "style/useConst": 1,
     "style/useExponentiationOperator": 1,
     "style/useImportType": 4,

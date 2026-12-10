@@ -13,6 +13,9 @@ const samples = {
   info: { server: "hub-1", account: "account-1", thread: "123@chatroom" },
   contacts: { server: "hub-1", account: "account-1" },
   "friend-requests": { server: "hub-1", account: "account-1" },
+  favorites: { server: "hub-1", account: "account-1" },
+  "favorite-new": { server: "hub-1", account: "account-1" },
+  favorite: { server: "hub-1", account: "account-1", favorite: "1001" },
   "new-chat": { server: "hub-1", account: "account-1" },
   settings: { server: "hub-1", account: "account-1" },
 };
@@ -38,6 +41,9 @@ test("addresses follow the published patterns", () => {
   assert.equal(formatRoute({ name: "media", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/media/m");
   assert.equal(formatRoute({ name: "info", server: "s", account: "a", thread: "t" }), "#/s/a/chats/t/info");
   assert.equal(formatRoute({ name: "contacts", server: "s", account: "a" }), "#/s/a/contacts");
+  assert.equal(formatRoute({ name: "favorites", server: "s", account: "a" }), "#/s/a/favorites");
+  assert.equal(formatRoute({ name: "favorite-new", server: "s", account: "a" }), "#/s/a/favorites/new");
+  assert.equal(formatRoute({ name: "favorite", server: "s", account: "a", favorite: "42" }), "#/s/a/favorites/42");
   assert.equal(formatRoute({ name: "new-chat", server: "s", account: "a" }), "#/s/a/new-chat");
   assert.equal(formatRoute({ name: "settings", server: "s", account: "a" }), "#/s/a/settings");
 });
@@ -60,6 +66,8 @@ test("an identifier named like a route word is still an identifier", () => {
   assert.deepEqual(parseRoute("#/s/accounts/chats"), { name: "chats", server: "s", account: "accounts" });
   assert.deepEqual(parseRoute("#/s/a/chats/info"), { name: "chat", server: "s", account: "a", thread: "info" });
   assert.deepEqual(parseRoute("#/s/a/chats/chats/info"), { name: "info", server: "s", account: "a", thread: "chats" });
+  assert.deepEqual(parseRoute("#/s/a/favorites/new"), { name: "favorite-new", server: "s", account: "a" });
+  assert.deepEqual(parseRoute("#/s/a/favorites/1001"), { name: "favorite", server: "s", account: "a", favorite: "1001" });
 });
 
 test("a trailing slash is ignored and the leading # is optional", () => {
@@ -125,6 +133,7 @@ test("route kinds separate account routes, signed-in routes and full views", () 
   assert.deepEqual(kinds("login"), [true, false, false]);
   assert.deepEqual(kinds("settings"), [true, true, false]);
   assert.deepEqual(kinds("new-chat"), [true, true, false]);
-  for (const name of ["chats", "chat", "message", "media", "info", "contacts"]) assert.deepEqual(kinds(name), [true, true, true], name);
+  for (const name of ["chats", "chat", "message", "media", "info", "contacts", "friend-requests", "favorites", "favorite-new", "favorite"])
+    assert.deepEqual(kinds(name), [true, true, true], name);
   assert.equal(isAccountRoute(null), false);
 });

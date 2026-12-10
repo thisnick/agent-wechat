@@ -752,3 +752,17 @@ test("visible cached avatars keep their age across reloads and only stale visibl
   stopFresh();
   stopStale();
 });
+
+test("dismissed tips and favorites section preference persist across restarts", async (t) => {
+  const { open } = setup(t);
+  const first = open();
+  assert.equal(first.isTipDismissed("favorites.chatTip"), false);
+  first.dismissTip("favorites.chatTip");
+  first.dismissTip("favorites.chatTip");
+  first.saveView("a", { section: "favorites" });
+  await first.close();
+  const second = open();
+  assert.equal(second.isTipDismissed("favorites.chatTip"), true);
+  assert.equal(second.isTipDismissed("other.tip"), false);
+  assert.equal(second.view("a").section, "favorites");
+});

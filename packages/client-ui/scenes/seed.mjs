@@ -250,6 +250,23 @@ export function seeder(stack, { templates } = {}) {
       const page = await client.messages(ACCOUNT.id, thread, { limit: 100 });
       return [...page.items].reverse();
     },
+    /** Populates synthetic Favorites items, tags and quota and waits for the hub to sync them. */
+    async seedFavorites() {
+      const seeded = await stack.control({ op: "seed_favorites", account: ACCOUNT.id, notify: true });
+      const expectedItems = Array.isArray(seeded?.itemIds) ? seeded.itemIds.length : 6;
+      const expectedTags = Array.isArray(seeded?.tagIds) ? seeded.tagIds.length : 3;
+      const page = await until(
+        "seeded favorites to sync",
+        () => client.favorites(ACCOUNT.id, { limit: 50 }),
+        (current) => current.items.length >= expectedItems && current.items.every((item) => item.status === "complete") && current.usage !== null,
+      );
+      const tagList = await until(
+        "seeded favorite tags to sync",
+        () => client.favoriteTags(ACCOUNT.id),
+        (current) => current.tags.length >= expectedTags,
+      );
+      return { items: page.items, tags: tagList.tags };
+    },
   };
   return sim;
 }
