@@ -17,6 +17,7 @@ import type {
   CallSessionTransport,
   CallTransportCallbacks,
   LocalPreviewSurface,
+  OsCallAlertMode,
   RemoteVideoFrame,
 } from "./media-backend.ts";
 
@@ -39,7 +40,7 @@ export type DesktopCallPacket =
       trackLevels: Record<number, number>;
     }
   | { type: "mediaError"; code: string; message?: string }
-  | { type: "osCallAlert"; callId: string | null }
+  | { type: "osCallAlert"; callId: string | null; mode?: OsCallAlertMode }
   | { type: "disconnected"; code: string };
 
 export type DesktopPreviewPacket = { type: "frame"; jpeg: string } | { type: "ended" };
@@ -258,7 +259,7 @@ export class DesktopCallTransport implements CallSessionTransport {
           callbacks.onMediaError(packet.code, packet.message);
           break;
         case "osCallAlert":
-          callbacks.onOsCallAlert?.(packet.callId);
+          callbacks.onOsCallAlert?.(packet.callId, packet.mode);
           break;
         case "disconnected":
           this.cancelVideoAck();

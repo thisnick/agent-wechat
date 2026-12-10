@@ -104,7 +104,7 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
     onTrackCleared: (id) => received.cleared.push(id),
     onLevels: (levels) => received.levels.push(levels),
     onMediaError: (code, msg) => received.errors.push({ code, msg }),
-    onOsCallAlert: (callId) => received.osAlerts.push(callId),
+    onOsCallAlert: (callId, mode) => received.osAlerts.push({ callId, mode }),
   });
   assert.equal(hello.clientId, "desktop-1");
 
@@ -125,8 +125,10 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
     trackLevels: { 2: 0.6 },
   });
   activeChannel.onmessage({ type: "trackCleared", trackId: 65538 });
-  activeChannel.onmessage({ type: "osCallAlert", callId: "offer-9" });
-  activeChannel.onmessage({ type: "osCallAlert", callId: null });
+  activeChannel.onmessage({ type: "osCallAlert", callId: "offer-9", mode: "pending" });
+  activeChannel.onmessage({ type: "osCallAlert", callId: "offer-9", mode: "os" });
+  activeChannel.onmessage({ type: "osCallAlert", callId: null, mode: "silent" });
+  activeChannel.onmessage({ type: "osCallAlert", callId: null, mode: "app" });
 
   assert.equal(received.remoteFrames.length, 1);
   assert.equal(received.remoteFrames[0].rotationDegrees, 90);
@@ -134,7 +136,12 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
   assert.deepEqual([...received.localJpegs[0]], [0xff, 0xd8, 0xff, 0xd9]);
   assert.equal(received.levels[0].micLevel, 0.4);
   assert.deepEqual(received.cleared, [65538]);
-  assert.deepEqual(received.osAlerts, ["offer-9", null]);
+  assert.deepEqual(received.osAlerts, [
+    { callId: "offer-9", mode: "pending" },
+    { callId: "offer-9", mode: "os" },
+    { callId: null, mode: "silent" },
+    { callId: null, mode: "app" },
+  ]);
 
   // Exiting fullscreen when we never entered it is a no-op (never clobbers user window state).
   assert.equal(await transport.setFullscreen(false), false);
@@ -379,9 +386,42 @@ test("CallController suppresses Web Audio ringtone on Desktop only while Rust co
   assert.equal(playing, false);
 
   // Case 4: User focuses the Desktop window and Rust clears the OS alert -> in-app ringtone resumes.
-  callbacks.onOsCallAlert(null);
+  callbacks.onOsCallAlert(null, "app");
   assert.equal(playing, true);
   assert.equal(ringStarts, 2);
+
+  // Case 5: Unfocused incoming offer preceded by "pending" never starts WebAudio at T=0 ms,
+  // stays silent while "os" owns audio, and falls back immediately when "app" is delivered.
+  callbacks.onEvent({ type: "calls.availability", availability: { busy: false, ownedByThisClient: false } });
+  assert.equal(playing, false);
+  const startsBeforePending = ringStarts;
+  callbacks.onOsCallAlert("offer-2", "pending");
+  callbacks.onEvent({
+    type: "call.offered",
+    offer: {
+      callId: "offer-2",
+      revision: 1,
+      kind: "direct",
+      callType: "voice",
+      callerId: "bob",
+    },
+  });
+  assert.equal(playing, false);
+  assert.equal(ringStarts, startsBeforePending, "pending OS alert must prevent T=0 WebAudio double-ring");
+  callbacks.onOsCallAlert("offer-2", "os");
+  assert.equal(playing, false);
+  assert.equal(ringStarts, startsBeforePending);
+  callbacks.onOsCallAlert(null, "app");
+  assert.equal(playing, true);
+  assert.equal(ringStarts, startsBeforePending + 1);
+
+  // Case 6: Notification sound toggle off while unfocused ("silent") silences background WebAudio,
+  // and focusing the window ("app") resumes in-app ringing.
+  callbacks.onOsCallAlert(null, "silent");
+  assert.equal(playing, false);
+  callbacks.onOsCallAlert(null, "app");
+  assert.equal(playing, true);
+  assert.equal(ringStarts, startsBeforePending + 2);
 
   controller.close();
 });

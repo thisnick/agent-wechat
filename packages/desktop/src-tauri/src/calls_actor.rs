@@ -17,7 +17,9 @@ pub(super) type Step = ControlFlow<Option<String>>;
 /// declaration order, so they are listed in the reverse of their creation order
 /// to drop as the locals and arguments they replaced did.
 pub(super) struct AccountActor {
-    pub(super) last_sounding_call_id: Option<String>,
+    pub(super) pending_alert_deadline: Option<(String, tokio::time::Instant)>,
+    pub(super) last_audio_directive: crate::call_notifications::AccountCallAudioDirective,
+    pub(super) call_alerts: crate::call_notifications::CallAlertStore,
     pub(super) video_visibility: VisibilityTracker,
     pub(super) camera: CameraTasks,
     pub(super) early_camera: Option<EarlyCamera>,
@@ -55,25 +57,55 @@ impl AccountActor {
         channel: Channel<DesktopCallPacket>,
         video_channel: Option<Channel<InvokeResponseBody>>,
         initial_video_visible: bool,
-        last_sounding_call_id: Option<String>,
-    ) -> Self {
-        Self {
-            last_sounding_call_id,
-            video_visibility: VisibilityTracker::new(initial_video_visible),
-            camera: CameraTasks::default(),
-            early_camera: None,
-            prewarm: None,
-            audio_tasks: AudioTasks::default(),
-            attaching: None,
-            active_media: None,
-            owner_tokens: HashMap::new(),
-            pending: HashMap::new(),
-            video_channel,
-            channel,
-            control,
-            ffmpeg,
-            endpoint,
+        call_alerts: crate::call_notifications::CallAlertStore,
+    ) -> (
+        Self,
+        watch::Receiver<crate::call_notifications::CallAudioPolicy>,
+    ) {
+        let mut policy_rx = call_alerts.subscribe();
+        let last_audio_directive = if let Some(offer) = control.offer.as_ref() {
+            call_alerts.prepare_incoming_offer(&endpoint.account, &offer.call_id)
+        } else {
+            policy_rx
+                .borrow_and_update()
+                .directive_for(&endpoint.account)
+        };
+        if last_audio_directive != crate::call_notifications::AccountCallAudioDirective::default() {
+            let _ = channel.send(DesktopCallPacket::OsCallAlert {
+                call_id: last_audio_directive.call_id.clone(),
+                mode: last_audio_directive.mode,
+            });
         }
+        let pending_alert_deadline =
+            match (&last_audio_directive.mode, &last_audio_directive.call_id) {
+                (crate::call_notifications::CallAlertMode::Pending, Some(call_id)) => Some((
+                    call_id.clone(),
+                    tokio::time::Instant::now() + Duration::from_millis(1500),
+                )),
+                _ => None,
+            };
+        (
+            Self {
+                pending_alert_deadline,
+                last_audio_directive,
+                call_alerts,
+                video_visibility: VisibilityTracker::new(initial_video_visible),
+                camera: CameraTasks::default(),
+                early_camera: None,
+                prewarm: None,
+                audio_tasks: AudioTasks::default(),
+                attaching: None,
+                active_media: None,
+                owner_tokens: HashMap::new(),
+                pending: HashMap::new(),
+                video_channel,
+                channel,
+                control,
+                ffmpeg,
+                endpoint,
+            },
+            policy_rx,
+        )
     }
 
     pub(super) fn wakeups(&self) -> ActorWakeups {
@@ -101,6 +133,7 @@ impl AccountActor {
                 .and_then(|w| w.deadline)
                 .into_iter()
                 .chain(self.early_camera.as_ref().and_then(|e| e.deadline))
+                .chain(self.pending_alert_deadline.as_ref().map(|(_, d)| *d))
                 .min(),
             should_tick_media: self
                 .active_media
@@ -524,6 +557,12 @@ impl AccountActor {
         self.settle_command_result(&event);
         self.stop_media_for_event(&event);
         self.route_media_event(&event);
+        if let CallEvent::Offered { offer } = &event {
+            let directive = self
+                .call_alerts
+                .prepare_incoming_offer(&self.endpoint.account, &offer.call_id);
+            self.apply_audio_directive(directive);
+        }
         if let Ok(value) = sanitized_event_value(&event) {
             if self
                 .channel
@@ -703,12 +742,23 @@ impl AccountActor {
         }
     }
 
-    pub(super) fn alert_sounding(&mut self, next: Option<String>) {
-        if next != self.last_sounding_call_id {
-            self.last_sounding_call_id = next.clone();
-            let _ = self
-                .channel
-                .send(DesktopCallPacket::OsCallAlert { call_id: next });
+    pub(super) fn apply_audio_directive(
+        &mut self,
+        next: crate::call_notifications::AccountCallAudioDirective,
+    ) {
+        if next != self.last_audio_directive {
+            self.pending_alert_deadline = match (&next.mode, &next.call_id) {
+                (crate::call_notifications::CallAlertMode::Pending, Some(call_id)) => Some((
+                    call_id.clone(),
+                    tokio::time::Instant::now() + Duration::from_millis(1500),
+                )),
+                _ => None,
+            };
+            self.last_audio_directive = next.clone();
+            let _ = self.channel.send(DesktopCallPacket::OsCallAlert {
+                call_id: next.call_id,
+                mode: next.mode,
+            });
         }
     }
 
