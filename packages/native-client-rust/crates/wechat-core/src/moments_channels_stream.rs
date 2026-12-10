@@ -390,6 +390,43 @@ impl Core {
             .await
     }
 
+    /// Read or stream the cover image (`thumb == true`) or single video
+    /// (`thumb == false`) of a stored Channels favorite, with HTTP byte-range
+    /// support.
+    pub async fn favorite_channels_media_stream(
+        self: &Arc<Self>,
+        account: &str,
+        id: u32,
+        thumb: bool,
+        range: MomentMediaRangeRequest,
+    ) -> Result<MomentMediaStream> {
+        let owned = account.to_owned();
+        let item = self
+            .read(account, move |core| {
+                Ok(core.profile_reader_owned(&owned)?.favorite_item(id)?)
+            })
+            .await?
+            .context(codes::FAVORITE_NOT_FOUND)?;
+        let complete = item.sync_status != Some(wechat_profile::FavoriteSyncStatus::NoDetail)
+            && !item.content.is_empty();
+        let channels = complete
+            .then(|| wechat_profile::FavoriteChannelsData::parse(&item.content))
+            .transpose()?
+            .flatten()
+            .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
+        if thumb {
+            let cover = self
+                .moment_channels_cover(account, &channels.cover_url)
+                .await?;
+            return Ok(MomentMediaStream::Bytes(cover));
+        }
+        let Some(video) = channels.video else {
+            bail!(codes::MOMENT_MEDIA_FULL_NOT_OFFERED);
+        };
+        self.moment_channels_video_stream(account, video, range)
+            .await
+    }
+
     async fn resolve_channels_source(
         self: &Arc<Self>,
         account: &str,

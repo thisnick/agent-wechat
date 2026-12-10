@@ -93,10 +93,17 @@ impl HttpTransport for Pages {
             if request.url.host_str() != Some(HOST) {
                 bail!("the simulator serves only its synthetic article pages");
             }
-            let (status, body) = match request.url.path() {
-                READABLE => (200, article_page()),
-                REMOVED => (200, REMOVED_PAGE.to_owned()),
-                _ => (404, String::new()),
+            let is_seeded_moment_article = request.url.path() == "/s"
+                && request
+                    .url
+                    .query_pairs()
+                    .any(|(key, value)| key == "sn" && value == "article1");
+            let (status, body) = if request.url.path() == READABLE || is_seeded_moment_article {
+                (200, article_page())
+            } else if request.url.path() == REMOVED {
+                (200, REMOVED_PAGE.to_owned())
+            } else {
+                (404, String::new())
             };
             Ok(HttpResponse {
                 status,
@@ -188,6 +195,11 @@ mod tests {
         assert!(html.contains("id=\"js_content\""));
         assert!(html.contains("https://pictures.simulator.invalid/article/ridge.png"));
         assert!(!html.contains("{PICTURES}"));
+        let moment_page = fetch(&format!("https://{HOST}/s?__biz=sim&mid=1&idx=1&sn=article1"));
+        assert_eq!(moment_page.status, 200);
+        assert!(String::from_utf8(moment_page.body)
+            .unwrap()
+            .contains("id=\"js_content\""));
         let removed = fetch(&format!("https://{HOST}{REMOVED}"));
         assert_eq!(removed.status, 200);
         assert!(!String::from_utf8(removed.body)

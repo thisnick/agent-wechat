@@ -18,6 +18,8 @@ const ITEM_TYPE_LINK: i32 = 5;
 const ITEM_TYPE_LOCATION: i32 = 6;
 const ITEM_TYPE_FILE: i32 = 8;
 const ITEM_TYPE_CHAT_HISTORY: i32 = 14;
+const ITEM_TYPE_MINI_PROGRAM: i32 = 19;
+const ITEM_TYPE_CHANNELS: i32 = 20;
 
 /// `MM_FAV_DATA_TYPE` numbers used inside `<dataitem datatype="...">`.
 const DATA_TYPE_TEXT: i32 = 1;
@@ -277,6 +279,60 @@ fn seeded_location_xml(created_at: u32) -> String {
          <locitem><poiname>Tennessee Valley Trailhead</poiname>\
          <label>591 Tennessee Valley Rd, Mill Valley, CA</label>\
          <lat>37.8612</lat><lng>-122.5364</lng></locitem></favitem>",
+    )
+}
+
+fn seeded_article_xml(created_at: u32) -> String {
+    format!(
+        "<favitem type=\"{ITEM_TYPE_LINK}\">\
+         <source sourcetype=\"21\" sourceid=\"sim_seed_article_1\">\
+         <fromusr>sim_mei</fromusr><createtime>{created_at}</createtime>\
+         <link>http://mp.weixin.qq.com/s/simulator-article</link></source>\
+         <weburlitem>\
+         <pagetitle>Five quiet trails for an autumn weekend</pagetitle>\
+         <pagedesc>Routes, travel times and what to pack.</pagedesc>\
+         <clean_url>http://mp.weixin.qq.com/s/simulator-article</clean_url>\
+         </weburlitem></favitem>",
+    )
+}
+
+fn seeded_channels_video_xml(created_at: u32) -> String {
+    format!(
+        "<favitem type=\"{ITEM_TYPE_CHANNELS}\"><title>Coastal Trails's video</title>\
+         <source sourcetype=\"21\" sourceid=\"sim_seed_channels_video_1\">\
+         <fromusr>sim_mei</fromusr><createtime>{created_at}</createtime></source>\
+         <finderFeed><objectId>14200000000000000888</objectId>\
+         <objectNonceId>99123456_simfavnonce</objectNonceId><feedType>4</feedType>\
+         <nickname>Coastal Trails</nickname>\
+         <desc>Morning fog rolling across the Marin headlands</desc>\
+         <mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>\
+         <thumbUrl>https://channels.simulator.invalid/fav-cover.jpg</thumbUrl>\
+         <coverUrl>https://channels.simulator.invalid/fav-cover.jpg</coverUrl>\
+         <width>720</width><height>1280</height><videoPlayDuration>96</videoPlayDuration>\
+         </media></mediaList></finderFeed></favitem>",
+    )
+}
+
+fn seeded_channels_live_xml(created_at: u32) -> String {
+    format!(
+        "<favitem type=\"{ITEM_TYPE_CHANNELS}\"><title>Late-night acoustic session</title>\
+         <source sourcetype=\"21\" sourceid=\"sim_seed_channels_live_1\">\
+         <fromusr>sim_daniel</fromusr><createtime>{created_at}</createtime></source>\
+         <finderLive><finderLiveID>14539281726354999999</finderLiveID>\
+         <finderObjectID>14200000000000000889</finderObjectID>\
+         <nickname>Studio Acoustic</nickname><desc>Late-night acoustic session</desc>\
+         <liveStatus>2</liveStatus></finderLive></favitem>",
+    )
+}
+
+fn seeded_miniprogram_xml(created_at: u32) -> String {
+    format!(
+        "<favitem type=\"{ITEM_TYPE_MINI_PROGRAM}\"><title>Trail Pass</title>\
+         <desc>Park entry pass and offline trail map</desc>\
+         <source sourcetype=\"21\" sourceid=\"sim_seed_miniprogram_1\">\
+         <fromusr>sim_mei</fromusr><createtime>{created_at}</createtime></source>\
+         <appbranditem><username>gh_sim_trailpass@app</username>\
+         <appid>wxsimtrailpass001</appid><title>Trail Pass</title></appbranditem></favitem>",
     )
 }
 
@@ -612,6 +668,34 @@ fn seeded_media_fixtures(
             update_time: file_time,
             xml: file_xml,
             tags: vec![receipts],
+        },
+        SeededItem {
+            item_type: ITEM_TYPE_LINK,
+            source_id: "sim_seed_article_1",
+            update_time: now.saturating_sub(SECONDS_PER_DAY * 3),
+            xml: seeded_article_xml(now.saturating_sub(SECONDS_PER_DAY * 3)),
+            tags: vec![travel],
+        },
+        SeededItem {
+            item_type: ITEM_TYPE_CHANNELS,
+            source_id: "sim_seed_channels_video_1",
+            update_time: now.saturating_sub(SECONDS_PER_DAY * 3 + 1_800),
+            xml: seeded_channels_video_xml(now.saturating_sub(SECONDS_PER_DAY * 3 + 1_800)),
+            tags: vec![travel],
+        },
+        SeededItem {
+            item_type: ITEM_TYPE_CHANNELS,
+            source_id: "sim_seed_channels_live_1",
+            update_time: now.saturating_sub(SECONDS_PER_DAY * 5),
+            xml: seeded_channels_live_xml(now.saturating_sub(SECONDS_PER_DAY * 5)),
+            tags: vec![design],
+        },
+        SeededItem {
+            item_type: ITEM_TYPE_MINI_PROGRAM,
+            source_id: "sim_seed_miniprogram_1",
+            update_time: now.saturating_sub(SECONDS_PER_DAY * 6),
+            xml: seeded_miniprogram_xml(now.saturating_sub(SECONDS_PER_DAY * 6)),
+            tags: vec![travel],
         },
         SeededItem {
             item_type: ITEM_TYPE_LINK,

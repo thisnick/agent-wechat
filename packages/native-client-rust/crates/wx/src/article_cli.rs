@@ -1,30 +1,43 @@
-//! `wx messages article`, which prints the Official Account article a message links to.
+//! `wx messages article`, `wx favorites article`, and `wx moments article`, which print
+//! the Official Account article a message, favorite, or Moments post links to.
 use super::*;
 use wechat_core::MessageArticle;
 
-/// Fetch the article and print it: the whole result with `--json`, otherwise a Markdown
-/// document with the title as its heading.
-pub(crate) async fn run(r: &Remote, id: &str, output: Output) -> Result<()> {
-    if id.is_empty() || id.len() > 8192 {
-        bail!("invalid message ID");
-    }
+/// Fetch the article at account-relative `path`.
+pub(crate) async fn fetch_path(r: &Remote, path: &str) -> Result<MessageArticle> {
     // The daemon asks WeChat to authorize the page and then fetches it, per redirect.
     let response = r
         .response_with_timeout(
             reqwest::Method::GET,
-            &r.path(&format!("messages/{}/article", encode(id)))?,
+            &r.path(path)?,
             None,
             None,
             Duration::from_secs(180),
         )
         .await?;
-    let article: MessageArticle =
-        serde_json::from_slice(&bounded_bytes(response, 32 * 1024 * 1024).await?)?;
+    Ok(serde_json::from_slice(
+        &bounded_bytes(response, 32 * 1024 * 1024).await?,
+    )?)
+}
+
+/// Fetch the article at account-relative `path` and print it: the whole result with
+/// `--json`, otherwise a Markdown document with the title as its heading.
+pub(crate) async fn run_path(r: &Remote, path: &str, output: Output) -> Result<()> {
+    let article = fetch_path(r, path).await?;
     if output.is_json() {
         return output.print(&article);
     }
     print!("{}", document(&article));
     Ok(())
+}
+
+/// Fetch the article a message links to and print it: the whole result with `--json`,
+/// otherwise a Markdown document with the title as its heading.
+pub(crate) async fn run(r: &Remote, id: &str, output: Output) -> Result<()> {
+    if id.is_empty() || id.len() > 8192 {
+        bail!("invalid message ID");
+    }
+    run_path(r, &format!("messages/{}/article", encode(id)), output).await
 }
 
 /// Text from a web page, safe to print: control characters other than a new line are

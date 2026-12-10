@@ -4,8 +4,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::sync::Arc;
 use wechat_api::contracts::NativeMediaAssets;
 use wechat_core::{
-    Favorite, FavoriteList, FavoriteMediaTransferRequest, FavoriteStatus, FavoriteType, MediaAsset,
-    MediaJob, MediaKind, MediaVariant,
+    Favorite, FavoriteChannelsKind, FavoriteList, FavoriteMediaTransferRequest, FavoriteStatus,
+    FavoriteType, MediaAsset, MediaJob, MediaKind, MediaVariant, MessageArticle,
 };
 use wechat_protocol::favorites::{
     favorite_file_key, FavoriteDownloadDescriptor, FavoriteDownloadKind,
@@ -47,7 +47,8 @@ fn seed_favorites_with_media_is_backwards_compatible_and_account_scoped() {
         .unwrap();
     assert_eq!(basic["itemIds"].as_array().unwrap().len(), 6);
 
-    // Media seeding upgrades image/file/note and adds video + rich note (8 items total).
+    // Media seeding upgrades image/file/note and adds video, rich note, article,
+    // Channels video/live, and Mini Program items (12 items total).
     let with_media = engine
         .control(Control::SeedFavorites {
             account: "personal".into(),
@@ -55,7 +56,7 @@ fn seed_favorites_with_media_is_backwards_compatible_and_account_scoped() {
             include_media: true,
         })
         .unwrap();
-    assert_eq!(with_media["itemIds"].as_array().unwrap().len(), 8);
+    assert_eq!(with_media["itemIds"].as_array().unwrap().len(), 12);
 
     let ids: Vec<u32> = with_media["itemIds"]
         .as_array()
@@ -64,7 +65,7 @@ fn seed_favorites_with_media_is_backwards_compatible_and_account_scoped() {
         .map(|v| v.as_u64().unwrap() as u32)
         .collect();
     let batch: FavoriteBatch = rpc(&engine, &personal, FavoritesRpc::BatchGet { ids });
-    assert_eq!(batch.objects.len(), 8);
+    assert_eq!(batch.objects.len(), 12);
 
     // The seeded rich note parses as editable with both WeNote_1 image and WeNote_2 file.
     let rich_obj = batch
@@ -387,7 +388,7 @@ async fn favorites_media_e2e_download_and_content_delivery() {
         })
         .unwrap();
 
-    let list = wait_for_seeded_favorites(&hub, 8).await;
+    let list = wait_for_seeded_favorites(&hub, 12).await;
     let photo_id = list
         .items
         .iter()
@@ -519,5 +520,144 @@ async fn favorites_media_e2e_download_and_content_delivery() {
     assert_eq!(note_file_ct, "application/octet-stream");
     assert!(note_file_bytes.starts_with(b"%PDF-1.4\n"));
 
+    assert_channels_and_article_favorites(&hub, &list).await;
     hub.core.shutdown();
+}
+
+async fn assert_channels_and_article_favorites(hub: &FavE2eHub, list: &FavoriteList) {
+    let find_id = |source_id: &str| {
+        list.items
+            .iter()
+            .find(|item| item.source.source_id.as_deref() == Some(source_id))
+            .unwrap_or_else(|| panic!("missing seeded favorite {source_id}"))
+            .id
+    };
+    let article_id = find_id("sim_seed_article_1");
+    let channels_video_id = find_id("sim_seed_channels_video_1");
+    let channels_live_id = find_id("sim_seed_channels_live_1");
+    let miniprogram_id = find_id("sim_seed_miniprogram_1");
+
+    // 5. Seeded Official Account article favorite loads as Markdown.
+    let article: MessageArticle = hub
+        .client
+        .get(format!(
+            "{}/accounts/personal/favorites/{article_id}/article",
+            hub.api
+        ))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(article.title, "Five quiet trails for an autumn weekend");
+    assert!(article.markdown.contains("Lighthouse loop"));
+
+    // 6. Seeded playable Channels video favorite exposes metadata, cover JPEG, and Range MP4.
+    let channels_fav: Favorite = hub
+        .client
+        .get(format!(
+            "{}/accounts/personal/favorites/{channels_video_id}",
+            hub.api
+        ))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ch = channels_fav.channels.expect("channels video metadata");
+    assert_eq!(ch.kind, FavoriteChannelsKind::Video);
+    assert_eq!(ch.object_id.as_deref(), Some("14200000000000000888"));
+    assert_eq!(ch.author.as_deref(), Some("Coastal Trails"));
+    assert_eq!(ch.duration_seconds, Some(96));
+    assert!(ch.has_cover && ch.playable);
+
+    let cover_resp = hub
+        .client
+        .get(format!(
+            "{}/accounts/personal/favorites/{channels_video_id}/channels/content?variant=thumb",
+            hub.api
+        ))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        cover_resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/jpeg")
+    );
+    assert!(cover_resp
+        .bytes()
+        .await
+        .unwrap()
+        .starts_with(&[0xff, 0xd8, 0xff]));
+
+    let range_resp = hub
+        .client
+        .get(format!(
+            "{}/accounts/personal/favorites/{channels_video_id}/channels/content",
+            hub.api
+        ))
+        .bearer_auth(HUB_TOKEN)
+        .header(reqwest::header::RANGE, "bytes=0-15")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(range_resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        range_resp.bytes().await.unwrap().as_ref(),
+        &media::video_fixture_bytes()[0..=15]
+    );
+
+    // 7. Ended Channels live favorite reports liveStatus="ended", no cover, not playable.
+    let live_fav: Favorite = hub
+        .client
+        .get(format!(
+            "{}/accounts/personal/favorites/{channels_live_id}",
+            hub.api
+        ))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let live = live_fav.channels.expect("channels live metadata");
+    assert_eq!(live.kind, FavoriteChannelsKind::Live);
+    assert_eq!(live.live_status.as_deref(), Some("ended"));
+    assert!(!live.has_cover && !live.playable);
+
+    // 8. Seeded Mini Program favorite carries its type and title.
+    let mp_fav: Favorite = hub
+        .client
+        .get(format!(
+            "{}/accounts/personal/favorites/{miniprogram_id}",
+            hub.api
+        ))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mp_fav.summary.favorite_type, FavoriteType::MiniProgram);
+    assert_eq!(mp_fav.summary.title.as_deref(), Some("Trail Pass"));
 }

@@ -1,4 +1,4 @@
-//! Reading the Official Account article a message links to.
+//! Reading the Official Account article a message, favorite or Moments post links to.
 //!
 //! The daemon asks WeChat to authorize the address for the account (`geta8key`), fetches
 //! the page over HTTPS without running it, and returns Markdown. The authorized address and
@@ -6,7 +6,8 @@
 //! that one fetch and never returned, logged or stored. Nothing about the article is kept.
 use crate::account_network::AccountNetworkPermit;
 use crate::article_markdown::ArticlePage;
-use crate::Core;
+use crate::moments_types::MomentShareKind;
+use crate::{Core, FavoriteStatus, FavoriteType};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
@@ -15,7 +16,8 @@ use url::Url;
 use wechat_error::codes;
 use wechat_protocol::transport::{HttpMethod, HttpRequest};
 use wechat_protocol::webview_a8key::{
-    webview_user_agent, WebA8KeyRequest, WebA8KeyResponse, WebReplyInvalid,
+    webview_user_agent, WebA8KeyRequest, WebA8KeyResponse, WebReplyInvalid, SCENE_CHAT,
+    SCENE_FAVORITES, SCENE_MOMENTS,
 };
 
 /// The only host articles are read from.
@@ -125,9 +127,58 @@ impl Core {
         let link = self
             .read(account, move |core| core.article_link(&reading, &id))
             .await?;
+        let article = self.read_article(account, link, SCENE_CHAT).await?;
+        let (reading, id) = (account.to_owned(), message_id.to_owned());
+        self.read(account, move |core| {
+            core.ensure_message_not_recalled(&reading, &id)
+        })
+        .await?;
+        Ok(article)
+    }
+
+    /// Read the Official Account article a saved link favorite points to, as Markdown.
+    pub async fn favorite_article(
+        self: &Arc<Self>,
+        account: &str,
+        id: u32,
+    ) -> Result<MessageArticle> {
+        let favorite = self.favorite(account, id).await?;
+        let link = (favorite.summary.status == FavoriteStatus::Complete
+            && favorite.summary.favorite_type == FavoriteType::Link)
+            .then_some(favorite.link)
+            .flatten()
+            .and_then(|link| link.url)
+            .filter(|url| !url.is_empty())
+            .context(codes::ARTICLE_LINK_REQUIRED)?;
+        self.read_article(account, link, SCENE_FAVORITES).await
+    }
+
+    /// Read the Official Account article a stored Moments post links to, as Markdown.
+    pub async fn moment_article(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+    ) -> Result<MessageArticle> {
+        let parsed_id = crate::moments::parse_id(id)?;
+        self.store.account(account)?;
+        let reading = account.to_owned();
+        let link = self
+            .read(account, move |core| {
+                core.moment_article_link(&reading, parsed_id)
+            })
+            .await?;
+        self.read_article(account, link, SCENE_MOMENTS).await
+    }
+
+    async fn read_article(
+        self: &Arc<Self>,
+        account: &str,
+        link: String,
+        scene: u32,
+    ) -> Result<MessageArticle> {
         let mut target = article_address(&link)?;
         for _ in 0..MAX_HOPS {
-            let grant = self.authorize_page(account, &target).await?;
+            let grant = self.authorize_page(account, &target, scene).await?;
             let page_url = match &grant.reply.full_url {
                 Some(full) => Url::parse(full).ok().context(codes::ARTICLE_UNAVAILABLE)?,
                 None => target.clone(),
@@ -144,11 +195,6 @@ impl Core {
                     })
                     .await
                     .context("article conversion stopped")??;
-                    let (reading, id) = (account.to_owned(), message_id.to_owned());
-                    self.read(account, move |core| {
-                        core.ensure_message_not_recalled(&reading, &id)
-                    })
-                    .await?;
                     return Ok(message_article(link, article));
                 }
                 301 | 302 | 303 | 307 | 308 => {
@@ -174,11 +220,39 @@ impl Core {
             .context(codes::ARTICLE_LINK_REQUIRED)
     }
 
+    /// The address of a stored Moments post's shared article or link.
+    fn moment_article_link(&self, account: &str, id: u64) -> Result<String> {
+        ensure!(
+            !self.has_deletion_receipt(account, id)?,
+            codes::MOMENT_NOT_FOUND
+        );
+        let reader = self.profile_reader_owned(account)?;
+        let post = reader.moment(id)?.context(codes::MOMENT_NOT_FOUND)?;
+        let own = self.profile_username(account)?;
+        let cards = crate::moments_view::cards(&reader, [(id, &post)])?;
+        let moment =
+            crate::moments_view::moment(&post, cards.get(&id), None, None, own.as_deref());
+        let share = moment.share.context(codes::ARTICLE_LINK_REQUIRED)?;
+        ensure!(
+            matches!(share.kind, MomentShareKind::Article | MomentShareKind::Link),
+            codes::ARTICLE_LINK_REQUIRED
+        );
+        share
+            .url
+            .filter(|url| !url.is_empty())
+            .context(codes::ARTICLE_LINK_REQUIRED)
+    }
+
     /// Ask WeChat to authorize one page load, as an interactive account request: it holds
     /// the account guard and session fence, and saves renewed credentials only if nothing
     /// replaced them.
-    async fn authorize_page(self: &Arc<Self>, account: &str, target: &Url) -> Result<PageGrant> {
-        let request = WebA8KeyRequest::from_chat(target.as_str());
+    async fn authorize_page(
+        self: &Arc<Self>,
+        account: &str,
+        target: &Url,
+        scene: u32,
+    ) -> Result<PageGrant> {
+        let request = a8key_request(target, scene);
         let granted = self
             .session_request(account, "message_article", |fence| async move {
                 let guard = self.lock_account(account).await?;
@@ -266,6 +340,19 @@ impl Core {
             location: response.header("location").map(str::to_owned),
             body: response.body,
         })
+    }
+}
+
+fn a8key_request(target: &Url, scene: u32) -> WebA8KeyRequest {
+    match scene {
+        SCENE_CHAT => WebA8KeyRequest::from_chat(target.as_str()),
+        SCENE_MOMENTS => WebA8KeyRequest::from_moments(target.as_str()),
+        SCENE_FAVORITES => WebA8KeyRequest::from_favorites(target.as_str()),
+        _ => {
+            let mut request = WebA8KeyRequest::from_chat(target.as_str());
+            request.scene = scene;
+            request
+        }
     }
 }
 

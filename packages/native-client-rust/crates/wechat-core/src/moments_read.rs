@@ -84,7 +84,7 @@ fn refused_as_deleted(error: &anyhow::Error) -> bool {
 impl Core {
     /// Whether WeChat accepted this account's deletion of the post within
     /// the last 30 days. For callers already on a read.
-    pub(super) fn has_deletion_receipt(&self, account: &str, id: u64) -> Result<bool> {
+    pub(crate) fn has_deletion_receipt(&self, account: &str, id: u64) -> Result<bool> {
         Ok(self.store.runtime(account, &deleted_key(id))?.is_some())
     }
 

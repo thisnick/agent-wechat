@@ -113,29 +113,29 @@ pub(crate) struct MomentQuery {
     refresh: Option<bool>,
 }
 
-/// Which file of a post's photo or video.
+/// Which file of a post's photo or video, or a Channels favorite's cover or video.
 #[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MomentMediaQuery {
     /// `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
     #[ts(optional)]
-    variant: Option<MomentMediaVariant>,
+    pub(crate) variant: Option<MomentMediaVariant>,
     /// Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets`
     /// for callers that cannot send an `Authorization` header.
     #[serde(default)]
     #[ts(optional)]
-    ticket: Option<String>,
+    pub(crate) ticket: Option<String>,
     /// When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
     #[serde(
         default,
         deserialize_with = "crate::media_tickets::deserialize_optional_query_bool"
     )]
     #[ts(optional)]
-    download: Option<bool>,
+    pub(crate) download: Option<bool>,
     /// Optional safe attachment basename used when `download` is enabled.
     #[serde(default)]
     #[ts(optional)]
-    filename: Option<String>,
+    pub(crate) filename: Option<String>,
 }
 
 /// A post media file.
@@ -244,44 +244,62 @@ async fn content(
         .filter(|i| *i < 64)
         .ok_or_else(|| anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST))?;
     let thumb = q.variant == Some(MomentMediaVariant::Thumb);
-    let header_str = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    };
-    let range_request = wechat_core::MomentMediaRangeRequest {
-        range: header_str("range"),
-        if_range: header_str("if-range"),
-        if_none_match: header_str("if-none-match"),
-        head_only: method == axum::http::Method::HEAD,
-    };
+    let range_request = media_range_request(&method, &headers);
     let stream = app
         .core
         .moment_media_stream(&a, &id, index, thumb, range_request)
         .await
         .map_err(logged("media"))?;
     let prefix = format!("moment-{id}-{index}");
+    media_stream_response(
+        stream,
+        &headers,
+        method == axum::http::Method::HEAD,
+        &q,
+        &prefix,
+    )
+}
+
+pub(crate) fn media_range_request(
+    method: &axum::http::Method,
+    headers: &HeaderMap,
+) -> wechat_core::MomentMediaRangeRequest {
+    let header_str = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    wechat_core::MomentMediaRangeRequest {
+        range: header_str("range"),
+        if_range: header_str("if-range"),
+        if_none_match: header_str("if-none-match"),
+        head_only: *method == axum::http::Method::HEAD,
+    }
+}
+
+pub(crate) fn media_stream_response(
+    stream: wechat_core::MomentMediaStream,
+    headers: &HeaderMap,
+    head_only: bool,
+    q: &MomentMediaQuery,
+    prefix: &str,
+) -> ApiResult<Response> {
     match stream {
         wechat_core::MomentMediaStream::Bytes(media) => {
             let disposition = crate::media_tickets::download_disposition(
                 q.download,
                 q.filename.as_deref(),
-                &prefix,
+                prefix,
                 &media.media_type,
             )?;
-            moment_bytes_response(
-                media,
-                &headers,
-                method == axum::http::Method::HEAD,
-                disposition.as_deref(),
-            )
+            moment_bytes_response(media, headers, head_only, disposition.as_deref())
         }
         wechat_core::MomentMediaStream::Stream(body) => {
             let disposition = crate::media_tickets::download_disposition(
                 q.download,
                 q.filename.as_deref(),
-                &prefix,
+                prefix,
                 &body.content_type,
             )?;
             moment_stream_response(body, disposition.as_deref())

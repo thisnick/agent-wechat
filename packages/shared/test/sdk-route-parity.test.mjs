@@ -30,6 +30,7 @@ const HELPERS = new Set([
   "stickerSubmission",
   "binaryContent",
   "mediaTicketUrl",
+  "readArticle",
 ]);
 
 /** One entry per SDK method: the calls that exercise it. */
@@ -73,6 +74,8 @@ const CALLS = {
   contactRequests: (c) => c.contactRequests(A),
   favorites: (c) => c.favorites(A),
   favorite: (c) => c.favorite(A, 1),
+  favoriteArticle: (c) => c.favoriteArticle(A, 1),
+  favoriteChannelsMediaContent: (c) => c.favoriteChannelsMediaContent(A, 1, "thumb"),
   favoriteTags: (c) => c.favoriteTags(A),
   addFavorite: (c) => [
     c.addFavorite(A, { messageId: "m" }),
@@ -204,6 +207,7 @@ const CALLS = {
   deleteContactLabel: (c) => c.deleteContactLabel(A, 7),
   moments: (c) => c.moments(A, { author: "u", limit: 5 }),
   moment: (c) => c.moment(A, "123", { refresh: true }),
+  momentArticle: (c) => c.momentArticle(A, "123"),
   momentMediaContent: (c) => c.momentMediaContent(A, "123", 0, { variant: "thumb" }),
   momentNotices: (c) => c.momentNotices(A, { unread: true, limit: 5 }),
   markMomentNoticesRead: (c) => c.markMomentNoticesRead(A),

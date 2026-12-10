@@ -10,9 +10,9 @@ use std::{
 use wechat_api::contracts::NativeMediaAssets;
 use wechat_core::{
     downloads::{deduplicate_name, extension_for_mime, sanitize_filename},
-    DownloadItemKind, DownloadQuality, Favorite, FavoriteDataItem, FavoriteDataType,
-    FavoriteMediaTransferRequest, FavoriteStatus, FavoriteType, MediaAsset, MediaVariant,
-    FAVORITE_NOTE_BODY_HTML_ID,
+    DownloadItemKind, DownloadQuality, Favorite, FavoriteChannels, FavoriteDataItem,
+    FavoriteDataType, FavoriteMediaTransferRequest, FavoriteStatus, FavoriteType, MediaAsset,
+    MediaVariant, FAVORITE_NOTE_BODY_HTML_ID,
 };
 
 /// Arguments for `wx favorites media`.
@@ -21,10 +21,10 @@ pub struct FavoriteMediaArgs {
     /// Favorite ID from wx favorites list.
     #[arg(value_name = "FAVORITE_ID")]
     pub id: u32,
-    /// Data item ID inside the favorite, from wx favorites get --json (optional when the favorite has only one attachment).
+    /// Data item ID inside the favorite, from wx favorites get --json (optional when the favorite has only one attachment or is a Channels favorite).
     #[arg(long, value_name = "DATA_ID")]
     pub item: Option<String>,
-    /// Copy to retrieve: pictures, videos and sights offer thumbnail and original; files and note bodies offer original. best picks the best available.
+    /// Copy to retrieve: pictures, videos, sights and Channels favorites offer thumbnail (cover) and original; files and note bodies offer original. best picks the best available.
     #[arg(long, default_value = "best", value_parser = ["best", "thumbnail", "original"])]
     pub quality: String,
     /// Save the attachment to this new file; an existing file is not overwritten.
@@ -158,6 +158,11 @@ pub async fn run_media(r: &Remote, args: FavoriteMediaArgs) -> Result<Value> {
         downloads_cli::check_output_noclobber(path)?;
     }
     let favorite = fetch_favorite(r, args.id).await?;
+    if args.item.is_none() {
+        if let Some(channels) = favorite.channels.as_ref() {
+            return run_channels_media(r, &args, channels).await;
+        }
+    }
     let data_id = resolve_single_item_id(r, &favorite, args.item.as_deref()).await?;
     let variant = media_cli::parse_media_variant(&args.quality)?;
     let transfer_body = serde_json::to_value(FavoriteMediaTransferRequest {
@@ -184,6 +189,109 @@ pub async fn run_media(r: &Remote, args: FavoriteMediaArgs) -> Result<Value> {
         },
     )
     .await
+}
+
+pub(super) async fn fetch_favorite_channels_media_to_tempfile(
+    r: &Remote,
+    favorite_id: u32,
+    thumb: bool,
+    parent: &Path,
+) -> Result<moments_cli::StreamedMomentMedia> {
+    let variant = if thumb { "thumb" } else { "full" };
+    let path = query(
+        r.path(&format!("favorites/{favorite_id}/channels/content"))?,
+        &[("variant", Some(variant.to_owned()))],
+    );
+    moments_cli::fetch_media_content_to_tempfile(r, &path, parent).await
+}
+
+async fn run_channels_media(
+    r: &Remote,
+    args: &FavoriteMediaArgs,
+    channels: &FavoriteChannels,
+) -> Result<Value> {
+    let requested = media_cli::parse_media_variant(&args.quality)?;
+    let (thumb, resolved_quality) = match requested {
+        MediaVariant::Thumbnail => {
+            if !channels.has_cover {
+                return Err(outcome::failure(
+                    9,
+                    "moment_media_unavailable",
+                    &format!("favorite {} has no Channels cover image", args.id),
+                ));
+            }
+            (true, "thumbnail")
+        }
+        MediaVariant::Original => {
+            if !channels.playable {
+                return Err(outcome::failure(
+                    9,
+                    "moment_media_full_not_offered",
+                    &format!("favorite {} Channels video is not playable", args.id),
+                ));
+            }
+            (false, "original")
+        }
+        _ => {
+            if channels.playable {
+                (false, "original")
+            } else if channels.has_cover {
+                (true, "thumbnail")
+            } else {
+                return Err(outcome::failure(
+                    9,
+                    "unsupported_media",
+                    &format!("favorite {} has no downloadable Channels media", args.id),
+                ));
+            }
+        }
+    };
+    let variant = if thumb { "thumb" } else { "full" };
+    if args.cached_only {
+        return Ok(json!({
+            "state": "not_cached",
+            "quality": args.quality,
+            "favoriteId": args.id,
+            "variant": variant,
+            "channels": channels,
+        }));
+    }
+    if args.detach {
+        return Err(outcome::failure(
+            2,
+            "invalid_configuration_or_input",
+            "--detach is not supported for Channels favorites; stream directly with --output or omit --detach",
+        ));
+    }
+    if let Some(output) = &args.output {
+        let parent = downloads_cli::parent_dir(output);
+        let streamed = fetch_favorite_channels_media_to_tempfile(r, args.id, thumb, parent).await?;
+        downloads_cli::persist_tempfile_noclobber(streamed.temp, output, parent)?;
+        return Ok(json!({
+            "favoriteId": args.id,
+            "state": "available",
+            "quality": resolved_quality,
+            "variant": variant,
+            "output": output,
+            "byteLength": streamed.byte_length,
+            "contentType": (!streamed.media_type.is_empty()).then_some(streamed.media_type),
+            "channels": channels,
+        }));
+    }
+    let content_path = query(
+        r.path(&format!("favorites/{}/channels/content", args.id))?,
+        &[("variant", Some(variant.to_owned()))],
+    );
+    Ok(json!({
+        "favoriteId": args.id,
+        "state": "available",
+        "quality": resolved_quality,
+        "variant": variant,
+        "contentUrl": format!("/{content_path}"),
+        "hasCover": channels.has_cover,
+        "playable": channels.playable,
+        "channels": channels,
+    }))
 }
 
 pub(super) async fn fetch_favorite(r: &Remote, id: u32) -> Result<Favorite> {
@@ -415,6 +523,31 @@ pub(super) fn favorite_item_filename(
         format!("{data_id}.{default_ext}")
     };
     let sanitized = sanitize_filename(&raw, &default_ext);
+    deduplicate_name(sanitized, used)
+}
+
+pub(super) fn channels_item_filename(
+    favorite: &Favorite,
+    channels: Option<&FavoriteChannels>,
+    thumb: bool,
+    mime: Option<&str>,
+    used: &mut BTreeSet<String>,
+) -> String {
+    let dl_kind = if thumb {
+        DownloadItemKind::Image
+    } else {
+        DownloadItemKind::Video
+    };
+    let ext = extension_for_mime(mime, dl_kind);
+    let stem = favorite
+        .summary
+        .title
+        .as_deref()
+        .or_else(|| channels.and_then(|c| c.description.as_deref()))
+        .map(downloads_cli::clean_folder_label)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("channels-{}", favorite.summary.id));
+    let sanitized = sanitize_filename(&format!("{stem}.{ext}"), ext);
     deduplicate_name(sanitized, used)
 }
 

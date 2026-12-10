@@ -5,6 +5,7 @@ import type {
   MomentCommentOperation,
   MomentDeletion,
   MomentMediaQuery,
+  MomentMediaVariant,
   MomentNoticePage,
   MomentNoticesQuery,
   MomentNoticesRead,
@@ -144,9 +145,40 @@ export class NativeSocialMethods extends NativeImageMethods {
    * with the account's web session and stores nothing. A message without an `mp.weixin.qq.com` link fails
    * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
    */
-  async messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
+  }
+  /**
+   * Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page
+   * with the account's web session and stores nothing. A favorite without an `mp.weixin.qq.com` link fails
+   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   */
+  favoriteArticle(accountId: string, favoriteId: number, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.readArticle(`v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/article`, signal);
+  }
+  /**
+   * Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page
+   * with the account's web session and stores nothing. A post without an `mp.weixin.qq.com` link fails
+   * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
+   */
+  momentArticle(accountId: string, momentId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    return this.readArticle(`v1/accounts/${id(accountId)}/moments/${id(momentId)}/article`, signal);
+  }
+  /**
+   * Read a Channels favorite's video (`full`, the default) or cover image (`thumb`).
+   */
+  favoriteChannelsMediaContent(
+    accountId: string,
+    favoriteId: number,
+    variant?: MomentMediaVariant,
+    signal?: AbortSignal,
+  ): Promise<{ bytes: Uint8Array; contentType: string | null }> {
+    if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Channels media variant");
+    const path = `v1/accounts/${id(accountId)}/favorites/${favoritePath(favoriteId)}/channels/content${variant ? `?variant=${variant}` : ""}`;
+    return this.binaryContent(path, ["image/", "video/"], NATIVE_MAX_SOURCE_BYTES, signal);
+  }
+  protected async readArticle(path: string, signal?: AbortSignal): Promise<MessageArticle> {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
-    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`;
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
   }
@@ -155,4 +187,9 @@ export class NativeSocialMethods extends NativeImageMethods {
 function labelPath(labelId: number): string {
   if (!Number.isInteger(labelId) || labelId < 0 || labelId > 0xffffffff) throw new Error("Invalid contact label ID");
   return String(labelId);
+}
+
+function favoritePath(favoriteId: number): string {
+  if (!Number.isInteger(favoriteId) || favoriteId <= 0 || favoriteId > 0xffffffff) throw new Error("Invalid favorite ID");
+  return String(favoriteId);
 }

@@ -459,3 +459,124 @@ fn per_account_ticket_cap_prunes_oldest_entries() {
         )
         .is_some());
 }
+
+#[tokio::test]
+async fn favorite_channels_tickets_enforce_validation_isolation_and_revocation() {
+    let (_tmp, core, app) = setup();
+    let media_token = "44444444444444444444444444444444";
+    let media_grant = core
+        .store
+        .issue_token(
+            "media-fav",
+            &format!("{:x}", Sha256::digest(media_token.as_bytes())),
+            &["one".into()],
+            &["media".into()],
+            None,
+        )
+        .unwrap();
+
+    // favoriteId 0 is rejected.
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/v1/accounts/one/media-tickets",
+            Some(media_token),
+            &[],
+            Some(json!({"kind": "favorite_channels", "favoriteId": 0})),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (status, _, body) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/media-tickets",
+        Some(media_token),
+        &[],
+        Some(json!({"kind": "favorite_channels", "favoriteId": 42})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let full: NativeMediaTicket = serde_json::from_slice(&body).unwrap();
+    assert!(full
+        .url
+        .starts_with("/v1/accounts/one/favorites/42/channels/content?ticket="));
+
+    let (status, _, body) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/media-tickets",
+        Some(media_token),
+        &[],
+        Some(json!({"kind": "favorite_channels", "favoriteId": 42, "variant": "thumb"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let thumb: NativeMediaTicket = serde_json::from_slice(&body).unwrap();
+    assert!(thumb
+        .url
+        .starts_with("/v1/accounts/one/favorites/42/channels/content?variant=thumb&ticket="));
+
+    // Cross-favorite, cross-account, cross-variant, and cross-resource isolation.
+    for unauthorized_url in [
+        format!(
+            "/v1/accounts/one/favorites/43/channels/content?ticket={}",
+            full.ticket
+        ),
+        format!(
+            "/v1/accounts/two/favorites/42/channels/content?ticket={}",
+            full.ticket
+        ),
+        format!(
+            "/v1/accounts/one/favorites/42/channels/content?variant=thumb&ticket={}",
+            full.ticket
+        ),
+        format!(
+            "/v1/accounts/one/favorites/42/channels/content?ticket={}",
+            thumb.ticket
+        ),
+        format!(
+            "/v1/accounts/one/favorites/42/channels/content?variant=full&ticket={}",
+            thumb.ticket
+        ),
+        format!(
+            "/v1/accounts/one/moments/1/media/0/content?ticket={}",
+            full.ticket
+        ),
+        format!(
+            "/v1/accounts/one/media/asset_x/content?ticket={}",
+            full.ticket
+        ),
+    ] {
+        assert_eq!(
+            send(&app, "GET", &unauthorized_url, None, &[], None)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED,
+            "{unauthorized_url}"
+        );
+    }
+
+    // Matching ticket passes auth into the route handler (which validates filename -> 400).
+    let bad_dl_url = format!("{}&download=1&filename=../evil.mp4", full.url);
+    assert_eq!(
+        send(&app, "GET", &bad_dl_url, None, &[], None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let head_status = send(&app, "HEAD", &thumb.url, None, &[], None).await.0;
+    assert_ne!(head_status, StatusCode::UNAUTHORIZED);
+
+    // Revoking the issuing grant invalidates the ticket immediately.
+    core.store.revoke_token(&media_grant.id).unwrap();
+    assert_eq!(
+        send(&app, "GET", &full.url, None, &[], None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(&app, "GET", &thumb.url, None, &[], None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}

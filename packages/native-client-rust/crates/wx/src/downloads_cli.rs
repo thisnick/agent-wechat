@@ -436,6 +436,33 @@ pub(crate) struct MediaOutputEntry<'a> {
     pub asset: &'a MediaAsset,
 }
 
+/// Streams one verified `/media/{assetId}/content` response into a private
+/// tempfile under `stage_dir`, ready for [`write_staged_entries_output`].
+pub(crate) async fn stage_media_output_entry(
+    r: &Remote,
+    entry: &MediaOutputEntry<'_>,
+    stage_dir: &Path,
+) -> Result<StagedOutputEntry> {
+    let response = fetch_asset_content(r, &entry.asset.id).await?;
+    let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
+    let (temp, size) = media_cli::stream_asset_to_tempfile(
+        stage_dir,
+        response,
+        limit,
+        entry.asset.byte_length,
+        entry.asset.sha256.as_deref(),
+    )
+    .await?;
+    Ok(StagedOutputEntry {
+        folder: entry.folder.to_owned(),
+        filename: entry.filename.to_owned(),
+        archive_path: entry.archive_path.to_owned(),
+        mtime: entry.mtime,
+        byte_length: size,
+        temp,
+    })
+}
+
 /// Streams verified `/media/{assetId}/content` responses into a raw file,
 /// per-folder directory tree, or streaming ZIP archive with no-clobber install.
 pub(crate) async fn write_media_entries_output(
@@ -449,24 +476,7 @@ pub(crate) async fn write_media_entries_output(
     let stage_dir = create_staging_dir(dest)?;
     let mut staged = Vec::with_capacity(entries.len());
     for entry in entries {
-        let response = fetch_asset_content(r, &entry.asset.id).await?;
-        let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
-        let (temp, size) = media_cli::stream_asset_to_tempfile(
-            stage_dir.path(),
-            response,
-            limit,
-            entry.asset.byte_length,
-            entry.asset.sha256.as_deref(),
-        )
-        .await?;
-        staged.push(StagedOutputEntry {
-            folder: entry.folder.to_owned(),
-            filename: entry.filename.to_owned(),
-            archive_path: entry.archive_path.to_owned(),
-            mtime: entry.mtime,
-            byte_length: size,
-            temp,
-        });
+        staged.push(stage_media_output_entry(r, entry, stage_dir.path()).await?);
     }
     let written = write_staged_entries_output(staged, packaging, want_dir, dest).await?;
     drop(stage_dir);

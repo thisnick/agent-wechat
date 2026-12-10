@@ -103,6 +103,43 @@ fn a_chat_request_encodes_the_accepted_field_list() {
 }
 
 #[test]
+fn moments_and_favorites_constructors_set_their_scenes() {
+    let moments = WebA8KeyRequest::from_moments(ARTICLE);
+    assert_eq!(
+        (
+            moments.url.as_str(),
+            moments.scene,
+            moments.reason,
+            moments.language.as_str(),
+        ),
+        (ARTICLE, SCENE_MOMENTS, REASON_OPEN, "zh_CN")
+    );
+    let (route, body) = encode_fields(&[], &moments, 1).unwrap();
+    assert_eq!(route, A8KeyRoute::Mp);
+    assert_eq!(
+        p::scalar(&p::decode(&body).unwrap(), 10).unwrap(),
+        u64::from(SCENE_MOMENTS)
+    );
+
+    let favorites = WebA8KeyRequest::from_favorites(ARTICLE);
+    assert_eq!(
+        (
+            favorites.url.as_str(),
+            favorites.scene,
+            favorites.reason,
+            favorites.language.as_str(),
+        ),
+        (ARTICLE, SCENE_FAVORITES, REASON_OPEN, "zh_CN")
+    );
+    let (route, body) = encode_fields(&[], &favorites, 1).unwrap();
+    assert_eq!(route, A8KeyRoute::Mp);
+    assert_eq!(
+        p::scalar(&p::decode(&body).unwrap(), 10).unwrap(),
+        u64::from(SCENE_FAVORITES)
+    );
+}
+
+#[test]
 fn an_unusable_language_falls_back() {
     let mut request = WebA8KeyRequest::from_chat(ARTICLE);
     request.language = "bad lang!".into();

@@ -810,6 +810,8 @@ pub fn typescript() -> String {
         wechat_core::FavoriteLocation::decl(),
         wechat_core::FavoriteDataItem::decl(),
         wechat_core::FavoriteChatMessage::decl(),
+        wechat_core::FavoriteChannelsKind::decl(),
+        wechat_core::FavoriteChannels::decl(),
         wechat_core::Favorite::decl(),
         wechat_core::FavoriteTag::decl(),
         wechat_core::FavoriteTags::decl(),

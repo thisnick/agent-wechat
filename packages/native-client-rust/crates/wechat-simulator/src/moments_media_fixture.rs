@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 pub(super) const URL_PREFIX: &str = "agentwechat-simulator://moments/";
 pub(super) const CHANNELS_COVER_URL_PREFIX: &str = "https://finder.simulator.invalid/moments/";
+pub(super) const CHANNELS_FAV_COVER_URL_PREFIX: &str = "https://channels.simulator.invalid/";
 
 /// Seed metadata for a rich synthetic post.
 pub(crate) struct SeedPost<'a> {
@@ -339,6 +340,14 @@ pub(super) fn media_bytes(url: &str, thumb: bool, video: bool) -> Result<Vec<u8>
             "moment_media_unavailable"
         );
         let art = parts[1].strip_suffix(".jpg").unwrap_or(parts[1]);
+        return render_jpeg(art, 320, 200);
+    }
+    if let Some(rest) = url.strip_prefix(CHANNELS_FAV_COVER_URL_PREFIX) {
+        ensure!(
+            !rest.is_empty() && !rest.contains('/') && thumb && !video,
+            "moment_media_unavailable"
+        );
+        let art = rest.strip_suffix(".jpg").unwrap_or(rest);
         return render_jpeg(art, 320, 200);
     }
     let rest = url

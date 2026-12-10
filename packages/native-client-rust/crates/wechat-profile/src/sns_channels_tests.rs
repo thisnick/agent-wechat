@@ -579,3 +579,131 @@ fn profile_reader_moment_channels_posts_reads_stored_rows() {
         18_446_744_073_709_551_000
     );
 }
+
+/// Hand-written `<favitem type="20">` XML modeled on official WeChat Linux
+/// 4.1.13.26 `favorite.db` storage, not produced by our own encoder. All IDs,
+/// names, nonces, and URLs are synthetic.
+const OFFICIAL_STYLE_FAVORITE_CHANNELS_VIDEO: &str = concat!(
+    "<favitem type=\"20\"><title>Harbor Studio's video</title>",
+    "<source sourcetype=\"1\" sourceid=\"wxid_peer#4000000000000000099\">",
+    "<fromusr>wxid_peer</fromusr><createtime>1790000500</createtime></source>",
+    "<finderFeed><objectId>14200000000000000888</objectId>",
+    "<objectNonceId>9876543210_0_38_12_4_secret-fav-nonce</objectNonceId>",
+    "<feedType>4</feedType><nickname>Harbor Studio</nickname>",
+    "<desc>Dusk ferry crossing</desc><mediaCount>1</mediaCount>",
+    "<mediaList><media><mediaType>4</mediaType>",
+    "<url>https://finder.invalid/fav-video.mp4</url>",
+    "<thumbUrl>https://finder.invalid/secret-fav-thumb.jpg</thumbUrl>",
+    "<width>720</width><height>1280</height>",
+    "<coverUrl>https://finder.invalid/secret-fav-cover.jpg</coverUrl>",
+    "<videoPlayDuration>84</videoPlayDuration></media></mediaList></finderFeed>",
+    "<taglist/><tagidlist/></favitem>",
+);
+
+#[test]
+fn favorite_channels_parses_official_style_video_and_redacts_debug() {
+    let parsed = FavoriteChannelsData::parse(OFFICIAL_STYLE_FAVORITE_CHANNELS_VIDEO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.kind, FavoriteChannelsKind::Video);
+    assert_eq!(parsed.object_id, Some(14_200_000_000_000_000_888));
+    assert_eq!(parsed.author, "Harbor Studio");
+    assert_eq!(parsed.description, "Dusk ferry crossing");
+    assert_eq!(
+        parsed.cover_url,
+        "https://finder.invalid/secret-fav-cover.jpg"
+    );
+    assert_eq!((parsed.width, parsed.height), (720, 1280));
+    assert_eq!(parsed.duration_seconds, 84);
+    assert_eq!(parsed.live_status, None);
+    let video = parsed.video.as_ref().unwrap();
+    assert_eq!(video.object_id, 14_200_000_000_000_000_888);
+    assert_eq!(video.object_nonce_id, "9876543210_0_38_12_4_secret-fav-nonce");
+
+    let printed = format!("{parsed:?}");
+    assert!(!printed.contains("secret-fav-cover"), "{printed}");
+    assert!(!printed.contains("secret-fav-nonce"), "{printed}");
+    assert!(printed.contains("[redacted]"), "{printed}");
+    assert!(
+        printed.contains("MomentChannelsVideo(<redacted>)"),
+        "{printed}"
+    );
+
+    // Non-single-video feedType stays parsed for metadata/cover, but is not playable.
+    let multi_photo = OFFICIAL_STYLE_FAVORITE_CHANNELS_VIDEO
+        .replace("<feedType>4</feedType>", "<feedType>2</feedType>");
+    let parsed = FavoriteChannelsData::parse(&multi_photo).unwrap().unwrap();
+    assert_eq!(parsed.kind, FavoriteChannelsKind::Video);
+    assert_eq!(parsed.author, "Harbor Studio");
+    assert_eq!(
+        parsed.cover_url,
+        "https://finder.invalid/secret-fav-cover.jpg"
+    );
+    assert!(parsed.video.is_none());
+}
+
+#[test]
+fn favorite_channels_parses_live_mega_video_datalist_and_ignores_non_channels() {
+    let live_xml = concat!(
+        "<favitem type=\"20\"><title>Evening set</title><finderLive>",
+        "<finderLiveID>14539281726354990001</finderLiveID>",
+        "<finderObjectID>14200000000000000889</finderObjectID>",
+        "<nickname>Acoustic Host</nickname><desc>Evening set</desc>",
+        "<liveStatus>1</liveStatus>",
+        "<media><coverUrl>https://finder.invalid/live-media-cover.jpg</coverUrl>",
+        "<width>720</width><height>1280</height></media></finderLive></favitem>",
+    );
+    let live = FavoriteChannelsData::parse(live_xml).unwrap().unwrap();
+    assert_eq!(live.kind, FavoriteChannelsKind::Live);
+    assert_eq!(live.object_id, Some(14_200_000_000_000_000_889));
+    assert_eq!(live.author, "Acoustic Host");
+    assert_eq!(live.description, "Evening set");
+    assert_eq!(live.live_status.as_deref(), Some("live"));
+    assert_eq!(
+        live.cover_url,
+        "https://finder.invalid/live-media-cover.jpg"
+    );
+    assert_eq!((live.width, live.height), (720, 1280));
+    assert!(live.video.is_none());
+
+    let ended_xml = live_xml
+        .replace("<liveStatus>1</liveStatus>", "<liveStatus>2</liveStatus>")
+        .replace(
+            "<media>",
+            "<coverUrl>https://finder.invalid/live-direct.jpg</coverUrl><media>",
+        );
+    let ended = FavoriteChannelsData::parse(&ended_xml).unwrap().unwrap();
+    assert_eq!(ended.live_status.as_deref(), Some("ended"));
+    assert_eq!(ended.cover_url, "https://finder.invalid/live-direct.jpg");
+
+    let datalist_xml = concat!(
+        "<favitem type=\"20\"><datalist><dataitem datatype=\"22\"><finderFeed>",
+        "<objectId>14200000000000000890</objectId><objectNonceId>12345_n</objectNonceId>",
+        "<feedType>4</feedType><nickname>Nested Creator</nickname><desc>Wrapped</desc>",
+        "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+        "<thumbUrl>https://finder.invalid/nested-thumb.jpg</thumbUrl>",
+        "<width>1080</width><height>1920</height><videoPlayDuration>45</videoPlayDuration>",
+        "</media></mediaList></finderFeed></dataitem></datalist></favitem>",
+    );
+    let nested = FavoriteChannelsData::parse(datalist_xml).unwrap().unwrap();
+    assert_eq!(nested.kind, FavoriteChannelsKind::Video);
+    assert_eq!(nested.author, "Nested Creator");
+    assert_eq!(nested.cover_url, "https://finder.invalid/nested-thumb.jpg");
+    assert!(nested.video.is_some());
+
+    // Non-Channels favorites and multi-item datalist favorites return Ok(None).
+    assert_eq!(
+        FavoriteChannelsData::parse("<favitem type=\"1\"><desc>plain text</desc></favitem>")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        FavoriteChannelsData::parse(
+            "<favitem type=\"14\"><datalist><dataitem datatype=\"1\"><datadesc>hi</datadesc>\
+             </dataitem><dataitem datatype=\"22\"><finderFeed><nickname>A</nickname></finderFeed>\
+             </dataitem></datalist></favitem>"
+        )
+        .unwrap(),
+        None
+    );
+}

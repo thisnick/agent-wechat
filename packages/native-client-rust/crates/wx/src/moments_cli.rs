@@ -45,6 +45,14 @@ pub enum MomentsCommand {
         #[arg(long)]
         refresh: bool,
     },
+    /// Print the Official Account article a Moments post links to, as Markdown.
+    /// The daemon fetches the page with the account's web session; only mp.weixin.qq.com
+    /// links are read.
+    Article {
+        /// Post ID from wx moments list.
+        #[arg(value_name = "POST_ID")]
+        id: String,
+    },
     /// Save one photo or video of a post to a new file.
     Media {
         /// Post ID from wx moments list.
@@ -220,25 +228,18 @@ pub(crate) struct StreamedMomentMedia {
     pub media_type: String,
 }
 
-/// Streams `GET /v1/accounts/{a}/moments/{id}/media/{index}/content` directly
-/// to a private temporary file in `parent`, verifying content length and SHA-256
-/// ETag without buffering the payload in memory.
-pub(crate) async fn fetch_moment_media_to_tempfile(
+/// Streams a media content endpoint at `path` (account path + optional query)
+/// directly to a private temporary file in `parent`, verifying content length
+/// and SHA-256 ETag when provided without buffering the payload in memory.
+pub(crate) async fn fetch_media_content_to_tempfile(
     r: &Remote,
-    id: &str,
-    index: u32,
-    thumb: bool,
+    path: &str,
     parent: &Path,
 ) -> Result<StreamedMomentMedia> {
-    let variant = if thumb { "thumb" } else { "full" };
-    let path = query(
-        r.path(&format!("moments/{}/media/{index}/content", encode(id)))?,
-        &[("variant", Some(variant.to_owned()))],
-    );
     let response = r
         .response_with_timeout(
             reqwest::Method::GET,
-            &path,
+            path,
             None,
             None,
             Duration::from_secs(3600),
@@ -274,6 +275,24 @@ pub(crate) async fn fetch_moment_media_to_tempfile(
         byte_length,
         media_type,
     })
+}
+
+/// Streams `GET /v1/accounts/{a}/moments/{id}/media/{index}/content` directly
+/// to a private temporary file in `parent`, verifying content length and SHA-256
+/// ETag without buffering the payload in memory.
+pub(crate) async fn fetch_moment_media_to_tempfile(
+    r: &Remote,
+    id: &str,
+    index: u32,
+    thumb: bool,
+    parent: &Path,
+) -> Result<StreamedMomentMedia> {
+    let variant = if thumb { "thumb" } else { "full" };
+    let path = query(
+        r.path(&format!("moments/{}/media/{index}/content", encode(id)))?,
+        &[("variant", Some(variant.to_owned()))],
+    );
+    fetch_media_content_to_tempfile(r, &path, parent).await
 }
 
 /// Streams a Moments media response directly into a private temporary file in `parent`.
@@ -366,6 +385,14 @@ pub(super) async fn run(
                 &[("refresh", refresh.then(|| "true".to_owned()))],
             ))
             .await
+        }
+        MomentsCommand::Article { id } => {
+            if id.is_empty() || id.len() > 8192 {
+                bail!("invalid moment ID");
+            }
+            let article =
+                article_cli::fetch_path(r, &format!("moments/{}/article", encode(&id))).await?;
+            Ok(serde_json::to_value(article)?)
         }
         MomentsCommand::Media {
             id,

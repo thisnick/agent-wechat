@@ -59,6 +59,16 @@ pub enum NativeMediaTicketRequest {
         #[ts(optional)]
         variant: Option<crate::moments::MomentMediaVariant>,
     },
+    /// Authorize `GET`/`HEAD /v1/accounts/{a}/favorites/{favoriteId}/channels/content`.
+    FavoriteChannels {
+        /// Positive favorite identifier from `/favorites`.
+        #[serde(rename = "favoriteId")]
+        favorite_id: u32,
+        /// Which variant to serve (`full` or `thumb`). Defaults to `full`.
+        #[serde(default)]
+        #[ts(optional)]
+        variant: Option<crate::moments::MomentMediaVariant>,
+    },
 }
 
 /// Short-lived, multi-use stream ticket bound to one media asset or Moments item.
@@ -82,6 +92,10 @@ pub(crate) enum MediaTicketTarget {
     Moment {
         post_id: String,
         index: usize,
+        variant: crate::moments::MomentMediaVariant,
+    },
+    FavoriteChannels {
+        favorite_id: u32,
         variant: crate::moments::MomentMediaVariant,
     },
 }
@@ -291,10 +305,80 @@ fn validate_ticket_request(
                 url,
             ))
         }
+        NativeMediaTicketRequest::FavoriteChannels {
+            favorite_id,
+            variant,
+        } => {
+            if favorite_id == 0 {
+                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
+            }
+            let var = variant.unwrap_or(crate::moments::MomentMediaVariant::Full);
+            let url = match var {
+                crate::moments::MomentMediaVariant::Full => {
+                    format!("/v1/accounts/{account}/favorites/{favorite_id}/channels/content")
+                }
+                crate::moments::MomentMediaVariant::Thumb => format!(
+                    "/v1/accounts/{account}/favorites/{favorite_id}/channels/content?variant=thumb"
+                ),
+            };
+            Ok((
+                MediaTicketTarget::FavoriteChannels {
+                    favorite_id,
+                    variant: var,
+                },
+                url,
+            ))
+        }
     }
 }
 
-/// Match `GET`/`HEAD` requests to media or Moments content routes carrying `?ticket=`.
+fn parse_variant_ticket_query(query: &str) -> Option<(String, crate::moments::MomentMediaVariant)> {
+    let mut ticket: Option<String> = None;
+    let mut variant: Option<crate::moments::MomentMediaVariant> = None;
+    let mut seen_download = false;
+    let mut seen_filename = false;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=')?;
+        match k {
+            "ticket" => {
+                if ticket.is_some() || !is_hex_ticket(v) {
+                    return None;
+                }
+                ticket = Some(v.to_owned());
+            }
+            "variant" => {
+                if variant.is_some() {
+                    return None;
+                }
+                variant = Some(match v {
+                    "full" => crate::moments::MomentMediaVariant::Full,
+                    "thumb" => crate::moments::MomentMediaVariant::Thumb,
+                    _ => return None,
+                });
+            }
+            "download" => {
+                if seen_download {
+                    return None;
+                }
+                seen_download = true;
+            }
+            "filename" => {
+                if seen_filename {
+                    return None;
+                }
+                seen_filename = true;
+            }
+            _ => return None,
+        }
+    }
+    Some((
+        ticket?,
+        variant.unwrap_or(crate::moments::MomentMediaVariant::Full),
+    ))
+}
+
+/// Match `GET`/`HEAD` requests to media, Moments, or Favorites Channels content
+/// routes carrying `?ticket=`.
 pub(crate) fn parse_media_ticket_route(
     method: &Method,
     uri: &Uri,
@@ -309,15 +393,15 @@ pub(crate) fn parse_media_ticket_route(
         return None;
     }
     let query = uri.query()?;
-    let mut ticket: Option<String> = None;
-    let mut seen_download = false;
-    let mut seen_filename = false;
 
     if segments.len() == 4 && segments[1] == "media" && segments[3] == "content" {
         let asset_id = segments[2];
         if !is_safe_segment(asset_id, 256) {
             return None;
         }
+        let mut ticket: Option<String> = None;
+        let mut seen_download = false;
+        let mut seen_filename = false;
         let mut representation: Option<crate::media::ContentRepresentation> = None;
         for pair in query.split('&') {
             let (k, v) = pair.split_once('=')?;
@@ -375,48 +459,34 @@ pub(crate) fn parse_media_ticket_route(
         if !is_valid_post_id(post_id) {
             return None;
         }
-        let mut variant: Option<crate::moments::MomentMediaVariant> = None;
-        for pair in query.split('&') {
-            let (k, v) = pair.split_once('=')?;
-            match k {
-                "ticket" => {
-                    if ticket.is_some() || !is_hex_ticket(v) {
-                        return None;
-                    }
-                    ticket = Some(v.to_owned());
-                }
-                "variant" => {
-                    if variant.is_some() {
-                        return None;
-                    }
-                    variant = Some(match v {
-                        "full" => crate::moments::MomentMediaVariant::Full,
-                        "thumb" => crate::moments::MomentMediaVariant::Thumb,
-                        _ => return None,
-                    });
-                }
-                "download" => {
-                    if seen_download {
-                        return None;
-                    }
-                    seen_download = true;
-                }
-                "filename" => {
-                    if seen_filename {
-                        return None;
-                    }
-                    seen_filename = true;
-                }
-                _ => return None,
-            }
-        }
-        let ticket = ticket?;
+        let (ticket, variant) = parse_variant_ticket_query(query)?;
         return Some((
             account.to_owned(),
             MediaTicketTarget::Moment {
                 post_id: post_id.to_owned(),
                 index,
-                variant: variant.unwrap_or(crate::moments::MomentMediaVariant::Full),
+                variant,
+            },
+            ticket,
+        ));
+    }
+
+    if segments.len() == 5
+        && segments[1] == "favorites"
+        && segments[3] == "channels"
+        && segments[4] == "content"
+    {
+        let raw_id = segments[2];
+        let favorite_id: u32 = raw_id
+            .parse()
+            .ok()
+            .filter(|id| *id != 0 && id.to_string() == raw_id)?;
+        let (ticket, variant) = parse_variant_ticket_query(query)?;
+        return Some((
+            account.to_owned(),
+            MediaTicketTarget::FavoriteChannels {
+                favorite_id,
+                variant,
             },
             ticket,
         ));
