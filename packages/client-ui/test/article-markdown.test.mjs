@@ -242,6 +242,18 @@ test("nesting past the limits is kept as text, not followed", () => {
   assert.equal(inner.kind, "text");
 });
 
+test("older http WeChat article image hosts are upgraded to https while other hosts stay unchanged", () => {
+  const tree = parseArticleMarkdown(
+    "![](http://mmbiz.qpic.cn/mmbiz_png/abc/0?wx_fmt=png)\n\n![](http://mmbiz.qlogo.cn/mmbiz_jpg/def/0)\n\n![](http://example.invalid/pic.png)",
+  );
+  assert.deepEqual(
+    nodes(tree)
+      .filter((entry) => entry.kind === "image")
+      .map((entry) => entry.src),
+    ["https://mmbiz.qpic.cn/mmbiz_png/abc/0?wx_fmt=png", "https://mmbiz.qlogo.cn/mmbiz_jpg/def/0", "http://example.invalid/pic.png"],
+  );
+});
+
 test("long hostile input is read in one pass", () => {
   const size = 200_000;
   for (const input of [

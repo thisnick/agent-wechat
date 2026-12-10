@@ -28,9 +28,30 @@ export const MAX_BLOCK_DEPTH = 12;
 /** Links nested deeper than this keep their text and lose the link. */
 export const MAX_INLINE_DEPTH = 6;
 
+const WECHAT_ARTICLE_IMAGE_HOSTS = new Set(["mmbiz.qpic.cn", "mmbiz.qlogo.cn"]);
+
 /** A web address a link or image may use, or null. */
 export function webAddress(raw: string): string | null {
   return sharedLinkTarget(raw)?.href ?? null;
+}
+
+/**
+ * Normalizes an article image address: upgrades older http:// WeChat article image
+ * hosts to https:// so they load under the desktop app's HTTPS-only img-src CSP.
+ */
+export function articleImageAddress(raw: string): string | null {
+  const href = webAddress(raw);
+  if (!href) return null;
+  try {
+    const url = new URL(href);
+    if (url.protocol === "http:" && !url.port && WECHAT_ARTICLE_IMAGE_HOSTS.has(url.hostname.toLowerCase())) {
+      url.protocol = "https:";
+      return url.toString();
+    }
+  } catch {
+    return href;
+  }
+  return href;
 }
 
 type Token =
@@ -214,7 +235,7 @@ function build(list: Token[], from: number, to: number, depth: number): Inline[]
     } else if (token.end < 0) add(top().nodes, token.image ? "![" : "[");
     else {
       const close = list[token.end];
-      const address = close.kind === "close" && close.address !== null ? webAddress(close.address) : null;
+      const address = close.kind === "close" && close.address !== null ? (token.image ? articleImageAddress(close.address) : webAddress(close.address)) : null;
       if (token.image) {
         const alt = plain(list, index + 1, token.end).trim();
         if (address) top().nodes.push({ kind: "image", src: address, alt });

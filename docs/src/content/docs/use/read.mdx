@@ -136,7 +136,7 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 - **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
 - **A page with no article answers `article_unavailable` (HTTP 502):** a deleted article, a page that asks for verification, or a site that can't be reached. `article_upstream_rejected` means WeChat refused to open the page for this account.
 - **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
-- **In the app, pictures load from the addresses the article names**, straight from your browser or the desktop app, without telling the image host which page asked. A picture that doesn't load is shown as a link to it.
+- **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
 </Aside>
 
 ## Pin chats

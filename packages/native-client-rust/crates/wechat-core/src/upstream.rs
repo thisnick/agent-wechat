@@ -177,8 +177,9 @@ pub trait Upstream: Send + Sync {
         None
     }
     /// HTTP transport for media URLs carried in messages (avatars, stickers,
-    /// link thumbnails, Enterprise WeChat media, Channels videos): it connects
-    /// only to checked public addresses. Simulators have none.
+    /// link thumbnails, Enterprise WeChat media, Channels videos) and Official
+    /// Account article pages: native sessions connect only to checked public
+    /// addresses, while simulators return `None` or a fixture-only transport.
     fn public_media_http(&self) -> Option<Arc<dyn HttpTransport>> {
         None
     }
