@@ -22,6 +22,7 @@ mod article_cli;
 mod completions;
 mod config;
 mod connection;
+mod ctrl_c;
 mod daemon;
 mod doctor;
 mod doctor_discovery;
@@ -56,6 +57,7 @@ mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
 use output::Output;
+use wait::{wait_operation, wait_operation_checked};
 
 #[derive(Parser)]
 #[command(
@@ -1780,61 +1782,6 @@ async fn serve(
     }
     tokio::select! { _=stop_requested(parent)=>{}, _=hub.stopped()=>{} }
     hub.shutdown().await
-}
-async fn wait_operation(r: &Remote, op: Value, wait: u64) -> Result<Value> {
-    wait_operation_checked(r, op, wait, |_| Ok(())).await
-}
-async fn wait_operation_checked(
-    r: &Remote,
-    mut op: Value,
-    wait: u64,
-    validate: impl Fn(&Value) -> Result<()>,
-) -> Result<Value> {
-    validate(&op)?;
-    if wait == 0 {
-        return Ok(op);
-    }
-    if wait > 900 {
-        bail!("wait must be at most900seconds");
-    }
-    let deadline = std::time::Instant::now() + Duration::from_secs(wait);
-    while matches!(
-        op["state"].as_str(),
-        Some(
-            "queued"
-                | "running"
-                | "starting"
-                | "submitting"
-                | "resuming"
-                | "awaiting_scan"
-                | "awaiting_approval"
-                | "authenticating"
-        )
-    ) {
-        if std::time::Instant::now() >= deadline {
-            op["clientWaitExpired"] = json!(true);
-            return Ok(op);
-        }
-        let id = op["id"]
-            .as_str()
-            .context("operation identity missing")?
-            .to_string();
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let next = tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);op["clientInterrupted"]=json!(true);return Ok(op);},next=tokio::time::timeout(remaining,async{tokio::time::sleep(Duration::from_millis(250)).await;r.get(&r.path(&format!("account-operations/{}",encode(&id)))?).await})=>next};
-        match next {
-            Ok(result) => {
-                op = result.with_context(|| {
-                    format!("operation {id} remains owned by the daemon; inspect its status")
-                })?;
-                validate(&op)?;
-            }
-            Err(_) => {
-                op["clientWaitExpired"] = json!(true);
-                return Ok(op);
-            }
-        }
-    }
-    Ok(op)
 }
 
 fn offline(

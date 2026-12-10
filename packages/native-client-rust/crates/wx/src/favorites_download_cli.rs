@@ -390,24 +390,39 @@ async fn run_transfers_and_wait(
         return Ok(Some(EarlyStop::WaitExpired));
     }
 
+    let mut ctrl_c = crate::ctrl_c::CtrlC::register()?;
     let deadline = Instant::now() + Duration::from_secs(wait_secs);
     while !active.is_empty() {
+        if ctrl_c.check()? {
+            return Ok(Some(EarlyStop::Interrupted));
+        }
         if Instant::now() >= deadline {
             return Ok(Some(EarlyStop::WaitExpired));
         }
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => return Ok(Some(EarlyStop::Interrupted)),
+            biased;
+            result = &mut ctrl_c => {
+                result?;
+                return Ok(Some(EarlyStop::Interrupted));
+            }
             _ = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
         let job_ids: Vec<String> = active.keys().cloned().collect();
         for job_id in job_ids {
+            if ctrl_c.check()? {
+                return Ok(Some(EarlyStop::Interrupted));
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Ok(Some(EarlyStop::WaitExpired));
             }
             let path = r.path(&format!("media-jobs/{}", encode(&job_id)))?;
             let polled = tokio::select! {
-                _ = tokio::signal::ctrl_c() => return Ok(Some(EarlyStop::Interrupted)),
+                biased;
+                result = &mut ctrl_c => {
+                    result?;
+                    return Ok(Some(EarlyStop::Interrupted));
+                }
                 res = tokio::time::timeout(remaining, r.get(&path)) => res,
             };
             let raw = match polled {
@@ -418,9 +433,19 @@ async fn run_transfers_and_wait(
                 serde_json::from_value(raw).context("invalid media job response")?;
             if let Some(&(g_idx, i_idx)) = active.get(&job_id) {
                 let item = &mut groups[g_idx].items[i_idx];
-                apply_job_update(r, item, &job, &mut active, (g_idx, i_idx)).await?;
+                tokio::select! {
+                    biased;
+                    result = &mut ctrl_c => {
+                        result?;
+                        return Ok(Some(EarlyStop::Interrupted));
+                    }
+                    res = apply_job_update(r, item, &job, &mut active, (g_idx, i_idx)) => res?,
+                }
             }
         }
+    }
+    if ctrl_c.check()? {
+        return Ok(Some(EarlyStop::Interrupted));
     }
     Ok(None)
 }

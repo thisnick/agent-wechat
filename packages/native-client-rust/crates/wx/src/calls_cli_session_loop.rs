@@ -110,10 +110,10 @@ impl SessionWakeups {
     }
 }
 
-/// Run the session until a stop request, signal, idle timeout or control
-/// socket failure, which is the inner result. The caller returns an outer
-/// error at once, without its teardown; only resolving the media endpoint
-/// fails that way.
+/// Run the session until a stop request, signal, idle timeout, signal
+/// registration error or control socket failure, which is the inner result.
+/// The caller returns an outer error at once, without its teardown; only
+/// resolving the media endpoint fails that way.
 pub(super) async fn run_session_loop(
     env: &SessionEnv<'_>,
     control: &mut Control,
@@ -123,10 +123,30 @@ pub(super) async fn run_session_loop(
     stop: &mut SessionStop,
 ) -> Result<Result<()>> {
     let bus = env.bus;
+    let mut ctrl_c = match crate::ctrl_c::CtrlC::register() {
+        Ok(listener) => listener,
+        Err(err) => return Ok(Err(err.into())),
+    };
     let loop_result = loop {
+        match ctrl_c.check() {
+            Ok(true) => {
+                stop.reason = Some("sigint".into());
+                break Ok(());
+            }
+            Ok(false) => {}
+            Err(err) => break Err(err.into()),
+        }
         attach_connected_media(env, control, audio_io, state).await?;
         sync_media_tracks(control, audio_io, state);
         promote_waiting_offer(control, state).await;
+        match ctrl_c.check() {
+            Ok(true) => {
+                stop.reason = Some("sigint".into());
+                break Ok(());
+            }
+            Ok(false) => {}
+            Err(err) => break Err(err.into()),
+        }
 
         #[cfg(unix)]
         let term_fut = wakeups.sigterm.recv();
@@ -134,9 +154,14 @@ pub(super) async fn run_session_loop(
         let term_fut = std::future::pending::<Option<()>>();
 
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                stop.reason = Some("sigint".into());
-                break Ok(());
+            result = &mut ctrl_c => {
+                match result {
+                    Ok(()) => {
+                        stop.reason = Some("sigint".into());
+                        break Ok(());
+                    }
+                    Err(err) => break Err(err.into()),
+                }
             }
             _ = term_fut => {
                 stop.reason = Some("sigterm".into());

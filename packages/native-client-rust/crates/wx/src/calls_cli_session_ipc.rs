@@ -340,3 +340,71 @@ impl WaitMatch<'_> {
         None
     }
 }
+
+/// Stream NDJSON lines from a session IPC follower connection until EOF or
+/// Ctrl-C, keeping one registered Ctrl-C listener for the whole loop.
+pub(super) async fn follow_ipc_lines<R>(reader: R) -> Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let ctrl_c = crate::ctrl_c::CtrlC::register()?;
+    follow_ipc_lines_with(reader, ctrl_c, |line| {
+        println!("{line}");
+    })
+    .await
+}
+
+async fn follow_ipc_lines_with<R>(
+    reader: R,
+    mut ctrl_c: crate::ctrl_c::CtrlC,
+    mut emit: impl FnMut(&str),
+) -> Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    if ctrl_c.check()? {
+        return Ok(());
+    }
+    let mut lines = BufReader::new(reader).lines();
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut ctrl_c => {
+                result?;
+                break Ok(());
+            }
+            line = lines.next_line() => {
+                let Some(line) = line? else { break Ok(()); };
+                emit(&line);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn follow_ipc_lines_sees_sigint_delivered_while_emitting_line() {
+        let (mut writer, reader) = tokio::io::duplex(4096);
+        writer.write_all(b"first\nsecond\n").await.unwrap();
+        let (tx, _) = tokio::sync::broadcast::channel(4);
+        let ctrl_c =
+            crate::ctrl_c::CtrlC::from_future(crate::ctrl_c::simulated_sigint(tx.clone())).unwrap();
+
+        let mut emitted = Vec::new();
+        let tx_emit = tx.clone();
+        follow_ipc_lines_with(reader, ctrl_c, |line| {
+            emitted.push(line.to_owned());
+            // Deliver SIGINT inside the loop body, outside select!.
+            assert_eq!(tx_emit.receiver_count(), 1);
+            assert_eq!(tx_emit.send(()).unwrap(), 1);
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(emitted, vec!["first"]);
+        drop(writer);
+    }
+}
