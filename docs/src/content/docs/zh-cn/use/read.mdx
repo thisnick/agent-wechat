@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "b14fe27701ba"
+sourceHash: "dd6551ed6740"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -277,6 +277,8 @@ wx events watch --cursor-file ~/.cache/wx-events.cursor
 wx favorites list
 wx favorites list --type link --tag Work
 wx favorites get FAVORITE_ID
+wx favorites media FAVORITE_ID --output ./saved-photo.jpg
+wx favorites download FAVORITE_ID --output ./favorite.zip
 wx favorites tags list
 ```
 
@@ -286,15 +288,19 @@ wx favorites tags list
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"assetId":null,"quality":"original"}' \
+  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media-transfers"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 ```
 
 </TabItem>
 </Tabs>
 
-账号连接后、微信报告变更时，以及每次列出第一页时，守护进程都会在后台从微信读取收藏，因此列表可能比你的手机稍慢一步。收藏在详情到达前会显示 `status: "pending"`。附件会显示描述信息（名称、格式、大小），但暂时无法下载。
+账号连接后、微信报告变更时，以及每次列出第一页时，守护进程都会在后台从微信读取收藏，因此列表可能比你的手机稍慢一步。收藏在详情到达前会显示 `status: "pending"`。每个 `dataItems` 条目都带有 `dataId` 和 `htmlId`。在 CLI 中，使用 `wx favorites media` 查看或保存单个附件（收藏有多个附件时，传入 `--item DATA_ID`），使用 `wx favorites download` 将一个或多个收藏中的所有附件（包括笔记正文）下载为原始文件、ZIP 压缩包或目录。通过 HTTP API，可以经由 `/favorites/FAVORITE_ID/items/DATA_ID/media` 和 `/media-transfers` 列出并下载图片、视频、小视频、文件和笔记正文（`htmlId: "WeNoteHtmlFile"`，以 `text/html` 或 `text/markdown` 提供），然后轮询 `/media-jobs/JOB_ID`，并从 `/media/ASSET_ID/content` 读取已校验的字节（包括字节范围请求）。笔记正文会在详情到达后于后台预取；其他附件则在请求时下载，并在有 Profile 密钥时缓存到官方客户端 Profile 的收藏缓存中。
 
-### 添加、删除收藏并设置标签 \{#add-remove-and-tag-favorites}
+### 添加、编辑、删除收藏并设置标签 \{#add-edit-remove-and-tag-favorites}
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
