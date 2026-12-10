@@ -90,13 +90,16 @@ async function remoteState() {
   assert.equal(response.status, 200);
   return response.json();
 }
-// Sync batches the hub has received, for all its accounts, from its work
-// counts (`/wx-dev/counts`); the account event log doesn't record them.
-async function syncBatches() {
+// Sync and diagnostic counts for all accounts, from `/wx-dev/counts`;
+// the account event log no longer records these.
+async function syncCount(label) {
   const token = (await readFile(hub.ready.tokenFile, "utf8")).trim();
   const { sync } = await readCounts(hub.ready.endpoint, token);
   assert.ok(Array.isArray(sync), `counts without a sync list: ${JSON.stringify(sync)}`);
-  return countOf(sync, "syncBatch");
+  return countOf(sync, label);
+}
+async function syncBatches() {
+  return syncCount("syncBatch");
 }
 async function attach() {
   const token = (await readFile(hub.ready.tokenFile, "utf8")).trim();
@@ -791,13 +794,15 @@ try {
   }
 
   const controlCursor = streamA.events.at(-1).cursor;
-  const skipped = (events, matches) =>
-    events.some((event) => event.kind === "account.control_observed" && event.data.projection === "skipped" && matches(event.data.control));
+  const skippedBeforeStatus = await syncCount("controlObserved:skipped:status_notification");
   await control({ op: "status_notification", account: "personal", operation_id: 2 });
   await control({ op: "status_notification", account: "personal", operation_id: 11 });
   await waitFor("unhandled status controls are skipped as handled", async () => {
-    const events = (await a.events("personal", controlCursor, 200)).items;
-    return [2, 11].every((operation) => skipped(events, (item) => item.classification === "status_notification" && item.operationIds.includes(operation)));
+    const usage = await a.storageUsage("personal");
+    const hasLabels = [2, 11].every((operation) =>
+      usage.skippedControls.some((item) => item.classification === "status_notification" && JSON.parse(item.operationIds ?? "[]").includes(operation)),
+    );
+    return hasLabels && (await syncCount("controlObserved:skipped:status_notification")) >= skippedBeforeStatus + 2;
   });
   await waitFor("skipped status controls don't hold their batches", async () => (await a.account("personal")).pendingProjectionBatches === 0);
   await control({ op: "inbound", account: "personal", peer: "sim_mei", body: "Live message after skipped status controls" });
@@ -809,12 +814,18 @@ try {
       .origin,
     "live",
   );
+  const skippedBeforeUnknown = await syncCount("controlObserved:skipped:unknown_native_command");
   await control({ op: "unknown_sync", account: "personal" });
-  await waitFor("unknown command is skipped as handled", async () =>
-    skipped((await a.events("personal", controlCursor, 200)).items, (item) => item.commandId === 9999),
-  );
+  await waitFor("unknown command is skipped as handled", async () => {
+    const usage = await a.storageUsage("personal");
+    return (
+      usage.skippedControls.some((item) => item.commandId === 9999) &&
+      (await syncCount("controlObserved:skipped:unknown_native_command")) >= skippedBeforeUnknown + 1
+    );
+  });
   await waitFor("skipped unknown command doesn't hold its batch", async () => (await a.account("personal")).pendingProjectionBatches === 0);
   assert.ok(!(await a.events("personal", controlCursor, 200)).items.some((event) => event.kind === "projection.blocked"));
+  assert.ok(!(await a.events("personal", controlCursor, 200)).items.some((event) => event.kind === "account.control_observed"));
   await unsubscribe(streamA);
   await unsubscribe(streamB);
   const logout = await a.logout("personal", "logout-personal");

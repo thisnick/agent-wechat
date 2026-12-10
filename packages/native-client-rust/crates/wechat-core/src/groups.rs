@@ -855,10 +855,11 @@ impl Core {
                 self.store.append_event_once(
                     &op.account_id,
                     &format!("contact-mutation:{}:{receipt_count}", op.id),
-                    &crate::ContactsUpdatedEvent {
-                        contact_id: thread_id.clone(),
+                    &crate::ContactUpdatedEvent {
+                        action: Some(action_name(&attempt.action).to_owned()),
                         operation_id: Some(op.id.clone()),
-                        origin: "native_mutation".into(),
+                        origin: Some("native_mutation".into()),
+                        ..crate::ContactUpdatedEvent::of(thread_id)
                     },
                 )?;
                 return Ok(());

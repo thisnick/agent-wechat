@@ -73,11 +73,10 @@ event_kinds! {
     ThreadReadState = "thread.read-state", Consumer;
     /// A group's details, settings or members changed.
     GroupUpdated = "group.updated", Consumer;
-    /// A contact changed: an edit made here, a deletion, or a change from
-    /// WeChat Work contacts.
+    /// A contact changed: in a sync from WeChat (`source` is `remote_sync`),
+    /// by an edit made here (`operationId` is set), by a deletion, or in
+    /// WeChat Work contacts (`source` is `openim`).
     ContactUpdated = "contact.updated", Consumer;
-    /// A contact's record changed in a sync from WeChat.
-    ContactsUpdated = "contacts.updated", Consumer;
     /// A friend request arrived, changed or was answered.
     FriendRequestUpdated = "friend_request.updated", Consumer;
     /// The account's contact labels were fetched and saved again.
@@ -89,7 +88,8 @@ event_kinds! {
     AccountConnection = "account.connection", Consumer;
     /// The account's daemon settings were changed.
     AccountSettingsUpdated = "account.settings_updated", Consumer;
-    /// An operation moved to a new state.
+    /// An operation moved to a new state. A `metadata` operation (a contact,
+    /// avatar, label or group refresh or sync) announces only its final state.
     OperationUpdated = "operation.updated", Consumer;
     /// A send moved to a new state.
     SendUpdated = "send.updated", Consumer;
@@ -110,35 +110,10 @@ event_kinds! {
     MomentNoticeRemoved = "moment_notice.removed", Consumer;
     /// The persistent connection to WeChat connected or is reconnecting.
     AccountPush = "account.push", Diagnostic;
-    /// A sync command was examined and needed no change, or this build skips
-    /// it.
-    AccountControlObserved = "account.control_observed", Diagnostic;
     /// Sync commands could not be projected into the profile.
     ProjectionBlocked = "projection.blocked", Diagnostic;
     /// A group refresh is held because its details cannot be fetched.
     GroupRefreshBlocked = "group.refresh_blocked", Diagnostic;
-    /// Progress of a contact sync.
-    ContactsSync = "contacts.sync", Diagnostic;
-    /// Progress of a WeChat Work contact sync.
-    ContactsOpenimSync = "contacts.openim_sync", Diagnostic;
-    /// A WeChat Work contact detail job changed state.
-    ContactsOpenimJob = "contacts.openim_job", Diagnostic;
-    /// A contact lookup that keeps a remark current is retrying or was given
-    /// up.
-    ContactsLookup = "contacts.lookup", Diagnostic;
-    /// A saved attachment was checked against the profile and repaired if
-    /// needed.
-    MediaWritebackExamined = "media.writeback_examined", Diagnostic;
-    /// An automatic download was queued, or could not be.
-    MediaAutoDownload = "media.auto-download", Diagnostic;
-    /// The saved sign-in was written to the profile.
-    CredentialsProjected = "credentials.projected", Diagnostic;
-    /// The profile needs attention before it can be recovered.
-    ProfileRecoveryPending = "profile.recovery-pending", Diagnostic;
-    /// A profile database was converted to WAL journaling.
-    ProfileWalConversion = "profile.wal-conversion", Diagnostic;
-    /// A profile database was left in its journal mode.
-    ProfileWalConversionSkipped = "profile.wal-conversion-skipped", Diagnostic;
 }
 
 /// The typed payload of a consumer event kind.

@@ -282,7 +282,7 @@ impl Core {
             let run = self
                 .drain_contact_sync(account, fence, ContactSyncScene::Notified, notify)
                 .await;
-            self.sync_outcome(account, wechat_store::EventKind::ContactsSync, run)?;
+            self.sync_outcome(crate::SyncWork::ContactSyncFailed, run)?;
         } else if notification.is_openim_contact_notice() {
             let notify = u64::from(notification.selector);
             let run = self

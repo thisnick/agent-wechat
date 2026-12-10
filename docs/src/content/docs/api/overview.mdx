@@ -92,10 +92,10 @@ A Moments notice (a like, comment, reply or mention on your posts or comments) a
 | `message.committed`, `message.updated`, `message.recalled` | A message was saved, changed or recalled | Fetch the message by `messageId` when there is one. A `change` of `file_upload_removed` means the message is gone |
 | `thread.updated`, `thread.read-state` | A chat's list entry or read state changed | Re-read the chat by `threadId` |
 | `group.updated` | A group's details or members changed | Re-read the group by `groupId` |
-| `contact.updated`, `contacts.updated`, `contacts.labels.updated` | A contact or the label list changed | Re-read the contact by `contactId` when it is set, or the labels |
+| `contact.updated`, `contacts.labels.updated` | A contact or the label list changed | Re-read the contact by `contactId` when it is set, or the labels |
 | `friend_request.updated` | A friend request arrived or changed | Re-read the friend requests |
 | `account.updated`, `account.connection`, `account.settings_updated` | Sign-in, connection or daemon settings changed | Re-read the account |
-| `operation.updated`, `send.updated`, `job.updated`, `media.ready` | An operation, send or media job moved on, or an attachment became readable | Read it by `id` or `assetId` |
+| `operation.updated`, `send.updated`, `job.updated`, `media.ready` | An operation, send or media job moved on, or an attachment became readable (a contact, avatar, label or group refresh or sync announces only its final state) | Read it by `id` or `assetId` |
 | `favorites.sync`, `sticker-collections.changed`, `metadata.changed` | Favorites, stickers or fetched contact and group details were saved | Re-read what changed |
 | `moment_notice.committed`, `moment_notice.removed` | A Moments notice was saved or removed | Use the notice in `data` |
 

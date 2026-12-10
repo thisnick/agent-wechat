@@ -247,11 +247,15 @@ impl Core {
         }
         self.account_state(account)?;
         let (tx, rx) = tokio::sync::oneshot::channel::<String>();
-        let op = self.start_operation(account, "metadata", move |core, account| async move {
-            let operation = rx.await.context(codes::METADATA_OPERATION_INTERRUPTED)?;
-            let _guard = core.lock_account(&account).await?;
-            blocking(move || core.run_metadata(&account, &operation, action)).await
-        })?;
+        let op = self.start_operation(
+            account,
+            wechat_store::OperationKind::Metadata,
+            move |core, account| async move {
+                let operation = rx.await.context(codes::METADATA_OPERATION_INTERRUPTED)?;
+                let _guard = core.lock_account(&account).await?;
+                blocking(move || core.run_metadata(&account, &operation, action)).await
+            },
+        )?;
         let _ = tx.send(op.id.clone());
         Ok(op)
     }
@@ -327,11 +331,10 @@ impl Core {
             let projection = match self.contact_record_projection(account, target, record, path) {
                 Ok(projection) => projection,
                 Err(error) if codes::INVALID_CONTACT_RECORD.is_in(&error) => {
-                    self.store.append_event_once(
-                        account,
-                        &format!("contact-record-unreadable:{id}:{}", record.username),
-                        &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"classification":"contact_record_unreadable","contactId":record.username})),
-                    )?;
+                    self.count_sync(crate::SyncWork::ControlObserved {
+                        projection: crate::ControlProjection::Unreadable,
+                        classification: "contact_record_unreadable",
+                    });
                     unreadable.push(record.username.clone());
                     return Ok(());
                 }

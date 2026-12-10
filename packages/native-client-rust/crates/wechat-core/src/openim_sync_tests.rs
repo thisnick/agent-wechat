@@ -535,8 +535,15 @@ async fn a_failed_notified_contact_drain_is_recorded_and_the_push_session_goes_o
     core.on_push_notice("one", Box::new(UnusedPush), &fence, notice)
         .await
         .unwrap();
-    let failed = store.events("one", 0, 200).unwrap();
-    assert!(failed
+    // Counted, not logged as an event.
+    let failed = core
+        .sync_counts()
+        .get(&crate::SyncWork::ContactSyncFailed)
+        .copied();
+    assert_eq!(failed, Some(1));
+    assert!(!store
+        .events("one", 0, 200)
+        .unwrap()
         .iter()
-        .any(|e| e.kind == "contacts.sync" && e.data["state"] == "failed"));
+        .any(|e| e.kind == "contacts.sync"));
 }

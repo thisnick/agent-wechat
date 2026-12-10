@@ -168,11 +168,13 @@ fn automatic_voice_queue_survives_restart_and_cancelled_jobs_are_not_restarted()
         )
         .unwrap();
     assert_eq!(core.admit_received_media("one").unwrap(), 1);
-    assert!(reopened
-        .events("one", 0, 100)
-        .unwrap()
-        .iter()
-        .any(|event| event.kind == "media.auto-download" && event.data["kind"] == "voice"));
+    assert_eq!(
+        core.sync_counts()
+            .get(&crate::SyncWork::AutoDownloadAdmitted)
+            .copied(),
+        Some(1)
+    );
+    assert!(reopened.queued_media_jobs("one").unwrap().is_empty());
     assert_eq!(
         reopened.media_job("one", "cancelled-voice").unwrap().state,
         "cancelled"
@@ -323,11 +325,12 @@ fn malformed_voice_metadata_does_not_block_projection_or_create_network_work() {
         .unwrap()
         .is_empty());
     assert!(store.runtime("one", "bad-voice").unwrap().is_some());
-    assert!(store
-        .events("one", 0, 200)
-        .unwrap()
-        .iter()
-        .any(|event| event.kind == "media.auto-download" && event.data["state"] == "unavailable"));
+    assert_eq!(
+        core.sync_counts()
+            .get(&crate::SyncWork::AutoDownloadUnavailable)
+            .copied(),
+        Some(1)
+    );
 }
 #[test]
 fn streaming_voice_updates_in_place_from_endflag_zero_to_one_and_queues_on_completion() {
@@ -387,7 +390,9 @@ fn streaming_voice_updates_in_place_from_endflag_zero_to_one_and_queues_on_compl
     assert_eq!(asset.advertised_byte_length, Some(18432));
     let events = store.events("one", 0, 200).unwrap();
     assert!(events.iter().any(|e| e.kind == "message.committed"));
-    assert!(events.iter().any(|e| e.kind == "message.updated"));
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "message.updated" && e.data["change"] == "voice_note_finished"));
 
     // Crash-recovery replay of the finalized receipt after message_0.db was updated
     // (with receipt missing but voice-updated marker present) must still succeed

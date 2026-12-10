@@ -91,14 +91,7 @@ impl Core {
                 Err(_) => {
                     self.store
                         .put_runtime(&account.id, "profile-recovery-pending", b"1")?;
-                    self.store.append_event_once(
-                        &account.id,
-                        "profile-recovery-pending",
-                        &wechat_store::Diagnostic::new(
-                            wechat_store::EventKind::ProfileRecoveryPending,
-                            json!({"reason":"profile_recovery_requires_attention"}),
-                        ),
-                    )?;
+                    self.count_sync(crate::SyncWork::ProfileRecoveryPending);
                 }
             }
         }
@@ -110,9 +103,10 @@ impl Core {
     /// imported official profiles keep whatever mode their client chose. This
     /// runs from startup recovery, before any worker, reader or projection opens
     /// the profile, and only while the account lock is held. Failures never
-    /// stop the account: they are logged and retried on the next start.
+    /// stop the account: they are counted in `/wx-dev/counts` and retried on
+    /// the next start.
     fn convert_created_profile_to_wal(&self, account: &str) {
-        let result = (|| -> Result<Value> {
+        let result = (|| -> Result<wechat_profile::WalConversionReport> {
             let Some(gate) = self.gate(account)?.try_lock() else {
                 bail!(codes::ACCOUNT_BUSY);
             };
@@ -120,41 +114,19 @@ impl Core {
             let options = self.write_options(account, "managed-wal-conversion")?;
             let report = wechat_profile::convert_profile_to_wal(&location, &keys, &options)?;
             drop(gate);
-            Ok(report.into())
+            Ok(report)
         })();
         match result {
             Ok(report) => {
-                let changed = report["converted"].as_u64().unwrap_or(0) > 0
-                    || report["skipped"].as_array().is_some_and(|s| !s.is_empty());
-                if changed {
-                    // A database that stays skipped (for example, missing) would
-                    // otherwise repeat the same event on every start.
-                    let digest = serde_json::to_vec(&report)
-                        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
-                        .unwrap_or_default();
-                    let _ = self.store.append_event_once(
-                        account,
-                        &format!("profile-wal-conversion:{digest}"),
-                        &wechat_store::Diagnostic::new(
-                            wechat_store::EventKind::ProfileWalConversion,
-                            report.clone(),
-                        ),
-                    );
+                if !report.converted.is_empty() {
+                    self.count_sync(crate::SyncWork::ProfileWalConverted);
+                }
+                if !report.skipped.is_empty() {
+                    self.count_sync(crate::SyncWork::ProfileWalConversionSkipped);
                 }
             }
-            Err(error) => {
-                // Events are the daemon's only account log; a no-op pass stays
-                // silent, and each distinct failure reason is recorded once.
-                let reason = error.to_string();
-                let digest = format!("{:x}", Sha256::digest(reason.as_bytes()));
-                let _ = self.store.append_event_once(
-                    account,
-                    &format!("profile-wal-conversion-skipped:{digest}"),
-                    &wechat_store::Diagnostic::new(
-                        wechat_store::EventKind::ProfileWalConversionSkipped,
-                        json!({"reason":reason}),
-                    ),
-                );
+            Err(_) => {
+                self.count_sync(crate::SyncWork::ProfileWalConversionSkipped);
             }
         }
     }
@@ -416,13 +388,8 @@ mod tests {
                 .unwrap();
         }
     }
-    fn conversion_events(store: &Store) -> usize {
-        store
-            .events("one", 0, 200)
-            .unwrap()
-            .iter()
-            .filter(|e| e.kind == "profile.wal-conversion")
-            .count()
+    fn wal_count(core: &Core, work: crate::SyncWork) -> u64 {
+        core.sync_counts().get(&work).copied().unwrap_or(0)
     }
 
     async fn created_profile() -> (tempfile::TempDir, Arc<Core>, Arc<Store>) {
@@ -458,7 +425,7 @@ mod tests {
         // Startup recovery runs before workers.
         core.recover_managed_profiles().unwrap();
         assert!(modes(&location, &keys).iter().all(|m| m == "wal"));
-        assert_eq!(conversion_events(&store), 1);
+        assert_eq!(wal_count(&core, crate::SyncWork::ProfileWalConverted), 1);
         let (_, timing) = core
             .read_timed("one", |view| {
                 view.catalog_page("one", "threads", None, &Default::default())
@@ -467,8 +434,9 @@ mod tests {
             .unwrap();
         assert!(timing.parallel);
         core.recover_managed_profiles().unwrap();
-        assert_eq!(conversion_events(&store), 1);
+        assert_eq!(wal_count(&core, crate::SyncWork::ProfileWalConverted), 1);
         assert!(modes(&location, &keys).iter().all(|m| m == "wal"));
+        assert!(store.events("one", 0, 200).unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -517,30 +485,14 @@ mod tests {
         core.recover_managed_profiles().unwrap();
         core.recover_managed_profiles().unwrap();
         assert!(modes(&location, &keys).iter().all(|m| m == "delete"));
-        let skipped = store
-            .runtime_prefix("one", "event:profile-wal-conversion-skipped:", 10)
-            .unwrap();
-        let expected_key = format!(
-            "event:profile-wal-conversion-skipped:{:x}",
-            Sha256::digest(b"account_busy")
-        );
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].0, expected_key);
-        assert!(matches!(
-            wechat_store::runtime_keys::runtime_kind(&skipped[0].0),
-            wechat_store::runtime_keys::RuntimeLookup::Kind(_)
-        ));
         assert_eq!(
-            store
-                .events("one", 0, 200)
-                .unwrap()
-                .iter()
-                .filter(|e| e.kind == "profile.wal-conversion-skipped")
-                .count(),
-            1
+            wal_count(&core, crate::SyncWork::ProfileWalConversionSkipped),
+            2
         );
+        assert!(store.events("one", 0, 200).unwrap().is_empty());
         drop(guard);
         core.recover_managed_profiles().unwrap();
         assert!(modes(&location, &keys).iter().all(|m| m == "wal"));
+        assert_eq!(wal_count(&core, crate::SyncWork::ProfileWalConverted), 1);
     }
 }

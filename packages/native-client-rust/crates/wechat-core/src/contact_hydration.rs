@@ -3,7 +3,7 @@
 //! nothing and doesn't settle the contact. Metadata refresh, the catalog
 //! sync, the remark lookups and the friend profile backfill read the answer
 //! from here.
-use super::contact_remarks::{LookupFailure, MAX_ATTEMPTS};
+use super::contact_remarks::MAX_ATTEMPTS;
 use super::*;
 use anyhow::ensure;
 use std::collections::BTreeMap;
@@ -164,14 +164,9 @@ impl Core {
                 .vault
                 .seal(account, &key, &serde_json::to_vec(&passes)?)?,
         )?;
-        for name in &given_up {
-            let data = json!({"contactId":name,"state":"dropped","reason":LookupFailure::RecordUnreadable,
-                "attempts":MAX_ATTEMPTS,"released":false,"error":null,"source":"catalog"});
-            self.store.append_event_once(
-                account,
-                &format!("catalog-unreadable:{id}:{name}"),
-                &wechat_store::Diagnostic::new(wechat_store::EventKind::ContactsLookup, data),
-            )?;
+        // Counted like a remark lookup that gives up; not in the event log.
+        for _ in &given_up {
+            self.count_sync(crate::SyncWork::ContactLookupDropped);
         }
         Ok(given_up.len())
     }

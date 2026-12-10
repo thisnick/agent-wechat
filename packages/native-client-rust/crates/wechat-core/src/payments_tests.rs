@@ -204,6 +204,7 @@ fn a_receipt_settles_the_request_and_both_messages_share_its_status() {
     let changed = updates(&store);
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["messageId"], by_server(&core, "peer", 11)["id"]);
+    assert_eq!(changed[0]["change"], "payment_status_changed");
     // The receipt message is announced before the update of the request it
     // settles, and its command's receipt is written after both.
     let events = store.events("one", 0, 200).unwrap();

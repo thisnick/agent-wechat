@@ -341,6 +341,11 @@ impl Store {
                 params![thread, server],
                 marker,
             )?;
+            // The event commits with the marker, before the profile row is
+            // rewritten. That is not early: reads overlay a pending marker
+            // (`observe_profile_recall` in wechat-core), so the message and its
+            // chat preview already read as recalled (wechat-core's
+            // `incoming_recall_tests` keeps a failed rewrite pending and checks it).
             if first_confirmation {
                 let data = MessageRecalledEvent {
                     message_id: result.message_id.clone(),

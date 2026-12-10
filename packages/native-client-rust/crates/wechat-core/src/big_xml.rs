@@ -340,7 +340,7 @@ impl Core {
             account,
             &format!("message-expanded:{}", job.message_id),
             &crate::MessageUpdatedEvent {
-                change: None,
+                change: Some(crate::MessageChange::ChatHistoryExpanded),
                 direction: crate::MessageDirection::of(job.outgoing),
                 message_id: job.message_id.clone(),
                 origin: job.origin.clone(),
@@ -1039,13 +1039,12 @@ mod tests {
         // Retry succeeds and emits message.updated.
         assert_eq!(core.refresh_big_xml("one", true).unwrap(), 1);
         let events = core.store.events("one", 0, 50).unwrap();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|e| e.kind == "message.updated")
-                .count(),
-            1
-        );
+        let updated: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == "message.updated")
+            .collect();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].data["change"], "chat_history_expanded");
         let msg = &core.messages("one", ROOM, Some(10), None).unwrap()["items"][0];
         assert_eq!(msg["appMessageType"], 19);
         assert!(msg["body"].as_str().unwrap().contains("Full message one"));

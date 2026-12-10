@@ -1,6 +1,7 @@
 import {
   NativeApiError,
   NativeWeChatClient,
+  isEventKind,
   isNativeTombstone,
   type NativeContact,
   type NativeGroup,
@@ -80,9 +81,17 @@ const initial = (): SessionState => ({
   error: null,
   capabilities: {},
 });
+/**
+ * A `contact.updated` that changes chat-list details rather than a contact card a
+ * person edited: a contact record from a sync with WeChat (a contact sync sends
+ * many) or a mute set on a contact's chat.
+ */
+export function isContactListChange(event: NativeEvent): boolean {
+  return isEventKind(event, "contact.updated") && (event.data.source === "remote_sync" || event.data.origin === "native_mutation");
+}
 function isSignOut(event: NativeEvent): boolean {
   return (
-    ["account.updated", "account.connection", "auth.updated", "account.push"].includes(event.kind) &&
+    ["account.updated", "account.connection", "account.push"].includes(event.kind) &&
     (event.data.authentication === "logged_out" ||
       event.data.authenticated === false ||
       event.data.state === "auth_required" ||
@@ -551,9 +560,8 @@ export class HubSession {
                 else this.histories.clear(account);
               } else if (
                 !(saved.signedOut && isSignOut(event)) &&
-                !["sync.completed", "thread.read", "thread.read-state", "group.updated", "thread.updated", "contacts.updated", "metadata.changed"].includes(
-                  event.kind,
-                )
+                !["thread.read-state", "group.updated", "thread.updated", "metadata.changed"].includes(event.kind) &&
+                !isContactListChange(event)
               )
                 await this.consume(event, account, generation);
               if (!this.current(account, generation)) return;
@@ -1113,7 +1121,7 @@ export class HubSession {
       this.signedOut(account, event.cursor);
       return;
     }
-    if ((event.kind === "contact.updated" || event.kind === "contacts.updated") && typeof event.data.contactId === "string") {
+    if (event.kind === "contact.updated" && typeof event.data.contactId === "string") {
       const id = event.data.contactId;
       this.contactQueries.invalidate(account, id);
     }
@@ -1142,7 +1150,7 @@ export class HubSession {
       }
     } else if (event.kind === "send.updated" && typeof event.data.id === "string") {
       await this.acceptReceipt(await this.client.send(account, event.data.id), account, generation);
-    } else if (["thread.read", "thread.read-state"].includes(event.kind)) {
+    } else if (event.kind === "thread.read-state") {
       if (typeof event.data.threadId === "string") await this.refreshThread(account, event.data.threadId, generation);
       else await this.refresh(account, generation, false);
     } else if (["thread.updated", "group.updated"].includes(event.kind)) {
@@ -1155,16 +1163,14 @@ export class HubSession {
             ? event.data.threadId
             : undefined,
       );
-    } else if (["account.updated", "account.connection", "auth.updated"].includes(event.kind)) {
+    } else if (["account.updated", "account.connection"].includes(event.kind)) {
       await this.accounts();
-    } else if (event.kind === "contacts.updated" && event.data.origin === "contact_sync") {
+    } else if (isContactListChange(event) && event.data.origin === "contact_sync") {
       void this.refreshConversations(account, true).catch((error) => {
         if (this.current(account, generation)) this.publish({ error: readableError(error) });
       });
-    } else if (["contact.updated", "contacts.updated"].includes(event.kind) || (event.kind === "metadata.changed" && event.data.kind !== "avatar")) {
+    } else if (event.kind === "contact.updated" || (event.kind === "metadata.changed" && event.data.kind !== "avatar")) {
       await this.refreshConversations(account, true);
-    } else if (event.kind === "sync.completed") {
-      await this.refreshConversations(account);
     }
     // Push hints and control diagnostics carry no conversation content.
   }
@@ -1207,7 +1213,8 @@ export class HubSession {
         })) {
           if (signal.aborted || !this.current(account, generation)) return;
           const metadataOnly =
-            ["thread.updated", "group.updated", "contacts.updated", "sync.completed"].includes(event.kind) ||
+            ["thread.updated", "group.updated"].includes(event.kind) ||
+            isContactListChange(event) ||
             (event.kind === "metadata.changed" && event.data.kind !== "avatar");
           const applied = this.consume(event, account, generation);
           if (metadataOnly) {
@@ -1220,19 +1227,7 @@ export class HubSession {
           if (this.current(account, generation)) {
             this.cursor = event.cursor;
             if (metadataOnly) continue;
-            if (
-              [
-                "message.committed",
-                "message.updated",
-                "message.recalled",
-                "group.updated",
-                "sync.completed",
-                "contacts.updated",
-                "metadata.changed",
-                "thread.read",
-                "thread.read-state",
-              ].includes(event.kind)
-            )
+            if (["message.committed", "message.updated", "message.recalled", "group.updated", "metadata.changed", "thread.read-state"].includes(event.kind))
               this.persist();
             else void this.cache?.checkpoint(account, this.cursor);
           }

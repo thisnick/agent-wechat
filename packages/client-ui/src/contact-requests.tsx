@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { isNativeTombstone, type NativeContactRequest, type NativeContactSearch } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
-import { readableError } from "./session.ts";
+import { isContactListChange, readableError } from "./session.ts";
 import { HubAvatar } from "./avatars.tsx";
 import type { ContactCardSummary } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
@@ -69,7 +69,8 @@ export function useContactRequests(connection: Connection, account: string) {
   }, [connection, account, revision]);
   useEffect(() => {
     const off = connection.session.onEvent((event, a) => {
-      if (a === account && ["friend_request.updated", "contact.updated"].includes(event.kind)) refresh();
+      const change = event.kind === "friend_request.updated" || (event.kind === "contact.updated" && !isContactListChange(event));
+      if (a === account && change) refresh();
     });
     const gap = connection.session.onEventGap((a) => {
       if (a === account) refresh();

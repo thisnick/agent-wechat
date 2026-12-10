@@ -350,6 +350,16 @@ fn direct_mute_and_unmute_preserve_other_flags_and_share_one_attempt_receipts() 
             flag(&core),
             (baseline & !0x200) | if muted { 0x200 } else { 0 }
         );
+        // A mute on a contact's chat is announced as a change of that contact.
+        let events = core.store.events("one", 0, 200).unwrap();
+        let announced = events
+            .iter()
+            .rfind(|event| event.data["operationId"] == operation.id.as_str())
+            .unwrap();
+        assert_eq!(announced.kind, "contact.updated");
+        assert_eq!(announced.data["contactId"], "peer");
+        assert_eq!(announced.data["action"], "mute");
+        assert_eq!(announced.data["origin"], "native_mutation");
         let (again, new) = core.admit_group("one", action, key).unwrap();
         assert!(!new);
         assert_eq!(again.id, operation.id);

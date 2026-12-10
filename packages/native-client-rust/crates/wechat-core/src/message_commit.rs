@@ -32,11 +32,30 @@ fn updated(
     }
 }
 
-/// The event's once-only key for `change` of message `id`.
-fn change_key(change: MessageChange, id: &str) -> String {
-    match change {
-        MessageChange::FileUploadCompleted => format!("upload-completed:{id}"),
-        MessageChange::FileUploadRemoved => format!("upload-removed:{id}"),
+/// How an upload notice changed, announced by `announce_change`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum UploadChange {
+    /// The notice became the file it announced.
+    Completed,
+    /// The notice was deleted.
+    Removed,
+}
+
+impl UploadChange {
+    /// The `change` the event reports.
+    fn change(self) -> MessageChange {
+        match self {
+            Self::Completed => MessageChange::FileUploadCompleted,
+            Self::Removed => MessageChange::FileUploadRemoved,
+        }
+    }
+
+    /// The event's once-only key for this change of message `id`.
+    fn key(self, id: &str) -> String {
+        match self {
+            Self::Completed => format!("upload-completed:{id}"),
+            Self::Removed => format!("upload-removed:{id}"),
+        }
     }
 }
 
@@ -74,10 +93,10 @@ impl Core {
         step: SyncStep<'_>,
         message: &AddMessage,
         id: &str,
-        change: MessageChange,
+        change: UploadChange,
     ) -> Result<()> {
-        let data = updated(id, message, step.origin, Some(change));
-        let key = change_key(change, id);
+        let data = updated(id, message, step.origin, Some(change.change()));
+        let key = change.key(id);
         let (account, receipt) = (step.account, step.receipt);
         self.store
             .append_event_once_and_put(account, &key, &data, receipt, b"1")?;
@@ -91,10 +110,10 @@ impl Core {
         step: SyncStep<'_>,
         message: &AddMessage,
         id: &str,
-        change: MessageChange,
+        change: UploadChange,
     ) -> Result<()> {
-        let data = updated(id, message, step.origin, Some(change));
-        let key = change_key(change, id);
+        let data = updated(id, message, step.origin, Some(change.change()));
+        let key = change.key(id);
         self.store.append_event_once(step.account, &key, &data)?;
         Ok(())
     }
@@ -138,7 +157,11 @@ impl Core {
             if voice_updated {
                 let version = crate::media::digest(&message.content);
                 let key = format!("voice-updated:{id}:{version}");
-                let data = updated(id, message, origin, None);
+                // A streaming note can be updated before it ends, or ended by
+                // a cancel; only a complete one is announced as finished.
+                let change = voice_finished(&message.content, &message.peer)
+                    .then_some(MessageChange::VoiceNoteFinished);
+                let data = updated(id, message, origin, change);
                 self.store.append_event_once(account, &key, &data)?;
             }
         }
@@ -147,5 +170,35 @@ impl Core {
             self.record_payment_message(account, message, sender, payment, own, receipt, origin)?;
         }
         self.store.put_runtime(account, receipt, b"1")
+    }
+}
+
+/// Whether an incoming voice note is complete: neither still being recorded
+/// (`endflag` 0) nor cancelled.
+fn voice_finished(content: &[u8], peer: &str) -> bool {
+    std::str::from_utf8(content)
+        .ok()
+        .and_then(|text| crate::media::voice::parse_voice_xml(text, Some(peer)))
+        .is_some_and(|voice| voice.end_flag != Some(0) && voice.cancel_flag != Some(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::voice_finished;
+
+    #[test]
+    fn only_a_complete_voice_note_is_finished() {
+        let note =
+            |attrs: &str| format!("<msg><voicemsg voiceformat='4' length='6000' {attrs}/></msg>");
+        // A later chunk of a note still being recorded, and a cancelled one,
+        // update the row but have not finished.
+        assert!(!voice_finished(note("endflag='0'").as_bytes(), "peer"));
+        assert!(!voice_finished(
+            note("endflag='1' cancelflag='1'").as_bytes(),
+            "peer"
+        ));
+        assert!(voice_finished(note("endflag='1'").as_bytes(), "peer"));
+        assert!(voice_finished(note("").as_bytes(), "peer"));
+        assert!(!voice_finished(b"not a voice note", "peer"));
     }
 }

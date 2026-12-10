@@ -168,6 +168,17 @@ const fn event(prefix: &'static str, max_key: usize) -> RuntimeKind {
         "Once-only event receipt.",
     )
 }
+/// A once-only event receipt from earlier releases; no longer written.
+const fn retired_event(prefix: &'static str, max_key: usize) -> RuntimeKind {
+    kind(
+        prefix,
+        Tail::Text,
+        max_key,
+        R30,
+        Growth::PerTraffic,
+        "Once-only event receipt from earlier releases; no longer written.",
+    )
+}
 
 /// Every kind of runtime note. Order doesn't matter: a key belongs to the kind
 /// with the longest matching prefix whose tail fits.
@@ -303,8 +314,8 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("call-media-diagnostic:", Tail::Text, CALL, R7, Growth::PerTraffic, "Media diagnostics of a call."),
     kind("call-media-error:", Tail::Text, CALL, R7, Growth::PerTraffic, "Media error of a call."),
     // Once-only event receipts.
-    event("event:auto-media-job:", 22 + ID),
-    event("event:auto-media-unavailable:", MESSAGE),
+    retired_event("event:auto-media-job:", 22 + ID),
+    retired_event("event:auto-media-unavailable:", MESSAGE),
     event("event:blocked:", 14 + RECEIPT),
     event("event:blocked-v2:", 17 + RECEIPT),
     event("event:contact:", 14 + RECEIPT),
@@ -314,9 +325,10 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:contact-mutation-event:", 29 + ID),
     event("event:contact-pin:", 18 + RECEIPT_USER),
     event("event:contact-pin-event:", 24 + RECEIPT),
-    event("event:control-no-local-effect:", 30 + RECEIPT),
-    event("event:control-observed:", 23 + RECEIPT),
-    event("event:control-skipped:", 22 + RECEIPT),
+    retired_event("event:contact-record-unreadable:", 32 + RECEIPT_USER),
+    retired_event("event:control-no-local-effect:", 30 + RECEIPT),
+    retired_event("event:control-observed:", 23 + RECEIPT),
+    retired_event("event:control-skipped:", 22 + RECEIPT),
     event("event:friend-attention:", 23 + RECEIPT + 72),
     event("event:friend-message-event:", 27 + RECEIPT),
     event("event:group-detail:", 19 + ID),
@@ -336,16 +348,16 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:payment-updated:", 22 + RECEIPT + 1 + MESSAGE),
     event("event:push:", 64),
     event("event:read-thread:", 18 + 64),
-    event("event:received:", 15 + RECEIPT),
+    retired_event("event:received:", 15 + RECEIPT),
     event("event:remote-thread-read:", 25 + RECEIPT),
     event("event:thread-pin:", 17 + ID),
     event("event:upload-completed:", 23 + MESSAGE),
     event("event:upload-removed:", 21 + MESSAGE),
     event("event:voice-updated:", MESSAGE + 72),
     event("event:worker:", 128),
-    singleton("event:profile-recovery-pending", "Once-only event: profile recovery is pending."),
-    kind("event:profile-wal-conversion:", Tail::Sha256, 29 + 64, KEEP, Growth::Singleton, "Once-only event per distinct profile WAL conversion report; a few per account."),
-    kind("event:profile-wal-conversion-skipped:", Tail::Sha256, 37 + 64, R30, Growth::PerTraffic, "Once-only event per distinct skipped WAL conversion error, hashed to bound the key."),
+    singleton("event:profile-recovery-pending", "Once-only event receipt from earlier releases; no longer written."),
+    kind("event:profile-wal-conversion:", Tail::Sha256, 29 + 64, KEEP, Growth::Singleton, "Once-only event receipt from earlier releases; no longer written."),
+    kind("event:profile-wal-conversion-skipped:", Tail::Sha256, 37 + 64, R30, Growth::PerTraffic, "Once-only event receipt from earlier releases; no longer written."),
 ];
 
 /// Where a key belongs.

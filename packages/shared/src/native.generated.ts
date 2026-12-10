@@ -5264,9 +5264,10 @@ publishedAt?: string,
  * players are left out.
  */
 markdown: string, };
-export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "contacts.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "account.control_observed" | "projection.blocked" | "group.refresh_blocked" | "contacts.sync" | "contacts.openim_sync" | "contacts.openim_job" | "contacts.lookup" | "media.writeback_examined" | "media.auto-download" | "credentials.projected" | "profile.recovery-pending" | "profile.wal-conversion" | "profile.wal-conversion-skipped";
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
-export type MessageChange = "file_upload_completed" | "file_upload_removed";
+export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
+export type ContactChangeSource = "remote_sync" | "openim";
 export type ThreadReadEffect = {
 /**
  * When the chat was last marked read, as Unix seconds.
@@ -5541,8 +5542,8 @@ remoteOutcome?: string,
 source: string, };
 export type ContactUpdatedEvent = {
 /**
- * The change an operation made, such as `update_remark`, when an operation made it.
- * Omitted otherwise.
+ * The change an operation made, such as `update_remark` or `mute`, when an operation made
+ * it. Omitted otherwise.
  */
 action?: string,
 /**
@@ -5554,8 +5555,9 @@ contactId: string | null,
  */
 operationId?: string,
 /**
- * How the change arrived, such as `live` or `catchup`, when it came from WeChat. Omitted
- * otherwise.
+ * How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat,
+ * `native_mutation` for a mute set here, `lookup` when a lookup that gave up released the
+ * contact's saved settings. Omitted for other edits made here.
  */
 origin?: string,
 /**
@@ -5564,28 +5566,14 @@ origin?: string,
  */
 relationship?: string,
 /**
- * ID of a friend request the operation recorded, for an operation. Null when it recorded
- * none; omitted for other changes.
+ * ID of a friend request the operation recorded, for an edit operation such as
+ * `update_remark`. Null when it recorded none; omitted for other changes.
  */
 requestId?: string | null,
 /**
- * `openim` for a WeChat Work contact change. Omitted otherwise.
+ * Where the change came from, for a change WeChat sent. Omitted otherwise.
  */
-source?: string, };
-export type ContactsUpdatedEvent = {
-/**
- * ID of the contact.
- */
-contactId: string,
-/**
- * ID of the operation that changed the contact, when one did. Omitted otherwise.
- */
-operationId?: string,
-/**
- * How the change arrived, such as `live`, `catchup`, `contact_sync` or `native_mutation`,
- * or `lookup` when a lookup that gave up released the contact's saved settings.
- */
-origin: string, };
+source?: ContactChangeSource, };
 export type FriendRequestUpdatedEvent = {
 /**
  * The change an operation made, such as `accept_friend`, when an operation made it.
@@ -5826,7 +5814,6 @@ export type NativeEventDataMap = {
   "thread.read-state": ThreadReadStateEvent;
   "group.updated": GroupUpdatedEvent;
   "contact.updated": ContactUpdatedEvent;
-  "contacts.updated": ContactsUpdatedEvent;
   "friend_request.updated": FriendRequestUpdatedEvent;
   "contacts.labels.updated": ContactLabelsUpdatedEvent;
   "account.updated": AccountUpdatedEvent;
@@ -5851,6 +5838,6 @@ export type NativeEventOf<K extends NativeConsumerEventKind> = Omit<NativeEvent,
 /** A `NativeEvent` of a kind this SDK knows, which narrows on `kind`. */
 export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K> }[NativeConsumerEventKind] | (Omit<NativeEvent, "kind"> & { kind: NativeDiagnosticEventKind });
 /** Every consumer event kind. */
-export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "contacts.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
+export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
 /** Every diagnostic event kind. */
-export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "account.control_observed", "projection.blocked", "group.refresh_blocked", "contacts.sync", "contacts.openim_sync", "contacts.openim_job", "contacts.lookup", "media.writeback_examined", "media.auto-download", "credentials.projected", "profile.recovery-pending", "profile.wal-conversion", "profile.wal-conversion-skipped"] as const;
+export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "projection.blocked", "group.refresh_blocked"] as const;

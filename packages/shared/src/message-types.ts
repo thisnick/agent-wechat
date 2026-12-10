@@ -1,4 +1,4 @@
-import type { NativeMessage } from "./native.generated.js";
+import type { MessageChange, NativeMessage } from "./native.generated.js";
 
 /** Named WeChat message `type` codes shared across UI and SDK helpers. */
 export const WECHAT_MESSAGE_TYPE = {
@@ -73,4 +73,10 @@ export const NATIVE_MESSAGE_CHANGE = {
   FILE_UPLOAD_COMPLETED: "file_upload_completed",
   /** An upload notice was deleted because its file was already saved or recalled; the message no longer exists. */
   FILE_UPLOAD_REMOVED: "file_upload_removed",
-} as const;
+  /** A transfer or red packet changed status, such as accepted, refused or expired. */
+  PAYMENT_STATUS_CHANGED: "payment_status_changed",
+  /** A voice note that was still being recorded finished. */
+  VOICE_NOTE_FINISHED: "voice_note_finished",
+  /** A forwarded chat history's full content was fetched and saved. */
+  CHAT_HISTORY_EXPANDED: "chat_history_expanded",
+} as const satisfies Record<string, MessageChange>;
