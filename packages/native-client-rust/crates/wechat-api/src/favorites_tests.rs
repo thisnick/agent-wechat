@@ -1,5 +1,5 @@
-//! The Favorites add route: exactly one of a message ID and a text, checked
-//! before anything is looked up or sent.
+//! The Favorites add route: exactly one of a message ID, a text and a note,
+//! checked before anything is looked up or sent.
 use super::*;
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
@@ -33,7 +33,7 @@ async fn post(app: &Router, body: &str) -> (u16, Value) {
 }
 
 #[tokio::test]
-async fn an_add_takes_exactly_one_of_a_message_and_a_text() {
+async fn an_add_takes_exactly_one_of_a_message_a_text_and_a_note() {
     let temp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
     store.create_account("one").unwrap();
@@ -43,6 +43,13 @@ async fn an_add_takes_exactly_one_of_a_message_and_a_text() {
         (r#"{"messageId":"x","text":"y"}"#, "invalid_request"),
         (r#"{"text":""}"#, "invalid_favorite_text"),
         (r#"{"text":"a\u0000b"}"#, "invalid_favorite_text"),
+        (r#"{"text":"y","note":{"text":"z"}}"#, "invalid_request"),
+        (
+            r#"{"messageId":"x","note":{"text":"z"}}"#,
+            "invalid_request",
+        ),
+        (r#"{"note":{"text":""}}"#, "invalid_favorite_text"),
+        (r#"{"note":{"text":"a\u0000b"}}"#, "invalid_favorite_text"),
     ] {
         let (status, value) = post(&app, body).await;
         assert_eq!(

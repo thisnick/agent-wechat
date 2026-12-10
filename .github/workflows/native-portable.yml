@@ -5,6 +5,18 @@ on:
       artifact_prefix:
         type: string
         default: native-validation
+      platforms:
+        description: Which platforms to run (all, macos, windows)
+        type: string
+        default: all
+      windows_mode:
+        description: Windows job split (all, release, tests)
+        type: string
+        default: all
+      macos_release:
+        description: Build and smoke the macOS release executable (false runs macOS tests only)
+        type: boolean
+        default: true
       windows_simulator:
         type: boolean
         default: true
@@ -16,11 +28,29 @@ on:
         description: Build and exercise the development upstream simulator
         type: boolean
         default: true
+      native_artifact_jobs:
+        description: >-
+          Comma-separated names of the caller's jobs that upload the Windows CLI
+          artifact when windows_mode is tests and windows_simulator is true.
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       artifact_prefix:
         type: string
         default: native-validation
+      platforms:
+        description: Which platforms to run (all, macos, windows)
+        type: string
+        default: all
+      windows_mode:
+        description: Windows job split (all, release, tests)
+        type: string
+        default: all
+      macos_release:
+        description: Build and smoke the macOS release executable
+        type: boolean
+        default: true
       windows_simulator:
         description: Run Windows local upstream simulator and profile checks
         type: boolean
@@ -33,6 +63,10 @@ on:
         description: Build and exercise the development upstream simulator
         type: boolean
         default: true
+      native_artifact_jobs:
+        description: Caller jobs uploading the Windows CLI artifact (windows_mode=tests)
+        type: string
+        default: ''
 permissions:
   contents: read
 env:
@@ -40,15 +74,19 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
+  # Runs standalone Windows platform tests when windows_mode is 'all' (releases
+  # and manual runs). macOS platform tests are folded into the macOS build job,
+  # and split Windows PR/main runs execute them inside windows-tests.
   platform-tests:
+    if: (inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'windows') && (inputs.windows_mode == '' || inputs.windows_mode == 'all')
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name == 'pull_request' || !inputs.windows_arm64) && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"}]' || '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]') }}
+        include: ${{ fromJSON((github.event_name == 'pull_request' || !inputs.windows_arm64) && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"}]' || '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
       - name: Identify native build dependencies
@@ -61,16 +99,16 @@ jobs:
           targets: ${{ matrix.target }}
           components: clippy
       - name: Select native Windows compiler
-        if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci/msvc.ps1
       - uses: ./.github/actions/rust-cache
         with:
           key-prefix: portable-tests-v3-${{ matrix.runner }}-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
-          # PRs read what main saved instead of each saving a copy that evicts
-          # the others under the repository's 10 GB cache limit.
-          save-if: ${{ github.event_name != 'pull_request' }}
+          shared-key: true
+          # Windows x64 shares the superset cache saved by windows-tests on main;
+          # releases save only the Windows ARM64 cache that no main run builds.
+          save-if: ${{ github.event_name != 'pull_request' && matrix.target == 'aarch64-pc-windows-msvc' }}
       # This job sets no default shell, so Windows uses PowerShell: Git Bash
       # would put its coreutils link.exe ahead of the MSVC linker.
       # One command for all four packages: Cargo picks dependency features per
@@ -84,11 +122,12 @@ jobs:
         run: cargo clippy --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-calls -p wechat-audio --all-targets --target ${{ matrix.target }} -- -D warnings
 
   build:
+    if: inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'macos' || (inputs.platforms == 'windows' && inputs.windows_mode != 'tests')
     strategy:
       fail-fast: false
       # PRs cover macOS ARM64 and Windows x64; releases/manual runs add Windows ARM64.
       matrix:
-        include: ${{ fromJSON((github.event_name == 'pull_request' || !inputs.windows_arm64) && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"}]' || '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]') }}
+        include: ${{ fromJSON(inputs.platforms == 'macos' && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"}]' || (inputs.platforms == 'windows' && ((github.event_name == 'pull_request' || !inputs.windows_arm64) && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"}]' || '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]') || (inputs.windows_mode == 'tests' && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"}]' || ((github.event_name == 'pull_request' || !inputs.windows_arm64) && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"}]' || '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}]')))) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -107,6 +146,7 @@ jobs:
         with:
           toolchain: 1.93.1
           targets: ${{ matrix.target }}
+          components: ${{ runner.os == 'macOS' && 'clippy' || '' }}
       - name: Select native Windows compiler
         if: runner.os == 'Windows'
         shell: pwsh
@@ -125,37 +165,39 @@ jobs:
         with:
           path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
           # No fallback keys: all native inputs and the build driver must match.
-          key: native-executable-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}-${{ hashFiles('packages/native-client-rust/**', '!packages/native-client-rust/**/target/**', 'rust-toolchain.toml', '.cargo/config*', '.gitattributes', 'scripts/ci/build.py', 'scripts/ci/msvc.ps1', '.github/workflows/native-portable.yml') }}
+          key: native-executable-v2-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}-${{ hashFiles('packages/native-client-rust/**', '!packages/native-client-rust/**/target/**', 'rust-toolchain.toml', '.cargo/config*', '.gitattributes', 'scripts/ci/build.py', 'scripts/ci/msvc.ps1', 'scripts/ci/cache-key.py', '.github/actions/rust-cache/**', '.github/workflows/native-portable.yml') }}
       - uses: ./.github/actions/rust-cache
-        if: runner.os != 'Windows' || steps.native-executable.outputs.cache-hit != 'true' || (inputs.simulator_checks && inputs.windows_simulator)
+        if: runner.os != 'Windows' || steps.native-executable.outputs.cache-hit != 'true' || (inputs.simulator_checks && inputs.windows_simulator) || github.event_name == 'schedule'
         with:
-          # Simulator/test dependencies are needed even when wx.exe is cached.
-          # Main-branch runs save the simulator set ("simtrue"): the release
-          # executable plus the simulator. A release skips the simulator, so it
-          # builds a subset of that set: it reads main's copy and never saves
-          # over it. No main run builds Windows ARM64, so a release keeps its
-          # own "simfalse" copy for that target.
-          key-prefix: portable-v3-${{ matrix.runner }}-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ (inputs.simulator_checks && (runner.os != 'Windows' || inputs.windows_simulator)) || matrix.target != 'aarch64-pc-windows-msvc' }}
+          # macOS main-branch runs save the full release+tests+simulator cache
+          # ("simtrue"), which macOS PRs and releases read without overwriting.
+          # Windows x64 release builds ("windows_mode=release" on main/PRs and
+          # releases with simulator_checks=false) share "simfalse" because
+          # Windows tests and simulator run in windows-tests with their own cache.
+          # No main run builds Windows ARM64, so releases keep their own copy.
+          key-prefix: portable-v3-${{ matrix.runner }}-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ runner.os == 'macOS' || (inputs.simulator_checks && inputs.windows_simulator && matrix.target != 'aarch64-pc-windows-msvc') }}
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
           cache-on-failure: true
           # PRs read what main saved instead of each saving their own copy.
           # Only a run that built everything its key names saves it.
-          save-if: ${{ github.event_name != 'pull_request' && ((inputs.simulator_checks && (runner.os != 'Windows' || inputs.windows_simulator)) || matrix.target == 'aarch64-pc-windows-msvc') }}
+          save-if: ${{ github.event_name != 'pull_request' && ((runner.os == 'macOS' && toJSON(inputs.macos_release) != 'false' && inputs.simulator_checks) || (runner.os == 'Windows' && ((inputs.windows_mode == 'release' && steps.native-executable.outputs.cache-hit != 'true') || (inputs.simulator_checks && inputs.windows_simulator) || matrix.target == 'aarch64-pc-windows-msvc'))) }}
       - name: Start Unix release compiler
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && toJSON(inputs.macos_release) != 'false'
         run: python scripts/ci/build.py start ${{ matrix.target }}
       - name: Start Windows release compiler
         if: runner.os == 'Windows' && steps.native-executable.outputs.cache-hit != 'true'
         shell: pwsh
         run: python scripts/ci/build.py start ${{ matrix.target }}
       # Dependency setup is independent of Cargo and can overlap compilation.
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        uses: pnpm/action-setup@v6
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       # PRs read main's node_modules cache without saving a duplicate copy per PR.
       - name: Restore node_modules cache
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false')
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -167,7 +209,7 @@ jobs:
             portable-pnpm-${{ runner.os }}-${{ runner.arch }}-node24-
             portable-pnpm-${{ runner.os }}-${{ runner.arch }}-v24.
       - name: Restore and save node_modules cache
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false')
         uses: actions/cache@v6
         with:
           path: |
@@ -180,10 +222,12 @@ jobs:
             portable-pnpm-${{ runner.os }}-${{ runner.arch }}-v24.
       # Recreate junctions after restore: Windows archives may point at another
       # runner's workspace. Existing package bytes still avoid a full install.
-      - run: pnpm install --frozen-lockfile --prefer-offline --filter @agent-wechat/agent-wechat...
-      - run: pnpm --filter @agent-wechat/agent-wechat... build
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        run: pnpm install --frozen-lockfile --prefer-offline --filter @agent-wechat/agent-wechat...
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        run: pnpm --filter @agent-wechat/agent-wechat... build
       - name: Require a successful release build
-        if: steps.native-executable.outputs.cache-hit != 'true'
+        if: steps.native-executable.outputs.cache-hit != 'true' && (runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false')
         run: python scripts/ci/build.py wait
       - name: Check Windows standalone runtime dependencies
         if: runner.os == 'Windows'
@@ -195,9 +239,12 @@ jobs:
           if ($dependencies -match '(?i)(VCRUNTIME|MSVCP|libcrypto-|libssl-|libgcc|libstdc\+\+)') {
             throw 'Release executable must not require compiler or separately installed crypto DLLs'
           }
-      - run: node scripts/release/portable-build.mjs
-      - run: node scripts/ci/artifact.mjs record artifacts/native
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        run: node scripts/release/portable-build.mjs
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        run: node scripts/ci/artifact.mjs record artifacts/native
       - name: Validate actual executable and npm installation
+        if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
         run: |
           BINARY=$(node --input-type=module -e "import {assetName} from './packages/cli/scripts/native-runtime.mjs'; import fs from 'node:fs'; console.log('artifacts/native/'+assetName(JSON.parse(fs.readFileSync('packages/cli/package.json')).version))")
           # Both checks read the artifact and create independent temporary data.
@@ -209,6 +256,14 @@ jobs:
           wait "$platform_smoke" || smoke_status=1
           wait "$package_smoke" || smoke_status=1
           exit "$smoke_status"
+      # macOS platform tests and call-library clippy run on the same runner and
+      # warm portable-v3-macos cache instead of occupying a second macOS runner.
+      - name: Test macOS platform primitives, media, Opus and audio adapters without opening devices
+        if: runner.os == 'macOS'
+        run: cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-platform -p wechat-media -p wechat-calls -p wechat-audio --target ${{ matrix.target }}
+      - name: Lint macOS native call libraries
+        if: runner.os == 'macOS'
+        run: cargo clippy --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-calls -p wechat-audio --all-targets --target ${{ matrix.target }} -- -D warnings
       # Cargo picks dependency features per command. Build wx-dev alongside the
       # profile and store test targets under one package set so wechat-platform,
       # wechat-media, wechat-store, wechat-profile, serde, reqwest and ts-rs
@@ -232,10 +287,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
       - name: Install verified media helpers for simulator sends
-        if: inputs.simulator_checks && (runner.os != 'Windows' || inputs.windows_simulator)
+        if: inputs.simulator_checks && ((runner.os != 'Windows' && toJSON(inputs.macos_release) != 'false') || (runner.os == 'Windows' && inputs.windows_simulator))
         run: node scripts/ci/media-runtime.mjs "$RUNNER_TEMP/native-simulator-media"
       - name: Verify the simulator and real hub on this native platform
-        if: inputs.simulator_checks && (runner.os != 'Windows' || inputs.windows_simulator)
+        if: inputs.simulator_checks && ((runner.os != 'Windows' && toJSON(inputs.macos_release) != 'false') || (runner.os == 'Windows' && inputs.windows_simulator))
         env:
           WX_DEV_BINARY: packages/native-client-rust/target/${{ matrix.target }}/debug/${{ runner.os == 'Windows' && 'wx-dev.exe' || 'wx-dev' }}
           WX_BINARY: packages/native-client-rust/target/${{ matrix.target }}/release/${{ runner.os == 'Windows' && 'wx.exe' || 'wx' }}
@@ -246,8 +301,108 @@ jobs:
         with:
           path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
           key: ${{ steps.native-executable.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@v7
+      - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_prefix || 'native-validation' }}-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
+
+  # Parallel Windows test & simulator runner: runs alongside the Windows release
+  # build from minute 0 using its own cache, then downloads portable-release's
+  # wx.exe for simulator.mjs when windows_simulator is true.
+  windows-tests:
+    if: (inputs.platforms == '' || inputs.platforms == 'all' || inputs.platforms == 'windows') && inputs.windows_mode == 'tests'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # Lists this run's artifacts while waiting for portable-release's wx.exe.
+      actions: read
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+      - name: Identify native build dependencies
+        id: cache-key
+        run: python scripts/ci/cache-key.py rust --github-output
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          toolchain: 1.93.1
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - name: Select native Windows compiler
+        shell: pwsh
+        run: ./scripts/ci/msvc.ps1
+      - name: Select Windows Perl for vendored OpenSSL
+        shell: pwsh
+        run: |
+          if (!(Test-Path C:\Strawberry\perl\bin\perl.exe)) { choco install strawberryperl --no-progress -y }
+          'C:\Strawberry\perl\bin' | Out-File $env:GITHUB_PATH -Append
+      - uses: ./.github/actions/rust-cache
+        with:
+          key-prefix: portable-tests-v3-windows-latest-x86_64-pc-windows-msvc-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}
+          lockfile-hash: ${{ steps.cache-key.outputs.rust }}
+          shared-key: true
+          cache-on-failure: true
+          # PRs read what main saved instead of each saving their own copy.
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Test platform primitives, media, Opus and audio adapters without opening devices
+        shell: pwsh
+        run: |
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-platform -p wechat-media -p wechat-calls -p wechat-audio --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Lint native call libraries
+        shell: pwsh
+        run: |
+          cargo clippy --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-calls -p wechat-audio --all-targets --target $env:TARGET -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and test Windows profile, store, simulator and protocol crates
+        shell: pwsh
+        run: |
+          cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --test initialize --test projection --test preservation --test storage --bin wx-dev --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Skip heavy pure-SQLite retention/recall/CAS unit tests on Windows NTFS
+          # (already run on Linux and macOS) while keeping every admission, WAL,
+          # ownership, preservation, storage, simulator, protocol, and profile test active.
+          # Use cargo test rather than cargo nextest on Windows: measured 88s faster
+          # on the same 376+669 tests (641s vs 729s) by avoiding per-test process startup.
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target $env:TARGET -- --skip retention::tests:: --skip retention::comment_tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Setup Node.js for simulator verification
+        if: inputs.simulator_checks && inputs.windows_simulator
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Wait for this run's Windows release CLI build
+        if: inputs.simulator_checks && inputs.windows_simulator
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLI_JOBS: ${{ inputs.native_artifact_jobs }}
+        run: node scripts/ci/wait-artifact.mjs "${{ inputs.artifact_prefix || 'native-validation' }}-$($env:TARGET)" --target $env:TARGET --job "$env:CLI_JOBS"
+      - name: Download the Windows CLI already built and validated in this run
+        if: inputs.simulator_checks && inputs.windows_simulator
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact_prefix || 'native-validation' }}-x86_64-pc-windows-msvc
+          path: ${{ runner.temp }}/native-cli-artifact
+      - name: Require matching CLI source, compiler, target, flags and checksum
+        if: inputs.simulator_checks && inputs.windows_simulator
+        shell: pwsh
+        run: node scripts/ci/artifact.mjs restore "$env:RUNNER_TEMP\native-cli-artifact"
+      - name: Install verified media helpers for simulator sends
+        if: inputs.simulator_checks && inputs.windows_simulator
+        shell: pwsh
+        run: node scripts/ci/media-runtime.mjs "$env:RUNNER_TEMP\native-simulator-media"
+      - name: Verify the simulator and real hub on Windows
+        if: inputs.simulator_checks && inputs.windows_simulator
+        shell: pwsh
+        env:
+          WX_DEV_BINARY: packages/native-client-rust/target/x86_64-pc-windows-msvc/debug/wx-dev.exe
+          WX_BINARY: packages/native-client-rust/target/x86_64-pc-windows-msvc/release/wx.exe
+        run: node scripts/smoke/simulator.mjs

@@ -260,6 +260,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("openim-refresh:", Tail::Sha256, 15 + 64, KEEP, Growth::PerJob, "Queued WeCom contact or group lookup (CGI 881 or 407)."),
     kind("incoming-group-pending:", Tail::Sha256, 23 + 64, KEEP, Growth::PerJob, "Sealed group refresh job."),
     kind("metadata-hydrated:", Tail::Text, ID, KEEP, Growth::PerJob, "Catalog hydration in progress for a metadata receipt."),
+    kind("metadata-unreadable:", Tail::Text, ID, KEEP, Growth::PerJob, "Catalog contacts whose record couldn't be read, with passes so far."),
     kind("metadata-pending:", Tail::Text, ID, KEEP, Growth::PerJob, "Metadata receipt still to apply."),
     kind("read-pending:", Tail::Text, THREAD, KEEP, Growth::PerJob, "Read state still to submit for a thread."),
     kind("received-media:", Tail::Text, ID, KEEP, Growth::PerJob, "Automatic download queued for a received attachment."),

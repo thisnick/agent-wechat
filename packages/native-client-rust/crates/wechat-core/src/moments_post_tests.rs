@@ -51,6 +51,10 @@ struct Server {
     /// Set: the account signs out (a new logout epoch) while WeChat accepts
     /// the next post or deletion.
     sign_out_on_accept: Mutex<Option<Arc<Store>>>,
+    /// The cover addresses fetched, and the bytes each fetch returns (none:
+    /// the fetch fails).
+    covers: Mutex<Vec<String>>,
+    cover_bytes: Mutex<Option<Vec<u8>>>,
 }
 
 impl Server {
@@ -185,6 +189,14 @@ impl crate::upstream::Upstream for Server {
                 bail!("unexpected Moments request")
             }
         }
+    }
+    fn download_moment_cover(&self, address: &str) -> Result<Vec<u8>> {
+        self.covers.lock().unwrap().push(address.to_owned());
+        self.cover_bytes
+            .lock()
+            .unwrap()
+            .clone()
+            .context("cover fetch failed")
     }
     fn moments_upload(
         &self,
@@ -1251,3 +1263,6 @@ async fn lists_leave_out_a_deleted_post_the_album_still_holds() {
             .deleted
     );
 }
+
+#[path = "moments_post_cards_tests.rs"]
+mod cards;

@@ -74,11 +74,27 @@ impl Store {
         cursor: Option<(&str, &[u8])>,
         summary: &MetadataChangedEvent,
     ) -> Result<()> {
-        self.control(account,|db|{let tx=db.transaction()?;let pending=format!("metadata-pending:{id}");let n=tx.execute("DELETE FROM runtime WHERE key=?1",[&pending])?;if n==0{return Ok(())};tx.execute("DELETE FROM runtime WHERE key=?1",[format!("metadata-hydrated:{id}")])?;if let Some((key,sealed))=cursor{if !matches!(key,"metadata-contacts-cursor"|"metadata-groups-cursor"){bail!("invalid metadata cursor key")};tx.execute("INSERT INTO runtime VALUES(?1,?2)ON CONFLICT(key)DO UPDATE SET value=excluded.value",params![key,sealed])?;}
-        crate::insert_event_now(&tx, summary)?;
-        crate::trim_events(&tx)?;
-        tx.commit()?;
-        Ok(())
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let pending = format!("metadata-pending:{id}");
+            let n = tx.execute("DELETE FROM runtime WHERE key=?1", [&pending])?;
+            if n == 0 {
+                return Ok(());
+            }
+            delete_page_progress(&tx, id)?;
+            if let Some((key, sealed)) = cursor {
+                if !matches!(key, "metadata-contacts-cursor" | "metadata-groups-cursor") {
+                    bail!("invalid metadata cursor key")
+                };
+                tx.execute(
+                    "INSERT INTO runtime VALUES(?1,?2)ON CONFLICT(key)DO UPDATE SET value=excluded.value",
+                    params![key, sealed],
+                )?;
+            }
+            crate::insert_event_now(&tx, summary)?;
+            crate::trim_events(&tx)?;
+            tx.commit()?;
+            Ok(())
         })
     }
     /// Retire a pending metadata receipt that can never apply (for example,
@@ -91,14 +107,23 @@ impl Store {
                 "DELETE FROM runtime WHERE key=?1",
                 [format!("metadata-pending:{id}")],
             )?;
-            tx.execute(
-                "DELETE FROM runtime WHERE key=?1",
-                [format!("metadata-hydrated:{id}")],
-            )?;
+            delete_page_progress(&tx, id)?;
             tx.commit()?;
             Ok(removed > 0)
         })
     }
+}
+
+/// Delete a metadata receipt's catalog progress: its hydration checkpoint and
+/// the pass counts of records that couldn't be read.
+fn delete_page_progress(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<()> {
+    for prefix in ["metadata-hydrated:", "metadata-unreadable:"] {
+        tx.execute(
+            "DELETE FROM runtime WHERE key=?1",
+            [format!("{prefix}{id}")],
+        )?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -276,12 +301,15 @@ mod tests {
             .put_runtime("one", "metadata-hydrated:finished-id", b"progress")
             .unwrap();
         store
+            .put_runtime("one", "metadata-unreadable:finished-id", b"passes")
+            .unwrap();
+        store
             .finish_metadata("one", "finished-id", None, &empty_summary())
             .unwrap();
-        assert!(store
-            .runtime("one", "metadata-hydrated:finished-id")
-            .unwrap()
-            .is_none());
+        for prefix in ["metadata-hydrated:", "metadata-unreadable:"] {
+            let key = format!("{prefix}finished-id");
+            assert!(store.runtime("one", &key).unwrap().is_none());
+        }
         assert_eq!(store.events("one", 0, 100).unwrap().len(), 1);
 
         store
@@ -290,13 +318,16 @@ mod tests {
         store
             .put_runtime("one", "metadata-hydrated:superseded-id", b"progress")
             .unwrap();
+        store
+            .put_runtime("one", "metadata-unreadable:superseded-id", b"passes")
+            .unwrap();
         assert!(store.discard_metadata("one", "superseded-id").unwrap());
         assert!(!store.discard_metadata("one", "superseded-id").unwrap());
         assert!(store.pending_metadata("one").unwrap().is_empty());
-        assert!(store
-            .runtime("one", "metadata-hydrated:superseded-id")
-            .unwrap()
-            .is_none());
+        for prefix in ["metadata-hydrated:", "metadata-unreadable:"] {
+            let key = format!("{prefix}superseded-id");
+            assert!(store.runtime("one", &key).unwrap().is_none());
+        }
         // Discarding never emits metadata.changed.
         assert_eq!(store.events("one", 0, 100).unwrap().len(), 1);
     }

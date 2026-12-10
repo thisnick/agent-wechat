@@ -2730,6 +2730,12 @@ mod tests {
             .put_runtime("a", "metadata-hydrated:meta-orphan", b"progress")
             .unwrap();
         store
+            .put_runtime("a", "metadata-unreadable:meta-open", b"passes")
+            .unwrap();
+        store
+            .put_runtime("a", "metadata-unreadable:meta-orphan", b"passes")
+            .unwrap();
+        store
             .put_runtime("a", &superseded_journal, b"sealed-old")
             .unwrap();
         store.put_runtime("a", &wal_skip_hashed, b"1").unwrap();
@@ -2746,6 +2752,14 @@ mod tests {
             .is_some());
         assert!(store
             .runtime("a", "metadata-hydrated:meta-orphan")
+            .unwrap()
+            .is_none());
+        assert!(store
+            .runtime("a", "metadata-unreadable:meta-open")
+            .unwrap()
+            .is_some());
+        assert!(store
+            .runtime("a", "metadata-unreadable:meta-orphan")
             .unwrap()
             .is_none());
 

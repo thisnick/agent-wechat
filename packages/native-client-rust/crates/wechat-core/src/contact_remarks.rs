@@ -20,7 +20,8 @@ use super::*;
 
 /// Retry delays grow from 30 seconds to an hour; a refresh is dropped after this
 /// many failed attempts. A later change or a manual refresh queues it again.
-const MAX_ATTEMPTS: u8 = 8;
+/// The catalog sync gives up on a record it can't read after as many passes.
+pub(super) const MAX_ATTEMPTS: u8 = 8;
 /// Lookups sent per pass, so a backlog acknowledged at once (for example
 /// after a startup replay) is spread over several ticks.
 const LOOKUPS_PER_PASS: usize = 10;
@@ -31,7 +32,7 @@ const MAX_EARLIER: usize = 16;
 /// Why a lookup didn't settle its contact, as the `contacts.lookup` event
 /// reports it.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-enum LookupFailure {
+pub(super) enum LookupFailure {
     /// The reply's record for the contact couldn't be read, so nothing was saved.
     #[serde(rename = "contact_record_unreadable")]
     RecordUnreadable,

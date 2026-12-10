@@ -124,7 +124,11 @@ async function withFakeCli(plan, body) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aw-revyl-cli-"));
   try {
     const repo = path.join(tmp, "repo");
-    for (const file of ["revyl/run.mjs", "boat/run.mjs"]) {
+    const boatModules = fs
+      .readdirSync(path.join(import.meta.dirname, "../boat"))
+      .filter((f) => f.endsWith(".mjs") && !f.endsWith(".test.mjs"))
+      .map((f) => `boat/${f}`);
+    for (const file of ["revyl/run.mjs", ...boatModules]) {
       fs.mkdirSync(path.join(repo, "scripts", path.dirname(file)), { recursive: true });
       fs.copyFileSync(path.join(import.meta.dirname, "..", file), path.join(repo, "scripts", file));
     }
