@@ -1067,7 +1067,10 @@ fn the_catalog_retries_an_unreadable_record_then_gives_it_up() {
         .unwrap()
         .is_some());
     // Counted, not logged as an event.
-    let dropped = core.sync_counts().get(&crate::SyncWork::ContactLookupDropped).copied();
+    let dropped = core
+        .sync_counts()
+        .get(&crate::SyncWork::ContactLookupDropped)
+        .copied();
     assert_eq!(dropped, Some(1));
     assert!(!core
         .store
