@@ -172,13 +172,14 @@ jobs:
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
           shared-key: true
           # Each PR saving its own copy filled the repository's 10 GB cache
-          # limit and evicted the others. Only main's test job saves; PRs and
-          # lint read what it saved.
-          save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test' }}
+          # limit and evicted the others. Only main's X64 simtrue test job saves;
+          # PRs, lint, and release-only ARM64 simfalse runs never save here.
+          save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test' && runner.arch == 'X64' && env.SIMULATOR_CHECKS == 'true' }}
       - name: Install native build tools
         uses: ./.github/actions/apt-install
         with:
           packages: cmake
+          save: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'test' && runner.arch == 'X64' }}
       - if: matrix.suite == 'lint'
         run: cargo fmt --all --check
       - if: matrix.suite == 'lint'
@@ -201,7 +202,7 @@ jobs:
       - name: Restore pinned image decoder runtime
         if: matrix.suite == 'test'
         id: ffmpeg-cache
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/native-ffmpeg
           key: native-ffmpeg-${{ runner.arch }}-${{ env.FFMPEG_RELEASE }}-${{ env.FFMPEG_SHA256 }}-${{ env.FFPROBE_SHA256 }}
@@ -224,6 +225,12 @@ jobs:
             --output "$RUNNER_TEMP/native-ffmpeg/LICENSE"
           printf '%s  %s\n' 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 \
             "$RUNNER_TEMP/native-ffmpeg/LICENSE" | sha256sum --check
+      - name: Save pinned image decoder runtime
+        if: matrix.suite == 'test' && runner.arch == 'X64' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/native-ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
       - name: Enable the pinned image decoder
         if: matrix.suite == 'test'
         run: |
@@ -282,8 +289,10 @@ jobs:
       # instead of scheduling another Linux runner for the same unit tests.
       # The audio fixture image installs PulseAudio from the Ubuntu mirror, which
       # has taken up to six minutes. Keep the built image in the Actions cache,
-      # keyed by its build files, and rebuild only when they change.
-      # Only main saves it, like the other caches here (see save-if above).
+      # keyed by its build files, and rebuild only when they change. Any X64 test
+      # run (main or PR) saves on a miss: when main holds the key, PRs hit and
+      # skip saving; if the entry is evicted or a PR edits pulse/**, the PR saves
+      # it once under this deterministic key instead of rebuilding every push.
       - name: Restore the audio fixture image
         if: matrix.suite == 'test' && runner.arch == 'X64'
         id: audio-fixture-cache
@@ -300,14 +309,11 @@ jobs:
             docker load --input "$archive"
           else
             docker build --tag "$image" crates/wechat-audio/tests/pulse
-            # Pull requests don't save the cache, so only main needs the archive.
-            if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-              docker save --output "$archive" "$image"
-            fi
+            docker save --output "$archive" "$image"
           fi
           echo "AUDIO_FIXTURE_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Save the audio fixture image
-        if: matrix.suite == 'test' && runner.arch == 'X64' && github.event_name != 'pull_request' && steps.audio-fixture-cache.outputs.cache-hit != 'true'
+        if: matrix.suite == 'test' && runner.arch == 'X64' && steps.audio-fixture-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/audio-fixture-image.tar

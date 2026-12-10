@@ -30,6 +30,7 @@ on:
       - '.github/workflows/soak.yml'
       - '.github/workflows/interfaces.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       # The helper tests cover several script folders, and the code-size job
       # measures every script.
       - 'scripts/**'
@@ -78,6 +79,7 @@ jobs:
               - '.github/workflows/soak.yml'
               - '.github/workflows/interfaces.yml'
               - '.github/workflows/rust-crates.yml'
+              - '.github/actions/rust-cache/**'
             release:
               - 'scripts/release/crates*'
               - 'scripts/release/sync-version*'
@@ -236,6 +238,7 @@ jobs:
           bash -n scripts/boat/setup.sh
           bash -n scripts/revyl/setup.sh
           python3 scripts/ci/cache-key.test.py
+          python3 scripts/ci/prune-cargo-target.test.py
           python3 scripts/ci/apt-reuse.test.py
           python3 scripts/ci/build.test.py
           python3 scripts/release/build.test.py
