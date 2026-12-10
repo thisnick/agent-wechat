@@ -56,6 +56,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_details_failed", StatusCode::BAD_GATEWAY),
     // A favorite's stored details are not complete yet, even after refreshing.
     ("favorite_details_incomplete", StatusCode::CONFLICT),
+    // A favorite `<dataitem>` ID (`dataId`) was not found in the stored favorite.
+    ("favorite_item_not_found", StatusCode::NOT_FOUND),
     // A note or favorite attachment exceeds WeChat's 200 MiB per-file limit.
     ("favorite_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     // A picture's or video's file could not be read before an add.
@@ -106,6 +108,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_pack_id", StatusCode::BAD_REQUEST),
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
+    ("media_expired", StatusCode::GONE),
     ("message_not_found", StatusCode::NOT_FOUND),
     ("moment_comment_not_deletable", StatusCode::CONFLICT),
     ("moment_comment_not_found", StatusCode::NOT_FOUND),

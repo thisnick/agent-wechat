@@ -2337,10 +2337,10 @@
         "type": "object"
       },
       "FavoriteDataItem": {
-        "description": "One attachment or entry inside a favorite. Its content is not downloaded.",
+        "description": "One attachment or entry inside a favorite. Use the item's media routes to\nlist and download its copies.",
         "properties": {
           "dataId": {
-            "description": "WeChat's identifier for this entry (`dataid`). Pass it in an `existing`\nblock when editing a note to keep the attachment. Null when the entry\nhas none.",
+            "description": "WeChat's identifier for this entry (`dataid`). Pass it in an `existing`\nblock when editing a note to keep the attachment, or to the item's media\nroutes to list and download its copies. Null when the entry has none.",
             "type": [
               "string",
               "null"
@@ -2355,6 +2355,13 @@
           },
           "format": {
             "description": "File format, such as `pdf`. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "htmlId": {
+            "description": "HTML placeholder identifier (`htmlid`), such as `WeNoteHtmlFile` for a\nnote body or `WeNote_1` for an inline attachment in a note. Null when\nthe entry has none.",
             "type": [
               "string",
               "null"
@@ -2391,6 +2398,7 @@
         },
         "required": [
           "dataId",
+          "htmlId",
           "type",
           "typeCode",
           "title",
@@ -2583,6 +2591,26 @@
           "latitude",
           "longitude"
         ],
+        "type": "object"
+      },
+      "FavoriteMediaTransferRequest": {
+        "additionalProperties": false,
+        "description": "Request to download one copy of a favorite item's attachment.",
+        "properties": {
+          "assetId": {
+            "default": null,
+            "description": "ID of the specific attachment to download. When null, the daemon picks the attachment that\nmatches `quality`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quality": {
+            "$ref": "#/components/schemas/MediaVariant",
+            "default": "best",
+            "description": "Which copy to download. The default is `best`."
+          }
+        },
         "type": "object"
       },
       "FavoriteNoteBlock": {
@@ -3782,6 +3810,15 @@
               "null"
             ]
           },
+          "favoriteId": {
+            "description": "ID of the favorite the attachment belongs to, when it belongs to a favorite item.\nOmitted for other attachments.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "filename": {
             "description": "File name of the attachment, when it has one. Null otherwise.",
             "type": [
@@ -3794,7 +3831,7 @@
             "type": "string"
           },
           "itemId": {
-            "description": "ID of the chat-history item the attachment belongs to, when the message is a forwarded chat\nhistory (see `chatHistory` on the message). Omitted for other attachments.",
+            "description": "ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to.\nOmitted for other attachments.",
             "type": [
               "string",
               "null"
@@ -15282,6 +15319,157 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteTagsChange"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media": {
+      "get": {
+        "operationId": "listFavoriteItemMedia",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Data item ID inside the favorite, from `dataItems[].dataId`.",
+            "in": "path",
+            "name": "dataId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMediaAssets"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "List the copies of one favorite item's picture, video, file or note body, using a `dataId` from the favorite's `dataItems`, and whether each file is available. Never starts a download; text items or items without CDN data list nothing.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeMediaAssets"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media-transfers": {
+      "post": {
+        "operationId": "startFavoriteItemMediaTransfer",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Data item ID inside the favorite, from `dataItems[].dataId`.",
+            "in": "path",
+            "name": "dataId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteMediaTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Start downloading one copy of a favorite item's picture, video, file or note body. Takes no idempotency key: a repeat joins the running job or returns immediately when the asset is already available.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/FavoriteMediaTransferRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
           }
         ]
       }

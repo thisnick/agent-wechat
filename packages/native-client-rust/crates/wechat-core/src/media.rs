@@ -32,6 +32,8 @@ use readback::{read_back_uploaded_file, Readback};
 mod chat_history_items;
 #[path = "media_content.rs"]
 mod content;
+#[path = "media_favorites.rs"]
+pub(crate) mod favorites;
 pub(crate) use content::VerifiedContent;
 #[path = "media_discovery.rs"]
 mod discovery;
@@ -151,6 +153,12 @@ enum DownloadPlan {
     ChatHistoryCdn {
         descriptor: MediaDescriptor,
         retry: Option<MediaQuality>,
+    },
+    /// One copy of a Favorites item attachment (`/downloadstorage` or `/downloadstoragev4`).
+    FavoriteCdn {
+        descriptor: wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        #[serde(default)]
+        note_body: bool,
     },
     /// Enterprise WeChat (WeCom) encrypted HTTP media (`tpurl`/`tphdurl`/`tpthumburl`/`tpvideourl`).
     TpHttp {
@@ -661,7 +669,7 @@ impl Core {
             asset.reason = Some("sticker_preparation_expired".into());
             asset.content_url = None;
         }
-        if row.message_id.is_some() {
+        if row.message_id.is_some() || asset.favorite_id.is_some() {
             asset.advertised_byte_length =
                 automatic::advertised_length(&self.asset_plan(account, &row)?.plan);
         }
@@ -1691,10 +1699,11 @@ impl Core {
             "failed"
         }
         .into();
+        let favorite_download = row.kind == "download" && row.data.get("favoriteId").is_some();
         row.retryable = !uncertain
             && row.phase != "rejected"
             && row.attempts < 3
-            && matches!(
+            && (matches!(
                 code,
                 "transport_unavailable"
                     | "media_worker_stopping"
@@ -1704,7 +1713,7 @@ impl Core {
                     | "auth_required"
                     | "channels_download_failed"
                     | "channels_integrity_failed"
-            );
+            ) || (favorite_download && code == "media_integrity_failed"));
         row.error_code = Some(code.into());
         if matches!(
             row.kind.as_str(),
@@ -1786,6 +1795,10 @@ impl Core {
             DownloadPlan::ChatHistoryCdn { descriptor, retry } => {
                 self.download_chat_history_item(job, permit, descriptor, retry)?
             }
+            DownloadPlan::FavoriteCdn {
+                descriptor,
+                note_body,
+            } => self.download_favorite_media(job, permit, descriptor, note_body)?,
             DownloadPlan::TpHttp { descriptor } => {
                 self.download_tp_http_media(job, permit, descriptor)?
             }
@@ -1874,6 +1887,9 @@ impl Core {
         )
     }
     fn repair_cached_asset(&self, account: &str, mut asset: MediaAsset) -> Result<MediaAsset> {
+        if asset.favorite_id.is_some() {
+            return self.repair_favorite_cached_asset(account, asset);
+        }
         self.authorize_media_record(account, &self.store.media_asset(account, &asset.id)?)?;
         if asset.state != "available"
             || ["complete", "unsupported"].contains(&asset.official_writeback.as_str())
@@ -2400,7 +2416,19 @@ fn renews_failed_download(kind: MediaKind) -> bool {
 /// The stored asset mirrors its job's retryability. A new request can still renew a failed
 /// download of a renewable kind, so the API reports it as retryable.
 fn report_renewal(asset: &mut MediaAsset) {
-    if asset.state == "failed" && renews_failed_download(asset.kind) {
+    let fav_renewable = asset.favorite_id.is_some()
+        && matches!(
+            asset.reason.as_deref(),
+            Some(
+                "media_integrity_failed"
+                    | "transport_unavailable"
+                    | "media_worker_stopping"
+                    | "worker_interrupted"
+                    | "media_disconnected"
+                    | "auth_required"
+            )
+        );
+    if asset.state == "failed" && (renews_failed_download(asset.kind) || fav_renewable) {
         asset.retryable = true;
     }
 }
@@ -4922,6 +4950,7 @@ mod tests {
             id: "asset_synthetic".into(),
             account_id: "one".into(),
             message_id: None,
+            favorite_id: None,
             item_id: None,
             kind: MediaKind::File,
             variant: MediaVariant::Original,

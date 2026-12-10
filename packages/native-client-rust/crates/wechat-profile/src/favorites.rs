@@ -14,12 +14,14 @@ use std::collections::BTreeSet;
 mod adds;
 mod changes;
 mod edits;
+mod media;
 mod read;
 mod search;
 mod xml;
 pub use adds::*;
 pub use changes::*;
 pub use edits::*;
+pub use media::*;
 pub use read::*;
 pub use search::*;
 

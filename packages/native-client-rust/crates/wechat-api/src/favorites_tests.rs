@@ -138,3 +138,153 @@ async fn note_edit_uses_its_own_sub_resource_and_patch_stays_tags_only() {
     .await;
     assert_eq!(status, 422);
 }
+
+#[tokio::test]
+async fn favorite_item_media_routes_return_html_id_404s_and_202_without_idempotency_key() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+    let core = Core::new(store.clone(), None).unwrap();
+    core.create_account("one").unwrap();
+    let (location, keys) = crate::test_accounts::profile(&core);
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "api-fav-media-test".into(),
+    };
+    let key = "0123456789abcdef0123456789abcdef";
+    let xml = format!(
+        "<favitem type=\"18\"><version>1</version><datalist>\
+         <dataitem datatype=\"8\" dataid=\"body_1\" htmlid=\"WeNoteHtmlFile\">\
+           <datafmt>htm</datafmt><datatitle>body_1.htm</datatitle>\
+           <cdn_dataurl>cid-body-1</cdn_dataurl><cdn_datakey>{key}</cdn_datakey>\
+           <fullsize>24</fullsize>\
+         </dataitem>\
+         <dataitem datatype=\"1\" dataid=\"text_1\" htmlid=\"-1\"><datadesc>hello</datadesc></dataitem>\
+         <dataitem datatype=\"2\" dataid=\"img_1\" htmlid=\"WeNote_1\">\
+           <datafmt>png</datafmt><cdn_dataurl>cid-img-1</cdn_dataurl><cdn_datakey>{key}</cdn_datakey>\
+           <fullsize>1024</fullsize>\
+         </dataitem>\
+         </datalist></favitem>"
+    );
+    wechat_profile::apply_favorite_item_page(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteItemChange {
+            id: 42,
+            item_type: 18,
+            flag: 0,
+            update_time: 1_700_000_000,
+            update_seq: 1,
+        }],
+        b"cursor-1",
+        &options,
+    )
+    .unwrap();
+    wechat_profile::apply_favorite_details(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteDetail {
+            id: 42,
+            flag: 0,
+            update_time: 1_700_000_000,
+            update_seq: 1,
+            edit_count: 1,
+            xml,
+        }],
+        &options,
+    )
+    .unwrap();
+
+    let app = router(core, OWNER);
+
+    // GET /favorites/42 exposes `htmlId` on every `dataItems[]` entry.
+    let (status, fav) = send(&app, "GET", "/v1/accounts/one/favorites/42", "").await;
+    assert_eq!(status, 200, "{fav}");
+    let items = fav["dataItems"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["dataId"], "body_1");
+    assert_eq!(items[0]["htmlId"], "WeNoteHtmlFile");
+    assert_eq!(items[1]["dataId"], "text_1");
+    assert_eq!(items[1]["htmlId"], "-1");
+    assert_eq!(items[2]["dataId"], "img_1");
+    assert_eq!(items[2]["htmlId"], "WeNote_1");
+
+    // 404s for unknown favorite (0, non-numeric, missing) and unknown dataId.
+    for (uri, expected_code) in [
+        (
+            "/v1/accounts/one/favorites/0/items/img_1/media",
+            "favorite_not_found",
+        ),
+        (
+            "/v1/accounts/one/favorites/abc/items/img_1/media",
+            "favorite_not_found",
+        ),
+        (
+            "/v1/accounts/one/favorites/999/items/img_1/media",
+            "favorite_not_found",
+        ),
+        (
+            "/v1/accounts/one/favorites/42/items/missing/media",
+            "favorite_item_not_found",
+        ),
+    ] {
+        let (status, body) = send(&app, "GET", uri, "").await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str().unwrap_or_default()),
+            (404, expected_code),
+            "{uri}"
+        );
+    }
+
+    // Text item lists empty `items`.
+    let (status, text_media) = send(
+        &app,
+        "GET",
+        "/v1/accounts/one/favorites/42/items/text_1/media",
+        "",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(text_media["items"].as_array().unwrap().len(), 0);
+
+    // Picture item lists `original` with `messageId: null`, `favoriteId: 42`, `itemId: "img_1"`.
+    let (status, img_media) = send(
+        &app,
+        "GET",
+        "/v1/accounts/one/favorites/42/items/img_1/media",
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{img_media}");
+    let listed = img_media["items"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0]["messageId"].is_null());
+    assert_eq!(listed[0]["favoriteId"], 42);
+    assert_eq!(listed[0]["itemId"], "img_1");
+    assert_eq!(listed[0]["variant"], "original");
+
+    // POST transfer returns 202 with MediaJob and requires NO Idempotency-Key header.
+    let (status, job) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/favorites/42/items/img_1/media-transfers",
+        r#"{"assetId":null,"quality":"original"}"#,
+    )
+    .await;
+    assert_eq!(status, 202, "{job}");
+    assert_eq!(job["kind"], "download");
+    assert_eq!(job["assetId"], listed[0]["id"]);
+
+    // 404 on transfer for unknown favorite or dataId.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/favorites/42/items/missing/media-transfers",
+        r#"{"assetId":null,"quality":"best"}"#,
+    )
+    .await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str().unwrap_or_default()),
+        (404, "favorite_item_not_found")
+    );
+}

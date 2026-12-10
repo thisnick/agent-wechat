@@ -287,6 +287,7 @@ impl Core {
             id: id.into(),
             account_id: account.into(),
             message_id: None,
+            favorite_id: None,
             item_id: None,
             kind: if mime == "application/zip" {
                 MediaKind::File
@@ -343,6 +344,7 @@ impl Core {
             &format!("plan:{id}"),
             &serde_json::to_vec(&identity::AuthorizedPlan {
                 identity: None,
+                favorite: None,
                 plan: DownloadPlan::CachedOnly,
             })?,
         )?;

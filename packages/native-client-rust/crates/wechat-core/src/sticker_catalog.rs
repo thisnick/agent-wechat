@@ -353,6 +353,7 @@ impl Core {
             &format!("plan:{id}"),
             &serde_json::to_vec(&identity::AuthorizedPlan {
                 identity: None,
+                favorite: None,
                 plan: DownloadPlan::LinkThumbnail {
                     source: crate::links::LinkThumbnail::Http(url.into()),
                 },

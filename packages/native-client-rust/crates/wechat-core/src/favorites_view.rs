@@ -25,20 +25,20 @@ pub(super) mod item_type {
 
 /// `MM_FAV_DATA_TYPE`: the `datatype` numbers of a `<dataitem>`, which differ
 /// from the item type numbers.
-mod data_type {
-    pub(super) const TEXT: i32 = 1;
-    pub(super) const IMAGE: i32 = 2;
-    pub(super) const VOICE: i32 = 3;
-    pub(super) const VIDEO: i32 = 4;
-    pub(super) const LINK: i32 = 5;
-    pub(super) const LOCATION: i32 = 6;
-    pub(super) const MUSIC: i32 = 7;
-    pub(super) const FILE: i32 = 8;
-    pub(super) const SIGHT: i32 = 15;
-    pub(super) const CHAT_HISTORY: i32 = 17;
-    pub(super) const MINI_PROGRAM: i32 = 19;
-    pub(super) const NOTE: i32 = 21;
-    pub(super) const CHANNELS: i32 = 22;
+pub(crate) mod data_type {
+    pub(crate) const TEXT: i32 = 1;
+    pub(crate) const IMAGE: i32 = 2;
+    pub(crate) const VOICE: i32 = 3;
+    pub(crate) const VIDEO: i32 = 4;
+    pub(crate) const LINK: i32 = 5;
+    pub(crate) const LOCATION: i32 = 6;
+    pub(crate) const MUSIC: i32 = 7;
+    pub(crate) const FILE: i32 = 8;
+    pub(crate) const SIGHT: i32 = 15;
+    pub(crate) const CHAT_HISTORY: i32 = 17;
+    pub(crate) const MINI_PROGRAM: i32 = 19;
+    pub(crate) const NOTE: i32 = 21;
+    pub(crate) const CHANNELS: i32 = 22;
 }
 
 /// What a favorite is.
@@ -280,14 +280,19 @@ pub struct FavoriteLocation {
     pub longitude: Option<f64>,
 }
 
-/// One attachment or entry inside a favorite. Its content is not downloaded.
+/// One attachment or entry inside a favorite. Use the item's media routes to
+/// list and download its copies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteDataItem {
     /// WeChat's identifier for this entry (`dataid`). Pass it in an `existing`
-    /// block when editing a note to keep the attachment. Null when the entry
-    /// has none.
+    /// block when editing a note to keep the attachment, or to the item's media
+    /// routes to list and download its copies. Null when the entry has none.
     pub data_id: Option<String>,
+    /// HTML placeholder identifier (`htmlid`), such as `WeNoteHtmlFile` for a
+    /// note body or `WeNote_1` for an inline attachment in a note. Null when
+    /// the entry has none.
+    pub html_id: Option<String>,
     /// What the entry is.
     #[serde(rename = "type")]
     pub data_type: FavoriteDataType,
@@ -373,6 +378,7 @@ struct Parsed {
 
 struct ParsedItem {
     data_id: Option<String>,
+    html_id: Option<String>,
     code: Option<i32>,
     title: Option<String>,
     description: Option<String>,
@@ -456,6 +462,7 @@ fn parse(xml: &str) -> Parsed {
         .take(MAX_DATA_ITEMS)
         .map(|item| ParsedItem {
             data_id: item.attribute("dataid").and_then(non_empty),
+            html_id: item.attribute("htmlid").and_then(non_empty),
             code: item
                 .attribute("datatype")
                 .and_then(|v| v.trim().parse().ok()),
@@ -550,6 +557,7 @@ pub(super) fn favorite(
             .into_iter()
             .map(|entry| FavoriteDataItem {
                 data_id: entry.data_id,
+                html_id: entry.html_id,
                 data_type: entry
                     .code
                     .map_or(FavoriteDataType::Other, FavoriteDataType::from_code),

@@ -183,6 +183,7 @@ fn pick_forward_assets_skips_thumbnails_and_expired_variants() {
         id: id.into(),
         account_id: "one".into(),
         message_id: Some("m1".into()),
+        favorite_id: None,
         item_id: None,
         kind: MediaKind::Image,
         variant,

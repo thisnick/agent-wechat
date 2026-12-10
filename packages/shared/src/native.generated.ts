@@ -446,10 +446,16 @@ longitude: number | null, };
 export type FavoriteDataItem = {
 /**
  * WeChat's identifier for this entry (`dataid`). Pass it in an `existing`
- * block when editing a note to keep the attachment. Null when the entry
- * has none.
+ * block when editing a note to keep the attachment, or to the item's media
+ * routes to list and download its copies. Null when the entry has none.
  */
 dataId: string | null,
+/**
+ * HTML placeholder identifier (`htmlid`), such as `WeNoteHtmlFile` for a
+ * note body or `WeNote_1` for an inline attachment in a note. Null when
+ * the entry has none.
+ */
+htmlId: string | null,
 /**
  * What the entry is.
  */
@@ -4081,6 +4087,16 @@ assetId: string | null,
  * Which copy to download. The default is `best`.
  */
 quality: MediaVariant, };
+export type FavoriteMediaTransferRequest = {
+/**
+ * ID of the specific attachment to download. When null, the daemon picks the attachment that
+ * matches `quality`.
+ */
+assetId: string | null,
+/**
+ * Which copy to download. The default is `best`.
+ */
+quality: MediaVariant, };
 export type MediaSendRequest = {
 /**
  * ID of the chat to send to.
@@ -4162,8 +4178,13 @@ accountId: string,
  */
 messageId: string | null,
 /**
- * ID of the chat-history item the attachment belongs to, when the message is a forwarded chat
- * history (see `chatHistory` on the message). Omitted for other attachments.
+ * ID of the favorite the attachment belongs to, when it belongs to a favorite item.
+ * Omitted for other attachments.
+ */
+favoriteId?: number,
+/**
+ * ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to.
+ * Omitted for other attachments.
  */
 itemId?: string,
 /**

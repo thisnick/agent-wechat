@@ -102,6 +102,12 @@ pub struct FavoritesReport {
     usage_error: Option<&'static str>,
     /// Error code from fetching details, when that failed. Null otherwise.
     details_error: Option<&'static str>,
+    /// Favorite IDs whose details were saved in this pass, for background
+    /// note-body prefetch after sync. Not part of the wire report.
+    #[serde(skip)]
+    #[ts(skip)]
+    #[schemars(skip)]
+    pub(super) detail_applied_ids: Vec<u32>,
 }
 
 impl FavoritesReport {
@@ -159,6 +165,9 @@ struct DetailPass {
     replaced: bool,
     /// Items stored with a tag that is not stored yet; they stay pending.
     unknown_tags: BTreeSet<u32>,
+    /// Favorite IDs whose details were saved in this pass (bounded for post-402
+    /// note-body prefetch).
+    applied_ids: Vec<u32>,
     /// A read failed and the pass stopped.
     failed: bool,
 }
@@ -169,6 +178,7 @@ enum DetailStep {
     /// One batch was read and stored.
     Batch {
         applied: usize,
+        applied_ids: Vec<u32>,
         replaced: bool,
         unknown_tags: Vec<u32>,
     },
@@ -293,6 +303,7 @@ impl Core {
                 .await?;
         }
         let mut replaced = false;
+        let mut applied_ids = Vec::new();
         if scene == FavoriteSyncScene::Opened && self.favorites_security_check(account) {
             report.details_error = Some(codes::FAVORITES_SECURITY_CHECK_REQUIRED.as_str());
         } else {
@@ -300,6 +311,7 @@ impl Core {
                 .read_favorite_details(account, &fence, DetailCursor::default(), &mut report)
                 .await?;
             replaced = first.replaced;
+            applied_ids.extend(first.applied_ids);
             if !first.unknown_tags.is_empty() {
                 // The official client syncs tags again when an item names a
                 // tag it does not have; those items are then read once more.
@@ -316,10 +328,11 @@ impl Core {
                         only: Some(first.unknown_tags),
                         ..DetailCursor::default()
                     };
-                    replaced |= self
+                    let second = self
                         .read_favorite_details(account, &fence, only, &mut report)
-                        .await?
-                        .replaced;
+                        .await?;
+                    replaced |= second.replaced;
+                    applied_ids.extend(second.applied_ids);
                 }
             }
         }
@@ -338,6 +351,7 @@ impl Core {
                 Ok((reindex, pending))
             })
             .await?;
+        report.detail_applied_ids = applied_ids;
         report.search_reindex = reindex;
         report.details_pending = pending;
         Ok(report)
@@ -545,12 +559,23 @@ impl Core {
                 DetailStep::Done => return Ok(pass),
                 DetailStep::Batch {
                     applied,
+                    applied_ids,
                     replaced,
                     unknown_tags,
                 } => {
                     report.details_applied += applied;
                     pass.replaced |= replaced;
                     pass.unknown_tags.extend(unknown_tags);
+                    for id in applied_ids {
+                        if pass.applied_ids.len()
+                            >= crate::media::favorites::MAX_NOTE_BODY_PREFETCH_PER_SYNC * 4
+                        {
+                            break;
+                        }
+                        if !pass.applied_ids.contains(&id) {
+                            pass.applied_ids.push(id);
+                        }
+                    }
                 }
                 DetailStep::Failed(error) => {
                     report.details_error =
@@ -631,6 +656,7 @@ impl Core {
         if details.is_empty() {
             return Ok(DetailStep::Batch {
                 applied: 0,
+                applied_ids: vec![],
                 replaced: false,
                 unknown_tags: vec![],
             });
@@ -644,6 +670,7 @@ impl Core {
         )?;
         Ok(DetailStep::Batch {
             applied: applied.applied.len(),
+            applied_ids: applied.applied,
             replaced: !applied.replaced.is_empty(),
             unknown_tags: applied.unknown_tags.iter().map(|tag| tag.item).collect(),
         })

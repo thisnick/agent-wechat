@@ -136,6 +136,7 @@ impl Core {
                 id: id.clone(),
                 account_id: account.into(),
                 message_id: Some(message_id.into()),
+                favorite_id: None,
                 item_id: item.map(str::to_owned),
                 kind,
                 variant,
@@ -170,6 +171,7 @@ impl Core {
                 &format!("plan:{id}"),
                 &serde_json::to_vec(&identity::AuthorizedPlan {
                     identity: Some(binding.clone()),
+                    favorite: None,
                     plan: plan.clone(),
                 })?,
             )?;

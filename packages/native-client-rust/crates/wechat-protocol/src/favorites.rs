@@ -68,6 +68,10 @@ pub use add::*;
 mod media_files;
 pub use media_files::*;
 
+#[path = "favorites_download_types.rs"]
+mod download_types;
+pub use download_types::*;
+
 /// Which Favorites stream a sync page reads. Each stream has its own cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

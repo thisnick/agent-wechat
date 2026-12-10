@@ -285,13 +285,17 @@ wx favorites tags list
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"assetId":null,"quality":"original"}' \
+  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media-transfers"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 ```
 
 </TabItem>
 </Tabs>
 
-Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet.
+Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Each entry in `dataItems` carries its `dataId` and `htmlId`; list and download pictures, videos, files and note bodies (`htmlId: "WeNoteHtmlFile"`, served as `text/html`) through `/favorites/FAVORITE_ID/items/DATA_ID/media` and `/media-transfers`, then poll `/media-jobs/JOB_ID` and read verified bytes from `/media/ASSET_ID/content` (including byte-range requests). Note bodies are prefetched in the background after details arrive; other attachments download on request and are cached in the official profile's Favorites cache when the profile key is available.
 
 ### Add, edit, remove and tag favorites
 

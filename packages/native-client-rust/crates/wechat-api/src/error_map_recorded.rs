@@ -279,6 +279,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_details_incomplete",
     ),
     (
+        codes::FAVORITE_ITEM_NOT_FOUND,
+        404,
+        "favorite_item_not_found",
+    ),
+    (
         codes::FAVORITE_MEDIA_TOO_LARGE,
         413,
         "favorite_media_too_large",
@@ -637,6 +642,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         503,
         "media_encoder_unavailable",
     ),
+    (codes::MEDIA_EXPIRED, 410, "media_expired"),
     (
         codes::MEDIA_IDENTITY_UNAVAILABLE,
         409,

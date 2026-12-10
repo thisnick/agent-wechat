@@ -44,6 +44,10 @@ const wechat_protocol::favorites::CHECK_LIMIT | usize | Most files one fast-uplo
 const wechat_protocol::favorites::CONFLICT_NOTE_TITLE_PREFIX | &str | English prefix the official client writes on a conflict-copy note's `<title>`, directly before `({year}-{month}-{day})` and any existing `<title>`.
 const wechat_protocol::favorites::DELETE_LIMIT | usize | Most items one delete request may name; the official client deletes in batches of this size and stops at the first request that fails.
 const wechat_protocol::favorites::EDIT_VERSION_CONFLICT | i32 | Service code of an edit the server refused because the favorite changed since the version the edit was made from: its `<version>` is not one more than the server's. The reply carries the server's copy ([`FavoriteEditReply::xml`]) and the device that saved it.
+const wechat_protocol::favorites::FAVORITE_DOWNLOAD_FILETYPE_DATA | u32 | CDN `filetype` for Favorites pictures, files, note bodies and thumbnails up to [`super::FAVORITE_V4_THRESHOLD`] (25 MiB).
+const wechat_protocol::favorites::FAVORITE_DOWNLOAD_FILETYPE_V4 | u32 | CDN `filetype` for Favorites non-video objects above [`super::FAVORITE_V4_THRESHOLD`] (25 MiB), served on `/downloadstoragev4`.
+const wechat_protocol::favorites::FAVORITE_DOWNLOAD_FILETYPE_VIDEO | u32 | CDN `filetype` for Favorites full videos (including above 25 MiB).
+const wechat_protocol::favorites::FAVORITE_MEDIA_EXPIRED_CODES | [i64; 5] | CDN service codes that permanently mean a Favorites attachment is expired, missing or forbidden on the server. They are never retried and have no fallback CGI.
 const wechat_protocol::favorites::FAVORITE_UPLOAD_LIMIT | usize | Former in-memory Favorites upload bound (25 MiB minus 17 bytes), kept for compatibility. It no longer limits any upload in this crate: files up to [`FAVORITE_V4_THRESHOLD`] (25 MiB) use `/uploadstorage`, and larger files up to [`super::NOTE_FILE_SIZE_LIMIT`] (200 MiB) stream through [`PreparedFavoriteSource`] to `/uploadstoragev4`. Check sizes against those two constants instead.
 const wechat_protocol::favorites::FAVORITE_V4_THRESHOLD | usize | Plaintext size threshold (25 MiB) above which Favorites CDN uploads switch from `/uploadstorage` (128 KiB chunks) to `/uploadstoragev4` (`filetype = 10007`, 512 KiB chunks).
 const wechat_protocol::favorites::NOTE_ABSTRACT_LIMIT | usize | Most characters of one text data item: the official editor cuts the text it repeats there to this length.
@@ -180,6 +184,7 @@ enum wechat_protocol::chat_history::ChatHistoryUnavailable | #[non_exhaustive] e
 enum wechat_protocol::contact_card::ReceivedCardKind | #[non_exhaustive] enum | What kind of account a received card shares.
 enum wechat_protocol::crypto::Curve | enum | Named elliptic curves used by WeChat transport and authentication key agreement.
 enum wechat_protocol::custom_stickers::CustomStickerMutation | enum | One membership or placement intent. It is not an automatic retry policy.
+enum wechat_protocol::favorites::FavoriteDownloadKind | #[non_exhaustive] enum | Which kind of Favorites attachment a [`FavoriteDownloadDescriptor`] fetches.
 enum wechat_protocol::favorites::FavoriteFileType | #[non_exhaustive] enum | The CDN file type of a Favorites upload. It follows the item, not the file: a video's thumbnail is uploaded as a video file.
 enum wechat_protocol::favorites::FavoriteMessageContent | #[non_exhaustive] enum | What a favorite made from a chat message holds.
 enum wechat_protocol::favorites::FavoriteNoteMediaKind | #[non_exhaustive] enum | The kind of one media attachment in a note: a picture, a video or a file.
@@ -936,6 +941,13 @@ field wechat_protocol::favorites::FavoriteChangeResult::ret | core::option::Opti
 field wechat_protocol::favorites::FavoriteChatItem::content | wechat_protocol::favorites::add::FavoriteMessageContent | What it holds.
 field wechat_protocol::favorites::FavoriteChatItem::created_at | u32 | When the favorite was made, in Unix seconds (`<createtime>`).
 field wechat_protocol::favorites::FavoriteChatItem::source | wechat_protocol::favorites::add::FavoriteMessageSource | The message.
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::aes_key | alloc::vec::Vec<u8> | 16-byte AES-128-ECB key decoded from `<cdn_datakey>` or `<cdn_thumbkey>`.
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::expected_bytes | core::option::Option<u64> | Advertised plaintext size in bytes (`<fullsize>` or `<thumbfullsize>`), checked strictly against the decrypted output when present.
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::expected_md5 | core::option::Option<alloc::string::String> | Advertised lowercase hex MD5 of the plaintext (`<fullmd5>` or `<thumbfullmd5>`), checked strictly against the decrypted output when present.
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::file_id | alloc::string::String | CDN object identifier from `<cdn_dataurl>` or `<cdn_thumburl>`.
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::file_key | alloc::string::String | Correlation key (`filekey`), formed with [`super::favorite_file_key`] or [`favorite_note_body_file_key`].
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::kind | wechat_protocol::favorites::download_types::FavoriteDownloadKind | Attachment kind from the `<dataitem>` element.
+field wechat_protocol::favorites::FavoriteDownloadDescriptor::thumbnail | bool | True when fetching the thumbnail copy rather than the main data copy.
 field wechat_protocol::favorites::FavoriteEditReply::device_id | alloc::string::String | The device ID of the device that saved the server's copy, in the form of `<deviceid>`, or empty.
 field wechat_protocol::favorites::FavoriteEditReply::failed_file_ids | alloc::vec::Vec<alloc::string::String> | CDN file IDs the server did not find, when it refused the edit for that reason (-399); empty means all of them.
 field wechat_protocol::favorites::FavoriteEditReply::raw | alloc::vec::Vec<u8> | The complete reply.
@@ -2413,6 +2425,11 @@ fn wechat_protocol::favorites::FavoriteAddReply::applied | fn(&self) -> bool | T
 fn wechat_protocol::favorites::FavoriteChangeResult::applied | fn(&self) -> bool | True when the server made the change for this id.
 fn wechat_protocol::favorites::FavoriteChatItem::item_type | fn(&self) -> u32 | The favorite type (`MM_FAV_ITEM_TYPE`).
 fn wechat_protocol::favorites::FavoriteChatItem::xml | fn(&self) -> anyhow::Result<alloc::string::String> | The `<favitem>` XML the official client sends for this message: its elements in the official order, compact, escaped as its XML writer escapes them, with no declaration.
+fn wechat_protocol::favorites::FavoriteDownloadDescriptor::chunk_bytes | fn(&self) -> usize | Ciphertext byte range step for this download: 512 KiB for v4 or objects of at least 25 MiB, and 256 KiB otherwise.
+fn wechat_protocol::favorites::FavoriteDownloadDescriptor::filetype | fn(&self) -> u32 | Wire `filetype` for this download: `10001` for thumbnails and non-video objects up to 25 MiB, `10002` for full videos (including over 25 MiB), and `10007` for non-video objects over 25 MiB.
+fn wechat_protocol::favorites::FavoriteDownloadDescriptor::route_path | fn(&self) -> &'static str | CDN HTTP path for this download: `"/downloadstorage"` or `"/downloadstoragev4"`.
+fn wechat_protocol::favorites::FavoriteDownloadDescriptor::uses_v4 | fn(&self) -> bool | True when this download routes to `/downloadstoragev4` (`filetype = 10007`): non-thumbnail, non-video objects whose advertised plaintext size exceeds [`FAVORITE_V4_THRESHOLD`] (25 MiB).
+fn wechat_protocol::favorites::FavoriteDownloadDescriptor::validate | fn(&self) -> anyhow::Result<()> | Check that every descriptor field is well-formed and within size bounds before any network I/O begins.
 fn wechat_protocol::favorites::FavoriteEditReply::applied | fn(&self) -> bool | True when the server stored the edit.
 fn wechat_protocol::favorites::FavoriteEditReply::is_own_edit | fn(&self, device_id: &str, version: u32, body_data_id: &str, body_full_md5: &str) -> bool | True when the server refused the edit with [`EDIT_VERSION_CONFLICT`] but its copy is this edit: saved by `device_id` with `version`, the body data item's `body_data_id`, and `body_full_md5` where `<fullmd5>` is present on the server copy's body data item. The official client counts such a reply as applied (an earlier attempt of the same edit whose reply was lost).
 fn wechat_protocol::favorites::FavoriteFastUploadResult::found | fn(&self) -> bool | True when the file is already on the CDN and need not be uploaded.
@@ -2472,6 +2489,7 @@ fn wechat_protocol::favorites::favorite_data_id | fn(now_ms: u64, random: u32) -
 fn wechat_protocol::favorites::favorite_file_key | fn(data_id: &str, full_md5: &str, thumbnail: bool) -> alloc::string::String | The `filekey` of a Favorites upload, as the official client forms it: the lowercase hex MD5 of the data item ID, the file's full MD5 and `_data`, or `_thumb` for a thumbnail.
 fn wechat_protocol::favorites::favorite_note_abstract | fn(text: &str) -> alloc::string::String | The text the official editor repeats in a note's text data item: each line that has text followed by a line feed, empty lines left out, the object replacement character written as a space, and cut to [`NOTE_ABSTRACT_LIMIT`] characters. Empty when no line has text.
 fn wechat_protocol::favorites::favorite_note_body_digest | fn(body: &[u8]) -> anyhow::Result<wechat_protocol::favorites::media_files::FavoriteFileDigest> | The digests of a note's body file, as its data item and the fast-upload check name them.
+fn wechat_protocol::favorites::favorite_note_body_file_key | fn(data_id: &str, full_md5: &str, markdown: bool) -> alloc::string::String | The `filekey` of a Favorites note body (`WeNoteHtmlFile`), as the official client forms it: lowercase hex MD5 of `data_id + full_md5 + "_data"` for HTML bodies, or `data_id + full_md5 + "_data_md"` when `markdown` is true.
 fn wechat_protocol::favorites::favorite_note_conflict_title | fn(original_title: &str, year: i32, month: u32, day: u32) -> anyhow::Result<alloc::string::String> | Format a conflict-copy note's `<title>`, as the official client builds it: [`CONFLICT_NOTE_TITLE_PREFIX`] followed immediately by `({year}-{month}-{day})` with unpadded month and day, followed immediately by `original_title`.
 fn wechat_protocol::favorites::favorite_note_device_id | fn(device_id: &[u8]) -> anyhow::Result<alloc::string::String> | A note's `<deviceid>` as the official client writes it: the standard Base64 of the first 16 bytes of the device ID, the bytes every request carries in its BaseRequest ([`crate::DeviceProfile::device_id`]).
 fn wechat_protocol::favorites::favorite_note_html | fn(text: &str) -> alloc::string::String | The note body the official editor saves for plain text: a bare HTML fragment of `<p>{line}</p>` for each line that has text and `<br/>` for each empty line, with `&`, `'`, `<`, `>` and `"` escaped and no line breaks. Its UTF-8 bytes are the body file, with no byte order mark.
@@ -2479,6 +2497,8 @@ fn wechat_protocol::favorites::favorite_note_parts_abstract | fn(parts: &[wechat
 fn wechat_protocol::favorites::favorite_note_parts_html | fn(parts: &[wechat_protocol::favorites::add::note::media::FavoriteNotePart]) -> anyhow::Result<alloc::string::String> | The note body HTML fragment the official editor saves for ordered text and media parts: `<p>{line}</p>` per non-empty text line, `<br/>` per empty line, `<div><object data-type="…" id="…" name="…" class="item item-"></object></div>` per media item, and a trailing `<br/>` when the last part is media.
 fn wechat_protocol::favorites::favorite_note_size_desc | fn(bytes: u64) -> alloc::string::String | Format a byte length as the official note editor writes `<datadesc>` on media data items (`{n}B`, `{:.2}KB`, `{:.2}MB`, `{:.2}GB`).
 fn wechat_protocol::favorites::favorite_note_source_id | fn(now_ms: u64, random: u32) -> alloc::string::String | A note's source ID as the official client makes one: the lowercase hex MD5 of a random number below 2^31 followed by the time in milliseconds, both in decimal. The official client takes the number from C's `rand()` seeded with the time; any random number gives the same form.
+fn wechat_protocol::favorites::is_favorite_media_expired_code | fn(code: i64) -> bool | True when `code` is one of [`FAVORITE_MEDIA_EXPIRED_CODES`].
+fn wechat_protocol::favorites::is_favorite_media_retryable_code | fn(code: i64) -> bool | True when a non-zero Favorites CDN `retcode` is a transient server or overload error that may succeed on retry.
 fn wechat_protocol::favorites::is_group | fn(username: &str) -> bool | True for a group chat ID, as the official client tells them apart: IDs ending in `@chatroom`, `@im.chatroom` or `@qy_g`.
 fn wechat_protocol::favorites::next_favorite_note_html_id | fn<'a>(used: impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> alloc::string::String | Choose the next unused `WeNote_N` HTML ID above every `WeNote_*` ID in `used`, starting at `WeNote_1` when none exist yet (wrapping past `u64::MAX` back to `WeNote_1`).
 fn wechat_protocol::favorites::parse_favorite_note | fn(xml: &str) -> anyhow::Result<wechat_protocol::favorites::add::note::edit::FavoriteStoredNote> | Read the fields of a note's `<favitem>` XML that an edit keeps or checks. The server's copy and the client's are both read: the elements the server adds (`<startype>`, `<starbizkey>`, `<recommendtaglist>` and empty tag lists) are ignored. Fails when the XML does not parse or is not a note (`type="18"`).
@@ -2508,6 +2528,8 @@ fn wechat_protocol::media::AsyncDownloadSink::flush | provided fn<'a>(&'a mut se
 fn wechat_protocol::media::AsyncDownloadSink::write_all | required fn<'a>(&'a mut self, buf: &'a [u8]) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Append every byte in `buf` to the sink. Callers never pass an empty `buf`.
 fn wechat_protocol::media::AsyncUploadSource::read_at | required fn<'a>(&'a self, offset: u64, buf: &'a mut [u8]) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Fill `buf` completely with plaintext bytes starting at byte `offset`. Callers never pass an empty `buf`. Must fail if fewer than `buf.len()` bytes remain or the source changed.
 fn wechat_protocol::media::CdnClient::download_async | async fn(&self, descriptor: &wechat_protocol::media::MediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download and decrypt one bounded CDN media object into memory using a pluggable [`HttpTransport`] and [`Clock`].
+fn wechat_protocol::media::CdnClient::download_favorite_to_with_progress_async | async fn(&self, descriptor: &wechat_protocol::favorites::download_types::FavoriteDownloadDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Asynchronously download a Favorites attachment into `sink` without buffering the whole object in memory. Bytes written to `sink` are unverified until this returns `Ok`.
+fn wechat_protocol::media::CdnClient::download_favorite_with_progress_async | async fn(&self, descriptor: &wechat_protocol::favorites::download_types::FavoriteDownloadDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download a Favorites attachment into memory using `/downloadstorage` or `/downloadstoragev4`, decrypting with the item's AES-128-ECB key and checking advertised size and MD5 when present.
 fn wechat_protocol::media::CdnClient::download_first_range_async | async fn(&self, descriptor: &wechat_protocol::media::MediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<alloc::vec::Vec<u8>> | Asynchronously fetch only the first range of a large ordinary file ([`MediaQuality::LargeFile`]) and return its decrypted bytes, so a caller can confirm an uploaded object without downloading all of it.
 fn wechat_protocol::media::CdnClient::download_storage_with_progress_async | async fn(&self, descriptor: &wechat_protocol::media::MediaDescriptor, file_key: &str, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download a storage object, as the official client does for sticker pack archives: `POST /downloadstorage` with the storage request fields (`apptype` 10, `isstorevideo` 0, `nocheckaeskey` 1, `enablehit` 1, `existancecheck` 0 and `filekey`). `file_key` is the caller's task ID for the object; it correlates requests and is not a credential. Only whole-file descriptors are accepted; the downloaded bytes get the same size and integrity checks as an ordinary file download.
 fn wechat_protocol::media::CdnClient::download_to_with_progress_async | async fn(&self, descriptor: &wechat_protocol::media::MediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Asynchronously download into `sink`, decrypting each piece as it arrives without buffering the whole object in memory. Until this returns `Ok`, bytes written to `sink` are unverified and must be discarded on error.
@@ -2954,6 +2976,8 @@ impl core::clone::Clone for wechat_protocol::favorites::FavoriteCdnFile | impl |
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteChangeReply | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteChangeResult | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteChatItem | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteEditReply | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteFastUploadCheck | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteFastUploadResult | impl | -
@@ -3229,6 +3253,8 @@ impl core::cmp::Eq for wechat_protocol::favorites::FavoriteAddRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteCdnFile | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteChangeReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteChangeResult | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteEditReply | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteFastUploadCheck | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteFastUploadResult | impl | -
@@ -3438,6 +3464,8 @@ impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteCdnFile | impl
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteChangeReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteChangeResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteChatItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteEditReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteFastUploadCheck | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteFastUploadResult | impl | -
@@ -3745,6 +3773,8 @@ impl core::fmt::Debug for wechat_protocol::favorites::FavoriteCdnFile | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteChangeReply | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteChangeResult | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteChatItem | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteEditReply | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteFastUploadCheck | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteFastUploadResult | impl | -
@@ -3913,6 +3943,7 @@ impl core::hash::Hash for wechat_protocol::AccountInterrupted | impl | -
 impl core::hash::Hash for wechat_protocol::Service | impl | -
 impl core::hash::Hash for wechat_protocol::StickerId | impl | -
 impl core::hash::Hash for wechat_protocol::StickerPackId | impl | -
+impl core::hash::Hash for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::hash::Hash for wechat_protocol::favorites::FavoriteFileType | impl | -
 impl core::hash::Hash for wechat_protocol::favorites::FavoriteNoteMediaKind | impl | -
 impl core::hash::Hash for wechat_protocol::favorites::FavoriteSkipReason | impl | -
@@ -3959,6 +3990,7 @@ impl core::marker::Copy for wechat_protocol::chat_history::ChatHistoryUnavailabl
 impl core::marker::Copy for wechat_protocol::contact_card::ReceivedCardKind | impl | -
 impl core::marker::Copy for wechat_protocol::crypto::Curve | impl | -
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteChangeResult | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteFileType | impl | -
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteNoteMediaKind | impl | -
 impl core::marker::Copy for wechat_protocol::favorites::FavoriteSkipReason | impl | -
@@ -4082,6 +4114,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteC
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteChangeReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteChangeResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteChatItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteEditReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteFastUploadCheck | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteFastUploadResult | impl | -
@@ -4218,6 +4252,7 @@ impl core::ops::drop::Drop for wechat_protocol::ChannelsMedia | impl | -
 impl core::ops::drop::Drop for wechat_protocol::LoginAttempt | impl | -
 impl core::ops::drop::Drop for wechat_protocol::business::AuthenticatedPacket | impl | -
 impl core::ops::drop::Drop for wechat_protocol::business::Prelogin | impl | -
+impl core::ops::drop::Drop for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
 impl core::ops::drop::Drop for wechat_protocol::favorites::PreparedFavoriteSource | impl | -
 impl core::ops::drop::Drop for wechat_protocol::favorites::PreparedFavoriteUpload | impl | -
 impl core::ops::drop::Drop for wechat_protocol::file_upload::FileUploadReservation | impl | -
@@ -4287,6 +4322,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteCd
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteChangeReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteChangeResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteChatItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteDownloadKind | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteEditReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteFastUploadCheck | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::favorites::FavoriteFastUploadResult | impl<'de> | -
@@ -4445,6 +4482,8 @@ impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteCdnFile 
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteChangeReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteChangeResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteChatItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteDownloadDescriptor | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteDownloadKind | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteEditReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteFastUploadCheck | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteFastUploadResult | impl | -
@@ -4749,6 +4788,7 @@ struct wechat_protocol::favorites::FavoriteCdnFile | struct { public fields } | 
 struct wechat_protocol::favorites::FavoriteChangeReply | struct { public fields } | The reply to one Favorites change request.
 struct wechat_protocol::favorites::FavoriteChangeResult | struct { public fields } | The server's answer for one id of a change request.
 struct wechat_protocol::favorites::FavoriteChatItem | struct { public fields } | A favorite made from one chat message.
+struct wechat_protocol::favorites::FavoriteDownloadDescriptor | struct { public fields } | Descriptor for one Favorites CDN download.
 struct wechat_protocol::favorites::FavoriteEditReply | struct { public fields } | The reply to an edit (CGI 426 with the replace-object index).
 struct wechat_protocol::favorites::FavoriteFastUploadCheck | struct { public fields } | One file to look for on the Favorites CDN before uploading it.
 struct wechat_protocol::favorites::FavoriteFastUploadResult | struct { public fields } | What the server said about one checked file.
@@ -5094,6 +5134,10 @@ variant wechat_protocol::custom_stickers::CustomStickerMutation::Add | - | Save 
 variant wechat_protocol::custom_stickers::CustomStickerMutation::After | { public fields } | Move after an anchor using a fresh complete-list server version.
 variant wechat_protocol::custom_stickers::CustomStickerMutation::First | - | Move the identity to the front.
 variant wechat_protocol::custom_stickers::CustomStickerMutation::Remove | - | Remove Saved membership for the identity.
+variant wechat_protocol::favorites::FavoriteDownloadKind::File | - | A file (`datatype = 8`).
+variant wechat_protocol::favorites::FavoriteDownloadKind::Image | - | A picture (`datatype = 2`).
+variant wechat_protocol::favorites::FavoriteDownloadKind::NoteBody | - | A note body (`datatype = 8`, `htmlid = "WeNoteHtmlFile"`).
+variant wechat_protocol::favorites::FavoriteDownloadKind::Video | - | A video (`datatype = 4`).
 variant wechat_protocol::favorites::FavoriteFileType::Image | - | A picture's data or thumbnail (10001). A note's body file and file attachments are uploaded with this type too.
 variant wechat_protocol::favorites::FavoriteFileType::Video | - | A video's data or thumbnail (10002).
 variant wechat_protocol::favorites::FavoriteMessageContent::Image | (wechat_protocol::favorites::add::FavoriteMediaContent) | A picture (favorite type 2).
