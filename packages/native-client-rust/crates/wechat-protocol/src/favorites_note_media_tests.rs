@@ -604,3 +604,83 @@ fn unrebuildable_notes_are_refused_by_is_editable() {
     assert_eq!(with_empty_source.media.len(), 1);
     assert_eq!(with_empty_source.media[0].html_id, "WeNote_0");
 }
+
+#[test]
+fn next_favorite_note_html_id_wraps_and_terminates_at_u64_max() {
+    let max_id = format!("WeNote_{}", u64::MAX);
+    assert_eq!(next_favorite_note_html_id([max_id.as_str()]), "WeNote_1");
+    assert_eq!(
+        next_favorite_note_html_id(["WeNote_0", max_id.as_str()]),
+        "WeNote_1"
+    );
+    assert_eq!(
+        next_favorite_note_html_id(["WeNote_1", "WeNote_2", max_id.as_str()]),
+        "WeNote_3"
+    );
+}
+
+#[test]
+fn rich_edit_conflict_copy_sets_copy_source_id_on_new_media_and_keeps_carried_over() {
+    use crate::favorites::{favorite_note_conflict_title, FavoriteRichNoteEdit};
+
+    let orig_src = "src00000000000000000000000000001";
+    let copy_src = "src00000000000000000000000000099";
+    let carried = sample_image("WeNote_1", true);
+    assert_eq!(carried.data_source_id, orig_src);
+    let mut newly_added = sample_file("WeNote_2", false);
+    // Explicitly stamp the original source ID as a caller might before conflict_copy.
+    newly_added.data_source_id = orig_src.into();
+    let parts = vec![
+        FavoriteNotePart::Text("mixed edit".into()),
+        FavoriteNotePart::Media(Box::new(carried)),
+        FavoriteNotePart::Media(Box::new(newly_added)),
+    ];
+    let html = favorite_note_parts_html(&parts).unwrap();
+    let edit = FavoriteRichNoteEdit {
+        item: FavoriteRichNoteItem {
+            parts,
+            own_username: "wxid_example".into(),
+            device_id: "AQIDBAUGBwgJCgsMDQ4PEA==".into(),
+            source_id: orig_src.into(),
+            created_at: 1_760_000_000,
+            version: 3,
+            body_data_id: "body0000000000000000000000000003".into(),
+            body: Some(FavoriteCdnFile {
+                url: "cdn-body".into(),
+                key: "00000000000000000000000000000003".into(),
+                digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
+            }),
+            text_data_id: "txt00000000000000000000000000003".into(),
+        },
+        tags: vec!["Work".into()],
+        tag_ids: vec![9],
+    };
+
+    let title = favorite_note_conflict_title("", 2026, 12, 9).unwrap();
+    let copy = edit.conflict_copy(copy_src, &title).unwrap();
+    let xml = copy.xml().unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let by_html_id = |target: &str| {
+        doc.descendants()
+            .find(|n| n.has_tag_name("dataitem") && n.attribute("htmlid") == Some(target))
+            .unwrap()
+    };
+    assert_eq!(
+        by_html_id("WeNoteHtmlFile").attribute("datasourceid"),
+        Some(copy_src)
+    );
+    assert_eq!(
+        by_html_id("WeNote_1").attribute("datasourceid"),
+        Some(orig_src)
+    );
+    assert!(by_html_id("WeNote_1")
+        .children()
+        .any(|c| c.has_tag_name("dataitemsource")));
+    assert_eq!(
+        by_html_id("WeNote_2").attribute("datasourceid"),
+        Some(copy_src)
+    );
+    assert!(!by_html_id("WeNote_2")
+        .children()
+        .any(|c| c.has_tag_name("dataitemsource")));
+}

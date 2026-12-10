@@ -958,8 +958,55 @@ async fn editing_original_with_different_text_after_conflict_works_normally() {
     assert_eq!(server.edits().len(), 2);
     assert_eq!(parse_favorite_note(&server.edits()[1]).unwrap().version, 3);
     assert!(stored(&core).content.contains("merged text"));
-    // The earlier conflict record stays intact until its 1-hour expiry.
-    assert_eq!(record::count(&core.store, "one").unwrap(), 1);
+    // An applied edit ends the earlier conflict: its record is gone.
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+
+    // Editing back to the text that once conflicted changes the note (X -> Y
+    // -> X) instead of returning the old copy.
+    let third = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap();
+    assert_eq!(
+        (third.outcome, third.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::Applied, None)
+    );
+    assert_eq!(server.edits().len(), 3);
+    assert!(stored(&core).content.contains("conflicting draft"));
+}
+
+/// The X -> Y -> X case when the reply to the edit to Y is lost: the edit
+/// is confirmed by the sync that follows, and that too ends the earlier
+/// conflict, so editing back to X changes the note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_confirmed_edit_after_a_lost_reply_ends_the_earlier_conflict() {
+    let (_temporary, core, server) = fixture(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer(), Answer::LostAfterStoring],
+    )
+    .await;
+    let first = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap();
+    assert_eq!(first.outcome, FavoriteNoteChangeOutcome::ConflictCopy);
+    let second = core
+        .edit_favorite_note("one", NOTE_ID, "merged text")
+        .await
+        .unwrap();
+    assert_eq!(second.outcome, FavoriteNoteChangeOutcome::Applied);
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+    let third = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap();
+    assert_eq!(
+        (third.outcome, third.conflict_copy_id),
+        (FavoriteNoteChangeOutcome::Applied, None)
+    );
+    assert_eq!(server.edits().len(), 3);
+    assert!(stored(&core).content.contains("conflicting draft"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1305,4 +1352,43 @@ async fn finish_favorite_conflict_sync_scans_runtime_prefix_once() {
         "expected a single runtime_prefix scan with live record: {}",
         sync_work.describe()
     );
+}
+
+/// When the copy can't be saved at all (here the dedup record's write fails,
+/// after its pending row was stored), the edit fails with
+/// `favorite_note_conflict_unsaved`, sends no 401, leaves no record and leaves
+/// the original note untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conflict_copy_that_cannot_be_saved_reports_conflict_unsaved() {
+    let (temporary, core, server) = fixture(
+        18,
+        stored_note(1, OTHER_DEVICE, ""),
+        vec![conflict_answer()],
+    )
+    .await;
+    let before = stored(&core);
+    // Refuse every write of a conflict-copy dedup note in the sidecar.
+    let db = rusqlite::Connection::open(
+        temporary
+            .path()
+            .join("data/accounts/one/agent/control.sqlite"),
+    )
+    .unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_conflict_note BEFORE INSERT ON runtime \
+         WHEN NEW.key LIKE 'favorite-note-conflict:%' \
+         BEGIN SELECT RAISE(ABORT, 'synthetic sidecar refusal'); END;",
+    )
+    .unwrap();
+    let error = core
+        .edit_favorite_note("one", NOTE_ID, "conflicting draft")
+        .await
+        .unwrap_err();
+    assert!(
+        codes::FAVORITE_NOTE_CONFLICT_UNSAVED.is_in(&error),
+        "{error:#}"
+    );
+    assert!(server.adds().is_empty());
+    assert_eq!(record::count(&core.store, "one").unwrap(), 0);
+    assert_eq!(stored(&core).content, before.content);
 }

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 use wechat_error::{codes, ErrorCode};
 use wechat_protocol::favorites::{
-    favorite_file_key, favorite_note_body_digest, next_favorite_note_html_id,
+    favorite_file_key, favorite_note_body_digest, favorite_note_html, next_favorite_note_html_id,
     FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType,
     FavoriteNoteMediaItem, FavoriteNoteMediaKind, FavoriteNotePart, FavoriteRichNoteEdit,
     FavoriteRichNoteItem, FavoriteStoredNote, PreparedFavoriteUpload, CHECK_LIMIT,
@@ -378,9 +378,10 @@ fn assign_uploaded_file(
 
 /// Build the initial [`FavoriteNoteMediaItem`] shell for a newly prepared
 /// attachment, with fresh `data_id` and `html_id` and empty CDN slots.
+/// `data_source_id` is left empty so the XML writer derives it from the note's
+/// own `source_id` (including when converted into a conflict copy).
 pub(super) fn new_note_media_item(
     prepared: &PreparedNoteMedia,
-    source_id: &str,
     data_id: String,
     html_id: String,
 ) -> FavoriteNoteMediaItem {
@@ -388,7 +389,7 @@ pub(super) fn new_note_media_item(
         kind: prepared.kind,
         data_id,
         html_id,
-        data_source_id: source_id.to_owned(),
+        data_source_id: String::new(),
         format: prepared.format.clone(),
         title: prepared.title.clone(),
         desc: wechat_protocol::favorites::favorite_note_size_desc(prepared.data.len() as u64),
@@ -495,8 +496,7 @@ pub(super) fn build_rich_edit(
                                 next
                             }
                         };
-                        let mut item =
-                            new_note_media_item(prepared, &note.source_id, data_id, html_id);
+                        let mut item = new_note_media_item(prepared, data_id, html_id);
                         if let Some(prev) = reused {
                             item.data = prev.data.clone();
                             item.thumb = prev.thumb.clone();
@@ -515,55 +515,48 @@ pub(super) fn build_rich_edit(
     }
 }
 
-/// 32-character lowercase hex dedup key for a note edit conflict copy.
-/// Plain-text edits (no media) use `body_full_md5` directly; edits with media
-/// hash the body MD5 together with every attachment's kind, `html_id`, content
-/// digests, metadata and duration so edits with different attachments never
-/// collide on an identical HTML skeleton.
-pub(super) fn edit_dedup_key(
-    item: &FavoriteRichNoteItem,
-    media_bytes: &[Option<PreparedNoteMedia>],
-    body_full_md5: &str,
-) -> String {
-    if item.media_items().next().is_none() {
-        return body_full_md5.to_owned();
-    }
-    let mut material = Vec::with_capacity(256);
-    material.extend_from_slice(b"media-note-v1\0");
-    material.extend_from_slice(body_full_md5.as_bytes());
-    material.push(0);
-    for (idx, media) in item.media_items().enumerate() {
-        let prepared = media_bytes.get(idx).and_then(|slot| slot.as_ref());
-        let data_md5 = media
-            .data
-            .as_ref()
-            .map(|file| file.digest.full_md5.clone())
-            .or_else(|| {
-                prepared.map(|p| crate::media::hex_string(&wechat_protocol::crypto::md5(&p.data)))
-            })
-            .unwrap_or_default();
-        let thumb_md5 = media
-            .thumb
-            .as_ref()
-            .map(|file| file.digest.full_md5.clone())
-            .or_else(|| {
-                prepared
-                    .and_then(|p| p.thumb.as_deref())
-                    .map(|bytes| crate::media::hex_string(&wechat_protocol::crypto::md5(bytes)))
-            })
-            .unwrap_or_default();
-        for field in [
-            media.kind.data_type().to_string(),
-            media.html_id.clone(),
-            data_md5,
-            thumb_md5,
-            media.format.clone(),
-            media.title.clone(),
-            media.duration.to_string(),
-        ] {
-            material.extend_from_slice(field.as_bytes());
-            material.push(0);
+/// 32-character lowercase hex dedup key for a note edit conflict copy, derived
+/// solely from the caller's request (`PreparedNoteEdit`) and independent of the
+/// refreshed target note:
+/// - for a `text` edit, the plain-text HTML body MD5 (matching PR 2);
+/// - for a `blocks` edit, a hash of the ordered text blocks, kept `dataId`s
+///   and new media content digests/metadata, with no `WeNote_N` and no
+///   refreshed `note.media`.
+pub(super) fn edit_dedup_key(plan: &PreparedNoteEdit) -> Result<String> {
+    match plan {
+        PreparedNoteEdit::Text(text) => {
+            Ok(favorite_note_body_digest(favorite_note_html(text).as_bytes())?.full_md5)
+        }
+        PreparedNoteEdit::Blocks(blocks) => {
+            let mut material = Vec::with_capacity(256);
+            material.extend_from_slice(b"blocks-note-v1\0");
+            let push = |out: &mut Vec<u8>, bytes: &[u8]| {
+                out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                out.extend_from_slice(bytes);
+            };
+            for block in blocks {
+                match block {
+                    PreparedNoteBlock::Text(text) => {
+                        material.push(b'T');
+                        push(&mut material, text.as_bytes());
+                    }
+                    PreparedNoteBlock::Existing(data_id) => {
+                        material.push(b'E');
+                        push(&mut material, data_id.as_bytes());
+                    }
+                    PreparedNoteBlock::NewMedia(media) => {
+                        material.push(b'M');
+                        material.extend_from_slice(&media.kind.data_type().to_le_bytes());
+                        material.extend_from_slice(&wechat_protocol::crypto::md5(&media.data));
+                        push(&mut material, media.format.as_bytes());
+                        push(&mut material, media.title.as_bytes());
+                        material.extend_from_slice(&media.duration.to_le_bytes());
+                    }
+                }
+            }
+            Ok(crate::media::hex_string(&wechat_protocol::crypto::md5(
+                &material,
+            )))
         }
     }
-    crate::media::hex_string(&wechat_protocol::crypto::md5(&material))
 }

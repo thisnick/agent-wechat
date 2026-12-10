@@ -18,8 +18,9 @@
 //!
 //! Each conflict copy is tracked in a temporary operational `runtime` note
 //! ([`record::FavoriteNoteConflictRecord`]) keyed by
-//! `favorite-note-conflict:{original_id}:{body_full_md5}` holding only
-//! operational IDs and timestamps — never the note text. It is stored through
+//! `favorite-note-conflict:{original_id}:{dedup_key}` (derived solely from the
+//! caller's edit request, not the refreshed note) holding only operational IDs
+//! and timestamps — never the note text. It is stored through
 //! `Store::put_runtime`, `runtime`, `runtime_prefix` and `clear_runtime`, and
 //! is never read to show or list a note; official `favorite.db` stays the only
 //! place notes live:
@@ -28,14 +29,15 @@
 //!   or after losing the HTTP response) would otherwise see the newer server
 //!   version, send CGI 426, and overwrite the other device's edit while
 //!   orphaning the pending copy row.
-//! - Checking the runtime note after the refresh and before CGI 426 avoids
-//!   that:
+//! - Checking the runtime note after the refresh and before inspecting the
+//!   refreshed original note or sending CGI 426 avoids that:
 //!   - If the copy already has a server ID (and either its synced row or its
 //!     pending `local_id` row still exists in `favorite.db`), return
 //!     `conflict_copy` with that ID, send no CGI 426 or 401, and leave the
 //!     original untouched for the 1-hour retry window.
 //!   - If the copy row is still pending (`server_id == 0`), resend its CGI 401
-//!     with its stored `ClientId`, re-uploading the body and rebuilding its XML
+//!     with its stored `ClientId`, rebuilding from the pending copy's stored
+//!     content plus the caller's media bytes and re-uploading missing files
 //!     first if its last refusal was `-399` (`ADD_MISSING_FILES`).
 //!   - If neither the copy item nor its pending row exists in `favorite.db`,
 //!     remove the runtime note immediately and edit the original note normally.
@@ -47,24 +49,15 @@
 //! - Expired or invalid notes are swept at daemon start-up, at the start of
 //!   every note edit, and at the end of each Favorites sync run, using
 //!   `Core::now_unix()`.
-use super::super::note_media::PreparedNoteMedia;
+use super::super::note_media::{PreparedNoteBlock, PreparedNoteEdit};
 use super::*;
 use chrono::Datelike;
+use std::collections::BTreeSet;
 use wechat_protocol::favorites::{
     favorite_note_conflict_title, favorite_note_device_id, favorite_note_source_id,
-    parse_favorite_note, FavoriteAddRequest, FavoriteNoteConflictCopy, FavoriteNoteItem,
-    FavoriteRichNoteConflictCopy, FavoriteRichNoteEdit, FavoriteSourceType, ADD_MISSING_FILES,
+    parse_favorite_note, FavoriteAddRequest, FavoriteNotePart, FavoriteRichNoteConflictCopy,
+    FavoriteRichNoteEdit, FavoriteRichNoteItem, FavoriteSourceType, ADD_MISSING_FILES,
 };
-
-/// What a pending conflict copy is rebuilt from if WeChat refused it with `-399`.
-#[derive(Clone, Copy)]
-pub(super) enum ConflictRetrySource<'a> {
-    PlainText(&'a str),
-    Rich {
-        edit: &'a FavoriteRichNoteEdit,
-        media_bytes: &'a [Option<PreparedNoteMedia>],
-    },
-}
 
 #[path = "favorites_note_conflict_record.rs"]
 pub(super) mod record;
@@ -180,12 +173,14 @@ impl Core {
     }
 
     /// Check the temporary conflict-copy dedup note after the pre-edit
-    /// refresh and before CGI 426:
+    /// refresh and before inspecting the refreshed original note or sending
+    /// CGI 426:
     /// - confirmed copy (synced row or pending row still present in
     ///   `favorite.db`) -> return `conflict_copy` (keeping the note through
     ///   its 1-hour retry window, without sending CGI 426 or 401);
-    /// - pending copy -> resend CGI 401 with its stored `ClientId` (re-uploading
-    ///   the body first if its last refusal was `-399`);
+    /// - pending copy -> resend CGI 401 with its stored `ClientId` (rebuilding
+    ///   from the pending copy's stored content plus the caller's media bytes
+    ///   first if its last refusal was `-399`);
     /// - missing copy -> delete the note immediately and return `None` to edit
     ///   normally.
     #[allow(clippy::too_many_arguments)]
@@ -194,14 +189,13 @@ impl Core {
         account: &str,
         call: &mut FavoritesCall,
         original_id: u32,
-        source: ConflictRetrySource<'_>,
-        body_full_md5: &str,
+        plan: &PreparedNoteEdit,
+        dedup_key: &str,
         write: ProfileWrite<'_>,
         sent: &AtomicBool,
     ) -> Result<Option<EditStep>> {
         let now = self.now_unix();
-        let Some(entry) = record::get(&self.store, account, original_id, body_full_md5, now)?
-        else {
+        let Some(entry) = record::get(&self.store, account, original_id, dedup_key, now)? else {
             return Ok(None);
         };
         if let Some(copy_id) = entry.copy_id {
@@ -212,7 +206,7 @@ impl Core {
                     copy_id,
                 ))));
             }
-            record::clear(&self.store, account, original_id, body_full_md5)?;
+            record::clear(&self.store, account, original_id, dedup_key)?;
             return Ok(None);
         }
         let rows = self
@@ -220,21 +214,14 @@ impl Core {
             .favorite_source_rows(&entry.source_id)?;
         let pending = match find_copy_row(&rows, entry.local_id) {
             CopyRow::Synced(copy_id) => {
-                record::confirm(
-                    &self.store,
-                    account,
-                    original_id,
-                    body_full_md5,
-                    copy_id,
-                    now,
-                )?;
+                record::confirm(&self.store, account, original_id, dedup_key, copy_id, now)?;
                 return Ok(Some(EditStep::Done(conflict_copy_outcome(
                     original_id,
                     copy_id,
                 ))));
             }
             CopyRow::Gone => {
-                record::clear(&self.store, account, original_id, body_full_md5)?;
+                record::clear(&self.store, account, original_id, dedup_key)?;
                 return Ok(None);
             }
             CopyRow::Pending(row) => row.clone(),
@@ -252,8 +239,8 @@ impl Core {
             account,
             call,
             original_id,
-            source,
-            body_full_md5,
+            plan,
+            dedup_key,
             entry,
             pending,
             write,
@@ -262,15 +249,16 @@ impl Core {
     }
 
     /// Resend CGI 401 for a pending conflict copy row, re-uploading its body
-    /// and rebuilding its XML first when its last refusal was `-399`.
+    /// and new media and rebuilding its XML first when its last refusal was
+    /// `-399`.
     #[allow(clippy::too_many_arguments)]
     fn resend_pending_conflict_copy(
         &self,
         account: &str,
         call: &mut FavoritesCall,
         original_id: u32,
-        source: ConflictRetrySource<'_>,
-        body_full_md5: &str,
+        plan: &PreparedNoteEdit,
+        dedup_key: &str,
         entry: record::FavoriteNoteConflictRecord,
         pending: wechat_profile::FavoriteSourceRow,
         write: ProfileWrite<'_>,
@@ -281,11 +269,11 @@ impl Core {
                 account,
                 call,
                 &entry.source_id,
-                source,
+                plan,
                 &pending,
             )?;
-            // `attach_favorite_note_body` released the account lock; re-check
-            // the copy row before mutating or resending it.
+            // `rebuild_missing_conflict_copy` released the account lock;
+            // re-check the copy row before mutating or resending it.
             let fresh_rows = self
                 .profile_reader(account)?
                 .favorite_source_rows(&entry.source_id)?;
@@ -295,7 +283,7 @@ impl Core {
                         &self.store,
                         account,
                         original_id,
-                        body_full_md5,
+                        dedup_key,
                         copy_id,
                         self.now_unix(),
                     )?;
@@ -305,7 +293,7 @@ impl Core {
                     ))));
                 }
                 CopyRow::Gone => {
-                    record::clear(&self.store, account, original_id, body_full_md5)?;
+                    record::clear(&self.store, account, original_id, dedup_key)?;
                     return Ok(None);
                 }
                 CopyRow::Pending(fresh) => {
@@ -355,7 +343,7 @@ impl Core {
             account,
             call,
             original_id,
-            body_full_md5,
+            dedup_key,
             pending.local_id,
             request,
             write,
@@ -367,66 +355,100 @@ impl Core {
 
     /// Re-upload the body (and any newly added media files) and rebuild a
     /// pending conflict copy's XML after a `-399` (`ADD_MISSING_FILES`) refusal,
-    /// keeping the pending copy's own title, source ID, creation time, version
-    /// and tags.
+    /// from the pending copy's own stored content plus the caller's request
+    /// (`plan`) and media bytes, without touching the refreshed original note.
     fn rebuild_missing_conflict_copy(
         &self,
         account: &str,
         call: &mut FavoritesCall,
         source_id: &str,
-        source: ConflictRetrySource<'_>,
+        plan: &PreparedNoteEdit,
         pending: &wechat_profile::FavoriteSourceRow,
     ) -> Result<String> {
         let parsed = parse_favorite_note(&pending.content)?;
+        ensure!(
+            parsed.unsupported_media_items == 0,
+            codes::FAVORITE_MEDIA_UNAVAILABLE
+        );
         let device_id = favorite_note_device_id(&call.state.device.device_id)?;
-        match source {
-            ConflictRetrySource::PlainText(text) => {
-                let mut item = FavoriteNoteItem {
-                    text: text.to_owned(),
-                    own_username: parsed.own_username,
-                    device_id,
-                    source_id: source_id.to_owned(),
-                    created_at: parsed.created_at,
-                    version: parsed.version.max(1),
-                    body_data_id: new_data_id(),
-                    body: None,
-                    text_data_id: new_data_id(),
-                };
-                self.attach_favorite_note_body(account, call, &mut item)?;
-                FavoriteNoteConflictCopy {
-                    item,
-                    title: parsed.title,
-                    tags: parsed.tags,
-                    tag_ids: parsed.tag_ids,
+        let now = now_ms();
+        let mut used_data_ids = BTreeSet::from([parsed.body_data_id.clone()]);
+        for media in &parsed.media {
+            used_data_ids.insert(media.data_id.clone());
+        }
+        let body_data_id = super::super::add::unique_data_id(now, &mut used_data_ids);
+        let text_data_id = super::super::add::unique_data_id(now, &mut used_data_ids);
+        let (parts, media_bytes) = match plan {
+            PreparedNoteEdit::Text(text) => {
+                let mut parts = Vec::with_capacity(1 + parsed.media.len());
+                parts.push(FavoriteNotePart::Text(text.clone()));
+                for mut media in parsed.media {
+                    media.carried_over = true;
+                    parts.push(FavoriteNotePart::Media(Box::new(media)));
                 }
-                .xml()
+                let media_bytes = vec![None; parts.len() - 1];
+                (parts, media_bytes)
             }
-            ConflictRetrySource::Rich { edit, media_bytes } => {
-                let mut item = edit.item.clone();
-                item.own_username = parsed.own_username;
-                item.device_id = device_id;
-                item.source_id = source_id.to_owned();
-                item.created_at = parsed.created_at;
-                item.version = parsed.version.max(1);
-                item.body_data_id = new_data_id();
-                item.body = None;
-                item.text_data_id = new_data_id();
-                for media in item.media_items_mut() {
-                    if !media.carried_over {
-                        media.data = None;
-                        media.thumb = None;
+            PreparedNoteEdit::Blocks(blocks) => {
+                let mut stored_media = parsed.media.into_iter();
+                let mut parts = Vec::with_capacity(blocks.len());
+                let mut media_bytes = Vec::new();
+                for block in blocks {
+                    match block {
+                        PreparedNoteBlock::Text(text) => {
+                            parts.push(FavoriteNotePart::Text(text.clone()));
+                        }
+                        PreparedNoteBlock::Existing(data_id) => {
+                            let mut kept = stored_media
+                                .next()
+                                .filter(|item| item.data_id == *data_id)
+                                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                            kept.carried_over = true;
+                            parts.push(FavoriteNotePart::Media(Box::new(kept)));
+                            media_bytes.push(None);
+                        }
+                        PreparedNoteBlock::NewMedia(prepared) => {
+                            let mut media = stored_media
+                                .next()
+                                .filter(|item| item.kind == prepared.kind)
+                                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                            media.data_id =
+                                super::super::add::unique_data_id(now, &mut used_data_ids);
+                            media.data_source_id = source_id.to_owned();
+                            media.carried_over = false;
+                            media.data = None;
+                            media.thumb = None;
+                            parts.push(FavoriteNotePart::Media(Box::new(media)));
+                            media_bytes.push(Some(prepared.as_ref().clone()));
+                        }
                     }
                 }
-                self.attach_favorite_rich_note_files(account, call, &mut item, media_bytes)?;
-                FavoriteRichNoteConflictCopy {
-                    item,
-                    title: parsed.title,
-                    tags: parsed.tags,
-                    tag_ids: parsed.tag_ids,
-                }
-                .xml()
+                ensure!(
+                    stored_media.next().is_none(),
+                    codes::FAVORITE_MEDIA_UNAVAILABLE
+                );
+                (parts, media_bytes)
             }
+        };
+        let mut item = FavoriteRichNoteItem {
+            parts,
+            own_username: parsed.own_username,
+            device_id,
+            source_id: source_id.to_owned(),
+            created_at: parsed.created_at,
+            version: parsed.version.max(1),
+            body_data_id,
+            body: None,
+            text_data_id,
+        };
+        self.attach_favorite_rich_note_files(account, call, &mut item, &media_bytes)?;
+        FavoriteRichNoteConflictCopy {
+            item,
+            title: parsed.title,
+            tags: parsed.tags,
+            tag_ids: parsed.tag_ids,
         }
+        .xml()
     }
 
     /// Create and send a new conflict copy after CGI 426 returned a true `-435`,
@@ -440,17 +462,22 @@ impl Core {
         original_id: u32,
         original_title: &str,
         edit: &FavoriteRichNoteEdit,
-        body_full_md5: &str,
+        dedup_key: &str,
         write: ProfileWrite<'_>,
         sent: &AtomicBool,
     ) -> Result<EditStep> {
+        // Until the copy's row and dedup record exist, a failure says that
+        // the note changed elsewhere and nothing was saved: a blind retry
+        // would refresh the note and overwrite that change. After that, a
+        // repeat of the same edit resumes or returns the copy.
+        let unsaved = |error: anyhow::Error| error.context(codes::FAVORITE_NOTE_CONFLICT_UNSAVED);
         let note_type = super::super::view::item_type::NOTE;
         let source_type = FavoriteSourceType::Note.code();
         let source_id = favorite_note_source_id(now_ms(), random());
-        let title = local_conflict_title(original_title)?;
-        let copy = edit.conflict_copy(&source_id, &title)?;
-        let xml = copy.xml()?;
-        let update_time = wechat_protocol::wire::unix_time()?;
+        let title = local_conflict_title(original_title).map_err(unsaved)?;
+        let copy = edit.conflict_copy(&source_id, &title).map_err(unsaved)?;
+        let xml = copy.xml().map_err(unsaved)?;
+        let update_time = wechat_protocol::wire::unix_time().map_err(unsaved)?;
         let new = wechat_profile::FavoriteNewItem {
             item_type: note_type,
             source_id: source_id.clone(),
@@ -464,7 +491,8 @@ impl Core {
             write.keys,
             &new,
             write.options,
-        )?;
+        )
+        .map_err(|error| unsaved(error.into()))?;
         let client_id = format!("{local_id}{update_time}");
         // Persist the temporary operational dedup note before sending CGI 401
         // so a repeat after a lost, refused or unsent 401 (or a lost HTTP
@@ -472,21 +500,14 @@ impl Core {
         let now = self.now_unix();
         let entry =
             record::FavoriteNoteConflictRecord::pending(local_id, &client_id, &source_id, now);
-        if let Err(error) = record::put(
-            &self.store,
-            account,
-            original_id,
-            body_full_md5,
-            &entry,
-            now,
-        ) {
+        if let Err(error) = record::put(&self.store, account, original_id, dedup_key, &entry, now) {
             let _ = wechat_profile::apply_favorite_unsent_removed(
                 write.location,
                 write.keys,
                 local_id,
                 write.options,
             );
-            return Err(error);
+            return Err(unsaved(error));
         }
         let request = FavoriteAddRequest {
             client_id,
@@ -499,7 +520,7 @@ impl Core {
             account,
             call,
             original_id,
-            body_full_md5,
+            dedup_key,
             local_id,
             request,
             write,
@@ -522,7 +543,7 @@ impl Core {
         account: &str,
         call: &mut FavoritesCall,
         original_id: u32,
-        body_full_md5: &str,
+        dedup_key: &str,
         local_id: i64,
         request: FavoriteAddRequest,
         write: ProfileWrite<'_>,
@@ -547,7 +568,7 @@ impl Core {
             }
             Err(_) => {
                 return Ok(EditStep::UnknownConflictCopy {
-                    body_full_md5: body_full_md5.to_owned(),
+                    dedup_key: dedup_key.to_owned(),
                     source_id,
                 })
             }
@@ -566,7 +587,7 @@ impl Core {
             )
         } else if reply.ret == 0 {
             return Ok(EditStep::UnknownConflictCopy {
-                body_full_md5: body_full_md5.to_owned(),
+                dedup_key: dedup_key.to_owned(),
                 source_id,
             });
         } else if reply.id != 0 {
@@ -610,12 +631,12 @@ impl Core {
                 &self.store,
                 account,
                 original_id,
-                body_full_md5,
+                dedup_key,
                 copy_id,
                 self.now_unix(),
             )?;
         } else if refused_permanently {
-            record::clear(&self.store, account, original_id, body_full_md5)?;
+            record::clear(&self.store, account, original_id, dedup_key)?;
         }
         Ok(EditStep::Done(change))
     }
@@ -630,7 +651,7 @@ impl Core {
         account: &str,
         fence: SessionFence,
         original_id: u32,
-        body_full_md5: String,
+        dedup_key: String,
         source_id: String,
     ) -> Result<FavoriteNoteChange> {
         match self
@@ -658,7 +679,7 @@ impl Core {
                         &core.store,
                         &owned,
                         original_id,
-                        &body_full_md5,
+                        &dedup_key,
                         copy_id,
                         core.now_unix(),
                     )?;

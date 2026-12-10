@@ -256,6 +256,11 @@ impl FavoriteRichNoteEdit {
         );
         let mut item = self.item.clone();
         item.source_id = source_id.to_owned();
+        for media in item.media_items_mut() {
+            if !media.carried_over {
+                media.data_source_id = source_id.to_owned();
+            }
+        }
         item.version = item.version.saturating_sub(1).max(1);
         Ok(FavoriteRichNoteConflictCopy {
             item,

@@ -407,3 +407,334 @@ async fn add_media_note_stages_uploads_sends_blocks_and_releases_uploads() {
     assert_eq!(*state.released.lock().unwrap(), vec!["up-1".to_string()]);
     server.abort();
 }
+
+#[tokio::test]
+async fn multiple_note_flags_without_media_join_with_newline_into_text_payload() {
+    use axum::{
+        extract::State,
+        routing::{post, put},
+        Json, Router,
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct MockState {
+        posted: Arc<Mutex<Vec<Value>>>,
+        put_bodies: Arc<Mutex<Vec<Value>>>,
+    }
+
+    let state = MockState::default();
+    let app = Router::new()
+        .route(
+            "/v1/accounts/one/favorites",
+            post(
+                |State(state): State<MockState>, Json(body): Json<Value>| async move {
+                    state.posted.lock().unwrap().push(body);
+                    Json(json!({
+                        "id": 12,
+                        "outcome": "applied",
+                        "serviceCode": null,
+                        "favorite": null,
+                        "profileError": null
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/accounts/one/favorites/7/note",
+            put(
+                |State(state): State<MockState>, Json(body): Json<Value>| async move {
+                    state.put_bodies.lock().unwrap().push(body);
+                    Json(json!({
+                        "id": 7,
+                        "outcome": "applied",
+                        "conflictCopyId": null,
+                        "serviceCode": null,
+                        "profileError": null
+                    }))
+                },
+            ),
+        )
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+
+    let set_cli =
+        Cli::try_parse_from(["wx", "favorites", "set", "7", "--note", "A", "--note", "B"]).unwrap();
+    let crate::Command::Favorites { command: set_cmd } = set_cli.command else {
+        panic!("expected favorites set");
+    };
+    run(&remote, set_cmd).await.unwrap();
+    assert_eq!(
+        *state.put_bodies.lock().unwrap(),
+        vec![json!({ "text": "A\nB" })]
+    );
+
+    let add_cli =
+        Cli::try_parse_from(["wx", "favorites", "add", "--note", "A", "--note", "B"]).unwrap();
+    let crate::Command::Favorites { command: add_cmd } = add_cli.command else {
+        panic!("expected favorites add");
+    };
+    run(&remote, add_cmd).await.unwrap();
+    assert_eq!(
+        *state.posted.lock().unwrap(),
+        vec![json!({ "note": { "text": "A\nB" } })]
+    );
+    server.abort();
+}
+
+#[derive(Clone, Default)]
+struct UploadMockState {
+    next_upload: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    fail_upload_on: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    fail_post: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    fail_put: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    posted: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    put_bodies: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    released: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+async fn spawn_upload_mock() -> (UploadMockState, Remote, tokio::task::JoinHandle<()>) {
+    use axum::{
+        extract::{Path as AxumPath, State},
+        http::StatusCode,
+        routing::{delete, post, put},
+        Json, Router,
+    };
+    use std::sync::atomic::Ordering;
+
+    let state = UploadMockState::default();
+    let app = Router::new()
+        .route(
+            "/v1/accounts/one/uploads",
+            post(|State(state): State<UploadMockState>| async move {
+                let n = state.next_upload.fetch_add(1, Ordering::SeqCst) + 1;
+                if state.fail_upload_on.load(Ordering::SeqCst) == n {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "error": "upload_failed" })),
+                    );
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "id": format!("up-{n}"),
+                        "name": "doc.bin",
+                        "mediaType": "application/octet-stream",
+                        "byteLength": 5,
+                        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "createdAt": "2026-12-09T00:00:00Z"
+                    })),
+                )
+            }),
+        )
+        .route(
+            "/v1/accounts/one/uploads/{id}",
+            delete(
+                |State(state): State<UploadMockState>, AxumPath(id): AxumPath<String>| async move {
+                    state.released.lock().unwrap().push(id.clone());
+                    Json(json!({ "id": id, "released": true }))
+                },
+            ),
+        )
+        .route(
+            "/v1/accounts/one/favorites",
+            post(
+                |State(state): State<UploadMockState>, Json(body): Json<Value>| async move {
+                    state.posted.lock().unwrap().push(body);
+                    if state.fail_post.load(Ordering::SeqCst) {
+                        return (
+                            StatusCode::BAD_GATEWAY,
+                            Json(json!({ "error": "favorite_media_upload_failed" })),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "id": 11,
+                            "outcome": "applied",
+                            "serviceCode": null,
+                            "favorite": null,
+                            "profileError": null
+                        })),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/v1/accounts/one/favorites/7/note",
+            put(
+                |State(state): State<UploadMockState>, Json(body): Json<Value>| async move {
+                    state.put_bodies.lock().unwrap().push(body);
+                    if state.fail_put.load(Ordering::SeqCst) {
+                        return (
+                            StatusCode::CONFLICT,
+                            Json(json!({ "error": "favorite_details_incomplete" })),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "id": 7,
+                            "outcome": "applied",
+                            "conflictCopyId": null,
+                            "serviceCode": null,
+                            "profileError": null
+                        })),
+                    )
+                },
+            ),
+        )
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+    (state, remote, server)
+}
+
+#[tokio::test]
+async fn add_media_note_releases_staged_uploads_on_staging_and_post_failures() {
+    use std::sync::atomic::Ordering;
+
+    let (state, remote, server) = spawn_upload_mock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file_a = dir.path().join("a.bin");
+    let file_b = dir.path().join("b.bin");
+    std::fs::write(&file_a, b"alpha").unwrap();
+    std::fs::write(&file_b, b"bravo").unwrap();
+
+    // 1. Failed staging on the second upload releases the first upload and sends no POST.
+    state.fail_upload_on.store(2, Ordering::SeqCst);
+    assert!(run(
+        &remote,
+        FavoriteCommand::Add {
+            message_id: None,
+            text: None,
+            note_args: AddNoteArgs {
+                blocks: vec![
+                    NoteBlockArg::File(file_a.clone()),
+                    NoteBlockArg::File(file_b),
+                ],
+            },
+        },
+    )
+    .await
+    .is_err());
+    assert!(state.posted.lock().unwrap().is_empty());
+    assert_eq!(*state.released.lock().unwrap(), vec!["up-1".to_string()]);
+    state.fail_upload_on.store(0, Ordering::SeqCst);
+    state.released.lock().unwrap().clear();
+
+    // 2. Failed POST /favorites releases staged uploads.
+    state.fail_post.store(true, Ordering::SeqCst);
+    assert!(run(
+        &remote,
+        FavoriteCommand::Add {
+            message_id: None,
+            text: None,
+            note_args: AddNoteArgs {
+                blocks: vec![NoteBlockArg::File(file_a)],
+            },
+        },
+    )
+    .await
+    .is_err());
+    assert_eq!(*state.released.lock().unwrap(), vec!["up-3".to_string()]);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn set_media_note_releases_staged_uploads_on_success_put_failure_and_staging_failure() {
+    use std::sync::atomic::Ordering;
+
+    let (state, remote, server) = spawn_upload_mock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file_a = dir.path().join("a.bin");
+    std::fs::write(&file_a, b"alpha").unwrap();
+
+    // 1. `set` with media stages and releases uploads on success.
+    let ok = run(
+        &remote,
+        FavoriteCommand::Set {
+            id: 7,
+            note_args: SetNoteArgs {
+                blocks: vec![
+                    NoteBlockArg::Existing("data-1".into()),
+                    NoteBlockArg::File(file_a.clone()),
+                ],
+            },
+            add_tags: vec![],
+            remove_tags: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok["outcome"], "applied");
+    assert_eq!(
+        *state.put_bodies.lock().unwrap(),
+        vec![json!({
+            "blocks": [
+                { "kind": "existing", "dataId": "data-1" },
+                { "kind": "file", "sourceId": "up-1" }
+            ]
+        })]
+    );
+    assert_eq!(*state.released.lock().unwrap(), vec!["up-1".to_string()]);
+    state.released.lock().unwrap().clear();
+
+    // 2. `set` releases staged uploads when PUT fails.
+    state.fail_put.store(true, Ordering::SeqCst);
+    assert!(run(
+        &remote,
+        FavoriteCommand::Set {
+            id: 7,
+            note_args: SetNoteArgs {
+                blocks: vec![NoteBlockArg::File(file_a.clone())],
+            },
+            add_tags: vec![],
+            remove_tags: vec![],
+        },
+    )
+    .await
+    .is_err());
+    assert_eq!(*state.released.lock().unwrap(), vec!["up-2".to_string()]);
+    state.fail_put.store(false, Ordering::SeqCst);
+    state.released.lock().unwrap().clear();
+
+    // 3. `set` releases earlier uploads when later staging fails (missing local file).
+    let missing = dir.path().join("does-not-exist.bin");
+    assert!(run(
+        &remote,
+        FavoriteCommand::Set {
+            id: 7,
+            note_args: SetNoteArgs {
+                blocks: vec![NoteBlockArg::File(file_a), NoteBlockArg::File(missing),],
+            },
+            add_tags: vec![],
+            remove_tags: vec![],
+        },
+    )
+    .await
+    .is_err());
+    assert_eq!(*state.released.lock().unwrap(), vec!["up-3".to_string()]);
+
+    server.abort();
+}

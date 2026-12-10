@@ -72,6 +72,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // Only a note can be edited; this favorite is not a note.
     ("favorite_not_a_note", StatusCode::BAD_REQUEST),
     ("favorite_not_found", StatusCode::NOT_FOUND),
+    ("favorite_note_conflict_unsaved", StatusCode::CONFLICT),
     // An `existing` block names a data item that does not belong to the note.
     ("favorite_note_item_not_found", StatusCode::NOT_FOUND),
     // A note may hold at most 30 media attachments.

@@ -79,7 +79,7 @@ impl FromArgMatches for AddNoteArgs {
 
 #[derive(Args)]
 struct RawSetNoteArgs {
-    /// Replace the note's text (keeping stored pictures, videos and files when given alone), or add a text block in argument order with --keep or media flags. Not together with tags.
+    /// Replace the note's text (when only --note flags are given, they are joined with newlines and stored pictures, videos and files are kept), or add a text block in argument order with --keep or media flags. Not together with tags. Exit 0 also covers outcome conflict_copy, where the note changed elsewhere and the edit was saved as a new note instead: check outcome.
     #[arg(
         long,
         value_name = "NOTE",
@@ -412,15 +412,25 @@ async fn run_set_note(remote: &Remote, id: u32, note_blocks: Vec<NoteBlockArg>) 
 
 /// Build the API [`FavoriteNoteInput`] for CLI note blocks, uploading any local
 /// files through `POST /uploads` and returning their upload IDs for cleanup.
-/// A single `--note` block produces the compact `{"text": ...}` form.
+/// When every block is `--note` text (no `--keep` or media flags), the blocks
+/// are joined with `\n` into the `{"text": ...}` form so `wx favorites set`
+/// keeps stored media attachments.
 async fn stage_note_input(
     remote: &Remote,
     blocks: Vec<NoteBlockArg>,
 ) -> Result<(FavoriteNoteInput, Vec<String>)> {
-    if let [NoteBlockArg::Text(text)] = blocks.as_slice() {
+    if !blocks.is_empty() && blocks.iter().all(|b| matches!(b, NoteBlockArg::Text(_))) {
+        let text = blocks
+            .into_iter()
+            .filter_map(|b| match b {
+                NoteBlockArg::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         return Ok((
             FavoriteNoteInput {
-                text: Some(text.clone()),
+                text: Some(text),
                 blocks: None,
             },
             vec![],

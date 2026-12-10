@@ -118,6 +118,24 @@ fn usable_name(name: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Replace a trailing `.wxgf` suffix (case-insensitive) with `.{ext}`.
+fn replace_wxgf_suffix(name: &str, ext: &str) -> String {
+    if let Some((stem, suffix)) = name.rsplit_once('.') {
+        if !stem.is_empty() && suffix.eq_ignore_ascii_case("wxgf") {
+            return format!("{stem}.{ext}");
+        }
+    }
+    name.to_owned()
+}
+
+/// Detected format extension (`jpg` or `png`) for a decoded WXGF preview image.
+fn converted_wxgf_format(bytes: &[u8]) -> &'static str {
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => "png",
+        _ => "jpg",
+    }
+}
+
 impl Core {
     /// Resolve every block in `blocks` outside the account lock: decrypt staged
     /// uploads, download/read chat message media, check size limits, and
@@ -435,38 +453,57 @@ impl Core {
             let stream = self
                 .media_content_stream(account, &asset.id, |_, _| None)
                 .ok()?;
+            let thumb_content_type = stream.content_type;
             let mut bytes = Vec::new();
             stream
                 .body
                 .take(FAVORITE_UPLOAD_LIMIT as u64 + 1)
                 .read_to_end(&mut bytes)
                 .ok()?;
+            if bytes.is_empty() || bytes.len() > FAVORITE_UPLOAD_LIMIT {
+                return None;
+            }
+            if thumb_content_type == "image/x-wxgf" {
+                bytes = wechat_media::wxgf_preview(&bytes).ok()?.bytes;
+            }
             (!bytes.is_empty() && bytes.len() <= FAVORITE_UPLOAD_LIMIT).then_some(bytes)
         };
         match info.kind {
             FavoriteNoteMediaKind::Image => {
-                if content_type == "image/x-wxgf" {
+                let converted_wxgf = content_type == "image/x-wxgf";
+                if converted_wxgf {
                     data = wechat_media::wxgf_preview(&data)
                         .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?
                         .bytes;
                     check_note_file_size(data.len() as u64, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
                 }
                 let thumb = read_thumb(thumb_asset).or_else(|| image_thumbnail(&data).ok());
-                let detected = image::guess_format(&data)
-                    .ok()
-                    .and_then(image_format_ext)
-                    .unwrap_or("jpg");
-                let asset_ext = data_asset
-                    .filename
-                    .as_deref()
-                    .map(extension_from_name)
-                    .unwrap_or_default();
-                let format = if asset_ext.is_empty() {
-                    detected.to_owned()
+                let format = if converted_wxgf {
+                    converted_wxgf_format(&data).to_owned()
                 } else {
-                    asset_ext
+                    let asset_ext = data_asset
+                        .filename
+                        .as_deref()
+                        .map(extension_from_name)
+                        .unwrap_or_default();
+                    if asset_ext.is_empty() {
+                        image::guess_format(&data)
+                            .ok()
+                            .and_then(image_format_ext)
+                            .unwrap_or("jpg")
+                            .to_owned()
+                    } else {
+                        asset_ext
+                    }
                 };
                 let title = usable_name(data_asset.filename.as_deref())
+                    .map(|name| {
+                        if converted_wxgf {
+                            replace_wxgf_suffix(&name, &format)
+                        } else {
+                            name
+                        }
+                    })
                     .unwrap_or_else(|| format!("image.{format}"));
                 Ok(PreparedNoteMedia {
                     kind: info.kind,
@@ -525,5 +562,33 @@ impl Core {
             }
             _ => bail!(codes::INVALID_FAVORITE_NOTE),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wxgf_suffix_and_format_helpers_handle_jpeg_and_png() {
+        assert_eq!(replace_wxgf_suffix("photo.wxgf", "jpg"), "photo.jpg");
+        assert_eq!(replace_wxgf_suffix("PHOTO.WXGF", "png"), "PHOTO.png");
+        assert_eq!(replace_wxgf_suffix("a.b.wxgf", "jpg"), "a.b.jpg");
+        assert_eq!(replace_wxgf_suffix("photo.jpg", "png"), "photo.jpg");
+        assert_eq!(replace_wxgf_suffix("photo", "jpg"), "photo");
+
+        let img = image::RgbImage::from_pixel(4, 4, image::Rgb([10, 20, 30]));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(converted_wxgf_format(&png), "png");
+
+        let mut jpg = Vec::new();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut jpg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        assert_eq!(converted_wxgf_format(&jpg), "jpg");
     }
 }

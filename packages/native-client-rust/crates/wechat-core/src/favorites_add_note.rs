@@ -124,7 +124,7 @@ pub(super) fn rich_note_draft(
                 let data_id = unique_data_id(now, &mut used_data_ids);
                 let html_id = next_favorite_note_html_id(used_html_ids.iter().map(String::as_str));
                 used_html_ids.insert(html_id.clone());
-                let item = new_note_media_item(media, &source_id, data_id, html_id);
+                let item = new_note_media_item(media, data_id, html_id);
                 parts.push(FavoriteNotePart::Media(Box::new(item)));
                 media_bytes.push(Some(media.as_ref().clone()));
             }

@@ -156,7 +156,8 @@ pub fn favorite_note_size_desc(bytes: u64) -> String {
 }
 
 /// Choose the next unused `WeNote_N` HTML ID above every `WeNote_*` ID in
-/// `used`, starting at `WeNote_1` when none exist yet.
+/// `used`, starting at `WeNote_1` when none exist yet (wrapping past `u64::MAX`
+/// back to `WeNote_1`).
 pub fn next_favorite_note_html_id<'a>(used: impl IntoIterator<Item = &'a str>) -> String {
     let mut existing = BTreeSet::new();
     let mut max_index: u64 = 0;
@@ -169,14 +170,15 @@ pub fn next_favorite_note_html_id<'a>(used: impl IntoIterator<Item = &'a str>) -
             max_index = max_index.max(index);
         }
     }
-    let mut next = max_index.saturating_add(1).max(1);
-    loop {
+    let mut next = max_index.checked_add(1).unwrap_or(1);
+    for _ in 0..=existing.len() {
         let candidate = format!("WeNote_{next}");
         if !existing.contains(candidate.as_str()) {
             return candidate;
         }
-        next = next.saturating_add(1);
+        next = next.checked_add(1).unwrap_or(1);
     }
+    unreachable!("existing.len() + 1 distinct positive IDs cannot all be in existing")
 }
 
 /// Validate a media item's `html_id` so it cannot collide with the body or

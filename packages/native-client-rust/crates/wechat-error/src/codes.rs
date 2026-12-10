@@ -99,6 +99,7 @@ codes! {
     FAVORITE_MEDIA_UPLOAD_FAILED = "favorite_media_upload_failed",
     FAVORITE_NOT_A_NOTE = "favorite_not_a_note",
     FAVORITE_NOT_FOUND = "favorite_not_found",
+    FAVORITE_NOTE_CONFLICT_UNSAVED = "favorite_note_conflict_unsaved",
     FAVORITE_NOTE_ITEM_NOT_FOUND = "favorite_note_item_not_found",
     FAVORITE_NOTE_MEDIA_LIMIT = "favorite_note_media_limit",
     FAVORITE_PROFILE_WRITE_FAILED = "favorite_profile_write_failed",

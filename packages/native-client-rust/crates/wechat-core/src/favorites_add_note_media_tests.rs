@@ -487,3 +487,139 @@ async fn note_media_limits_and_invalid_inputs_are_refused_before_sending() {
 
     assert!(server.sent().is_empty());
 }
+
+fn synthetic_wxgf_fixture() -> Vec<u8> {
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../wechat-media/tests/fixtures/static.wxgf"
+    ))
+    .unwrap()
+}
+
+fn cached_wxgf_picture(
+    core: &Core,
+    server_id: u64,
+    main_bytes: &[u8],
+    thumb_bytes: &[u8],
+) -> String {
+    let id = message(
+        core,
+        3,
+        "peer",
+        OWN,
+        &format!(
+            "<msg><img aeskey='09090909090909090909090909090909' cdnmidimgurl='synthetic-wxgf' \
+             length='{}' cdnthumburl='synthetic-wxgf-thumb' \
+             cdnthumbaeskey='09090909090909090909090909090909' cdnthumblength='{}'/></msg>",
+            main_bytes.len(),
+            thumb_bytes.len(),
+        ),
+        server_id,
+    );
+    for asset in core.media_assets("one", &id).unwrap() {
+        let bytes = if asset.variant == MediaVariant::Thumbnail {
+            thumb_bytes
+        } else {
+            main_bytes
+        };
+        let _ = core.cache_asset(
+            "one",
+            &asset.id,
+            bytes,
+            "image/x-wxgf",
+            Some(asset.variant),
+            None,
+        );
+    }
+    id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_wxgf_image_and_thumb_decode_to_jpeg_and_update_format_and_title() {
+    let (_temporary, core, server) = fixture(vec![]);
+    server.miss_all.store(true, Ordering::Release);
+    let wxgf = synthetic_wxgf_fixture();
+    let expected_preview = wechat_media::wxgf_preview(&wxgf).unwrap().bytes;
+    let expected_digest = FavoriteFileDigest::of(&expected_preview).unwrap();
+    let raw_digest = FavoriteFileDigest::of(&wxgf).unwrap();
+    assert_ne!(expected_digest.full_md5, raw_digest.full_md5);
+
+    let msg_id = cached_wxgf_picture(&core, 851, &wxgf, &wxgf);
+    let added = core
+        .add_favorite_note_input(
+            "one",
+            &FavoriteNoteInput {
+                text: None,
+                blocks: Some(vec![FavoriteNoteBlock::Message { message_id: msg_id }]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
+
+    let xml = &server.adds()[0].xml;
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    let img = doc
+        .descendants()
+        .find(|n| n.has_tag_name("dataitem") && n.attribute("datatype") == Some("2"))
+        .unwrap();
+    let leaf = |name: &str| {
+        img.children()
+            .find(|c| c.has_tag_name(name))
+            .and_then(|c| c.text())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(leaf("datafmt"), "jpg");
+    assert!(
+        leaf("datatitle").ends_with(".jpg") && !leaf("datatitle").contains(".wxgf"),
+        "converted WXGF title should replace .wxgf with .jpg, got {:?}",
+        leaf("datatitle")
+    );
+    assert_eq!(leaf("fullmd5"), expected_digest.full_md5);
+    assert_eq!(leaf("thumbfullmd5"), expected_digest.full_md5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_wxgf_corrupt_thumb_falls_back_to_generated_jpeg_thumbnail() {
+    let (_temporary, core, server) = fixture(vec![]);
+    server.miss_all.store(true, Ordering::Release);
+    let wxgf = synthetic_wxgf_fixture();
+    let corrupt_thumb = b"wxgf\x00not-a-valid-wxgf-thumbnail";
+    let corrupt_digest = FavoriteFileDigest::of(corrupt_thumb).unwrap();
+
+    let msg_id = cached_wxgf_picture(&core, 852, &wxgf, corrupt_thumb);
+    let added = core
+        .add_favorite_note_input(
+            "one",
+            &FavoriteNoteInput {
+                text: None,
+                blocks: Some(vec![FavoriteNoteBlock::Message { message_id: msg_id }]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
+
+    let xml = &server.adds()[0].xml;
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    let img = doc
+        .descendants()
+        .find(|n| n.has_tag_name("dataitem") && n.attribute("datatype") == Some("2"))
+        .unwrap();
+    let leaf = |name: &str| {
+        img.children()
+            .find(|c| c.has_tag_name(name))
+            .and_then(|c| c.text())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(leaf("datafmt"), "jpg");
+    assert!(!leaf("thumbfullmd5").is_empty());
+    assert_ne!(
+        leaf("thumbfullmd5"),
+        corrupt_digest.full_md5,
+        "corrupt WXGF thumbnail must not be uploaded raw"
+    );
+    assert!(!leaf("cdn_thumburl").is_empty());
+}

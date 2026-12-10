@@ -522,7 +522,7 @@ wx favorites set --file | takes <PATH>, repeatable | Upload this local file and 
 wx favorites set --from-message | takes <MESSAGE_ID>, repeatable | Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more. Not together with tags
 wx favorites set --image | takes <PATH>, repeatable | Upload this local picture and insert it into the note in argument order. Repeat for more. Not together with tags
 wx favorites set --keep | takes <DATA_ID>, repeatable | Keep this existing attachment from the note in argument order, by its dataId from wx favorites get --json. Repeat for more. Not together with tags
-wx favorites set --note | takes <NOTE>, repeatable | Replace the note's text (keeping stored pictures, videos and files when given alone), or add a text block in argument order with --keep or media flags. Not together with tags
+wx favorites set --note | takes <NOTE>, repeatable | Replace the note's text (when only --note flags are given, they are joined with newlines and stored pictures, videos and files are kept), or add a text block in argument order with --keep or media flags. Not together with tags. Exit 0 also covers outcome conflict_copy, where the note changed elsewhere and the edit was saved as a new note instead: check outcome
 wx favorites set --remove-tag | takes <NAME_OR_ID>, repeatable | Remove this tag, by name or ID; removing a tag from its last favorite deletes it. Repeat for more
 wx favorites set --video | takes <PATH>, repeatable | Upload this local video and insert it into the note in argument order. Repeat for more. Not together with tags
 wx favorites set <ID> | position 1, required | Favorite ID from favorites list

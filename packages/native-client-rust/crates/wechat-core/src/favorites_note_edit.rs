@@ -1,35 +1,56 @@
-//! Editing a note's text in Favorites, as the official client's note editor
-//! saves an edit.
+//! Editing a Favorites note (plain `text` or ordered `blocks` with pictures,
+//! videos and files), as the official client's note editor saves an edit.
 //!
-//! Before building an edit, the item's details are refreshed from WeChat
-//! (CGI 402, plus the tag stream and a fresh CGI 402 if the server copy names
-//! a tag not stored yet) so tags and `<version>` are current and a row left
-//! pending by an item sync page is completed first. Only a complete stored
-//! note of plain text can be edited: a note favorite (type 18) whose stored
-//! XML has one body file, at most one text data item, no picture, video or
-//! file, and nothing else an edit of plain text would drop
-//! (`wechat_protocol::favorites::FavoriteStoredNote::is_plain_text`). Any
-//! other favorite is refused as `favorite_not_a_note`, an incomplete row as
-//! `favorite_details_incomplete`, and any other note as
-//! `unsupported_favorite_note`, before anything is uploaded or sent.
+//! When the edit passes `blocks`, staged uploads and chat message media are
+//! resolved and prepared outside the account lock first. Before building an
+//! edit, the item's details are refreshed from WeChat (CGI 402, plus the tag
+//! stream and a fresh CGI 402 if the server copy names a tag not stored yet)
+//! so tags and `<version>` are current and a row left pending by an item sync
+//! page is completed first.
+//!
+//! Right after that refresh — and before checking whether the refreshed note
+//! is still editable or resolving `existing` item IDs — the temporary
+//! operational conflict-copy dedup record keyed by
+//! `(account, original_id, request dedup key)` is checked (see
+//! `favorites_note_conflict.rs`). Because the dedup key depends only on the
+//! caller's request (`PreparedNoteEdit`) and not on the refreshed note,
+//! repeating a conflicting edit returns or resumes its conflict copy even if
+//! another device changed the original note's media or added unsupported items
+//! in the meantime.
+//!
+//! Only a complete untitled stored note this build can rebuild verbatim can be
+//! edited: a note favorite (type 18) whose stored XML has one `.htm` body
+//! file, at most one text abstract item, zero or more rebuildable picture,
+//! video or file attachments, no `<title>`, and no unmodeled fields or items
+//! (`wechat_protocol::favorites::FavoriteStoredNote::is_editable`). Any other
+//! favorite is refused as `favorite_not_a_note`, an incomplete row as
+//! `favorite_details_incomplete`, any other note as
+//! `unsupported_favorite_note`, and an `existing` block naming an unknown
+//! `dataId` as `favorite_note_item_not_found`, before anything is uploaded or
+//! sent.
 //!
 //! The edit is built from the stored note: the same source ID, account,
-//! creation time and tags, this device's ID, one more version, and a new body
-//! file and text data item with new data IDs. The body file goes to the
-//! Favorites CDN as a new note's does (CGI 8756 first, then the upload when
-//! it is not found). Because the account lock is released during those
-//! requests, the row is read again under the lock before sending CGI 426: if
-//! its `update_seq` or `content` changed in the meantime, the XML is rebuilt
-//! from the fresh row (keeping the uploaded body and taking the fresh tags and
-//! version), or refused if the row is no longer a complete plain note. Then
-//! the whole XML is sent once with CGI 426, within one step that holds the
-//! account lock and the session fence. One edit runs at a time per account, so
-//! a second edit is built from the first one's result.
+//! creation time and tags, this device's ID, one more version, a new body file
+//! and optional text abstract item with fresh data IDs, carried-over media
+//! items keeping their stored IDs and CDN fields with `<dataitemsource/>`, and
+//! any newly added media items. A plain `text` edit keeps every stored
+//! attachment after the text; a `blocks` edit places text, `existing` items
+//! and new media in order. The body file and any new media/thumbnails go to
+//! the Favorites CDN in batched CGI 8756 checks + uploads on misses. Because
+//! the account lock is released during those requests, the row is read again
+//! under the lock before sending CGI 426: if its `update_seq` or `content`
+//! changed in the meantime, the XML is rebuilt from the fresh row (reusing
+//! already-uploaded media and, when stored media did not change, the uploaded
+//! body), or refused if the row is no longer editable. Then the whole XML is
+//! sent once with CGI 426, within one step that holds the account lock and the
+//! session fence. One edit runs at a time per account, so a second edit is
+//! built from the first one's result.
 //!
 //! - Applied: the server's copy from the reply is stored on the row when its
 //!   XML `<version>` is newer, raising its sequence and time when higher
-//!   without changing its `version` column or `sync_status`, and the search
-//!   index is told to index again; the sync that follows stores the server's
+//!   without changing its `version` column or `sync_status`, the search index
+//!   is told to index again, and earlier conflict-copy dedup records for this
+//!   note are cleared (best effort); the sync that follows stores the server's
 //!   details.
 //! - Refused with `-435` (the note changed elsewhere since it was read): when
 //!   the server's copy was saved by this device with the version and body file
@@ -38,19 +59,18 @@
 //!   counts as applied, as the official client counts it. Otherwise (a true
 //!   conflict), the edit is saved as a separate conflict-copy note via CGI 401
 //!   titled `Conflicting edit({year}-{month}-{day})` in local time with a fresh
-//!   random source ID, reusing the uploaded body file and keeping the original
-//!   note's creation time and tags, and the original note is left untouched.
-//!   An operational sidecar record keyed by `(account, original_id, body md5)`
-//!   is checked after the pre-edit refresh and before CGI 426 so repeating a
-//!   conflicting edit with the same text returns or resends that conflict copy
-//!   instead of overwriting the refreshed original; see
-//!   `favorites_note_conflict.rs`.
+//!   random source ID, reusing the uploaded body and media files and keeping
+//!   the original note's creation time and tags, and the original note is left
+//!   untouched. If the conflict copy cannot be saved at all before its pending
+//!   row and dedup record exist, the edit fails with
+//!   `favorite_note_conflict_unsaved`.
 //! - Refused with another code, such as `-399` (CDN files not found): refused
-//!   with that service code; nothing is stored. Every edit uploads a new body
-//!   file, so editing again sends a fresh one.
+//!   with that service code; nothing is stored. Every edit uploads fresh body
+//!   and new media files, so editing again sends fresh ones.
 //! - The reply is lost: one Favorites sync, then applied when the stored note
-//!   now has this device's ID, the version and the body file this edit sent,
-//!   otherwise unconfirmed. Nothing is sent again.
+//!   now has this device's ID, the version and the body file this edit sent
+//!   (clearing earlier conflict records for this note, best effort), otherwise
+//!   unconfirmed. Nothing is sent again.
 //!
 //! Unlike the official client, nothing is written to the original row before
 //! CGI 426: the official client keeps an edit pending locally so it can send
@@ -63,8 +83,8 @@ use super::note_media::{
 use super::*;
 use ts_rs::TS;
 use wechat_protocol::favorites::{
-    favorite_data_id, favorite_note_body_digest, favorite_note_device_id, favorite_note_html,
-    parse_favorite_note, FavoriteRichNoteEdit, FavoriteStoredNote, EDIT_VERSION_CONFLICT,
+    favorite_note_body_digest, favorite_note_device_id, parse_favorite_note, FavoriteRichNoteEdit,
+    FavoriteStoredNote, EDIT_VERSION_CONFLICT,
 };
 
 #[path = "favorites_note_conflict.rs"]
@@ -130,7 +150,7 @@ enum EditStep {
     /// The conflict copy's CGI 401 reply was lost: run one sync and look the
     /// copy up by its `source_id`.
     UnknownConflictCopy {
-        body_full_md5: String,
+        dedup_key: String,
         source_id: String,
     },
 }
@@ -161,14 +181,6 @@ fn conflict_copy_outcome(id: u32, copy_id: u32) -> FavoriteNoteChange {
         service_code: None,
         profile_error: None,
     }
-}
-
-/// A new data ID, as the official client makes one.
-fn new_data_id() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |time| time.as_millis() as u64);
-    favorite_data_id(now, uuid::Uuid::new_v4().as_u128() as u32)
 }
 
 impl Core {
@@ -264,18 +276,12 @@ impl Core {
                             core.confirm_note_edit(&account, fence, id, identity).await
                         }
                         EditStep::UnknownConflictCopy {
-                            body_full_md5,
+                            dedup_key,
                             source_id,
                         } => {
                             sync_marker.store(true, Ordering::Release);
-                            core.confirm_conflict_copy(
-                                &account,
-                                fence,
-                                id,
-                                body_full_md5,
-                                source_id,
-                            )
-                            .await
+                            core.confirm_conflict_copy(&account, fence, id, dedup_key, source_id)
+                                .await
                         }
                     }
                 }
@@ -412,8 +418,7 @@ impl Core {
         snapshot: (u32, &str, &FavoriteStoredNote),
         mut edit: FavoriteRichNoteEdit,
         mut body_full_md5: String,
-        mut dedup_key: String,
-    ) -> Result<(FavoriteRichNoteEdit, String, String, String)> {
+    ) -> Result<(FavoriteRichNoteEdit, String, String)> {
         let (fresh_seq, fresh_content, fresh_note) = self.stored_editable_note(account, id)?;
         let original_title = fresh_note.title.clone();
         if fresh_seq != snapshot.0 || fresh_content != snapshot.1 {
@@ -423,7 +428,6 @@ impl Core {
             edit = rebuilt;
             if !keep_body {
                 body_full_md5 = favorite_note_body_digest(edit.item.html()?.as_bytes())?.full_md5;
-                dedup_key = edit_dedup_key(&edit.item, &rebuilt_bytes, &body_full_md5);
                 self.attach_favorite_rich_note_files(
                     account,
                     call,
@@ -432,7 +436,7 @@ impl Core {
                 )?;
             }
         }
-        Ok((edit, original_title, body_full_md5, dedup_key))
+        Ok((edit, original_title, body_full_md5))
     }
 
     /// Build, upload and send one edit within a step, and store what the
@@ -464,50 +468,22 @@ impl Core {
             keys: &keys,
             options: &options,
         };
-        // Check a plain-text conflict-copy dedup record before inspecting the
-        // refreshed original note, so a repeated edit recovers its conflict
-        // copy even if the other device later added unsupported items.
-        let early_plain_md5 = match plan {
-            PreparedNoteEdit::Text(text) => {
-                let md5 = favorite_note_body_digest(favorite_note_html(text).as_bytes())?.full_md5;
-                if let Some(step) = self.resume_conflict_copy_step(
-                    account,
-                    call,
-                    id,
-                    conflict::ConflictRetrySource::PlainText(text),
-                    &md5,
-                    write,
-                    sent,
-                )? {
-                    return Ok(step);
-                }
-                Some(md5)
-            }
-            PreparedNoteEdit::Blocks(_) => None,
-        };
+        // Check the conflict-copy dedup record before inspecting the refreshed
+        // original note or building an edit, so a repeated edit returns or
+        // resumes its conflict copy even if another device added/removed media
+        // or added unsupported items.
+        let dedup_key = edit_dedup_key(plan)?;
+        if let Some(step) =
+            self.resume_conflict_copy_step(account, call, id, plan, &dedup_key, write, sent)?
+        {
+            return Ok(step);
+        }
         let (snapshot_seq, snapshot_content, note) = self.stored_editable_note(account, id)?;
         let device_id = favorite_note_device_id(&call.state.device.device_id)?;
         let (mut edit, media_bytes) = build_rich_edit(&note, plan, &device_id, None)?;
         let body_full_md5 = favorite_note_body_digest(edit.item.html()?.as_bytes())?.full_md5;
-        let dedup_key = edit_dedup_key(&edit.item, &media_bytes, &body_full_md5);
-        if early_plain_md5.as_deref() != Some(dedup_key.as_str()) {
-            if let Some(step) = self.resume_conflict_copy_step(
-                account,
-                call,
-                id,
-                conflict::ConflictRetrySource::Rich {
-                    edit: &edit,
-                    media_bytes: &media_bytes,
-                },
-                &dedup_key,
-                write,
-                sent,
-            )? {
-                return Ok(step);
-            }
-        }
         self.attach_favorite_rich_note_files(account, call, &mut edit.item, &media_bytes)?;
-        let (edit, original_title, body_full_md5, dedup_key) = self.refresh_edit_after_upload(
+        let (edit, original_title, body_full_md5) = self.refresh_edit_after_upload(
             account,
             call,
             id,
@@ -516,7 +492,6 @@ impl Core {
             (snapshot_seq, &snapshot_content, &note),
             edit,
             body_full_md5,
-            dedup_key,
         )?;
         let xml = edit.xml()?;
         let identity = EditIdentity {
@@ -584,6 +559,11 @@ impl Core {
                     Ok(())
                 }),
         );
+        // An applied edit ends every earlier conflict of this note: a later
+        // edit back to a text that once conflicted must change the note, not
+        // return that old copy. Cleanup only: WeChat already applied the edit,
+        // and an expired record is swept anyway.
+        let _ = conflict::record::clear_for_note(&self.store, account, id);
         Ok(EditStep::Done(change))
     }
 
@@ -605,28 +585,38 @@ impl Core {
             _ => {}
         }
         let owned = account.to_owned();
-        self.read(account, move |view| {
-            let stored = view.profile_reader_owned(&owned)?.favorite_item(id)?;
-            let applied = stored
-                .and_then(|item| parse_favorite_note(&item.content).ok())
-                .is_some_and(|note| {
-                    note.matches_edit(
-                        &identity.device_id,
-                        identity.version,
-                        &identity.body_data_id,
-                        &identity.body_full_md5,
-                    )
-                });
-            Ok(note_outcome(
-                id,
-                if applied {
-                    FavoriteNoteChangeOutcome::Applied
-                } else {
-                    FavoriteNoteChangeOutcome::Unconfirmed
-                },
-            ))
-        })
-        .await
+        let change = self
+            .read(account, move |view| {
+                let stored = view.profile_reader_owned(&owned)?.favorite_item(id)?;
+                let applied = stored
+                    .and_then(|item| parse_favorite_note(&item.content).ok())
+                    .is_some_and(|note| {
+                        note.matches_edit(
+                            &identity.device_id,
+                            identity.version,
+                            &identity.body_data_id,
+                            &identity.body_full_md5,
+                        )
+                    });
+                Ok(note_outcome(
+                    id,
+                    if applied {
+                        FavoriteNoteChangeOutcome::Applied
+                    } else {
+                        FavoriteNoteChangeOutcome::Unconfirmed
+                    },
+                ))
+            })
+            .await?;
+        // As for an answered edit: an applied edit ends the note's earlier
+        // conflicts (cleanup only).
+        if change.outcome == FavoriteNoteChangeOutcome::Applied {
+            // Sidecar I/O: off the async worker, like other store calls here.
+            let store = self.store.clone();
+            let owned = account.to_owned();
+            let _ = blocking(move || conflict::record::clear_for_note(&store, &owned, id)).await;
+        }
+        Ok(change)
     }
 }
 
