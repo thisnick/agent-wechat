@@ -354,6 +354,7 @@ export function GroupSettings({
                   displayName: member.nickname || member.displayName || member.roomDisplayName || member.username || member.id,
                   nickname: member.nickname,
                   alias: member.alias,
+                  groupId,
                 })
               }
             >

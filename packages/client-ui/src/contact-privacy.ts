@@ -3,17 +3,20 @@ import {
   type NativeContactPrivacySettings,
   type NativeContactRequest,
   type NativeContactSearch,
+  type NativeContactSearchRequest,
   type NativeOperation,
 } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
+import { t } from "./i18n.ts";
 
 export type ContactPrivacy = NativeContactPrivacySettings;
 /**
  * Settings and the account-bound version read from a contact's `privacy` and `privacyVersion`,
- * with the remark read alongside them. The version also guards remark edits.
+ * with the remark read alongside them. The version also guards remark edits; `privacy` is
+ * `null` for contacts without Moments privacy controls (such as WeCom contacts).
  */
 export type ContactPrivacySnapshot = {
-  privacy: ContactPrivacy;
+  privacy: ContactPrivacy | null;
   version: string;
   remark: string | null;
   remarkPending: boolean;
@@ -80,6 +83,33 @@ export function restoreContactChange(
   if (saved.action === "remove") return { ...saved, contactId: saved.contactId ?? target.contactId! };
   return saved;
 }
+/** Whether a contact ID is a WeCom (`@openim`) person rather than an ordinary or customer-service ID. */
+export function isWecomContactId(id: string): boolean {
+  return id.endsWith("@openim") && id.length > "@openim".length && !id.slice(0, -"@openim".length).includes("@");
+}
+
+/**
+ * Build the `searchContacts` input for a contact card lookup.
+ * WeCom (`@openim`) lookups use the exact `@openim` ID and pass `groupId` when opened from
+ * an ordinary `@chatroom` group; ordinary lookups omit `groupId` (`wecom_contact_required`).
+ */
+export function contactSearchRequest(contact: { id: string; groupId?: string | null }, alias?: string | null): string | NativeContactSearchRequest {
+  if (isWecomContactId(contact.id)) {
+    const groupId = contact.groupId?.trim();
+    return groupId?.endsWith("@chatroom") ? { query: contact.id, groupId } : contact.id;
+  }
+  return alias || contact.id;
+}
+
+/** Format a `searchContacts` failure for the contact card and omni-search. */
+export function contactDiscoveryError(error: unknown): string {
+  if (error instanceof NativeApiError) {
+    if (error.code === "contact_discovery_rejected") return t("contactsUi.discoveryRejected");
+    if (error.code === "wecom_context_required") return t("contactsUi.wecomContextRequired");
+  }
+  return t("contactsUi.discoveryUnavailable");
+}
+
 /** Decide which card view Add contact opens from a search result, or null to show an error. */
 export function contactSearchTransition(result: NativeContactSearch): { request: NativeContactRequest } | { discovery: NativeContactSearch } | null {
   if (result.request && (result.request.actionable || result.request.isContact)) {

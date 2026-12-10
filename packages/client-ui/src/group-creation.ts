@@ -105,10 +105,24 @@ type Storage = {
   write(value: GroupReceipt | null): void;
 };
 type Snapshot = { receipt: GroupReceipt | null; busy: boolean; error: string };
+const THREAD_PREFERENCE_ACTIONS = new Set<string>(["pin", "mute", "fold"]);
+const isUnchangedContactMutation = (result: Record<string, unknown> | undefined): boolean =>
+  result?.remoteOutcome === "not_applicable" && result.changed === false;
+
 export const groupEnded = (operation?: NativeOperation): boolean => {
   const result = operation?.result as Record<string, unknown> | undefined;
-  if (result?.action === "mute" && operation?.state === "succeeded" && result.profileProjection === "pending") return false;
-  if (result?.action === "pin" && operation?.state === "succeeded" && (result.remoteOutcome !== "accepted" || result.profileProjection !== "complete"))
+  if (
+    result?.action === "mute" &&
+    operation?.state === "succeeded" &&
+    (result.profileProjection === "pending" || result.profileProjection === "awaiting_contact_sync")
+  )
+    return false;
+  if (
+    result?.action === "pin" &&
+    operation?.state === "succeeded" &&
+    result.profileProjection !== "superseded" &&
+    ((result.remoteOutcome !== "accepted" && !isUnchangedContactMutation(result)) || result.profileProjection !== "complete")
+  )
     return false;
   return !!operation && ["succeeded", "failed", "needs_review", "cancelled", "rejected"].includes(operation.state);
 };
@@ -162,16 +176,26 @@ export class GroupMutations {
   }
   private matches(operation: NativeOperation, receipt: GroupReceipt): boolean {
     const result = operation?.result as Record<string, unknown> | null;
+    // A WeCom chat's pin, mute or fold is a contact mutation with the same action and targetId.
+    const allowedKinds = THREAD_PREFERENCE_ACTIONS.has(receipt.input.action) ? ["group_mutation", "contact_mutation"] : ["group_mutation"];
+    const pinMatches =
+      receipt.input.action !== "pin" ||
+      (operation?.kind === "group_mutation"
+        ? result?.pinned === receipt.input.pinned
+        : (result?.pinned === undefined || result.pinned === receipt.input.pinned) && (result?.on === undefined || result.on === receipt.input.pinned));
+    const muteMatches =
+      receipt.input.action !== "mute" || operation?.kind !== "contact_mutation" || result?.on === undefined || result.on === receipt.input.muted;
     return (
       !!operation &&
       operation.accountId === this.account &&
-      operation.kind === "group_mutation" &&
+      allowedKinds.includes(operation.kind) &&
       typeof operation.id === "string" &&
       !!operation.id &&
       !!result &&
       result.action === receipt.input.action &&
       result.targetId === groupTarget(receipt.input) &&
-      (receipt.input.action !== "pin" || result.pinned === receipt.input.pinned)
+      pinMatches &&
+      muteMatches
     );
   }
   private accept(operation: NativeOperation, key: string): void {

@@ -417,3 +417,129 @@ test("a pin whose reply was lost can simply be set again", async (t) => {
   await f.pin.toggle();
   assert.equal(f.posts(), 2);
 });
+
+const wecomPinOp = (extra = {}) => ({
+  id: "wecom-pin-op",
+  accountId: "a",
+  kind: "contact_mutation",
+  state: "succeeded",
+  result: {
+    action: "pin",
+    targetId: "ann@openim",
+    peerId: "ann@openim",
+    setting: "pin",
+    on: true,
+    changed: true,
+    remoteOutcome: "accepted",
+    profileProjection: "complete",
+    retryable: false,
+  },
+  ...extra,
+});
+
+test("WeCom direct-chat pin accepts contact_mutation receipts across queued, awaiting_contact_sync and complete", async (t) => {
+  const queued = wecomPinOp({
+    state: "queued",
+    result: {
+      action: "pin",
+      targetId: "ann@openim",
+      remoteOutcome: "not_attempted",
+      profileProjection: "pending",
+      retryable: false,
+    },
+  });
+  const awaitingSync = wecomPinOp({
+    result: { ...wecomPinOp().result, profileProjection: "awaiting_contact_sync" },
+  });
+  let polls = 0;
+  const f = setup(
+    t,
+    {
+      submit: () => queued,
+      operation: () => (++polls === 1 ? awaitingSync : wecomPinOp()),
+    },
+    { thread: "ann@openim" },
+  );
+  await f.pin.toggle();
+  assert.equal(f.pin.snapshot().error, "");
+  assert.equal(f.pin.snapshot().busy, true);
+  assert.equal(f.pin.snapshot().pinned, false);
+  assert.equal(f.reads(), 0);
+  await f.mutations.check();
+  assert.equal(f.pin.snapshot().busy, true, "awaiting_contact_sync stays pending until sync lands");
+  assert.equal(f.pin.snapshot().pinned, false);
+  assert.equal(f.reads(), 0);
+  await f.mutations.check();
+  await until(() => !f.pin.snapshot().busy && f.pin.snapshot().pinned === true);
+  assert.equal(f.pin.snapshot().error, "");
+  assert.equal(f.reads(), 1);
+});
+
+test("WeCom pin already in the requested state settles and reconciles without polling forever", async (t) => {
+  const noop = wecomPinOp({
+    result: {
+      ...wecomPinOp().result,
+      changed: false,
+      remoteOutcome: "not_applicable",
+      profileProjection: "complete",
+    },
+  });
+  const f = setup(t, { submit: () => noop }, { thread: "ann@openim" });
+  await f.pin.toggle();
+  assert.equal(f.pin.snapshot().pinned, true);
+  assert.equal(f.pin.snapshot().busy, false);
+  assert.equal(f.pin.snapshot().error, "");
+  assert.equal(f.reads(), 1);
+});
+
+test("superseded WeCom pin stops polling instead of locking the control", async (t) => {
+  const superseded = wecomPinOp({
+    result: { ...wecomPinOp().result, profileProjection: "superseded" },
+  });
+  const f = setup(t, { submit: () => superseded }, { thread: "ann@openim" });
+  await f.pin.toggle();
+  assert.equal(f.pin.snapshot().busy, false);
+  assert.equal(f.pin.snapshot().disabled, false);
+  assert.equal(f.pin.snapshot().uncertain, false);
+});
+
+test("reopening a stored WeCom pin contact_mutation receipt keeps its operation and checks status", async (t) => {
+  let reads = 0;
+  const awaitingSync = wecomPinOp({
+    result: { ...wecomPinOp().result, profileProjection: "awaiting_contact_sync" },
+  });
+  const f = setup(
+    t,
+    {
+      operation: () => {
+        reads++;
+        return wecomPinOp();
+      },
+    },
+    {
+      thread: "ann@openim",
+      receipt: {
+        key: "saved-wecom-pin",
+        input: { action: "pin", groupId: "ann@openim", pinned: true },
+        operation: awaitingSync,
+      },
+    },
+  );
+  await until(() => f.pin.snapshot().pinned === true);
+  assert.equal(reads, 1);
+  assert.equal(f.posts(), 0);
+});
+
+for (const bad of [
+  wecomPinOp({ accountId: "b" }),
+  wecomPinOp({ result: { ...wecomPinOp().result, targetId: "other@openim" } }),
+  wecomPinOp({ result: { ...wecomPinOp().result, on: false } }),
+  wecomPinOp({ result: { ...wecomPinOp().result, pinned: false } }),
+  wecomPinOp({ result: { ...wecomPinOp().result, action: "mute" } }),
+])
+  test("WeCom contact_mutation pin receipts still validate account, target, action and desired state", async (t) => {
+    const f = setup(t, { submit: () => bad }, { thread: "ann@openim" });
+    await f.pin.toggle();
+    assert.equal(f.saved().operation, undefined);
+    assert.equal(f.pin.snapshot().pinned, false);
+  });
