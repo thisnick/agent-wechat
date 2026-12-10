@@ -1,5 +1,5 @@
 import { ACCOUNT } from "./accounts.mjs";
-import { row } from "./shared.mjs";
+import { row, standardWorld } from "./shared.mjs";
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -116,6 +116,44 @@ export const foldScenes = [
       await expect(row(page, "Book club")).toBeVisible();
       await expect(row(page, "Weekend trip")).toBeVisible();
       await expect(row(page, "Mei Chen")).toHaveCount(0);
+    },
+  },
+  {
+    name: "minimized-group-info-popover",
+    route: "info",
+    description: "Group details side panel at narrow and compact phone sizes with the Minimize group info popover open and unclipped inside the viewport.",
+    viewports: ["narrow", "compact"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    ready: async ({ page, expect }) => {
+      const panel = page.getByRole("complementary", { name: "Conversation details" });
+      await expect(panel).toBeVisible();
+      await expect(panel.getByRole("button", { name: "Why minimize is unavailable" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const panel = page.getByRole("complementary", { name: "Conversation details" });
+      const trigger = panel.getByRole("button", { name: "Why minimize is unavailable" });
+      const viewport = page.viewportSize();
+      if (viewport && viewport.width <= 320) {
+        await trigger.tap();
+      } else {
+        await trigger.click();
+      }
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("Mute this group before minimizing.");
+      const box = await tooltip.boundingBox();
+      const panelBox = await panel.boundingBox();
+      expect(box, "popover bounding box").not.toBeNull();
+      expect(panelBox, "side panel bounding box").not.toBeNull();
+      if (viewport && box && panelBox) {
+        expect(box.x, "popover stays inside left viewport edge").toBeGreaterThanOrEqual(8);
+        expect(box.x + box.width, "popover stays inside right viewport edge").toBeLessThanOrEqual(viewport.width - 8);
+        expect(box.y, "popover stays inside top viewport edge").toBeGreaterThanOrEqual(8);
+        expect(box.y + box.height, "popover stays inside bottom viewport edge").toBeLessThanOrEqual(viewport.height - 8);
+        expect(box.width, "popover renders unclipped full width").toBeGreaterThanOrEqual(180);
+        expect(box.x, "popover escapes the narrow right side panel without horizontal clipping").toBeLessThan(panelBox.x);
+      }
     },
   },
 ];

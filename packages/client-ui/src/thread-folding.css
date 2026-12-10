@@ -1,70 +1,3 @@
-/* Accessible progressive-disclosure InfoPopover (light & .dark WCAG AA+ contrast). */
-.info-popover {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.info-popover-trigger {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 50%;
-  color: var(--accent-ink);
-  transition:
-    background 0.12s,
-    color 0.12s;
-}
-.info-popover-trigger .icon {
-  width: 15px;
-  height: 15px;
-}
-.info-popover-trigger:hover,
-.info-popover-trigger:focus-visible,
-.info-popover-trigger[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.info-popover-trigger:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.info-popover-card {
-  position: fixed;
-  z-index: 160;
-  width: min(264px, calc(100vw - 16px));
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #25262a;
-  color: #f4f4f1;
-  border: 1px solid #3c3d41;
-  box-shadow: 0 10px 28px #00000038;
-  font-size: 12px;
-  line-height: 1.5;
-}
-.dark .info-popover-card {
-  background: #3d3e3b;
-  color: #f4f4f1;
-  border-color: #575955;
-  box-shadow: 0 10px 28px #00000066;
-}
-.info-popover-title {
-  display: block;
-  margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 650;
-  color: #ffffff;
-}
-.info-popover-body {
-  margin: 0;
-  color: #d7d8d5;
-  overflow-wrap: anywhere;
-}
-.dark .info-popover-body {
-  color: #e4e5e1;
-}
-
 /* Conversation Details: Minimize switch & feedback. */
 .fold-detail-setting {
   justify-content: space-between;
@@ -238,17 +171,8 @@
 }
 
 @media (max-width: 720px), (pointer: coarse), (hover: none) {
-  .info-popover-trigger {
-    width: 36px;
-    height: 36px;
-  }
   /* Keep two 44px quick actions on touch rows; Pin remains in the menu and Details. */
   .chat-row-frame.has-three-actions .thread-row-pin {
     display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .info-popover-trigger {
-    transition: none;
   }
 }
