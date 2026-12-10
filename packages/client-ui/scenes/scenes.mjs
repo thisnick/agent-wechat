@@ -27,6 +27,7 @@ import { contactCardScenes } from "./contact-card-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
+import { foldScenes } from "./fold-scenes.mjs";
 import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
@@ -699,6 +700,7 @@ export const scenes = [
   },
   ...contactCardScenes,
   ...contactScenes,
+  ...foldScenes,
   {
     name: "contacts",
     route: "contacts",

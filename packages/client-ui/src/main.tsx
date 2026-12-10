@@ -4,6 +4,7 @@ import { OmniSearch } from "./omni-search.tsx";
 import "./contact-requests.css";
 import { ChatsRail, ChatsSidebar } from "./chat-sidebar.tsx";
 import { conversationCategory, conversationUnreadCounts, savedConversationCategories } from "./conversation-filters.ts";
+import { minimizedThreads } from "./minimized-groups.ts";
 import { useThreadPinPreview } from "./thread-pinning.tsx";
 import { t, useLanguage } from "./i18n.ts";
 import { DesktopUpdates } from "./desktop-updates.tsx";
@@ -43,6 +44,7 @@ import { ConversationNavigation } from "./conversation-navigation.tsx";
 import "./style.css";
 import "./onboarding.css";
 import "./client.css";
+import "./thread-folding.css";
 import "./calls/calls.css";
 import { ChatHeader } from "./chat-header.tsx";
 import { ChatBanners } from "./chat-banners.tsx";
@@ -496,6 +498,7 @@ function Chats({
     setGroupCallPicker(null);
     setCallInviteOpen(false);
     setCallSplitChat(false);
+    setMinimizedSidebar(false);
   }, [state.account, connection]);
   const ownedCall = callState?.currentCall?.ownedByThisClient ? callState.currentCall : null;
   const callStageOpen = !!ownedCall && (callState?.presentationMode === "theater" || callState?.presentationMode === "fullscreen");
@@ -513,20 +516,30 @@ function Chats({
   }, [callSplitChat]);
   const [categories, setCategories] = useState(() => savedConversationCategories(state.account ? connection.cache.view(state.account) : {}));
   const [accountMenu, setAccountMenu] = useState(false);
+  const [minimizedSidebar, setMinimizedSidebar] = useState(false);
   // What is on screen follows the address. A dialog (settings, new chat) shows
   // over the view that was open before it.
   const here = { server: connection.serverId, account: state.account! };
   const listRoute: Route = { name: "chats", ...here };
+  const minimizedRoute: Route = { name: "minimized-chats", ...here };
   const chatRoute = (thread: string): Route => ({ name: "chat", ...here, thread });
   const lastView = useRef<ViewRoute>({ name: "chats", ...here });
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
   const callSplitActive = callStageOpen && callSplitChat && view.name !== "friend-requests";
   const section = view.name === "contacts" || view.name === "friend-requests" ? "contacts" : "chats";
+  const showMinimized = section === "chats" && (view.name === "minimized-chats" || minimizedSidebar);
   const routeThread = "thread" in view ? view.thread : null;
   const mobile = routeThread !== null || view.name === "friend-requests";
   const details = view.name === "info";
   const settings = route.name === "settings";
+  const lastAccount = useRef(state.account);
+  useEffect(() => {
+    const switchedAccount = lastAccount.current !== state.account;
+    lastAccount.current = state.account;
+    if (view.name === "minimized-chats") setMinimizedSidebar(true);
+    else if (switchedAccount || view.name === "chats" || view.name === "contacts" || view.name === "friend-requests") setMinimizedSidebar(false);
+  }, [state.account, view.name]);
   useEffect(() => {
     if (!settings) setFocusTroubleshoot(false);
   }, [settings]);
@@ -849,10 +862,11 @@ function Chats({
     });
     focusMessage();
   }
-  function select(id: string, mode: "push" | "replace" = "push", keepInfo = true) {
+  function select(id: string, mode: "push" | "replace" = "push", keepInfo = true, fromMinimized = false) {
     // Commit the selected composer within the click gesture, including on mobile.
     // History continues loading without delaying focus or stealing it later.
     flushSync(() => {
+      setMinimizedSidebar(fromMinimized);
       setInChat("");
       void session.select(id);
       // The details panel stays open while switching conversations, as it did before routes.
@@ -884,14 +898,15 @@ function Chats({
   const selectedThread = state.selected ? state.threads.find((thread) => thread.id === state.selected) : undefined;
   const unreadCounts = useMemo(() => conversationUnreadCounts(state.threads), [state.threads]);
   const search = query.toLowerCase();
-  const threads = orderThreads(useThreadPinPreview(connection, state.account!, state.threads)).filter((thread) => {
+  const orderedThreads = orderThreads(useThreadPinPreview(connection, state.account!, state.threads));
+  const foldedThreads = useMemo(() => minimizedThreads(orderedThreads), [orderedThreads]);
+  const threads = orderedThreads.filter((thread) => {
     if (categories.length) {
       const category = conversationCategory(thread);
       if (!category || !categories.includes(category)) return false;
     }
     return name(thread.id).toLowerCase().includes(search) || (thread.id.endsWith("@chatroom") && thread.id.toLowerCase().includes(search));
   });
-  const firstPinned = threads.find((thread) => thread.pinned === true)?.id;
   const callPeerName = callTargetThreadId ? name(callTargetThreadId) : t("calls.activeCallFallback");
   const callChatUnread = Boolean(callTargetThreadId && (state.threads.find((item) => item.id === callTargetThreadId)?.unreadCount ?? 0) > 0);
   const effectiveCallSplitWidth = clampSplitChatWidth(callSplitWidth, typeof window !== "undefined" ? window.innerWidth : 1280);
@@ -917,6 +932,10 @@ function Chats({
         here={here}
         section={section}
         listRoute={listRoute}
+        onOpenChats={() => {
+          setMinimizedSidebar(false);
+          router.push(listRoute);
+        }}
         requests={requests}
         accountMenu={accountMenu}
         setAccountMenu={setAccountMenu}
@@ -928,6 +947,15 @@ function Chats({
         simulator={simulator}
         here={here}
         section={section}
+        minimized={showMinimized}
+        openMinimized={() => {
+          setMinimizedSidebar(true);
+          router.push(minimizedRoute);
+        }}
+        closeMinimized={() => {
+          setMinimizedSidebar(false);
+          if (view.name === "minimized-chats") router.up(listRoute);
+        }}
         categories={categories}
         setCategories={setCategories}
         unreadCounts={unreadCounts}
@@ -936,10 +964,11 @@ function Chats({
         routeThread={routeThread}
         requests={requests}
         threads={threads}
-        firstPinned={firstPinned}
+        foldedThreads={foldedThreads}
         callState={callState}
         name={name}
         select={select}
+        selectMinimized={(id) => select(id, "push", true, true)}
         query={query}
         setOmniScope={setOmniScope}
         setRequestSelection={setRequestSelection}
@@ -988,10 +1017,11 @@ function Chats({
             state={state}
             account={account}
             here={here}
-            listRoute={listRoute}
+            listRoute={showMinimized ? minimizedRoute : listRoute}
             chatRoute={chatRoute}
             view={view}
             details={details}
+            minimized={selectedThread?.folded === true}
             selectedName={selectedName}
             name={name}
             callController={callController}

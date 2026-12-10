@@ -8,6 +8,8 @@ import { richText, t } from "./i18n.ts";
 import { Button, Icon } from "./ui.tsx";
 import { inventory, pause, readableError } from "./session.ts";
 
+const isThreadPreferenceAction = (action?: string) => action === "pin" || action === "mute" || action === "fold";
+
 function groupLabel(action: GroupAction["action"]): string {
   switch (action) {
     case "create":
@@ -28,6 +30,8 @@ function groupLabel(action: GroupAction["action"]): string {
       return t("groupSettings.notifications");
     case "pin":
       return t("groupSettings.pinChat");
+    case "fold":
+      return t("threadFold.minimizeGroup");
   }
 }
 type Result = {
@@ -42,7 +46,7 @@ type Result = {
 export function GroupResult({ model }: { model: GroupMutations }) {
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   const receipt = state.receipt;
-  if (!receipt || ["pin", "mute"].includes(receipt.input.action)) return null;
+  if (!receipt || isThreadPreferenceAction(receipt.input.action)) return null;
   const operation = receipt.operation;
   const result = operation?.result as Result | undefined;
   const partial = result?.memberOutcome === "partial";
@@ -142,7 +146,7 @@ export function GroupSettings({
   const enabled = (action: GroupAction["action"]) =>
     state.connected &&
     !(
-      ["pin", "mute"].includes(operation.receipt?.input.action ?? "") &&
+      isThreadPreferenceAction(operation.receipt?.input.action) &&
       (!groupEnded(operation.receipt?.operation) || operation.receipt?.operation?.state === "needs_review")
     ) &&
     group?.isInGroup === true &&
@@ -175,7 +179,7 @@ export function GroupSettings({
   }, [load, state.selectedGroup, state.contacts]);
   const receiptState = operation.receipt?.operation?.state;
   useEffect(() => {
-    if (!["pin", "mute"].includes(operation.receipt?.input.action ?? "") && receiptState && groupEnded(operation.receipt?.operation)) {
+    if (!isThreadPreferenceAction(operation.receipt?.input.action) && receiptState && groupEnded(operation.receipt?.operation)) {
       void load().catch((e) => {
         if (!lifetime.current?.signal.aborted) setError(readableError(e));
       });
@@ -212,7 +216,7 @@ export function GroupSettings({
     }
   }
   function edit(action: GroupAction["action"]) {
-    if (operation.receipt && ["pin", "mute"].includes(operation.receipt.input.action)) {
+    if (operation.receipt && isThreadPreferenceAction(operation.receipt.input.action)) {
       if (!groupEnded(operation.receipt.operation) || operation.receipt.operation?.state === "needs_review") return;
       model.clear();
     } else if (operation.receipt) {
@@ -225,7 +229,7 @@ export function GroupSettings({
     setDraft(action === "rename" ? sharedName || "" : action === "my_name" ? group?.myDisplayName || "" : "");
   }
   async function submit() {
-    if (!mode || mode === "result" || mode === "create" || mode === "pin") return;
+    if (!mode || mode === "result" || mode === "create" || mode === "pin" || mode === "fold") return;
     let input: GroupAction;
     if (mode === "rename") input = { action: mode, groupId, name: draft };
     else if (mode === "my_name") input = { action: mode, groupId, displayName: draft };

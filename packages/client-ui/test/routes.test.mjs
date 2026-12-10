@@ -7,6 +7,7 @@ const samples = {
   accounts: { server: "hub-1" },
   login: { server: "hub-1", account: "account-1" },
   chats: { server: "hub-1", account: "account-1" },
+  "minimized-chats": { server: "hub-1", account: "account-1" },
   chat: { server: "hub-1", account: "account-1", thread: "wxid_peer" },
   message: { server: "hub-1", account: "account-1", thread: "123@chatroom", message: "msg_9" },
   media: { server: "hub-1", account: "account-1", thread: "123@chatroom", message: "msg_9" },
@@ -33,6 +34,7 @@ test("addresses follow the published patterns", () => {
   assert.equal(formatRoute({ name: "accounts", server: "s" }), "#/s/accounts");
   assert.equal(formatRoute({ name: "login", server: "s", account: "a" }), "#/s/a/login");
   assert.equal(formatRoute({ name: "chats", server: "s", account: "a" }), "#/s/a/chats");
+  assert.equal(formatRoute({ name: "minimized-chats", server: "s", account: "a" }), "#/s/a/chats/minimized");
   assert.equal(formatRoute({ name: "chat", server: "s", account: "a", thread: "t" }), "#/s/a/chats/t");
   assert.equal(formatRoute({ name: "message", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/message/m");
   assert.equal(formatRoute({ name: "media", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/media/m");
@@ -125,6 +127,6 @@ test("route kinds separate account routes, signed-in routes and full views", () 
   assert.deepEqual(kinds("login"), [true, false, false]);
   assert.deepEqual(kinds("settings"), [true, true, false]);
   assert.deepEqual(kinds("new-chat"), [true, true, false]);
-  for (const name of ["chats", "chat", "message", "media", "info", "contacts"]) assert.deepEqual(kinds(name), [true, true, true], name);
+  for (const name of ["chats", "minimized-chats", "chat", "message", "media", "info", "contacts"]) assert.deepEqual(kinds(name), [true, true, true], name);
   assert.equal(isAccountRoute(null), false);
 });

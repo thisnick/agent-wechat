@@ -910,3 +910,109 @@ fn contact_labels_are_kept_and_a_contacts_labels_come_back_through_sync() {
         .unwrap();
     assert_eq!(synced["commands"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn folding_round_trips_for_direct_and_group_chats_and_clears_pin_and_unmute() {
+    use wechat_protocol::{
+        contact_folding_requests, contact_notification_request, contact_pinning_requests,
+    };
+
+    let scratch = wechat_platform::private_tempdir("simulator-folding-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let other = login(&engine, "work");
+    let state = authorization("personal", session.generation, device()).unwrap();
+    let create = wechat_protocol::group_mutation_requests(
+        &state,
+        &wechat_protocol::GroupMutation::Create {
+            members: vec!["sim_mei".into(), "sim_daniel".into()],
+            name: Some("Fold group".into()),
+        },
+        false,
+    )
+    .unwrap();
+    let room = mutate_group(&engine, &session, &create[0])
+        .group_id
+        .unwrap();
+
+    // Direct chat: mute, pin, fold (unpins + sets secondary 0x80), then unmute (unfolds).
+    let mei = refreshed_contact(&engine, &session, "sim_mei");
+    let mute = contact_notification_request(&mei, true).unwrap();
+    assert!(mutate_group(&engine, &session, &mute).accepted);
+    let mei = refreshed_contact(&engine, &session, "sim_mei");
+    for req in contact_pinning_requests(&mei, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let mei = refreshed_contact(&engine, &session, "sim_mei");
+    for req in contact_folding_requests(&mei, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let mei_fields = p::decode(&refreshed_contact(&engine, &session, "sim_mei").raw).unwrap();
+    assert_eq!(p::scalar(&mei_fields, 8).unwrap() & 0x800, 0);
+    assert_eq!(p::scalar(&mei_fields, 83).unwrap(), 0x80);
+    // Folding on one account does not affect another account.
+    let other_mei = p::decode(&refreshed_contact(&engine, &other, "sim_mei").raw).unwrap();
+    assert_eq!(p::scalar(&other_mei, 83).unwrap(), 0);
+    // Unmuting a folded direct chat clears secondary 0x80 too.
+    let mei = refreshed_contact(&engine, &session, "sim_mei");
+    let unmute = contact_notification_request(&mei, false).unwrap();
+    assert!(mutate_group(&engine, &session, &unmute).accepted);
+    let mei_fields = p::decode(&refreshed_contact(&engine, &session, "sim_mei").raw).unwrap();
+    assert_eq!(p::scalar(&mei_fields, 8).unwrap() & 0x200, 0);
+    assert_eq!(p::scalar(&mei_fields, 83).unwrap(), 0);
+
+    // Group: mute, pin, fold (opcode 74 + opcode 2 clears pin and sets 0x1000_0000).
+    for req in wechat_protocol::group_mutation_requests(
+        &state,
+        &wechat_protocol::GroupMutation::Mute {
+            thread_id: room.clone(),
+            muted: true,
+        },
+        false,
+    )
+    .unwrap()
+    {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let group = refreshed_contact(&engine, &session, &room);
+    for req in contact_pinning_requests(&group, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let group = refreshed_contact(&engine, &session, &room);
+    for req in contact_folding_requests(&group, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let group_fields = p::decode(&refreshed_contact(&engine, &session, &room).raw).unwrap();
+    assert_eq!(p::scalar(&group_fields, 8).unwrap() & 0x800, 0);
+    assert_ne!(p::scalar(&group_fields, 8).unwrap() & 0x1000_0000, 0);
+
+    // Pinning a folded group unfolds it (opcode 74 + opcode 2).
+    let group = refreshed_contact(&engine, &session, &room);
+    for req in contact_pinning_requests(&group, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let group_fields = p::decode(&refreshed_contact(&engine, &session, &room).raw).unwrap();
+    assert_ne!(p::scalar(&group_fields, 8).unwrap() & 0x800, 0);
+    assert_eq!(p::scalar(&group_fields, 8).unwrap() & 0x1000_0000, 0);
+
+    // Fold again, then unmute with minimized=true (opcode 20 + opcode 74 unfolds it).
+    let group = refreshed_contact(&engine, &session, &room);
+    for req in contact_folding_requests(&group, true).unwrap() {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    for req in wechat_protocol::group_mutation_requests(
+        &state,
+        &wechat_protocol::GroupMutation::Mute {
+            thread_id: room.clone(),
+            muted: false,
+        },
+        true,
+    )
+    .unwrap()
+    {
+        assert!(mutate_group(&engine, &session, &req).accepted);
+    }
+    let group_fields = p::decode(&refreshed_contact(&engine, &session, &room).raw).unwrap();
+    assert_eq!(p::scalar(&group_fields, 17).unwrap(), 1);
+    assert_eq!(p::scalar(&group_fields, 8).unwrap() & 0x1000_0000, 0);
+}
