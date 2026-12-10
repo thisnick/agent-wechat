@@ -144,11 +144,11 @@ export const foldScenes = [
       } else {
         await minimizeSwitch.click();
       }
-      const tooltip = page.getByRole("tooltip");
-      await expect(tooltip).toBeVisible();
-      await expect(tooltip).toContainText("Mute this group first to minimize it.");
-      await expect(tooltip.getByRole("button", { name: "Mute", exact: true })).toBeVisible();
-      const box = await tooltip.boundingBox();
+      const popover = page.getByRole("dialog", { name: "Why minimize is unavailable" });
+      await expect(popover).toBeVisible();
+      await expect(popover).toContainText("Mute this group first to minimize it.");
+      await expect(popover.getByRole("button", { name: "Mute", exact: true })).toBeVisible();
+      const box = await popover.boundingBox();
       const panelBox = await panel.boundingBox();
       expect(box, "popover bounding box").not.toBeNull();
       expect(panelBox, "side panel bounding box").not.toBeNull();

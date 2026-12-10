@@ -55,6 +55,12 @@ export function ThreadFoldSwitch({ connection, account, threadId }: { connection
   const reasonText = state.disabledReason ? foldDisabledReasonText(state.disabledReason, isGroup, state.saving ? savingLabel : undefined) : "";
   const canQuickMute = state.disabledReason === "mute_required" && muteState.supported && !muteState.disabled && muteState.muted === false;
   const canQuickRefresh = (state.disabledReason === "mute_unavailable" || state.disabledReason === "state_unavailable") && !state.busy;
+  const hasPopoverAction = canQuickMute || canQuickRefresh;
+  const handleSwitchBlur = (event: React.FocusEvent<HTMLButtonElement>) => {
+    const nextTarget = event.relatedTarget as Node | null;
+    if (popoverRef.current?.contains(nextTarget)) return;
+    popoverRef.current?.close();
+  };
 
   return (
     <div className="detail-section">
@@ -65,7 +71,7 @@ export function ThreadFoldSwitch({ connection, account, threadId }: { connection
               <span id={labelId} className="fold-label-disabled">
                 {label}
               </span>
-              <InfoPopover popoverRef={popoverRef} ignoreOutsideRef={switchRef} label={t("threadFold.minimizeHelpLabel")}>
+              <InfoPopover popoverRef={popoverRef} ignoreOutsideRef={switchRef} interactive={hasPopoverAction} label={t("threadFold.minimizeHelpLabel")}>
                 <span className="fold-popover-copy">{reasonText}</span>
                 {canQuickMute && (
                   <button
@@ -108,6 +114,7 @@ export function ThreadFoldSwitch({ connection, account, threadId }: { connection
                 aria-disabled="true"
                 aria-busy={state.busy}
                 title={reasonText}
+                onBlur={handleSwitchBlur}
                 onClick={() => popoverRef.current?.toggle()}
               >
                 <span className={`toggle-track ${state.folded ? "on" : ""}`} aria-hidden="true">
@@ -124,6 +131,7 @@ export function ThreadFoldSwitch({ connection, account, threadId }: { connection
                 aria-disabled="true"
                 aria-busy={state.busy}
                 title={reasonText}
+                onBlur={handleSwitchBlur}
                 onClick={() => popoverRef.current?.toggle()}
               >
                 <span className={`toggle-track ${state.supported ? "unknown" : ""}`} aria-hidden="true">

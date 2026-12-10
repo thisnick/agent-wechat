@@ -24,7 +24,11 @@ fn map_cover_error(error: anyhow::Error) -> anyhow::Error {
     if codes::LINK_THUMBNAIL_SIZE_LIMIT.is(&error) {
         return error.context(codes::MOMENTS_MEDIA_TOO_LARGE);
     }
-    if codes::MEDIA_INTEGRITY_FAILED.is(&error) {
+    if codes::MEDIA_INTEGRITY_FAILED.is(&error)
+        || codes::IMAGE_DECODE_FAILED.is(&error)
+        || codes::IMAGE_DECODE_LIMIT.is(&error)
+        || codes::IMAGE_FORMAT_UNSUPPORTED.is(&error)
+    {
         return error.context(codes::MOMENTS_MEDIA_INTEGRITY_FAILED);
     }
     if wechat_error::ErrorCode::of(&error).is_some() {
@@ -34,6 +38,9 @@ fn map_cover_error(error: anyhow::Error) -> anyhow::Error {
 }
 
 fn map_channels_video_error(error: anyhow::Error) -> anyhow::Error {
+    if codes::CHANNELS_MEDIA_TOO_LARGE.is_in(&error) {
+        return error.context(codes::MOMENTS_MEDIA_TOO_LARGE);
+    }
     if crate::authentication_required(&error) || wechat_error::ErrorCode::of(&error).is_some() {
         return error;
     }
@@ -237,8 +244,11 @@ impl Core {
                 });
                 let current = core.session_state(&a, &fence)?;
                 let current_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&current)?);
-                // A push may refresh cookies while the transfer is in flight.
-                if current_bytes.as_slice() != before.as_slice() {
+                let renewed = crate::runtime::authorization(&state).ok()
+                    != crate::runtime::authorization(&current).ok();
+                // A push may refresh cookies while the transfer is in flight;
+                // keep a session renewal produced by the transfer itself.
+                if !renewed && current_bytes.as_slice() != before.as_slice() {
                     state = current;
                 }
                 let final_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);

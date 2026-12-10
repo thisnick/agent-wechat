@@ -17,6 +17,7 @@ export type InfoPopoverHandle = {
   open: () => void;
   close: () => void;
   toggle: () => void;
+  contains: (node: Node | null) => boolean;
 };
 
 export type InfoPopoverProps = {
@@ -26,6 +27,8 @@ export type InfoPopoverProps = {
   popoverRef?: Ref<InfoPopoverHandle>;
   /** Optional adjacent element whose clicks toggle the popover without triggering outside-dismiss first. */
   ignoreOutsideRef?: React.RefObject<HTMLElement | null>;
+  /** True when the popover contains interactive controls (uses `role="dialog"` and manages keyboard focus). */
+  interactive?: boolean;
   /** Optional short bold heading shown above the body copy. */
   title?: string;
   /** Concise explanation shown inside the popover. */
@@ -98,6 +101,7 @@ function useOpenPopoverListeners(
   triggerRef: React.RefObject<HTMLButtonElement | null>,
   panelRef: React.RefObject<HTMLDivElement | null>,
   ignoreOutsideRef: React.RefObject<HTMLElement | null> | undefined,
+  returnFocusRef: React.RefObject<HTMLElement | null>,
   suppressFocusRef: React.RefObject<boolean>,
   dismiss: () => void,
   positionPanel: () => void,
@@ -118,8 +122,9 @@ function useOpenPopoverListeners(
       const focusInsidePanel = Boolean(panelRef.current?.contains(document.activeElement));
       dismiss();
       if (focusInsidePanel) {
-        suppressFocusRef.current = true;
-        triggerRef.current?.focus();
+        const restore = returnFocusRef.current?.isConnected ? returnFocusRef.current : triggerRef.current;
+        if (restore === triggerRef.current) suppressFocusRef.current = true;
+        restore?.focus();
       }
     };
     const repositionOrDismiss = (event?: Event) => {
@@ -147,7 +152,7 @@ function useOpenPopoverListeners(
       visualViewport?.removeEventListener("resize", repositionOrDismiss);
       visualViewport?.removeEventListener("scroll", repositionOrDismiss);
     };
-  }, [open, rootRef, triggerRef, panelRef, ignoreOutsideRef, suppressFocusRef, dismiss, positionPanel]);
+  }, [open, rootRef, triggerRef, panelRef, ignoreOutsideRef, returnFocusRef, suppressFocusRef, dismiss, positionPanel]);
 }
 
 /**
@@ -159,6 +164,7 @@ export function InfoPopover({
   label,
   popoverRef,
   ignoreOutsideRef,
+  interactive = false,
   title,
   children,
   description,
@@ -171,12 +177,16 @@ export function InfoPopover({
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const focusPanelOnOpenRef = useRef(false);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pointerTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pointerReleaseRef = useRef<(() => void) | null>(null);
   const pointerDownRef = useRef(false);
   const suppressFocusRef = useRef(false);
   const [state, setState] = useState<InfoPopoverState>(INITIAL_INFO_POPOVER_STATE);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const open = isInfoPopoverOpen(state);
   const preferredSide = side ?? placement ?? "bottom";
   const body = children ?? description;
@@ -194,23 +204,37 @@ export function InfoPopover({
 
   const dismiss = useCallback(() => {
     clearTimeout(hoverTimerRef.current);
+    focusPanelOnOpenRef.current = false;
     setState((current) => reduceInfoPopoverState(current, "dismiss"));
   }, []);
+
+  const captureOpenerFocus = useCallback(() => {
+    if (!interactive) return;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    returnFocusRef.current = active instanceof HTMLElement ? active : triggerRef.current;
+    focusPanelOnOpenRef.current = true;
+  }, [interactive]);
+
+  const togglePopover = useCallback(() => {
+    clearTimeout(hoverTimerRef.current);
+    const willPinOpen = !stateRef.current.pinned;
+    if (willPinOpen) captureOpenerFocus();
+    setState((current) => reduceInfoPopoverState(current, "toggleClick"));
+  }, [captureOpenerFocus]);
 
   useImperativeHandle(
     popoverRef,
     () => ({
       open: () => {
         clearTimeout(hoverTimerRef.current);
+        captureOpenerFocus();
         setState({ hovered: false, focused: false, pinned: true });
       },
       close: dismiss,
-      toggle: () => {
-        clearTimeout(hoverTimerRef.current);
-        setState((current) => reduceInfoPopoverState(current, "toggleClick"));
-      },
+      toggle: togglePopover,
+      contains: (node: Node | null) => Boolean(rootRef.current?.contains(node) || panelRef.current?.contains(node)),
     }),
-    [dismiss],
+    [captureOpenerFocus, dismiss, togglePopover],
   );
 
   const positionPanel = useCallback(() => {
@@ -259,11 +283,19 @@ export function InfoPopover({
     };
   }, [open, positionPanel]);
 
-  useOpenPopoverListeners(open, rootRef, triggerRef, panelRef, ignoreOutsideRef, suppressFocusRef, dismiss, positionPanel);
+  useEffect(() => {
+    if (!interactive || !open || !state.pinned || !focusPanelOnOpenRef.current) return;
+    focusPanelOnOpenRef.current = false;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [interactive, open, state.pinned]);
+
+  useOpenPopoverListeners(open, rootRef, triggerRef, panelRef, ignoreOutsideRef, returnFocusRef, suppressFocusRef, dismiss, positionPanel);
 
   const handleBlur = (event: FocusEvent<HTMLElement>) => {
     const nextTarget = event.relatedTarget as Node | null;
-    if (rootRef.current?.contains(nextTarget) || panelRef.current?.contains(nextTarget)) return;
+    if (rootRef.current?.contains(nextTarget) || panelRef.current?.contains(nextTarget) || ignoreOutsideRef?.current?.contains(nextTarget)) {
+      return;
+    }
     setState((current) => reduceInfoPopoverState(current, "blur"));
   };
 
@@ -277,7 +309,9 @@ export function InfoPopover({
         className={`info-popover-trigger${open ? " is-open" : ""}`}
         aria-label={label}
         aria-expanded={open}
-        aria-describedby={open ? id : undefined}
+        aria-describedby={!interactive && open ? id : undefined}
+        aria-controls={interactive && open ? id : undefined}
+        aria-haspopup={interactive ? "dialog" : undefined}
         onBlur={handleBlur}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
@@ -318,32 +352,53 @@ export function InfoPopover({
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          clearHoverTimer();
-          setState((current) => reduceInfoPopoverState(current, "toggleClick"));
+          togglePopover();
         }}
       >
         <Icon name="info" />
       </button>
       {portalContainer &&
         createPortal(
-          <div
-            ref={panelRef}
-            id={id}
-            popover="manual"
-            role="tooltip"
-            tabIndex={-1}
-            className="info-popover-panel"
-            onPointerEnter={(event) => {
-              if (event.pointerType === "mouse") clearHoverTimer();
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType === "mouse") scheduleHoverClose();
-            }}
-            onBlur={handleBlur}
-          >
-            {title && <strong className="info-popover-title">{title}</strong>}
-            <span className="info-popover-body">{body}</span>
-          </div>,
+          interactive ? (
+            <div
+              ref={panelRef}
+              id={id}
+              popover="manual"
+              role="dialog"
+              aria-label={label}
+              tabIndex={-1}
+              className="info-popover-panel"
+              onPointerEnter={(event) => {
+                if (event.pointerType === "mouse") clearHoverTimer();
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") scheduleHoverClose();
+              }}
+              onBlur={handleBlur}
+            >
+              {title && <strong className="info-popover-title">{title}</strong>}
+              <span className="info-popover-body">{body}</span>
+            </div>
+          ) : (
+            <div
+              ref={panelRef}
+              id={id}
+              popover="manual"
+              role="tooltip"
+              tabIndex={-1}
+              className="info-popover-panel"
+              onPointerEnter={(event) => {
+                if (event.pointerType === "mouse") clearHoverTimer();
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") scheduleHoverClose();
+              }}
+              onBlur={handleBlur}
+            >
+              {title && <strong className="info-popover-title">{title}</strong>}
+              <span className="info-popover-body">{body}</span>
+            </div>
+          ),
           portalContainer,
         )}
     </span>

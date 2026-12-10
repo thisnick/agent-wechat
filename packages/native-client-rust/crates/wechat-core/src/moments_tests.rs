@@ -377,6 +377,7 @@ struct MomentsServer {
     detail: std::sync::Mutex<Option<SnsObject>>,
     asked: std::sync::Mutex<Vec<crate::moments_upstream::MomentsRequest>>,
     channels_video: std::sync::Mutex<Option<Vec<u8>>>,
+    channels_error: std::sync::Mutex<Option<String>>,
     channels_asked: std::sync::Mutex<Vec<(u64, String)>>,
 }
 
@@ -384,6 +385,7 @@ struct MomentsServer {
 struct PngServer {
     requests: std::sync::atomic::AtomicUsize,
     urls: std::sync::Mutex<Vec<String>>,
+    body_override: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 const PNG: &str =
@@ -409,11 +411,17 @@ impl wechat_protocol::transport::HttpTransport for PngServer {
         self.requests
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.urls.lock().unwrap().push(request.url.to_string());
+        let body = self
+            .body_override
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(png);
         Box::pin(async move {
             Ok(wechat_protocol::transport::HttpResponse {
                 status: 200,
                 headers: vec![],
-                body: png(),
+                body,
             })
         })
     }
@@ -467,6 +475,9 @@ impl crate::upstream::Upstream for MomentsServer {
             .lock()
             .unwrap()
             .push((post.object_id, post.nonce.clone()));
+        if let Some(error) = self.channels_error.lock().unwrap().clone() {
+            anyhow::bail!("{error}");
+        }
         let bytes = self
             .channels_video
             .lock()
@@ -1025,6 +1036,37 @@ async fn channels_media_serves_cover_and_video_on_demand_without_writing_officia
             "12345678901234567890_0_38_12_4".to_owned()
         )]
     );
+
+    // Corrupt or non-image cover bytes map to `moments_media_integrity_failed` (never 500).
+    for bad_bytes in [
+        b"not-a-valid-image".as_slice(),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xae\x42\x60\x82".as_slice(),
+    ] {
+        *server.http.body_override.lock().unwrap() = Some(bad_bytes.to_vec());
+        let bad_cover = core
+            .moment_media("one", &playable.to_string(), 0, true)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            codes::MOMENTS_MEDIA_INTEGRITY_FAILED.is(&bad_cover),
+            "{bad_cover:#}"
+        );
+    }
+    *server.http.body_override.lock().unwrap() = None;
+
+    // Oversized Channels video maps to `moments_media_too_large`.
+    *server.channels_error.lock().unwrap() = Some("channels_media_too_large".into());
+    let too_large = core
+        .moment_media("one", &playable.to_string(), 0, false)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        codes::MOMENTS_MEDIA_TOO_LARGE.is(&too_large),
+        "{too_large:#}"
+    );
+    *server.channels_error.lock().unwrap() = None;
 
     // Malformed non-MP4 payload from upstream fails container validation.
     *server.channels_video.lock().unwrap() = Some(b"not-an-mp4".to_vec());
