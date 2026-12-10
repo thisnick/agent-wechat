@@ -463,26 +463,6 @@ pub(crate) async fn stage_media_output_entry(
     })
 }
 
-/// Streams verified `/media/{assetId}/content` responses into a raw file,
-/// per-folder directory tree, or streaming ZIP archive with no-clobber install.
-pub(crate) async fn write_media_entries_output(
-    r: &Remote,
-    entries: &[MediaOutputEntry<'_>],
-    packaging: DownloadPackaging,
-    want_dir: bool,
-    dest: &Path,
-) -> Result<u64> {
-    check_output_noclobber(dest)?;
-    let stage_dir = create_staging_dir(dest)?;
-    let mut staged = Vec::with_capacity(entries.len());
-    for entry in entries {
-        staged.push(stage_media_output_entry(r, entry, stage_dir.path()).await?);
-    }
-    let written = write_staged_entries_output(staged, packaging, want_dir, dest).await?;
-    drop(stage_dir);
-    Ok(written)
-}
-
 /// Persists already-streamed private tempfiles into a raw file, per-folder
 /// directory tree, or streaming ZIP archive with no-clobber install.
 pub(crate) async fn write_staged_entries_output(
