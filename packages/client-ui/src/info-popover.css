@@ -97,6 +97,31 @@
   margin: 0;
 }
 
+.info-popover-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.info-popover-action:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.info-popover-action:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
 .dark .info-popover-panel {
   background: #2e3032;
   color: #f3f4f0;

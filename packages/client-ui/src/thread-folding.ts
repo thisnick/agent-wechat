@@ -1,8 +1,20 @@
 import { type GroupMutations, groupEnded, type GroupReceipt } from "./group-creation.ts";
 import { subscribeLanguage, t } from "./i18n.ts";
-import { isThreadFoldSupported } from "./minimized-groups.ts";
+import { threadFoldSupport, type ThreadFoldSupport } from "./minimized-groups.ts";
 import { readableError, type HubSession } from "./session.ts";
 import { confirmedPreference } from "./thread-pinning.ts";
+
+export type FoldDisabledReason =
+  | "wecom_group"
+  | "unsupported_chat"
+  | "capability_missing"
+  | "permission_denied"
+  | "disconnected"
+  | "uncertain"
+  | "pending"
+  | "state_unavailable"
+  | "mute_unavailable"
+  | "mute_required";
 
 export type FoldState = {
   folded: boolean | null;
@@ -11,6 +23,7 @@ export type FoldState = {
   muteRequired: boolean;
   supported: boolean;
   disabled: boolean;
+  disabledReason: FoldDisabledReason | null;
   busy: boolean;
   saving: boolean;
   targetFolded?: boolean;
@@ -19,6 +32,63 @@ export type FoldState = {
   error: string;
   announcement: string;
 };
+
+export function foldDisabledReasonText(reason: FoldDisabledReason, isGroup: boolean, savingLabel?: string): string {
+  switch (reason) {
+    case "wecom_group":
+      return t("threadFold.wecomGroupCantMinimize");
+    case "unsupported_chat":
+      return t("threadFold.chatCantMinimize");
+    case "capability_missing":
+      return t("threadFold.unavailableOnConnection");
+    case "permission_denied":
+      return t("threadFold.accessKeyCantChange");
+    case "disconnected":
+      return t("threadFold.reconnectToChange");
+    case "uncertain":
+      return t("threadFold.checkLastChangeFirst");
+    case "pending":
+      return savingLabel || t("threadFold.waitForCurrentChange");
+    case "state_unavailable":
+      return t("threadFold.refreshToLoadState");
+    case "mute_unavailable":
+      return t("threadFold.refreshToCheckMute");
+    case "mute_required":
+      return isGroup ? t("threadFold.muteGroupFirstToMinimize") : t("threadFold.muteChatFirstToMinimize");
+  }
+}
+
+function resolveFoldDisabledReason({
+  support,
+  permissionDenied,
+  disconnected,
+  uncertain,
+  pending,
+  foldedKnown,
+  muteUnavailable,
+  muteRequired,
+}: {
+  support: ThreadFoldSupport;
+  permissionDenied: boolean;
+  disconnected: boolean;
+  uncertain: boolean;
+  pending: boolean;
+  foldedKnown: boolean;
+  muteUnavailable: boolean;
+  muteRequired: boolean;
+}): FoldDisabledReason | null {
+  if (support === "unsupported_chat") return "unsupported_chat";
+  if (support === "wecom_group") return "wecom_group";
+  if (support === "capability_missing") return "capability_missing";
+  if (permissionDenied) return "permission_denied";
+  if (disconnected) return "disconnected";
+  if (uncertain) return "uncertain";
+  if (pending) return "pending";
+  if (!foldedKnown) return "state_unavailable";
+  if (muteUnavailable) return "mute_unavailable";
+  if (muteRequired) return "mute_required";
+  return null;
+}
 
 function foldError(
   change: GroupReceipt | undefined,
@@ -96,7 +166,8 @@ export class ThreadFolding {
     const folded = typeof thread?.folded === "boolean" ? thread.folded : null;
     const muted = typeof thread?.muted === "boolean" ? thread.muted : null;
     const pinned = typeof thread?.pinned === "boolean" ? thread.pinned : null;
-    const supported = isThreadFoldSupported(this.thread, thread, session.capabilities);
+    const support = threadFoldSupport(this.thread, thread, session.capabilities);
+    const supported = support === "supported";
     const muteRequired = folded === false && muted === false;
     const muteUnavailable = folded === false && muted === null;
     const wecomUnpinRejected = change?.operation?.state === "failed" && result?.code === "wecom_unpin_rejected";
@@ -118,6 +189,16 @@ export class ThreadFolding {
     const targetFolded = saving && change?.input.action === "fold" ? change.input.folded : undefined;
     const error = foldError(change, operation.error, this.syncError, retryable, wecomUnpinRejected, uncertain, confirmed);
     const announcement = foldAnnouncement(saving, targetFolded, uncertain, error, folded);
+    const disabledReason = resolveFoldDisabledReason({
+      support,
+      permissionDenied: change?.admissionStatus === 403,
+      disconnected: this.stopped || session.account !== this.account || !session.connected,
+      uncertain,
+      pending: busy || pending || needsSync,
+      foldedKnown: folded !== null,
+      muteUnavailable,
+      muteRequired,
+    });
     return {
       folded,
       muted,
@@ -131,19 +212,8 @@ export class ThreadFolding {
       wecomUnpinRejected,
       error,
       announcement,
-      disabled:
-        this.stopped ||
-        session.account !== this.account ||
-        !session.connected ||
-        !supported ||
-        folded === null ||
-        muteRequired ||
-        muteUnavailable ||
-        busy ||
-        pending ||
-        uncertain ||
-        needsSync ||
-        change?.admissionStatus === 403,
+      disabledReason,
+      disabled: disabledReason !== null,
     };
   }
 

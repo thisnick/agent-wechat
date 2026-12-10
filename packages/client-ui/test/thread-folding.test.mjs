@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NativeApiError } from "@agent-wechat/shared";
 import { GroupMutations, validGroupReceipt } from "../src/group-creation.ts";
-import { buildChatSidebarItems, isThreadFoldSupported, minimizedThreads } from "../src/minimized-groups.ts";
+import { buildChatSidebarItems, isThreadFoldSupported, minimizedThreads, threadFoldSupport } from "../src/minimized-groups.ts";
 import { HubSession } from "../src/session.ts";
-import { ThreadFolding } from "../src/thread-folding.ts";
+import { foldDisabledReasonText, ThreadFolding } from "../src/thread-folding.ts";
 import { ThreadMuting, ThreadPinning } from "../src/thread-pinning.ts";
 
 const deferred = () => {
@@ -523,4 +523,75 @@ test("HubSession selects first non-folded chat on startup and applies thread.upd
   await until(() => emitEvent !== null);
   emitEvent({ cursor: "11", kind: "thread.updated", data: { threadId: "folded@chatroom" } });
   await until(() => session.snapshot().threads.find((item) => item.id === "folded@chatroom")?.folded === false);
+});
+
+test("disabledReason covers every Minimize disabling condition with plain-English explanations", async (t) => {
+  const caps = { threadNotificationTargets: ["direct", "group"] };
+  assert.equal(threadFoldSupport("123@im.chatroom", { classification: { category: "group" } }, caps), "wecom_group");
+  assert.equal(threadFoldSupport("filehelper", { classification: { category: "direct" } }, caps), "unsupported_chat");
+  assert.equal(threadFoldSupport("room@chatroom", { classification: { category: "group" } }, { threadNotificationTargets: ["direct"] }), "capability_missing");
+  assert.equal(threadFoldSupport("room@chatroom", { classification: { category: "group" } }, caps), "supported");
+
+  // Enabled muted group has no disabledReason.
+  const enabled = setupFold(t);
+  assert.equal(enabled.fold.snapshot().disabled, false);
+  assert.equal(enabled.fold.snapshot().disabledReason, null);
+
+  // Unmuted group explains mute is required first.
+  const unmuted = setupFold(t, {}, { state: { threads: [{ id: "room@chatroom", kind: "group", muted: false, folded: false }] } });
+  assert.equal(unmuted.fold.snapshot().disabledReason, "mute_required");
+  assert.match(foldDisabledReasonText("mute_required", true), /Mute this group first to minimize it/);
+  assert.match(foldDisabledReasonText("mute_required", false), /Mute this chat first to minimize it/);
+
+  // WeCom group reports wecom_group.
+  const wecomGroup = setupFold(
+    t,
+    {},
+    {
+      thread: "123@im.chatroom",
+      state: { threads: [{ id: "123@im.chatroom", kind: "group", muted: true, folded: false }] },
+    },
+  );
+  assert.equal(wecomGroup.fold.snapshot().disabled, true);
+  assert.equal(wecomGroup.fold.snapshot().disabledReason, "wecom_group");
+  assert.match(foldDisabledReasonText("wecom_group", true), /WeCom groups can’t be minimized/);
+
+  // Missing capability reports capability_missing.
+  const noCap = setupFold(t, {}, { state: { capabilities: { threadNotificationTargets: [] } } });
+  assert.equal(noCap.fold.snapshot().disabledReason, "capability_missing");
+  assert.match(foldDisabledReasonText("capability_missing", true), /isn’t available/);
+
+  // Disconnected session reports disconnected.
+  const offline = setupFold(t, {}, { state: { connected: false } });
+  assert.equal(offline.fold.snapshot().disabledReason, "disconnected");
+  assert.match(foldDisabledReasonText("disconnected", true), /Reconnect/);
+
+  // Unknown fold or mute state reports specific refresh reason.
+  const unknownFold = setupFold(t, {}, { state: { threads: [{ id: "room@chatroom", kind: "group", muted: true, folded: null }] } });
+  assert.equal(unknownFold.fold.snapshot().disabledReason, "state_unavailable");
+  assert.match(foldDisabledReasonText("state_unavailable", true), /load its minimized state/);
+
+  const unknownMute = setupFold(t, {}, { state: { threads: [{ id: "room@chatroom", kind: "group", muted: null, folded: false }] } });
+  assert.equal(unknownMute.fold.snapshot().disabledReason, "mute_unavailable");
+  assert.match(foldDisabledReasonText("mute_unavailable", true), /check whether it’s muted/);
+
+  // Permission denied (403) reports permission_denied.
+  const forbidden = setupFold(t, {
+    submit: () => {
+      throw new NativeApiError(403, "forbidden", "Forbidden");
+    },
+  });
+  await forbidden.fold.toggle();
+  assert.equal(forbidden.fold.snapshot().disabledReason, "permission_denied");
+  assert.match(foldDisabledReasonText("permission_denied", true), /access key/i);
+
+  // Pending submission reports pending.
+  const gate = deferred();
+  const pending = setupFold(t, { submit: () => gate.promise });
+  const run = pending.fold.toggle();
+  assert.equal(pending.fold.snapshot().disabledReason, "pending");
+  assert.match(foldDisabledReasonText("pending", true), /Wait for the current chat change/);
+  gate.resolve(foldOp());
+  await run;
+  assert.equal(pending.fold.snapshot().disabledReason, null);
 });

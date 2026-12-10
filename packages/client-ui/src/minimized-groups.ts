@@ -1,5 +1,24 @@
 import type { NativeThread } from "@agent-wechat/shared";
 
+export type ThreadFoldSupport = "supported" | "wecom_group" | "unsupported_chat" | "capability_missing";
+
+/**
+ * Classifies whether a chat supports folding into Minimized Groups and why not when unsupported.
+ * Excludes File Transfer, WeCom groups (`@im.chatroom`), and system/customer-service/business chats.
+ */
+export function threadFoldSupport(
+  threadId: string,
+  thread: Pick<NativeThread, "classification"> | undefined,
+  capabilities: Record<string, unknown>,
+): ThreadFoldSupport {
+  if (!threadId || threadId === "filehelper") return "unsupported_chat";
+  if (threadId.endsWith("@im.chatroom")) return "wecom_group";
+  const category = thread?.classification?.category;
+  if (category === "system" || category === "openim_customer_service" || category === "business") return "unsupported_chat";
+  const targets = capabilities.threadNotificationTargets;
+  return Array.isArray(targets) && targets.includes(threadId.endsWith("@chatroom") ? "group" : "direct") ? "supported" : "capability_missing";
+}
+
 /**
  * Whether a chat supports folding into Minimized Groups.
  * Excludes File Transfer, WeCom groups (`@im.chatroom`), and system/customer-service/business chats.
@@ -9,11 +28,7 @@ export function isThreadFoldSupported(
   thread: Pick<NativeThread, "classification"> | undefined,
   capabilities: Record<string, unknown>,
 ): boolean {
-  if (!threadId || threadId === "filehelper" || threadId.endsWith("@im.chatroom")) return false;
-  const category = thread?.classification?.category;
-  if (category === "system" || category === "openim_customer_service" || category === "business") return false;
-  const targets = capabilities.threadNotificationTargets;
-  return Array.isArray(targets) && targets.includes(threadId.endsWith("@chatroom") ? "group" : "direct");
+  return threadFoldSupport(threadId, thread, capabilities) === "supported";
 }
 
 /** Last activity timestamp in epoch milliseconds, or 0 when missing/unparseable. */

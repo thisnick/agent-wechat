@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import {
   computePopoverPosition,
@@ -13,9 +13,19 @@ import {
 import { Icon } from "./ui.tsx";
 import "./info-popover.css";
 
+export type InfoPopoverHandle = {
+  open: () => void;
+  close: () => void;
+  toggle: () => void;
+};
+
 export type InfoPopoverProps = {
   /** Accessible name for the info trigger button. */
   label: string;
+  /** Optional imperative handle to open, close, or toggle this popover from an adjacent disabled control. */
+  popoverRef?: Ref<InfoPopoverHandle>;
+  /** Optional adjacent element whose clicks toggle the popover without triggering outside-dismiss first. */
+  ignoreOutsideRef?: React.RefObject<HTMLElement | null>;
   /** Optional short bold heading shown above the body copy. */
   title?: string;
   /** Concise explanation shown inside the popover. */
@@ -87,6 +97,7 @@ function useOpenPopoverListeners(
   rootRef: React.RefObject<HTMLSpanElement | null>,
   triggerRef: React.RefObject<HTMLButtonElement | null>,
   panelRef: React.RefObject<HTMLDivElement | null>,
+  ignoreOutsideRef: React.RefObject<HTMLElement | null> | undefined,
   suppressFocusRef: React.RefObject<boolean>,
   dismiss: () => void,
   positionPanel: () => void,
@@ -95,7 +106,9 @@ function useOpenPopoverListeners(
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (!rootRef.current?.contains(target) && !panelRef.current?.contains(target)) dismiss();
+      if (!rootRef.current?.contains(target) && !panelRef.current?.contains(target) && !ignoreOutsideRef?.current?.contains(target)) {
+        dismiss();
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -134,7 +147,7 @@ function useOpenPopoverListeners(
       visualViewport?.removeEventListener("resize", repositionOrDismiss);
       visualViewport?.removeEventListener("scroll", repositionOrDismiss);
     };
-  }, [open, rootRef, triggerRef, panelRef, suppressFocusRef, dismiss, positionPanel]);
+  }, [open, rootRef, triggerRef, panelRef, ignoreOutsideRef, suppressFocusRef, dismiss, positionPanel]);
 }
 
 /**
@@ -142,7 +155,18 @@ function useOpenPopoverListeners(
  * or click/tap; portals to the enclosing `<dialog>` or `document.body` and promotes to the
  * browser top layer (`popover="manual"`) so scrollable sidebars and dialogs never clip it.
  */
-export function InfoPopover({ label, title, children, description, align = "end", side, placement, className }: InfoPopoverProps) {
+export function InfoPopover({
+  label,
+  popoverRef,
+  ignoreOutsideRef,
+  title,
+  children,
+  description,
+  align = "end",
+  side,
+  placement,
+  className,
+}: InfoPopoverProps) {
   const id = useId();
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -172,6 +196,22 @@ export function InfoPopover({ label, title, children, description, align = "end"
     clearTimeout(hoverTimerRef.current);
     setState((current) => reduceInfoPopoverState(current, "dismiss"));
   }, []);
+
+  useImperativeHandle(
+    popoverRef,
+    () => ({
+      open: () => {
+        clearTimeout(hoverTimerRef.current);
+        setState({ hovered: false, focused: false, pinned: true });
+      },
+      close: dismiss,
+      toggle: () => {
+        clearTimeout(hoverTimerRef.current);
+        setState((current) => reduceInfoPopoverState(current, "toggleClick"));
+      },
+    }),
+    [dismiss],
+  );
 
   const positionPanel = useCallback(() => {
     const trigger = triggerRef.current;
@@ -219,7 +259,7 @@ export function InfoPopover({ label, title, children, description, align = "end"
     };
   }, [open, positionPanel]);
 
-  useOpenPopoverListeners(open, rootRef, triggerRef, panelRef, suppressFocusRef, dismiss, positionPanel);
+  useOpenPopoverListeners(open, rootRef, triggerRef, panelRef, ignoreOutsideRef, suppressFocusRef, dismiss, positionPanel);
 
   const handleBlur = (event: FocusEvent<HTMLElement>) => {
     const nextTarget = event.relatedTarget as Node | null;

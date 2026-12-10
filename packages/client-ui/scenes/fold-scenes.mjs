@@ -121,27 +121,33 @@ export const foldScenes = [
   {
     name: "minimized-group-info-popover",
     route: "info",
-    description: "Group details side panel at narrow and compact phone sizes with the Minimize group info popover open and unclipped inside the viewport.",
+    description:
+      "Group details side panel at narrow and compact phone sizes with the disabled Minimize group switch reason and one-tap Mute button open inside the viewport.",
     viewports: ["narrow", "compact"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
     ready: async ({ page, expect }) => {
       const panel = page.getByRole("complementary", { name: "Conversation details" });
       await expect(panel).toBeVisible();
+      const minimizeSwitch = panel.getByRole("switch", { name: "Minimize group" });
+      await expect(minimizeSwitch).toHaveAttribute("aria-disabled", "true");
+      await expect(minimizeSwitch).toHaveAccessibleDescription(/Mute this group first to minimize it\./);
       await expect(panel.getByRole("button", { name: "Why minimize is unavailable" })).toBeVisible();
     },
     actions: async ({ page, expect }) => {
       const panel = page.getByRole("complementary", { name: "Conversation details" });
-      const trigger = panel.getByRole("button", { name: "Why minimize is unavailable" });
+      const minimizeSwitch = panel.getByRole("switch", { name: "Minimize group" });
       const viewport = page.viewportSize();
+      // Tapping/clicking the disabled switch itself opens the explanation popover with a one-tap Mute button.
       if (viewport && viewport.width <= 320) {
-        await trigger.tap();
+        await minimizeSwitch.tap();
       } else {
-        await trigger.click();
+        await minimizeSwitch.click();
       }
       const tooltip = page.getByRole("tooltip");
       await expect(tooltip).toBeVisible();
-      await expect(tooltip).toContainText("Mute this group before minimizing.");
+      await expect(tooltip).toContainText("Mute this group first to minimize it.");
+      await expect(tooltip.getByRole("button", { name: "Mute", exact: true })).toBeVisible();
       const box = await tooltip.boundingBox();
       const panelBox = await panel.boundingBox();
       expect(box, "popover bounding box").not.toBeNull();
