@@ -247,3 +247,127 @@ fn add_touch_tag_lifecycle_and_delete_roundtrip() {
     );
     assert_eq!(deleted.results[0].ret, Some(0));
 }
+
+#[test]
+fn edit_note_updates_stored_xml_version_tags_and_enforces_conflicts() {
+    let scratch = wechat_platform::private_tempdir("simulator-favorites-edit-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+
+    engine
+        .control(Control::SeedFavorites {
+            account: "personal".into(),
+            notify: false,
+        })
+        .unwrap();
+    let items_page: FavoriteSyncPage = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::SyncPage {
+            selector: FavoriteSyncSelector::Items,
+            key: vec![],
+            scene: FavoriteSyncScene::Opened,
+        },
+    );
+    let note_summary = items_page
+        .items
+        .iter()
+        .find(|item| item.kind == 18)
+        .expect("seeded note item");
+    let batch: FavoriteBatch = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::BatchGet {
+            ids: vec![note_summary.id],
+        },
+    );
+    let stored = parse_favorite_note(&batch.objects[0].xml).unwrap();
+    assert!(
+        stored.is_plain_text(),
+        "seeded note must be plain-text editable: {stored:?}"
+    );
+    assert_eq!(stored.version, 1);
+    assert_eq!(stored.tags, vec!["Travel"]);
+
+    let updated_text = "Kyoto autumn checklist\n• Pack compact travel tripod";
+    let html = wechat_protocol::favorites::favorite_note_html(updated_text);
+    let digest = wechat_protocol::favorites::favorite_note_body_digest(html.as_bytes()).unwrap();
+    let mut edit = stored
+        .edit(
+            updated_text,
+            "c2ltX2VkaXRfZGV2aWNlXzE=",
+            "11111111111111111111111111111111",
+            "22222222222222222222222222222222",
+        )
+        .unwrap();
+    edit.item.body = Some(FavoriteCdnFile {
+        url: "simfav_10001_body".into(),
+        key: "00112233445566778899aabbccddeeff".into(),
+        digest,
+    });
+    let edit_xml = edit.xml().unwrap();
+
+    let reply: FavoriteEditReply = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::Edit {
+            id: note_summary.id,
+            xml: edit_xml.clone(),
+        },
+    );
+    assert!(reply.applied());
+    assert!(reply.update_seq > note_summary.update_seq);
+    assert_eq!(reply.device_id, "c2ltX2VkaXRfZGV2aWNlXzE=");
+    let replied = parse_favorite_note(&reply.xml).unwrap();
+    assert_eq!(replied.version, 2);
+    assert_eq!(replied.tags, vec!["Travel"]);
+    assert!(reply.xml.contains("Pack compact travel tripod"));
+
+    // Subsequent sync page and batch_get reflect the edited note.
+    let next_page: FavoriteSyncPage = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::SyncPage {
+            selector: FavoriteSyncSelector::Items,
+            key: items_page.next_key,
+            scene: FavoriteSyncScene::Notified,
+        },
+    );
+    assert_eq!(next_page.items.len(), 1);
+    assert_eq!(next_page.items[0].id, note_summary.id);
+    assert_eq!(next_page.items[0].update_seq, reply.update_seq);
+
+    let after: FavoriteBatch = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::BatchGet {
+            ids: vec![note_summary.id],
+        },
+    );
+    assert!(after.objects[0].xml.contains("Pack compact travel tripod"));
+    assert_eq!(after.objects[0].edit_count, 2);
+
+    // Repeating an edit with a stale version (<version>2</version>) triggers -435 conflict.
+    let conflict: FavoriteEditReply = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::Edit {
+            id: note_summary.id,
+            xml: edit_xml,
+        },
+    );
+    assert_eq!(conflict.ret, EDIT_VERSION_CONFLICT);
+    assert_eq!(conflict.device_id, "c2ltX2VkaXRfZGV2aWNlXzE=");
+    assert_eq!(parse_favorite_note(&conflict.xml).unwrap().version, 2);
+
+    // Editing a missing item returns -430.
+    let missing: FavoriteEditReply = rpc(
+        &engine,
+        &session,
+        FavoritesRpc::Edit {
+            id: 99_999,
+            xml: "<favitem type=\"18\"/>".into(),
+        },
+    );
+    assert_eq!(missing.ret, -430);
+}

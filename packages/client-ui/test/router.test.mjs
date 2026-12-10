@@ -142,3 +142,33 @@ test("a replaced entry keeps the place it was opened from", async () => {
   assert.equal(router.hash(), "#/s/a/chats/t");
   assert.equal(win.at, 0);
 });
+
+test("guard intercepts push navigations until proceed is called and never blocks replace", () => {
+  const win = fakeWindow("#/s/a/favorites/1001");
+  const router = createRouter(win);
+  let blockedRoute = null;
+  let resume = null;
+  const unguard = router.guard((route, proceed) => {
+    blockedRoute = route;
+    resume = proceed;
+    return true;
+  });
+
+  router.push({ name: "favorite", server: "s", account: "a", favorite: "1002" });
+  assert.equal(router.hash(), "#/s/a/favorites/1001", "push stays blocked while guard returns true");
+  assert.equal(blockedRoute?.name, "favorite");
+  assert.equal(blockedRoute?.favorite, "1002");
+
+  // Confirming proceeds directly without re-triggering the guard.
+  resume();
+  assert.equal(router.hash(), "#/s/a/favorites/1002");
+
+  // Forced redirects via replace bypass user navigation guards.
+  router.replace({ name: "login", server: "s", account: "a" });
+  assert.equal(router.hash(), "#/s/a/login");
+
+  // Unregistering stops blocking subsequent pushes.
+  unguard();
+  router.push(chats);
+  assert.equal(router.hash(), "#/s/a/chats");
+});

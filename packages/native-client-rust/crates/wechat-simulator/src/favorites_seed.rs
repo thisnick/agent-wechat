@@ -101,6 +101,33 @@ fn insert_seeded_item(tx: &Connection, account: &str, item: SeededItem) -> Resul
     Ok(id)
 }
 
+fn seeded_note_xml(self_user: &str, created_at: u32) -> String {
+    let note_text = "Kyoto autumn checklist\n\
+                     • ICOCA card on phone wallet\n\
+                     • Early train to Arashiyama (6:40am)\n\
+                     • Book Philosopher's Path tea room";
+    let note_html = wechat_protocol::favorites::favorite_note_html(note_text);
+    let note_digest = wechat_protocol::favorites::favorite_note_body_digest(note_html.as_bytes())
+        .expect("seeded note HTML digest");
+    format!(
+        "<favitem type=\"18\"><ctrlflag>127</ctrlflag><version>1</version>\
+         <deviceid>c2ltX2RldmljZV8wMDAwMDE=</deviceid>\
+         <source sourcetype=\"6\" sourceid=\"sim_seed_note_1\">\
+         <fromusr>{self_user}</fromusr><createtime>{created_at}</createtime></source>\
+         <datalist>\
+         <dataitem datatype=\"8\" dataid=\"simnote0\" datasourceid=\"sim_seed_note_1\" \
+         htmlid=\"WeNoteHtmlFile\">\
+         <datafmt>.htm</datafmt><datatitle>simnote0.htm</datatitle>\
+         <datadesc>{}B</datadesc>\
+         <head256md5>{}</head256md5><fullmd5>{}</fullmd5>\
+         <fullsize>{}</fullsize></dataitem>\
+         <dataitem datatype=\"1\" dataid=\"simnote1\" htmlid=\"-1\">\
+         <datadesc>{note_text}\n</datadesc></dataitem>\
+         </datalist></favitem>",
+        note_digest.size, note_digest.head256md5, note_digest.full_md5, note_digest.size,
+    )
+}
+
 fn seeded_fixtures(
     self_user: &str,
     now: u32,
@@ -109,22 +136,7 @@ fn seeded_fixtures(
     receipts: u32,
 ) -> Vec<SeededItem> {
     let day = 86_400;
-    let note_xml = format!(
-        "<favitem type=\"18\"><desc>Kyoto autumn checklist</desc>\
-         <source sourcetype=\"6\" sourceid=\"sim_seed_note_1\">\
-         <fromusr>{self_user}</fromusr><createtime>{}</createtime></source>\
-         <datalist>\
-         <dataitem datatype=\"8\" dataid=\"simnote0\" htmlid=\"WeNoteHtmlFile\">\
-         <datafmt>.htm</datafmt><datatitle>simnote0.htm</datatitle>\
-         <datadesc>186B</datadesc><fullsize>186</fullsize></dataitem>\
-         <dataitem datatype=\"1\" dataid=\"simnote1\" htmlid=\"-1\">\
-         <datadesc>Kyoto autumn checklist\n\
-         • ICOCA card on phone wallet\n\
-         • Early train to Arashiyama (6:40am)\n\
-         • Book Philosopher's Path tea room</datadesc></dataitem>\
-         </datalist></favitem>",
-        now.saturating_sub(3_600)
-    );
+    let note_xml = seeded_note_xml(self_user, now.saturating_sub(3_600));
     let chat_xml = format!(
         "<favitem type=\"14\"><title>Weekend Trail Crew</title>\
          <desc>Mei Chen: Meeting at Tennessee Valley trailhead at 8:00am.</desc>\

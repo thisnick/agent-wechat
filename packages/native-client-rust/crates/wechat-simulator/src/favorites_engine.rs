@@ -3,10 +3,11 @@
 //! All data is synthetic and runs through the real hub profile and sync path.
 use super::*;
 use wechat_protocol::favorites::{
-    FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile, FavoriteChangeReply,
-    FavoriteChangeResult, FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileDigest,
-    FavoriteFileType, FavoriteItemChange, FavoriteObject, FavoriteSyncPage, FavoriteSyncScene,
-    FavoriteSyncSelector, FavoriteTagChange, FavoriteTouchReply, FavoritesInfo,
+    parse_favorite_note, FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
+    FavoriteChangeReply, FavoriteChangeResult, FavoriteEditReply, FavoriteFastUploadCheck,
+    FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType, FavoriteItemChange,
+    FavoriteObject, FavoriteSyncPage, FavoriteSyncScene, FavoriteSyncSelector, FavoriteTagChange,
+    FavoriteTouchReply, FavoritesInfo, EDIT_VERSION_CONFLICT,
 };
 
 #[path = "favorites_seed.rs"]
@@ -143,6 +144,9 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: FavoritesRpc)
             id,
             update_time,
         )?)?),
+        FavoritesRpc::Edit { id, xml } => {
+            Ok(serde_json::to_value(edit_item(db, account, id, &xml)?)?)
+        }
     }
 }
 
@@ -274,25 +278,52 @@ fn sync_items_page(db: &Connection, account: &str, after: u64) -> Result<Favorit
     })
 }
 
-/// Replace or insert `<tagidlist>` inside `<favitem>...</favitem>` so detail
-/// reads always reflect the current server-side tag bindings.
-fn with_tag_list(xml: &str, tag_ids: &[u32]) -> String {
-    let stripped =
-        if let (Some(start), Some(end)) = (xml.find("<tagidlist>"), xml.find("</tagidlist>")) {
-            format!("{}{}", &xml[..start], &xml[end + "</tagidlist>".len()..])
-        } else if let Some(start) = xml.find("<tagidlist/>") {
-            format!("{}{}", &xml[..start], &xml[start + "<tagidlist/>".len()..])
-        } else {
-            xml.to_owned()
-        };
-    if tag_ids.is_empty() {
+fn strip_xml_element(xml: &str, tag: &str) -> String {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let empty = format!("<{tag}/>");
+    if let Some(start) = xml.find(&open) {
+        if let Some(rel_end) = xml[start..].find(&close) {
+            return format!("{}{}", &xml[..start], &xml[start + rel_end + close.len()..]);
+        }
+    }
+    if let Some(start) = xml.find(&empty) {
+        return format!("{}{}", &xml[..start], &xml[start + empty.len()..]);
+    }
+    xml.to_owned()
+}
+
+fn escape_xml(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Replace or insert `<taglist>` and `<tagidlist>` inside `<favitem>...</favitem>`
+/// so detail and edit replies always reflect the current server-side tag bindings.
+fn with_tag_list(xml: &str, tags: &[(u32, String)]) -> String {
+    let stripped = strip_xml_element(&strip_xml_element(xml, "taglist"), "tagidlist");
+    if tags.is_empty() {
         return stripped;
     }
-    let tags: String = tag_ids
+    let names: String = tags
         .iter()
-        .map(|id| format!("<tagid>{id}</tagid>"))
+        .map(|(_, name)| format!("<tag>{}</tag>", escape_xml(name)))
         .collect();
-    let block = format!("<tagidlist>{tags}</tagidlist>");
+    let ids: String = tags
+        .iter()
+        .map(|(id, _)| format!("<tagid>{id}</tagid>"))
+        .collect();
+    let block = format!("<taglist>{names}</taglist><tagidlist>{ids}</tagidlist>");
     if let Some(close) = stripped.rfind("</favitem>") {
         format!("{}{block}{}", &stripped[..close], &stripped[close..])
     } else {
@@ -300,15 +331,18 @@ fn with_tag_list(xml: &str, tag_ids: &[u32]) -> String {
     }
 }
 
-fn item_tag_ids(db: &Connection, account: &str, item_id: u32) -> Result<Vec<u32>> {
+fn item_tags(db: &Connection, account: &str, item_id: u32) -> Result<Vec<(u32, String)>> {
     let mut query = db.prepare(
-        "SELECT tag_id FROM favorite_item_tags \
-         WHERE account=?1 AND item_id=?2 ORDER BY tag_id",
+        "SELECT b.tag_id, t.name FROM favorite_item_tags b \
+         JOIN favorite_tags t ON t.account=b.account AND t.id=b.tag_id AND t.deleted=0 \
+         WHERE b.account=?1 AND b.item_id=?2 ORDER BY b.tag_id",
     )?;
-    let ids = query
-        .query_map(params![account, i64::from(item_id)], |r| r.get::<_, u32>(0))?
+    let rows = query
+        .query_map(params![account, i64::from(item_id)], |r| {
+            Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(ids)
+    Ok(rows)
 }
 
 fn batch_get(db: &Connection, account: &str, ids: &[u32]) -> Result<FavoriteBatch> {
@@ -327,7 +361,7 @@ fn batch_get(db: &Connection, account: &str, ids: &[u32]) -> Result<FavoriteBatc
             missing.push(id);
             continue;
         };
-        let tags = item_tag_ids(db, account, id)?;
+        let tags = item_tags(db, account, id)?;
         objects.push(FavoriteObject {
             id,
             status: 0,
@@ -498,6 +532,17 @@ fn add_item(
             request.xml,
         ],
     )?;
+    if request.item_type == 18 {
+        if let Ok(note) = parse_favorite_note(&request.xml) {
+            for tag_id in note.tag_ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO favorite_item_tags(account, item_id, tag_id) \
+                     SELECT ?1, ?2, id FROM favorite_tags WHERE account=?1 AND id=?3 AND deleted=0",
+                    params![account, i64::from(next_id), i64::from(tag_id)],
+                )?;
+            }
+        }
+    }
     let added_bytes = (request.xml.len() as i64).max(1024);
     tx.execute(
         "UPDATE favorite_streams SET used_bytes=used_bytes+?2 WHERE account=?1",
@@ -571,6 +616,74 @@ fn touch_item(
         ret: 0,
         update_seq: next_seq,
         update_time,
+        raw: vec![],
+    })
+}
+
+fn edit_item(db: &mut Connection, account: &str, id: u32, xml: &str) -> Result<FavoriteEditReply> {
+    ensure_stream(db, account)?;
+    let tx = db.transaction()?;
+    let row: Option<(i32, u32, u32, String)> = tx
+        .query_row(
+            "SELECT item_type, update_time, update_seq, xml FROM favorite_items \
+             WHERE account=?1 AND id=?2 AND flag=0",
+            params![account, i64::from(id)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((item_type, stored_time, stored_seq, stored_xml)) = row else {
+        tx.commit()?;
+        return Ok(FavoriteEditReply {
+            ret: -430,
+            xml: String::new(),
+            update_seq: 0,
+            update_time: 0,
+            device_id: String::new(),
+            failed_file_ids: vec![],
+            raw: vec![],
+        });
+    };
+    let tags = item_tags(&tx, account, id)?;
+    let incoming_note = parse_favorite_note(xml).ok();
+    if let (Ok(stored_note), Some(incoming)) = (parse_favorite_note(&stored_xml), &incoming_note) {
+        if incoming.version != stored_note.version.saturating_add(1) {
+            let reply_xml = with_tag_list(&stored_xml, &tags);
+            tx.commit()?;
+            return Ok(FavoriteEditReply {
+                ret: EDIT_VERSION_CONFLICT,
+                xml: reply_xml,
+                update_seq: stored_seq,
+                update_time: stored_time,
+                device_id: stored_note.device_id,
+                failed_file_ids: vec![],
+                raw: vec![],
+            });
+        }
+    }
+    let update_time = clock(&tx)?.max(stored_time);
+    let next_seq = (next_item_seq(&tx, account)? as u32).max(stored_seq.saturating_add(1));
+    tx.execute(
+        "UPDATE favorite_items SET xml=?3, update_time=?4, update_seq=?5, edit_count=edit_count+1 \
+         WHERE account=?1 AND id=?2",
+        params![
+            account,
+            i64::from(id),
+            xml,
+            i64::from(update_time),
+            i64::from(next_seq),
+        ],
+    )?;
+    append_item_change(&tx, account, id, item_type, 0, update_time, next_seq)?;
+    let server_xml = with_tag_list(xml, &tags);
+    let device_id = incoming_note.map_or_else(String::new, |note| note.device_id);
+    tx.commit()?;
+    Ok(FavoriteEditReply {
+        ret: 0,
+        xml: server_xml,
+        update_seq: next_seq,
+        update_time,
+        device_id,
+        failed_file_ids: vec![],
         raw: vec![],
     })
 }

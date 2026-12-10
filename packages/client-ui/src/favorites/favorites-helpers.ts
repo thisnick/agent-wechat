@@ -173,10 +173,26 @@ export function isNoteHtmlDataItem(item: Pick<FavoriteDataItem, "type" | "format
   return title.endsWith(".htm") || title.endsWith(".html");
 }
 
-/** True when a note contains only plain text paragraphs (and WeChat's `.htm` wrapper). */
-export function isPlainTextNote(favorite: Pick<Favorite, "type" | "dataItems">): boolean {
-  if (favorite.type !== "note") return false;
-  return favorite.dataItems.every((item) => item.type === "text" || isNoteHtmlDataItem(item));
+/**
+ * True when a note matches the plain-text shape supported by `PUT /favorites/{id}/note`:
+ * complete note, no title/description/link/location, one `.htm` body item, at most one
+ * text item, and no non-text attachments.
+ */
+export function isPlainTextNote(favorite: Pick<Favorite, "type" | "status" | "title" | "description" | "link" | "location" | "dataItems">): boolean {
+  if (favorite.type !== "note" || favorite.status !== "complete") return false;
+  if (favorite.title || favorite.description || favorite.link || favorite.location) return false;
+  let bodyItems = 0;
+  let textItems = 0;
+  for (const item of favorite.dataItems) {
+    if (isNoteHtmlDataItem(item)) {
+      bodyItems += 1;
+    } else if (item.type === "text") {
+      textItems += 1;
+    } else {
+      return false;
+    }
+  }
+  return bodyItems === 1 && textItems <= 1;
 }
 
 /** Extract the plain-text body of a note from its text data items, falling back to description/title. */

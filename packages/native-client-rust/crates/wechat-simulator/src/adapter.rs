@@ -358,6 +358,20 @@ impl Upstream for SimulatorUpstream {
             request: FavoritesRpc::Touch { id, update_time },
         })
     }
+    fn favorites_edit(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        xml: &str,
+    ) -> Result<favorites::FavoriteEditReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Edit {
+                id,
+                xml: xml.to_owned(),
+            },
+        })
+    }
     /// The sync, one post, likes, comments, unlikes and comment deletions,
     /// publishing and deleting the account's own posts, and feed and album
     /// pages; the Moments CDN (upload routes and uploads) is not simulated.

@@ -310,6 +310,8 @@ pub enum FavoritesRpc {
     },
     /// Move an existing favorite's update time (CGI 426).
     Touch { id: u32, update_time: u32 },
+    /// Replace a favorite's whole XML (CGI 426 replace-object, note edit).
+    Edit { id: u32, xml: String },
 }
 impl FavoritesRpc {
     /// The request's name, for counting what the hub asked for.
@@ -326,6 +328,7 @@ impl FavoritesRpc {
             Self::CheckFastUpload { .. } => "favorites_check_fast_upload",
             Self::Upload { .. } => "favorites_upload",
             Self::Touch { .. } => "favorites_touch",
+            Self::Edit { .. } => "favorites_edit",
         }
     }
 }

@@ -369,18 +369,22 @@ export function RenameTagDialog({
   );
 }
 
-/** Confirmation modal used for deleting a tag or deleting a favorite item. */
+/** Confirmation modal used for deleting a tag, deleting a favorite item, or discarding note edits. */
 export function ConfirmFavoriteActionDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel,
+  busyLabel,
   onConfirm,
   onClose,
 }: {
   title: string;
   description: string;
   confirmLabel: string;
-  onConfirm: () => Promise<void>;
+  cancelLabel?: string;
+  busyLabel?: string;
+  onConfirm: () => Promise<void> | void;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -436,10 +440,10 @@ export function ConfirmFavoriteActionDialog({
       )}
       <div className="fav-modal-actions">
         <button ref={cancelRef} type="button" className="secondary" disabled={busy} onClick={onClose}>
-          {t("messageActions.cancel")}
+          {cancelLabel ?? t("messageActions.cancel")}
         </button>
         <button type="button" className="primary danger-action" disabled={busy} onClick={() => void handleConfirm()}>
-          {busy ? t("favorites.deleting") : confirmLabel}
+          {busy ? (busyLabel ?? t("favorites.deleting")) : confirmLabel}
         </button>
       </div>
     </dialog>,

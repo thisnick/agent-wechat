@@ -5,6 +5,7 @@ import {
   type Favorite,
   type FavoriteAdd,
   type FavoriteChange,
+  type FavoriteNoteChange,
   type FavoriteSummary,
   type FavoriteTag,
   type FavoriteTagName,
@@ -14,6 +15,35 @@ import {
 import type { Connection } from "../connection.ts";
 import { readableError } from "../session.ts";
 import { apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
+
+/**
+ * Plain-text WeChat notes carry no `<title>` or `<desc>` on their `<favitem>` root, so
+ * `GET /favorites` summaries omit their text until `GET /favorites/{id}` (a fast local
+ * profile read) is fetched. Prefetch those details in small bounded batches so real notes
+ * display their first lines cleanly in the sidebar.
+ */
+async function prefetchUntitledNotes(
+  client: Connection["session"]["client"],
+  account: string,
+  pageItems: readonly FavoriteSummary[],
+  knownDetails: Readonly<Record<number, Favorite>>,
+  isCurrent: () => boolean,
+  onLoaded: (loaded: Favorite[]) => void,
+): Promise<void> {
+  const pending = pageItems.filter(
+    (item) => item.type === "note" && item.status === "complete" && !item.title && !item.description && knownDetails[item.id]?.updatedAt !== item.updatedAt,
+  );
+  if (pending.length === 0) return;
+  const loaded: Favorite[] = [];
+  for (let index = 0; index < pending.length; index += 6) {
+    if (!isCurrent()) return;
+    const batch = await Promise.all(pending.slice(index, index + 6).map((item) => client.favorite(account, item.id).catch(() => null)));
+    for (const detail of batch) {
+      if (detail) loaded.push(detail);
+    }
+  }
+  if (loaded.length > 0 && isCurrent()) onLoaded(loaded);
+}
 
 export type FavoritesState = {
   items: FavoriteSummary[];
@@ -38,7 +68,9 @@ export type FavoritesState = {
   setSearchQuery: (query: string) => void;
   loadMore: () => Promise<void>;
   retry: () => void;
+  refreshItem: (favoriteId: number) => Promise<Favorite | null>;
   addFavorite: (input: { text: string } | { note: { text: string } }, tagNames?: string[]) => Promise<{ result: FavoriteAdd; tagError: string | null }>;
+  editFavoriteNote: (favoriteId: number, text: string) => Promise<FavoriteNoteChange>;
   deleteFavorite: (favoriteId: number) => Promise<FavoriteChange>;
   updateItemTags: (favoriteId: number, change: { addTags?: FavoriteTagName[]; removeTags?: FavoriteTagName[] }) => Promise<FavoriteTagsChange>;
   renameTag: (tagId: number, name: string) => Promise<FavoriteChange>;
@@ -86,6 +118,20 @@ export function useFavorites({
   tagRef.current = selectedTagId;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const detailsByIdRef = useRef(detailsById);
+  detailsByIdRef.current = detailsById;
+
+  const mergePrefetchedDetails = useCallback((loaded: Favorite[]) => {
+    setDetailsById((current) => {
+      const next = { ...current };
+      for (const detail of loaded) {
+        if (!next[detail.id] || next[detail.id].updatedAt < detail.updatedAt) {
+          next[detail.id] = detail;
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const resetAll = useCallback(() => {
     generationRef.current += 1;
@@ -154,6 +200,14 @@ export function useFavorites({
         if (page.usage) setUsage(page.usage);
         setError(null);
         setLoading(false);
+        void prefetchUntitledNotes(
+          session.client,
+          targetAccount,
+          page.items,
+          detailsByIdRef.current,
+          () => generation === generationRef.current && request === listRequestRef.current,
+          mergePrefetchedDetails,
+        );
       } catch (err) {
         if (generation !== generationRef.current || request !== listRequestRef.current) return;
         if (err instanceof NativeApiError && err.code === "favorites_security_check_required") {
@@ -163,7 +217,7 @@ export function useFavorites({
         setLoading(false);
       }
     },
-    [session.client],
+    [session.client, mergePrefetchedDetails],
   );
 
   const fetchDetail = useCallback(
@@ -267,13 +321,21 @@ export function useFavorites({
       });
       setNextCursor(page.nextCursor);
       if (page.usage) setUsage(page.usage);
+      void prefetchUntitledNotes(
+        session.client,
+        account,
+        page.items,
+        detailsByIdRef.current,
+        () => generation === generationRef.current && request === listRequestRef.current,
+        mergePrefetchedDetails,
+      );
     } catch (err) {
       if (generation !== generationRef.current) return;
       setError(readableError(err));
     } finally {
       if (generation === generationRef.current) setLoadingMore(false);
     }
-  }, [account, nextCursor, loadingMore, loading, filter, selectedTagId, session.client]);
+  }, [account, nextCursor, loadingMore, loading, filter, selectedTagId, session.client, mergePrefetchedDetails]);
 
   const retry = useCallback(() => {
     if (!account) return;
@@ -319,6 +381,49 @@ export function useFavorites({
         }
       }
       return { result, tagError };
+    },
+    [account, session.client, fetchDetail, fetchList, fetchTags],
+  );
+
+  const refreshItem = useCallback(
+    async (favoriteId: number) => {
+      if (!account) return null;
+      const generation = generationRef.current;
+      const request = ++detailRequestRef.current;
+      const detail = await session.client.favorite(account, favoriteId);
+      if (generation !== generationRef.current) return null;
+      if (request === detailRequestRef.current) {
+        setDetailsById((current) => ({ ...current, [detail.id]: detail }));
+        setDetailError(null);
+        setDetailLoading(false);
+      }
+      void fetchList(account, generation, filterRef.current, tagRef.current, true);
+      return detail;
+    },
+    [account, session.client, fetchList],
+  );
+
+  const editFavoriteNote = useCallback(
+    async (favoriteId: number, text: string) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      setNotice(null);
+      const generation = generationRef.current;
+      try {
+        const result = await session.client.editFavoriteNote(account, favoriteId, text);
+        if (generation === generationRef.current) {
+          if (result.outcome === "applied") {
+            await Promise.all([fetchDetail(account, generation, favoriteId, true), fetchList(account, generation, filterRef.current, tagRef.current, true)]);
+          } else if (result.outcome === "conflict_copy") {
+            await Promise.all([fetchList(account, generation, filterRef.current, tagRef.current, true), fetchTags(account, generation)]);
+          }
+        }
+        return result;
+      } catch (err) {
+        if (generation === generationRef.current && err instanceof NativeApiError && err.code === "favorites_security_check_required") {
+          setSecurityCheckRequired(true);
+        }
+        throw err;
+      }
     },
     [account, session.client, fetchDetail, fetchList, fetchTags],
   );
@@ -422,7 +527,9 @@ export function useFavorites({
     setSearchQuery,
     loadMore,
     retry,
+    refreshItem,
     addFavorite,
+    editFavoriteNote,
     deleteFavorite,
     updateItemTags,
     renameTag,

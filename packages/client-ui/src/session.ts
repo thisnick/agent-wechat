@@ -154,16 +154,21 @@ export function readableError(error: unknown): string {
           invalid_group_text: t("session.useNameMost512Utf"),
           pagination_cursor_expired: t("session.historyViewExpiredReopenConversation"),
           favorite_not_found: t("session.favoriteNotFound"),
+          favorite_not_a_note: t("session.favoriteNotANote"),
           favorite_tag_not_found: t("session.favoriteTagNotFound"),
           favorite_change_rejected: t("session.favoriteChangeRejected"),
           favorite_change_uncertain: t("session.favoriteChangeUncertain"),
+          favorite_details_failed: t("session.favoriteDetailsFailed"),
+          favorite_details_incomplete: t("session.favoriteDetailsIncomplete"),
           favorite_media_unavailable: t("session.favoriteMediaUnavailable"),
           favorite_media_upload_failed: t("session.favoriteMediaUploadFailed"),
+          favorite_note_conflict_unsaved: t("session.favoriteNoteConflictUnsaved"),
           favorites_security_check_required: t("session.favoritesSecurityCheckRequired"),
           invalid_favorite_tag: t("session.invalidFavoriteTag"),
           invalid_favorite_text: t("session.invalidFavoriteText"),
           invalid_favorite_type: t("session.invalidFavoriteType"),
           unsupported_favorite_message_type: t("session.unsupportedFavoriteMessageType"),
+          unsupported_favorite_note: t("session.unsupportedFavoriteNote"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );
