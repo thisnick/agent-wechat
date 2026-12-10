@@ -2,8 +2,8 @@
 mod account_removal;
 mod admission;
 pub use admission::{
-    inspect_readonly as inspect_database_readonly, read_accounts_immutable, DatabaseInspection,
-    DatabaseMemberInspection, WalInspection,
+    inspect_readonly as inspect_database_readonly, probe_wal_locks, read_accounts_immutable,
+    DatabaseInspection, DatabaseMemberInspection, WalInspection, WalLockProbeReport,
 };
 mod authorization;
 mod call_actions;
@@ -47,7 +47,9 @@ pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
 mod schema_interface_tests;
 mod settings;
 mod store_counts;
-pub use store_counts::{Database, Label, StoreCounts, TransactionKind, TransactionLabel};
+pub use store_counts::{
+    AdmissionCounts, Database, Label, StoreCounts, TransactionKind, TransactionLabel,
+};
 pub mod vault;
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
@@ -399,7 +401,8 @@ impl Store {
             bail!("registry must be an owner-only regular file");
         }
         let counters = Arc::<store_counts::Counters>::default();
-        let counted = store_counts::Counted::new(counters.clone(), Database::Registry);
+        let counted =
+            store_counts::Counted::new(counters.clone(), Database::Registry).for_path(&db_path);
         let (db, server_id) = admission::open_prepared(
             &db_path,
             &counted,

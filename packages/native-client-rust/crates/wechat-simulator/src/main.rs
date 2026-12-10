@@ -67,6 +67,18 @@ enum Commands {
         #[arg(long)]
         data_dir: PathBuf,
     },
+    /// Probe a live WAL-mode SQLite database from a second process: verify its
+    /// POSIX WAL locks (UNIX_SHM_DMS + main SHARED_LOCK) are held by `pid`,
+    /// join with a normal non-immutable SQLite connection, read, and close
+    /// without truncating `-shm` (#1209).
+    WalProbe {
+        /// Path to the live SQLite database file (`control.sqlite` or `registry.sqlite`)
+        #[arg(long)]
+        database: PathBuf,
+        /// Expected PID of the running hub holding SQLite's WAL locks
+        #[arg(long)]
+        pid: Option<u32>,
+    },
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -85,7 +97,13 @@ async fn main() -> Result<()> {
             print_counts_on_exit,
         } => hub(&data_dir, upstream, listen, print_counts_on_exit).await,
         Commands::Audit { data_dir } => audit(&data_dir),
+        Commands::WalProbe { database, pid } => wal_probe(&database, pid),
     }
+}
+fn wal_probe(database: &Path, pid: Option<u32>) -> Result<()> {
+    let report = wechat_store::probe_wal_locks(database, pid)?;
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(())
 }
 /// Reads each account's `control.sqlite`. Run it only while the hub is stopped.
 fn audit(root: &Path) -> Result<()> {

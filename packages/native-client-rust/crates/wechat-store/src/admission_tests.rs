@@ -363,7 +363,7 @@ fn an_in_place_edit_in_the_same_timestamp_tick_is_noticed() {
     let temp = wechat_platform::private_tempdir("store-same-tick-").unwrap();
     let path = database(temp.path(), 4);
     let mut cache = AdmissionCache::new();
-    remember(&mut cache, &path, None).unwrap();
+    remember(&mut cache, &path, None, None).unwrap();
     let length = fs::metadata(&path).unwrap().len();
     let db = Connection::open(&path).unwrap();
     db.execute_batch("UPDATE t SET value='edit';PRAGMA user_version=3;")
@@ -388,7 +388,7 @@ fn an_in_place_edit_in_the_same_timestamp_tick_is_noticed() {
         (&shm, "-shm", 8, true),
         (&shm, "-shm", 100, false),
     ] {
-        remember(&mut cache, &path, None).unwrap();
+        remember(&mut cache, &path, None, None).unwrap();
         overwrite(member, offset, 0x22);
         same_tick(&mut cache, &path, suffix);
         assert_eq!(
@@ -409,7 +409,7 @@ fn remembered_shm_tolerates_timestamp_flush_but_rejects_byte_tamper() {
     private(&shm, &[0x11; 32768]);
 
     let mut cache = AdmissionCache::new();
-    remember(&mut cache, &path, None).unwrap();
+    remember(&mut cache, &path, None, None).unwrap();
     let known = cache.get(&path).unwrap();
     assert!(known.unchanged(&path).unwrap());
 
@@ -426,7 +426,7 @@ fn remembered_shm_tolerates_timestamp_flush_but_rejects_byte_tamper() {
     assert!(!known.unchanged(&path).unwrap());
 
     // Changing nBackfill (offsets 96..100, #807/#814) must also be detected.
-    remember(&mut cache, &path, None).unwrap();
+    remember(&mut cache, &path, None, None).unwrap();
     overwrite(&shm, 96, 0x33);
     filetime::set_file_mtime(&shm, filetime::FileTime::from_unix_time(2_000_000_002, 0)).unwrap();
     assert!(!cache[&path].unchanged(&path).unwrap());
@@ -553,49 +553,13 @@ fn open_prepared_tolerates_shm_timestamp_and_read_mark_updates_during_validation
 }
 
 #[cfg(unix)]
-fn fcntl_getlk(file: &File, start: libc::off_t, len: libc::off_t) -> libc::flock {
-    use std::os::unix::io::AsRawFd;
-    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-    lock.l_type = libc::F_WRLCK as _;
-    lock.l_whence = libc::SEEK_SET as _;
-    lock.l_start = start;
-    lock.l_len = len;
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
-    assert_eq!(rc, 0, "F_GETLK failed: {}", std::io::Error::last_os_error());
-    lock
-}
-
-#[cfg(unix)]
-fn fcntl_try_wrlck(file: &File, start: libc::off_t, len: libc::off_t) -> std::io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-    lock.l_type = libc::F_WRLCK as _;
-    lock.l_whence = libc::SEEK_SET as _;
-    lock.l_start = start;
-    lock.l_len = len;
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) };
-    if rc == 0 {
-        lock.l_type = libc::F_UNLCK as _;
-        let _ = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) };
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(unix)]
 #[test]
 fn wal_second_process_probe_child() {
-    use std::os::unix::fs::MetadataExt;
-    const UNIX_SHM_DMS: libc::off_t = 128;
-    const WAL_READ_LOCK_START: libc::off_t = 123;
-    const SHARED_FIRST: libc::off_t = 0x4000_0002;
-
     let Some(path) = std::env::var_os("AGENT_WECHAT_TEST_WAL_LOCK_PROBE") else {
         return;
     };
     let path = PathBuf::from(path);
-    let parent_pid: libc::pid_t = std::env::var("AGENT_WECHAT_TEST_WAL_PARENT_PID")
+    let parent_pid: u32 = std::env::var("AGENT_WECHAT_TEST_WAL_PARENT_PID")
         .unwrap()
         .parse()
         .unwrap();
@@ -603,79 +567,14 @@ fn wal_second_process_probe_child() {
         .ok()
         .as_deref()
         == Some("1");
-    let shm = member_path(&path, "-shm").unwrap();
-    let shm_before = fs::symlink_metadata(&shm).unwrap();
-
-    // 1. Verify parent's POSIX fcntl locks on -shm (DMS + optional read lock)
-    //    and main database (WAL SHARED_LOCK) are intact in the kernel.
-    {
-        let shm_file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&shm)
-            .unwrap();
-        let dms = fcntl_getlk(&shm_file, UNIX_SHM_DMS, 1);
-        assert_eq!(
-            i64::from(dms.l_type),
-            i64::from(libc::F_RDLCK),
-            "parent lost UNIX_SHM_DMS lock on -shm (got l_type={})",
-            dms.l_type
-        );
-        assert_eq!(dms.l_pid, parent_pid);
-        assert!(
-            fcntl_try_wrlck(&shm_file, UNIX_SHM_DMS, 1).is_err(),
-            "child must not be able to take F_WRLCK on UNIX_SHM_DMS while parent is open"
-        );
-        if expect_read_lock {
-            let read_lock = fcntl_getlk(&shm_file, WAL_READ_LOCK_START, 5);
-            assert_eq!(
-                i64::from(read_lock.l_type),
-                i64::from(libc::F_RDLCK),
-                "parent's active read_snapshot lost its WAL_READ_LOCK on -shm"
-            );
-            assert_eq!(read_lock.l_pid, parent_pid);
-        }
-        let db_file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        let shared = fcntl_getlk(&db_file, SHARED_FIRST, 510);
-        assert_eq!(
-            i64::from(shared.l_type),
-            i64::from(libc::F_RDLCK),
-            "parent lost WAL SHARED_LOCK on main database (got l_type={})",
-            shared.l_type
-        );
-        assert_eq!(shared.l_pid, parent_pid);
-    }
-
-    // 2. Open the database from this second process with a normal (non-immutable)
-    //    SQLite connection, read from it, and close it. With parent's DMS and
-    //    SHARED locks intact, SQLite joins WAL mode without truncating or
-    //    unlinking -shm.
-    let conn = Connection::open(&path).unwrap();
-    if let Ok(expected) = std::env::var("AGENT_WECHAT_TEST_WAL_EXPECT_VALUE") {
-        let value: Vec<u8> = conn
-            .query_row("SELECT value FROM runtime WHERE key='k'", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(value, expected.as_bytes());
-    } else {
-        let count: i64 = conn
-            .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))
-            .unwrap();
-        assert!(count > 0);
-    }
-    let shm_during = fs::symlink_metadata(&shm).unwrap();
-    assert_eq!(shm_during.dev(), shm_before.dev());
-    assert_eq!(shm_during.ino(), shm_before.ino());
-    assert_eq!(shm_during.len(), shm_before.len());
-    conn.close().unwrap();
-
-    let shm_after = fs::symlink_metadata(&shm).unwrap();
-    assert_eq!(shm_after.dev(), shm_before.dev());
-    assert_eq!(shm_after.ino(), shm_before.ino());
-    assert_eq!(shm_after.len(), shm_before.len());
+    let expected = std::env::var("AGENT_WECHAT_TEST_WAL_EXPECT_VALUE").ok();
+    probe::probe_wal_locks_detailed(
+        &path,
+        Some(parent_pid),
+        expect_read_lock,
+        expected.as_deref().map(|value| ("k", value.as_bytes())),
+    )
+    .unwrap();
 }
 
 #[cfg(unix)]
@@ -839,11 +738,82 @@ fn concurrent_snapshots_and_control_calls_keep_cached_handle_and_wal_locks() {
         "expected only the {expected_snapshot_opens} snapshot opens, zero cached-handle evictions: {}",
         delta.describe()
     );
+    assert!(
+        delta.admission.raw_fd_opens.is_empty(),
+        "steady-state concurrent reads/writes must not open extra raw fds: {}",
+        delta.describe()
+    );
+    assert!(
+        delta.admission.raw_fd_closes_while_open.is_empty(),
+        "steady-state concurrent reads/writes must never close live fds while open: {}",
+        delta.describe()
+    );
+    assert!(
+        delta.admission.validation_copies.is_empty(),
+        "steady-state concurrent reads/writes must run zero validation copies: {}",
+        delta.describe()
+    );
+    assert!(
+        delta.admission.control_evictions.is_empty(),
+        "steady-state concurrent reads/writes must run zero cached-control evictions: {}",
+        delta.describe()
+    );
     assert!(scratch(path.parent().unwrap()).is_empty());
     let shm_after = fs::symlink_metadata(&shm).unwrap();
     assert_eq!(shm_after.dev(), shm_before.dev());
     assert_eq!(shm_after.ino(), shm_before.ino());
     run_wal_second_process_probe(&path, false, Some(&format!("v{writer_rounds}")));
+    store.close().unwrap();
+    let total = store.counts();
+    assert!(
+        total.admission.raw_fd_closes_while_open.is_empty(),
+        "closing the store must not drop live fds before SQLite closes: {}",
+        total.describe()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn live_file_counter_detects_closing_descriptor_while_sqlite_is_open() {
+    let temp = wechat_platform::private_tempdir("store-live-fd-counter-").unwrap();
+    let root = temp.path().join("data");
+    let store = std::sync::Arc::new(crate::Store::open(&root).unwrap());
+    store.create_account("one").unwrap();
+    store.put_runtime("one", "k", b"v").unwrap();
+    // Enter WAL mode so `-wal` and `-shm` exist beside `control.sqlite`.
+    drop(store.read_snapshot("one").unwrap());
+    let path = store.root.join("accounts/one/agent/control.sqlite");
+    let shm = member_path(&path, "-shm").unwrap();
+    let wal = member_path(&path, "-wal").unwrap();
+    let counted = store.counted(crate::Database::Control).for_path(&path);
+
+    // Dropping a tracked LiveFile on `""` or `"-shm"` while Store holds
+    // `control.sqlite` open increments `raw_fd_closes_while_open`.
+    let before = store.counts();
+    drop(open_live_member(&path, "", &path, Some(&counted)).unwrap());
+    drop(open_live_member(&path, "-shm", &shm, Some(&counted)).unwrap());
+    // Dropping a tracked LiveFile on `"-wal"` (SQLite never fcntl-locks `-wal`)
+    // counts the open, not a close-while-open violation.
+    drop(open_live_member(&path, "-wal", &wal, Some(&counted)).unwrap());
+    let delta = store.counts().since(&before);
+    assert_eq!(delta.admission.raw_fd_opens.values().sum::<u64>(), 3);
+    assert_eq!(
+        delta
+            .admission
+            .raw_fd_closes_while_open
+            .values()
+            .sum::<u64>(),
+        2
+    );
+
+    // After closing the store, dropping a LiveFile on `""` must not count as
+    // closing while open (confirms `connection_closed` decremented `open_paths`).
+    store.close().unwrap();
+    let after_close = store.counts();
+    drop(open_live_member(&path, "", &path, Some(&counted)).unwrap());
+    let delta_closed = store.counts().since(&after_close);
+    assert_eq!(delta_closed.admission.raw_fd_opens.values().sum::<u64>(), 1);
+    assert!(delta_closed.admission.raw_fd_closes_while_open.is_empty());
 }
 
 #[cfg(unix)]

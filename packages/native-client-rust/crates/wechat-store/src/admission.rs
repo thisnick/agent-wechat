@@ -33,12 +33,84 @@ const SCRATCH: &str = ".sqlite-admission-";
 const RETAINED: &str = "retained";
 /// Marks a scratch directory whose admission went on to open the original.
 const OPENING: &str = "opening";
+#[path = "admission_probe.rs"]
+mod probe;
 #[path = "admission_wal.rs"]
 mod wal;
+pub use probe::{probe_wal_locks, WalLockProbeReport};
 pub(crate) type AdmissionCache = BTreeMap<PathBuf, Family>;
 
+/// Raw OS descriptor opened on a store database family member, routed through
+/// [`open_live_member`] or [`open_live_probe`] so opens and any unsafe close
+/// while SQLite holds locks on the same database are counted (#1209).
+pub(crate) struct LiveFile {
+    file: File,
+    track: Option<LiveFileTrack>,
+}
+
+struct LiveFileTrack {
+    counted: Counted,
+    path: PathBuf,
+    locks_inode: bool,
+}
+
+impl std::ops::Deref for LiveFile {
+    type Target = File;
+    fn deref(&self) -> &File {
+        &self.file
+    }
+}
+
+impl Drop for LiveFile {
+    fn drop(&mut self) {
+        if let Some(track) = &self.track {
+            if track.locks_inode && track.counted.has_open_connection(&track.path) {
+                track.counted.record_raw_fd_close_while_open();
+            }
+        }
+    }
+}
+
+/// Single helper for opening a read-only raw descriptor on a store database
+/// family member (`""`, `"-wal"`, `"-shm"`, `"-journal"`).
+fn open_live_member(
+    db_path: &Path,
+    suffix: &str,
+    name: &Path,
+    counted: Option<&Counted>,
+) -> std::io::Result<LiveFile> {
+    let file = wechat_platform::OpenOptions::new().read(true).open(name)?;
+    let track = counted.map(|counted| {
+        counted.record_raw_fd_open();
+        LiveFileTrack {
+            counted: counted.clone(),
+            path: db_path.to_owned(),
+            locks_inode: cfg!(unix) && matches!(suffix, "" | "-shm"),
+        }
+    });
+    Ok(LiveFile { file, track })
+}
+
+/// Single helper for opening a read-write permission probe on a store database
+/// before any SQLite connection opens in this process.
+fn open_live_probe(path: &Path, counted: Option<&Counted>) -> std::io::Result<LiveFile> {
+    let file = wechat_platform::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let track = counted.map(|counted| {
+        counted.record_raw_fd_open();
+        LiveFileTrack {
+            counted: counted.clone(),
+            path: path.to_owned(),
+            locks_inode: cfg!(unix),
+        }
+    });
+    Ok(LiveFile { file, track })
+}
+
 #[cfg(unix)]
-type PinnedFileMap = BTreeMap<(u64, u64), Vec<Arc<File>>>;
+type PinnedFileMap = BTreeMap<(u64, u64), Vec<Arc<LiveFile>>>;
 
 /// Keeps admission read handles on POSIX-locked SQLite family members (`""` and
 /// `"-shm"`) alive until every SQLite connection on that database in this
@@ -54,7 +126,7 @@ pub(crate) struct PinnedHandles {
 
 #[cfg(unix)]
 impl PinnedHandles {
-    fn get(&self, key: (u64, u64)) -> Option<Arc<File>> {
+    fn get(&self, key: (u64, u64)) -> Option<Arc<LiveFile>> {
         let guard = self
             .files
             .lock()
@@ -62,7 +134,7 @@ impl PinnedHandles {
         guard.get(&key).and_then(|files| files.first()).cloned()
     }
 
-    fn insert(&self, key: (u64, u64), file: Arc<File>) {
+    fn insert(&self, key: (u64, u64), file: Arc<LiveFile>) {
         let mut guard = self
             .files
             .lock()
@@ -96,7 +168,7 @@ fn member_metadata_private(path: &Path, metadata: &fs::Metadata) -> std::io::Res
 }
 
 struct Member {
-    file: Arc<File>,
+    file: Arc<LiveFile>,
     #[cfg(unix)]
     dev: u64,
     #[cfg(unix)]
@@ -116,8 +188,15 @@ struct Member {
 /// counter, last valid frame, and `nBackfill` at offsets 96..100) and the rollback
 /// journal's header (nonce). It stops at offset 100, where the `-shm` read marks
 /// begin: readers write those without changing the database, and SQLite's locks
-/// follow at offset 120. A raw overwrite past these bytes that keeps the length
-/// and the timestamps is not noticed.
+/// follow at offset 120.
+///
+/// For the main file, `-wal`, and `-journal`, a raw overwrite past these bytes
+/// that keeps both the length and the timestamps is not noticed. For `-shm`,
+/// `Family::unchanged` compares only presence, privacy, identity, length, and
+/// these first 100 bytes (ignoring `-shm` timestamps), so any same-length
+/// overwrite of `-shm` at offset 100 or later (including read marks and the
+/// wal-index hash tables from offset 136 on) goes unnoticed regardless of
+/// timestamps (#1209).
 const HEAD_BYTES: usize = 100;
 const _: () = assert!(HEAD_BYTES <= 100, "read marks in -shm begin at offset 100");
 pub(super) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
@@ -177,12 +256,13 @@ fn member_path(path: &Path, suffix: &str) -> Result<PathBuf> {
 }
 impl Family {
     fn read(path: &Path) -> Result<Self> {
-        Self::read_with_handles(path, None, None)
+        Self::read_with_handles(path, None, None, None)
     }
     fn read_with_handles(
         path: &Path,
         pinned: Option<&PinnedHandles>,
         existing: Option<&Self>,
+        counted: Option<&Counted>,
     ) -> Result<Self> {
         let mut members = BTreeMap::new();
         for suffix in SUFFIXES {
@@ -233,8 +313,7 @@ impl Family {
                         member_metadata_private(&name, &path_meta)?,
                         "database family must be private and stable"
                     );
-                    let opened =
-                        Arc::new(wechat_platform::OpenOptions::new().read(true).open(&name)?);
+                    let opened = Arc::new(open_live_member(path, suffix, &name, counted)?);
                     let fd_meta = opened.metadata()?;
                     // Pin before checking metadata so an error path never closes
                     // a descriptor to an inode another live connection may lock.
@@ -254,7 +333,7 @@ impl Family {
             #[cfg(windows)]
             let file = {
                 let _ = (pinned, existing, &path_meta);
-                let opened = Arc::new(wechat_platform::OpenOptions::new().read(true).open(&name)?);
+                let opened = Arc::new(open_live_member(path, suffix, &name, counted)?);
                 ensure!(
                     wechat_platform::private_file(&opened)?
                         && wechat_platform::same_path_file(&name, &opened)?,
@@ -513,8 +592,18 @@ fn connect(path: &Path, counted: &Counted) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    counted.attach(&db);
+    counted.for_path(path).attach(&db);
     Ok(db)
+}
+
+fn write_scratch_marker(path: &Path) -> std::io::Result<()> {
+    wechat_platform::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    Ok(())
 }
 fn check(db: &Connection) -> Result<()> {
     let mut query = db.prepare("PRAGMA quick_check")?;
@@ -565,7 +654,11 @@ pub(crate) fn reclaim_companions(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn probe_writable(path: &Path, preserve_existing_locks: bool) -> Result<()> {
+fn probe_writable(
+    path: &Path,
+    counted: Option<&Counted>,
+    preserve_existing_locks: bool,
+) -> Result<()> {
     #[cfg(unix)]
     if preserve_existing_locks {
         // Another SQLite connection in this process already holds POSIX fcntl
@@ -600,10 +693,7 @@ fn probe_writable(path: &Path, preserve_existing_locks: bool) -> Result<()> {
 
     // Permission failures should be rejected before SQLite can recover or clean
     // companions. This check opens a handle without writing any source bytes.
-    let permission_probe = wechat_platform::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
+    let permission_probe = open_live_probe(path, counted)
         .context("database must be readable and writable; existing files preserved")?;
     ensure!(
         wechat_platform::private_file(&permission_probe)?
@@ -627,7 +717,7 @@ pub(crate) fn open_prepared<T>(
     let default_owner_ok = wechat_platform::use_current_user_default_owner().is_ok();
     let pinned_handles = pinned.map(|(handles, _)| handles);
     let preserve_existing_locks = pinned.is_some_and(|(_, active)| active);
-    probe_writable(path, preserve_existing_locks)?;
+    probe_writable(path, Some(counted), preserve_existing_locks)?;
     if let Some(known) = cache.and_then(|c| c.get(path)) {
         if known.unchanged(path)? {
             known.pin_into(pinned_handles);
@@ -640,7 +730,7 @@ pub(crate) fn open_prepared<T>(
         }
     }
     reclaim_companions(path)?;
-    let family = Family::read_with_handles(path, pinned_handles, None)?;
+    let family = Family::read_with_handles(path, pinned_handles, None, Some(counted))?;
     let parent = path.parent().context("database needs a parent")?;
     if family.settled(current)? {
         // Release unpinned handles before SQLite opens and locks the database
@@ -660,6 +750,7 @@ pub(crate) fn open_prepared<T>(
         sweep_scratch(parent, false);
         return Ok((db, value));
     }
+    counted.record_validation_copy();
     // Free what interrupted admissions left before making new copies.
     sweep_scratch(parent, true);
     let needed = family
@@ -725,12 +816,7 @@ pub(crate) fn open_prepared<T>(
     drop(family);
     // From here the original can change. If this process stops, the copy above
     // is kept until an admission of this database succeeds.
-    wechat_platform::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(scratch.path().join(OPENING))?;
+    write_scratch_marker(&scratch.path().join(OPENING))?;
     wechat_platform::sync_dir(scratch.path())?;
     let opened = (|| -> Result<(Connection, T)> {
         let mut db = connect(path, counted)?;
@@ -756,12 +842,7 @@ pub(crate) fn open_prepared<T>(
                     Err(_) => {
                         // Best effort: without this marker, the opening marker
                         // still keeps the directory until an admission succeeds.
-                        let _ = wechat_platform::OpenOptions::new()
-                            .write(true)
-                            .create(true)
-                            .truncate(true)
-                            .mode(0o600)
-                            .open(scratch.path().join(RETAINED));
+                        let _ = write_scratch_marker(&scratch.path().join(RETAINED));
                         let recovery = scratch.keep();
                         return Err(error.context(format!("database admission failed; unpublished pre-open recovery family retained at {}",recovery.join("original").display())));
                     }
@@ -803,6 +884,7 @@ pub(crate) fn remember(
     cache: &mut AdmissionCache,
     path: &Path,
     pinned: Option<&PinnedHandles>,
+    counted: Option<&Counted>,
 ) -> Result<()> {
     // Retained handles establish identity across platforms; bound their number
     // when a daemon serves a large account registry.
@@ -812,7 +894,7 @@ pub(crate) fn remember(
     if wechat_platform::use_current_user_default_owner().is_err() {
         reclaim_companions(path)?;
     }
-    let family = Family::read_with_handles(path, pinned, cache.get(path))?;
+    let family = Family::read_with_handles(path, pinned, cache.get(path), counted)?;
     cache.insert(path.to_owned(), family);
     Ok(())
 }
@@ -1026,7 +1108,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     family_map.insert(
                         suffix,
                         Member {
-                            file: Arc::new(file),
+                            file: Arc::new(LiveFile { file, track: None }),
                             #[cfg(unix)]
                             dev,
                             #[cfg(unix)]
@@ -1235,6 +1317,10 @@ pub fn read_accounts_immutable(registry_path: &Path) -> Result<Vec<crate::Accoun
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+
+#[cfg(test)]
+#[path = "admission_guard_tests.rs"]
+mod guard_tests;
 
 #[cfg(test)]
 #[path = "admission_tests.rs"]

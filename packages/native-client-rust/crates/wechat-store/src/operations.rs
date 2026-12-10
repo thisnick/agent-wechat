@@ -286,6 +286,7 @@ impl Store {
             .controls
             .lock()
             .map_err(|_| anyhow::anyhow!("control connection cache lock poisoned"))?;
+        let counted = self.counted(crate::Database::Control).for_path(&path);
         let unchanged = admitted
             .get(&path)
             .and_then(|known| known.unchanged(&path).ok())
@@ -295,6 +296,7 @@ impl Store {
         } else {
             admitted.remove(&path);
             if let Some(stale) = controls.remove(&path) {
+                counted.record_control_eviction();
                 stale.close_without_checkpoint();
             }
             None
@@ -310,7 +312,7 @@ impl Store {
                 let (handles, active) = self.pinned_handles(&path);
                 let db = crate::admission::open_prepared(
                     &path,
-                    &self.counted(crate::Database::Control),
+                    &counted,
                     Some(&admitted),
                     Some((&handles, active)),
                     ACCOUNT_SCHEMA_VERSION,
@@ -330,15 +332,20 @@ impl Store {
             // snapshot is still present for `Family::unchanged` verification.
             if controls.len() >= 64 && !controls.contains_key(&path) {
                 if let Some((evicted_path, evicted)) = controls.pop_first() {
+                    counted.record_control_eviction();
                     let _ = Self::close_cached_control(&evicted_path, evicted, &mut admitted);
                 }
             }
-            if let Err(error) =
-                crate::admission::remember(&mut admitted, &path, Some(&held.handles))
-            {
+            if let Err(error) = crate::admission::remember(
+                &mut admitted,
+                &path,
+                Some(&held.handles),
+                Some(&counted),
+            ) {
                 // On-disk family may have changed or vanished during the call; avoid
                 // checkpointing or unlinking companions before closing.
                 admitted.remove(&path);
+                counted.record_control_eviction();
                 held.close_without_checkpoint();
                 if result.is_ok() {
                     return Err(error);
@@ -348,6 +355,7 @@ impl Store {
             controls.insert(path, held);
         } else {
             admitted.remove(&path);
+            counted.record_control_eviction();
             // A SQLite/I/O error or open transaction may indicate corruption or
             // mid-call tampering; avoid checkpointing or unlinking companions.
             held.close_without_checkpoint();

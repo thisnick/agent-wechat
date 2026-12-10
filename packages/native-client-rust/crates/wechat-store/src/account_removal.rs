@@ -23,9 +23,10 @@ impl Store {
             Self::close_cached_control(&path, cached, &mut admitted)?;
         }
         let (handles, active) = self.pinned_handles(&path);
+        let counted = self.counted(Database::Control).for_path(&path);
         let (control, ()) = admission::open_prepared(
             &path,
-            &self.counted(Database::Control),
+            &counted,
             Some(&admitted),
             Some((&handles, active)),
             operations::ACCOUNT_SCHEMA_VERSION,
