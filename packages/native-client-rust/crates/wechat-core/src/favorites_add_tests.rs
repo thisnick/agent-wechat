@@ -9,7 +9,7 @@ use wechat_protocol::{
     favorites::{
         FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
         FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileType, FavoriteItemChange,
-        FavoriteObject, FavoriteTouchReply, FavoritesInfo, PreparedFavoriteUpload,
+        FavoriteObject, FavoriteTouchReply, FavoritesInfo, PreparedFavoriteSource,
     },
     protobuf as p,
 };
@@ -71,6 +71,8 @@ struct Server {
     details: Mutex<BTreeMap<u32, String>>,
     /// When set, the fast-upload check finds every file.
     find_all: AtomicBool,
+    /// When set, the fast-upload check misses every file, including thumbnails.
+    miss_all: AtomicBool,
 }
 
 impl Server {
@@ -151,7 +153,8 @@ impl crate::upstream::Upstream for Server {
         Ok(checks
             .iter()
             .map(|check| {
-                let found = check.data_id.ends_with('1') || self.find_all.load(Ordering::Acquire);
+                let found = !self.miss_all.load(Ordering::Acquire)
+                    && (check.data_id.ends_with('1') || self.find_all.load(Ordering::Acquire));
                 FavoriteFastUploadResult {
                     data_id: check.data_id.clone(),
                     file_id: if found {
@@ -172,7 +175,7 @@ impl crate::upstream::Upstream for Server {
     fn favorites_upload(
         &self,
         _: &mut AccountState,
-        prepared: &PreparedFavoriteUpload,
+        prepared: &PreparedFavoriteSource,
     ) -> Result<FavoriteCdnFile> {
         self.sent.lock().unwrap().push(Sent::Upload(
             prepared.file_type,
@@ -660,3 +663,9 @@ async fn an_add_the_caller_stops_waiting_for_still_holds_the_add_lock() {
 
 #[path = "favorites_add_note_tests.rs"]
 mod note;
+
+#[path = "favorites_add_note_media_tests.rs"]
+mod note_media;
+
+#[path = "favorites_v4_tests.rs"]
+mod v4;

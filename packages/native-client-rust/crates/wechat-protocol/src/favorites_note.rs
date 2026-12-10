@@ -71,30 +71,42 @@ fn note_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// The note body the official editor saves for plain text: a bare HTML
-/// fragment of `<p>{line}</p>` for each line that has text and `<br/>` for
-/// each empty line, with `&`, `'`, `<`, `>` and `"` escaped and no line
-/// breaks. Its UTF-8 bytes are the body file, with no byte order mark.
-pub fn favorite_note_html(text: &str) -> String {
-    let mut html = String::with_capacity(text.len() + 16);
+/// Append the HTML fragments of one plain-text block (`<p>…</p>` per non-empty
+/// line and `<br/>` per empty line) to `html`.
+fn append_note_text_html(html: &mut String, text: &str) {
     for line in note_lines(text) {
         if line.is_empty() {
             html.push_str("<br/>");
             continue;
         }
         html.push_str("<p>");
-        for c in line.chars() {
-            match c {
-                '&' => html.push_str("&amp;"),
-                '\'' => html.push_str("&apos;"),
-                '<' => html.push_str("&lt;"),
-                '>' => html.push_str("&gt;"),
-                '"' => html.push_str("&quot;"),
-                c => html.push(c),
-            }
-        }
+        append_html_escaped(html, line);
         html.push_str("</p>");
     }
+}
+
+/// Escape `&`, `'`, `<`, `>` and `"` for note HTML text or double-quoted
+/// attributes.
+fn append_html_escaped(html: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => html.push_str("&amp;"),
+            '\'' => html.push_str("&apos;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            c => html.push(c),
+        }
+    }
+}
+
+/// The note body the official editor saves for plain text: a bare HTML
+/// fragment of `<p>{line}</p>` for each line that has text and `<br/>` for
+/// each empty line, with `&`, `'`, `<`, `>` and `"` escaped and no line
+/// breaks. Its UTF-8 bytes are the body file, with no byte order mark.
+pub fn favorite_note_html(text: &str) -> String {
+    let mut html = String::with_capacity(text.len() + 16);
+    append_note_text_html(&mut html, text);
     html
 }
 
@@ -203,6 +215,18 @@ impl FavoriteNoteItem {
     /// file's data item and, when the text has a line with text, one text
     /// data item. There is no `<title>` or `<desc>`.
     pub fn xml(&self) -> Result<String> {
+        self.xml_with_title_and_tags("", &[], &[])
+    }
+
+    /// The `<favitem>` XML the official client writes, with an optional
+    /// `<title>` right after `<version>` and optional tag lists after
+    /// `</datalist>`.
+    pub(super) fn xml_with_title_and_tags(
+        &self,
+        title: &str,
+        tags: &[String],
+        tag_ids: &[u32],
+    ) -> Result<String> {
         for (value, what) in [
             (&self.own_username, "source user"),
             (&self.source_id, "source ID"),
@@ -235,6 +259,7 @@ impl FavoriteNoteItem {
         xml.open("favitem", &[("type", &NOTE_TYPE.to_string())])?;
         xml.leaf("ctrlflag", NOTE_CONTROL_FLAGS)?;
         xml.leaf("version", &self.version.to_string())?;
+        xml.optional("title", title)?;
         xml.optional("deviceid", &self.device_id)?;
         xml.open(
             "source",
@@ -284,11 +309,35 @@ impl FavoriteNoteItem {
             xml.close("dataitem");
         }
         xml.close("datalist");
+        // The official client writes the tag lists after the data items, and
+        // leaves each out when it is empty.
+        if !tags.is_empty() {
+            xml.open("taglist", &[])?;
+            for tag in tags {
+                xml.leaf("tag", tag)?;
+            }
+            xml.close("taglist");
+        }
+        if !tag_ids.is_empty() {
+            xml.open("tagidlist", &[])?;
+            for tag in tag_ids {
+                xml.leaf("tagid", &tag.to_string())?;
+            }
+            xml.close("tagidlist");
+        }
         xml.close("favitem");
         ensure!(xml.0.len() <= MAX_XML, "Favorite XML exceeds limit");
         Ok(xml.0)
     }
 }
+
+#[path = "favorites_note_media.rs"]
+mod media;
+pub use media::*;
+
+#[path = "favorites_note_edit.rs"]
+mod edit;
+pub use edit::*;
 
 #[cfg(test)]
 #[path = "favorites_note_tests.rs"]

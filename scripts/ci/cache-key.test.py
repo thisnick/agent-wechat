@@ -46,6 +46,36 @@ version.workspace = true
 [dependencies]
 serde.workspace = true
 ''')
+        self.desktop_manifest = self.write("packages/desktop/src-tauri/Cargo.toml", '''
+[package]
+name = "agent-wechat-desktop"
+version = "1.0.0-beta.8"
+[workspace]
+[dependencies]
+tauri = "2"
+wx = { path = "../../native-client-rust/crates/wx", version = "=1.0.0-beta.8" }
+''')
+        self.desktop_lock = self.write("packages/desktop/src-tauri/Cargo.lock", '''
+version = 4
+[[package]]
+name = "agent-wechat-desktop"
+version = "1.0.0-beta.8"
+dependencies = ["tauri", "wx"]
+[[package]]
+name = "wx"
+version = "1.0.0-beta.8"
+dependencies = ["serde"]
+[[package]]
+name = "tauri"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "desktop-fixture"
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fixture"
+''')
         self.write("package.json", '{"name":"workspace","version":"1.0.0"}')
         self.package = self.write("packages/cli/package.json", '{"name":"cli","version":"1.0.0","engines":{"node":">=24"}}')
         self.write("pnpm-lock.yaml", 'lockfileVersion: "9.0"\n')
@@ -118,6 +148,34 @@ wechat-platform = { path = "../wechat-platform", version = "=1.0.0-beta.8" }
         self.write(".npmrc", "ignore-scripts=true\n")
         self.assertNotEqual(changed, cache_digest(self.root, "pnpm"))
 
+    def test_desktop_release_reuses_dependencies_across_version_bumps(self):
+        before = cache_digest(self.root, "desktop")
+        for path in [self.manifest, self.lock, self.desktop_manifest, self.desktop_lock]:
+            path.write_text(path.read_text().replace("1.0.0-beta.8", "1.0.0-beta.9"))
+        self.assertEqual(before, cache_digest(self.root, "desktop"))
+        self.write("packages/desktop/src-tauri/src/main.rs", 'fn main() {}\n')
+        self.assertEqual(before, cache_digest(self.root, "desktop"))
+
+    def test_desktop_dependency_and_path_dep_changes_invalidate_cache(self):
+        before = cache_digest(self.root, "desktop")
+        self.desktop_lock.write_text(
+            self.desktop_lock.read_text().replace('version = "2.0.0"', 'version = "2.0.1"')
+        )
+        after_lock = cache_digest(self.root, "desktop")
+        self.assertNotEqual(before, after_lock)
+        # Workspace dependency inheritance used by desktop path deps invalidates desktop cache.
+        self.manifest.write_text(
+            self.manifest.read_text().replace('serde = "1"', 'serde = { version = "1", features = ["derive"] }')
+        )
+        after_ws = cache_digest(self.root, "desktop")
+        self.assertNotEqual(after_lock, after_ws)
+        self.write("packages/desktop/src-tauri/.cargo/config.toml", '[build]\njobs = 4\n')
+        self.assertNotEqual(after_ws, cache_digest(self.root, "desktop"))
+
+    def test_real_repository_desktop_digest(self):
+        digest = cache_digest(REPO_ROOT, "desktop")
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
 
 class WorkflowCacheSharingTest(unittest.TestCase):
     SHARED_PREFIX = (
@@ -157,7 +215,8 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         self.assertIn(f"key-prefix: {self.PRODUCER_PREFIX}", blocks[0])
         self.assertIn("shared-key: true", blocks[0])
         self.assertIn(
-            "save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test' }}",
+            "save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+            " && matrix.suite == 'test' && runner.arch == 'X64' && env.SIMULATOR_CHECKS == 'true' }}",
             blocks[0],
         )
         # ts-smoke fast path reuses the shared native test cache read-only.
@@ -195,6 +254,7 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         self.assertRegex(
             portable,
             r"if:\s*runner\.os == 'Windows' && github\.event_name != 'pull_request'"
+            r" && matrix\.target != 'aarch64-pc-windows-msvc'"
             r" && steps\.native-executable\.outputs\.cache-hit != 'true'\n"
             r"\s+uses:\s*actions/cache/save@v6",
         )
@@ -203,6 +263,78 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         saves = re.findall(r"if:\s*([^\n]+)\n\s+uses:\s*actions/cache/save@v6", ui)
         self.assertEqual(len(saves), 1)
         self.assertIn("github.event_name != 'pull_request'", saves[0])
+
+    def test_main_only_shared_caches_and_zero_release_only_cache_writes(self):
+        native = self.read_workflow("native-client.yml")
+        self.assertIn("workflow_dispatch:", native)
+        self.assertNotIn("actions/cache@v6", native)
+        self.assertRegex(
+            native,
+            r"name:\s*Save the audio fixture image\n"
+            r"\s+if:\s*github\.ref == 'refs/heads/main' && github\.event_name != 'pull_request'"
+            r" && matrix\.suite == 'test' && runner\.arch == 'X64'"
+            r" && steps\.audio-fixture-cache\.outputs\.cache-hit != 'true'\n"
+            r"\s+uses:\s*actions/cache/save@v6",
+        )
+        self.assertRegex(
+            native,
+            r"name:\s*Save pinned image decoder runtime\n"
+            r"\s+if:\s*github\.ref == 'refs/heads/main' && github\.event_name != 'pull_request'"
+            r" && matrix\.suite == 'test' && runner\.arch == 'X64'"
+            r" && steps\.ffmpeg-cache\.outputs\.cache-hit != 'true'\n"
+            r"\s+uses:\s*actions/cache/save@v6",
+        )
+        self.assertIn(
+            "save: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'test' && runner.arch == 'X64' }}",
+            native,
+        )
+
+        # Release-only workflows never export BuildKit caches to GitHub Actions.
+        for wf_name in ("native-release.yml", "native-image.yml"):
+            self.assertNotIn("cache-to:", self.read_workflow(wf_name), wf_name)
+
+        # Desktop uses lockfile-keyed desktop-v4 via ./.github/actions/rust-cache and
+        # skips all cache writes on release-only ARM64 targets.
+        desktop = self.read_workflow("desktop.yml")
+        self.assertNotIn("desktop-v3-", desktop)
+        self.assertIn("python scripts/ci/cache-key.py desktop --github-output", desktop)
+        self.assertIn("key-prefix: desktop-v4-", desktop)
+        self.assertIn("lockfile-hash: ${{ steps.cache-key.outputs.desktop }}", desktop)
+        self.assertIn(
+            "save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+            " && !inputs.release && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}",
+            desktop,
+        )
+        self.assertIn(
+            "cache: ${{ matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' && 'pnpm' || '' }}",
+            desktop,
+        )
+        self.assertIn(
+            "save: ${{ github.ref == 'refs/heads/main' && !inputs.release && matrix.platform != 'linux-arm64' }}",
+            desktop,
+        )
+
+        if yaml is not None:
+            pd = yaml.safe_load(self.read_workflow("native-portable.yml"))
+            pt_cache = next(
+                s for s in pd["jobs"]["platform-tests"]["steps"]
+                if s.get("uses") == "./.github/actions/rust-cache"
+            )
+            self.assertIs(pt_cache["with"]["save-if"], False)
+            build_cache = next(
+                s for s in pd["jobs"]["build"]["steps"]
+                if s.get("uses") == "./.github/actions/rust-cache"
+            )
+            self.assertIn("matrix.target != 'aarch64-pc-windows-msvc'", str(build_cache["with"]["save-if"]))
+            pnpm_save = next(
+                s for s in pd["jobs"]["build"]["steps"]
+                if s.get("name") == "Restore and save node_modules cache"
+            )
+            self.assertIn("matrix.target != 'aarch64-pc-windows-msvc'", str(pnpm_save.get("if", "")))
+
+        for name in ("native-dist-linux.yml", "native-dist-windows.yml", "native-dist-macos.yml"):
+            text = self.read_workflow(name)
+            self.assertIn(".github/actions/rust-cache/**", text, name)
 
     def test_distribution_split_workflows_and_yaml_validity(self):
         workflows = REPO_ROOT / ".github/workflows"

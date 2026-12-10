@@ -21,6 +21,7 @@ export type NativeTextMentionOptions = NativeTextSendOptions & { mentions: TextM
 import type {
   AccountSettings,
   ContactCardSendRequest,
+  FavoriteMediaTransferRequest,
   PatSendRequest,
   LoginRequest,
   MediaAsset,
@@ -300,16 +301,17 @@ export class NativeWeChatClient extends NativeSocialMethods {
     return this.request(`v1/accounts/${id(accountId)}/favorite-tags`, { signal });
   }
   /**
-   * Add a chat message (a text, link, location, picture or video) or a piece of text on its own to Favorites on WeChat,
-   * or make a note of plain text, as WeChat's note editor does.
+   * Add a chat message (a text, link, location, picture or video), a piece of text on its own,
+   * or a note (plain text, or ordered text, picture, video and file blocks) to Favorites on WeChat.
    * Adding the same message or text again moves its favorite to the top, so a repeat is safe.
    * Each note is new: adding the same note again makes a second note.
+   * Uses `mediaTimeoutMs` (when longer than `timeoutMs`) because large files up to 200 MiB can take minutes to upload.
    */
   addFavorite(
     accountId: string,
-    input: { messageId: string } | { text: string } | { note: { text: string } },
+    input: { messageId: string } | { text: string } | { note: import("./native.generated.js").FavoriteNoteInput },
   ): Promise<import("./native.generated.js").FavoriteAdd> {
-    return this.favoriteChange("favorites", accountId, "POST", input);
+    return this.favoriteChange("favorites", accountId, "POST", input, Math.max(this.timeoutMs, this.mediaTimeoutMs));
   }
   /** Delete a favorite on WeChat. The change is sent once; after an uncertain result, read the favorite before sending it again. */
   deleteFavorite(accountId: string, favoriteId: number): Promise<import("./native.generated.js").FavoriteChange> {
@@ -323,6 +325,27 @@ export class NativeWeChatClient extends NativeSocialMethods {
   ): Promise<import("./native.generated.js").FavoriteTagsChange> {
     return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "PATCH", change);
   }
+  /**
+   * Replace a note's text or blocks on WeChat, as WeChat's note editor saves an edit.
+   * Pass a string (or `{ text }`) to replace the text while keeping stored pictures, videos and files,
+   * or `{ blocks }` to set text and media in order (using `{ kind: "existing", dataId }` to keep stored items).
+   * Sent once; if the note changed elsewhere (-435), saves the edit as a conflict-copy note
+   * (`outcome: "conflict_copy"`, `conflictCopyId`) and leaves the original untouched.
+   * Uses `mediaTimeoutMs` (when longer than `timeoutMs`) because large files up to 200 MiB can take minutes to upload.
+   */
+  editFavoriteNote(
+    accountId: string,
+    favoriteId: number,
+    input: string | import("./native.generated.js").FavoriteNoteInput,
+  ): Promise<import("./native.generated.js").FavoriteNoteChange> {
+    return this.favoriteChange(
+      `favorites/${id(String(favoriteId))}/note`,
+      accountId,
+      "PUT",
+      typeof input === "string" ? { text: input } : input,
+      Math.max(this.timeoutMs, this.mediaTimeoutMs),
+    );
+  }
   /** Rename a Favorites tag on WeChat. */
   renameFavoriteTag(accountId: string, tagId: number, name: string): Promise<import("./native.generated.js").FavoriteChange> {
     return this.favoriteChange(`favorite-tags/${id(String(tagId))}`, accountId, "PATCH", { name });
@@ -331,8 +354,8 @@ export class NativeWeChatClient extends NativeSocialMethods {
   deleteFavoriteTag(accountId: string, tagId: number): Promise<import("./native.generated.js").FavoriteChange> {
     return this.favoriteChange(`favorite-tags/${id(String(tagId))}`, accountId, "DELETE", undefined);
   }
-  private favoriteChange<T>(path: string, accountId: string, method: string, body: unknown): Promise<T> {
-    return this.request(`v1/accounts/${id(accountId)}/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  private favoriteChange<T>(path: string, accountId: string, method: string, body: unknown, timeoutMs?: number): Promise<T> {
+    return this.request(`v1/accounts/${id(accountId)}/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }, timeoutMs);
   }
   /** Read the current request version before accepting or deleting it. */
   contactRequest(accountId: string, requestId: string, signal?: AbortSignal): Promise<NativeContactRequest> {
@@ -909,6 +932,15 @@ export class NativeWeChatClient extends NativeSocialMethods {
   /** Start downloading one copy of a forwarded chat-history item's attachment. */
   transferChatHistoryItemMedia(accountId: string, itemId: string, input: MediaTransferRequest): Promise<MediaJob> {
     const path = `v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/items/${id(itemId)}/media-transfers`;
+    return this.request(path, { method: "POST", body: JSON.stringify(input) });
+  }
+  /** List the media copies of one favorite item's picture, video, file or note body (`dataId` from `dataItems`). Never downloads. */
+  favoriteItemMedia(accountId: string, favoriteId: number, dataId: string, signal?: AbortSignal): Promise<NativeMediaAssets> {
+    return this.request(`v1/accounts/${id(accountId)}/favorites/${id(String(favoriteId))}/items/${id(dataId)}/media`, { signal });
+  }
+  /** Start downloading one copy of a favorite item's attachment or note body. */
+  transferFavoriteItemMedia(accountId: string, favoriteId: number, dataId: string, input: FavoriteMediaTransferRequest): Promise<MediaJob> {
+    const path = `v1/accounts/${id(accountId)}/favorites/${id(String(favoriteId))}/items/${id(dataId)}/media-transfers`;
     return this.request(path, { method: "POST", body: JSON.stringify(input) });
   }
   mediaAsset(accountId: string, assetId: string): Promise<MediaAsset> {

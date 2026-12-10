@@ -141,6 +141,8 @@ export interface CallMediaBackend {
   attach(options: CallMediaAttachOptions): Promise<CallMediaHandle>;
 }
 
+export type OsCallAlertMode = "app" | "pending" | "os" | "silent";
+
 export type CallTransportCallbacks = {
   onEvent: (event: CallEvent) => void;
   onDisconnected: (code: string) => void;
@@ -151,8 +153,8 @@ export type CallTransportCallbacks = {
   onTrackCleared: (trackId: number) => void;
   onLevels: (levels: CallAudioLevels) => void;
   onMediaError: (code: string, message?: string) => void;
-  /** Desktop host reports the call ID whose OS notification is currently sounding, or null. */
-  onOsCallAlert?: (callId: string | null) => void;
+  /** Desktop host reports OS incoming-call alert audio ownership (`mode` defaults to `"os"` if `callId` is set, else `"app"`). */
+  onOsCallAlert?: (callId: string | null, mode?: OsCallAlertMode) => void;
 };
 
 /**

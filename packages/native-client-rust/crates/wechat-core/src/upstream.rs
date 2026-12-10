@@ -374,7 +374,7 @@ pub trait Upstream: Send + Sync {
     fn favorites_upload(
         &self,
         state: &mut AccountState,
-        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         self.media_transport_route(state, None)?
             .upload_favorite(prepared)
@@ -386,6 +386,16 @@ pub trait Upstream: Send + Sync {
         _id: u32,
         _update_time: u32,
     ) -> Result<wechat_protocol::favorites::FavoriteTouchReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Replace a Favorites item's whole XML (CGI 426, replace-object index),
+    /// as an edited note is saved. Sent once.
+    fn favorites_edit(
+        &self,
+        _state: &mut AccountState,
+        _id: u32,
+        _xml: &str,
+    ) -> Result<wechat_protocol::favorites::FavoriteEditReply> {
         bail!(unavailable(self.kind()))
     }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {

@@ -17,11 +17,20 @@ pub(super) struct MessageIdentity {
     content_hash: String,
     quoted_server_id: Option<String>,
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct FavoriteIdentity {
+    pub(super) favorite_id: u32,
+    pub(super) data_id: String,
+    pub(super) item_hash: String,
+}
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthorizedPlan {
     #[serde(default)]
     pub(super) identity: Option<MessageIdentity>,
+    #[serde(default)]
+    pub(super) favorite: Option<FavoriteIdentity>,
     #[serde(flatten)]
     pub(super) plan: DownloadPlan,
 }
@@ -82,6 +91,13 @@ impl Core {
         row: &MediaAssetRecord,
     ) -> Result<()> {
         let Some(source) = row.message_id.as_deref() else {
+            if row.metadata.get("favoriteId").is_some() {
+                let favorite = self
+                    .asset_plan(account, row)?
+                    .favorite
+                    .context(codes::MEDIA_IDENTITY_UNAVAILABLE)?;
+                self.authorize_favorite_media(account, &favorite)?;
+            }
             return Ok(());
         };
         let binding = self

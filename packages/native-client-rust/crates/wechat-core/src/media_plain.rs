@@ -139,6 +139,23 @@ impl PlainFile {
     pub(crate) fn video_container(&self) -> Result<&'static str> {
         wechat_media::inspect_video_reader(&mut self.open()?, self.byte_length)
     }
+    /// Favorites CDN digests for this file, reading at most the first 256 bytes
+    /// because the full MD5 and byte length were already recorded on creation.
+    pub(crate) fn favorite_digest(&self) -> Result<wechat_protocol::favorites::FavoriteFileDigest> {
+        ensure!(self.byte_length > 0, codes::FAVORITE_MEDIA_UNAVAILABLE);
+        ensure!(
+            self.byte_length <= wechat_protocol::favorites::NOTE_FILE_SIZE_LIMIT,
+            codes::FAVORITE_MEDIA_TOO_LARGE
+        );
+        let head_len = usize::try_from(self.byte_length.min(256))?;
+        let mut head = [0u8; 256];
+        self.open()?.read_exact(&mut head[..head_len])?;
+        Ok(wechat_protocol::favorites::FavoriteFileDigest {
+            head256md5: format!("{:x}", Md5::digest(head)),
+            full_md5: self.md5.clone(),
+            size: u32::try_from(self.byte_length)?,
+        })
+    }
 }
 
 /// Attachment bytes held in memory or in a private file.
@@ -253,6 +270,48 @@ impl Core {
             codes::MEDIA_INTEGRITY_FAILED
         );
         Ok(Some(file))
+    }
+    /// Stream a verified cached attachment into a private [`PlainFile`],
+    /// refusing empty payloads or files over `max_bytes` before reading bytes.
+    pub(crate) fn favorite_asset_file(
+        &self,
+        account: &str,
+        asset_id: &str,
+        max_bytes: u64,
+    ) -> Result<(String, PlainFile)> {
+        let mut stream = self
+            .media_content_stream(account, asset_id, |_, _| None)
+            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+        ensure!(stream.byte_length > 0, codes::FAVORITE_MEDIA_UNAVAILABLE);
+        ensure!(
+            stream.byte_length <= max_bytes,
+            codes::FAVORITE_MEDIA_TOO_LARGE
+        );
+        let expected_length = stream.byte_length;
+        let expected_sha256 = stream.sha256;
+        let content_type = stream.content_type;
+        let file = PlainFile::write_with("wechat-favorite-asset-", |output| {
+            let mut buf = vec![0u8; STEP];
+            let mut total = 0u64;
+            loop {
+                let n = stream
+                    .body
+                    .read(&mut buf)
+                    .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                if n == 0 {
+                    break;
+                }
+                total = total.saturating_add(n as u64);
+                ensure!(total <= max_bytes, codes::FAVORITE_MEDIA_TOO_LARGE);
+                output.write_all(&buf[..n])?;
+            }
+            Ok(())
+        })?;
+        ensure!(
+            file.byte_length == expected_length && file.sha256 == expected_sha256,
+            codes::FAVORITE_MEDIA_UNAVAILABLE
+        );
+        Ok((content_type, file))
     }
     /// Seal `file` into this store's own copy of asset `id` without reading it
     /// into memory, then save `metadata` for it.

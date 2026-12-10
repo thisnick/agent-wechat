@@ -346,7 +346,11 @@ impl Core {
 
     /// Read and store the tag stream from its cursor within a step, up to
     /// [`MAX_PAGES`] pages.
-    fn read_favorite_tag_stream(&self, account: &str, call: &mut FavoritesCall) -> Result<()> {
+    pub(super) fn read_favorite_tag_stream(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+    ) -> Result<()> {
         for _ in 0..MAX_PAGES {
             let (more, _) = self.read_favorite_page(
                 account,

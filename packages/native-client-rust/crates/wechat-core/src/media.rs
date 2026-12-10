@@ -23,7 +23,7 @@ use wechat_store::{MediaAssetRecord, MediaJobRecord, OwnedMediaSource};
 #[path = "media_auto.rs"]
 mod automatic;
 #[path = "media_plain.rs"]
-mod plain;
+pub(crate) mod plain;
 #[path = "media_readback.rs"]
 mod readback;
 use plain::{OwnedPayload, Payload, PlainFile};
@@ -32,6 +32,8 @@ use readback::{read_back_uploaded_file, Readback};
 mod chat_history_items;
 #[path = "media_content.rs"]
 mod content;
+#[path = "media_favorites.rs"]
+pub(crate) mod favorites;
 pub(crate) use content::VerifiedContent;
 #[path = "media_discovery.rs"]
 mod discovery;
@@ -151,6 +153,14 @@ enum DownloadPlan {
     ChatHistoryCdn {
         descriptor: MediaDescriptor,
         retry: Option<MediaQuality>,
+    },
+    /// One copy of a Favorites item attachment (`/downloadstorage` or `/downloadstoragev4`).
+    FavoriteCdn {
+        descriptor: wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        #[serde(default)]
+        note_body: bool,
+        #[serde(default)]
+        markdown: bool,
     },
     /// Enterprise WeChat (WeCom) encrypted HTTP media (`tpurl`/`tphdurl`/`tpthumburl`/`tpvideourl`).
     TpHttp {
@@ -661,7 +671,7 @@ impl Core {
             asset.reason = Some("sticker_preparation_expired".into());
             asset.content_url = None;
         }
-        if row.message_id.is_some() {
+        if row.message_id.is_some() || asset.favorite_id.is_some() {
             asset.advertised_byte_length =
                 automatic::advertised_length(&self.asset_plan(account, &row)?.plan);
         }
@@ -1691,20 +1701,27 @@ impl Core {
             "failed"
         }
         .into();
+        let favorite_download = row.kind == "download" && row.data.get("favoriteId").is_some();
         row.retryable = !uncertain
             && row.phase != "rejected"
             && row.attempts < 3
-            && matches!(
-                code,
-                "transport_unavailable"
-                    | "media_worker_stopping"
-                    | "worker_interrupted"
-                    | "media_cancelled"
-                    | "media_disconnected"
-                    | "auth_required"
-                    | "channels_download_failed"
-                    | "channels_integrity_failed"
-            );
+            && if favorite_download {
+                matches!(row.state.as_str(), "failed" | "cancelled")
+                    && (code == "media_cancelled"
+                        || favorites::favorite_failure_retryable(Some(code)))
+            } else {
+                matches!(
+                    code,
+                    "transport_unavailable"
+                        | "media_worker_stopping"
+                        | "worker_interrupted"
+                        | "media_cancelled"
+                        | "media_disconnected"
+                        | "auth_required"
+                        | "channels_download_failed"
+                        | "channels_integrity_failed"
+                )
+            };
         row.error_code = Some(code.into());
         if matches!(
             row.kind.as_str(),
@@ -1786,6 +1803,11 @@ impl Core {
             DownloadPlan::ChatHistoryCdn { descriptor, retry } => {
                 self.download_chat_history_item(job, permit, descriptor, retry)?
             }
+            DownloadPlan::FavoriteCdn {
+                descriptor,
+                note_body,
+                markdown,
+            } => self.download_favorite_media(job, permit, descriptor, note_body, markdown)?,
             DownloadPlan::TpHttp { descriptor } => {
                 self.download_tp_http_media(job, permit, descriptor)?
             }
@@ -1874,6 +1896,9 @@ impl Core {
         )
     }
     fn repair_cached_asset(&self, account: &str, mut asset: MediaAsset) -> Result<MediaAsset> {
+        if asset.favorite_id.is_some() {
+            return self.repair_favorite_cached_asset(account, asset);
+        }
         self.authorize_media_record(account, &self.store.media_asset(account, &asset.id)?)?;
         if asset.state != "available"
             || ["complete", "unsupported"].contains(&asset.official_writeback.as_str())
@@ -2400,7 +2425,12 @@ fn renews_failed_download(kind: MediaKind) -> bool {
 /// The stored asset mirrors its job's retryability. A new request can still renew a failed
 /// download of a renewable kind, so the API reports it as retryable.
 fn report_renewal(asset: &mut MediaAsset) {
-    if asset.state == "failed" && renews_failed_download(asset.kind) {
+    if asset.state != "failed" {
+        return;
+    }
+    if asset.favorite_id.is_some() {
+        asset.retryable = favorites::favorite_failure_retryable(asset.reason.as_deref());
+    } else if renews_failed_download(asset.kind) {
         asset.retryable = true;
     }
 }
@@ -2991,7 +3021,7 @@ fn decode_large_send_jpeg(bytes: &[u8]) -> Result<image::DynamicImage> {
     }
     .context(codes::IMAGE_DECODE_FAILED)
 }
-fn fit_jpeg(
+pub(crate) fn fit_jpeg(
     image: &image::DynamicImage,
     max_edge: u32,
     max_bytes: usize,
@@ -3204,24 +3234,8 @@ fn audio_pcm(bytes: &[u8], cancelled: impl FnMut() -> Result<()>) -> Result<Vec<
         .map(|s| i16::from_le_bytes([s[0], s[1]]))
         .collect())
 }
-#[cfg(test)]
-fn video_duration(input: &[u8], mut cancelled: impl FnMut() -> Result<()>) -> Result<u32> {
-    use std::io::Write;
-    cancelled()?;
-    wechat_media::inspect_video_container(input)?;
-    let dir = wechat_platform::private_tempdir("wechat-media-")?;
-    let input_path = dir.path().join("input.bin");
-    let mut source = wechat_platform::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&input_path)?;
-    source.write_all(input)?;
-    drop(source);
-    probe_duration(&input_path, cancelled)
-}
 /// The duration of a video in a private file, which FFprobe reads directly.
-fn video_duration_file(
+pub(crate) fn video_duration_file(
     source: &PlainFile,
     mut cancelled: impl FnMut() -> Result<()>,
 ) -> Result<u32> {
@@ -3326,7 +3340,7 @@ pub(crate) fn video_thumbnail(bytes: &[u8], stop: impl FnMut() -> Result<()>) ->
     Ok(jpeg)
 }
 /// [`video_thumbnail`] for a video in a private file.
-fn video_thumbnail_file(
+pub(crate) fn video_thumbnail_file(
     source: &PlainFile,
     cancelled: impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
@@ -4938,6 +4952,7 @@ mod tests {
             id: "asset_synthetic".into(),
             account_id: "one".into(),
             message_id: None,
+            favorite_id: None,
             item_id: None,
             kind: MediaKind::File,
             variant: MediaVariant::Original,

@@ -108,6 +108,7 @@ pub enum DesktopCallPacket {
     OsCallAlert {
         #[serde(rename = "callId")]
         call_id: Option<String>,
+        mode: crate::call_notifications::CallAlertMode,
     },
     Disconnected {
         code: String,
@@ -1819,26 +1820,17 @@ async fn run_account_actor(
     channel: Channel<DesktopCallPacket>,
     video_channel: Option<Channel<InvokeResponseBody>>,
     initial_video_visible: bool,
-    mut sounding_rx: watch::Receiver<HashMap<String, String>>,
+    call_alerts: crate::call_notifications::CallAlertStore,
     cancel: CancellationToken,
 ) {
-    let last_sounding_call_id = sounding_rx
-        .borrow_and_update()
-        .get(&endpoint.account)
-        .cloned();
-    if last_sounding_call_id.is_some() {
-        let _ = channel.send(DesktopCallPacket::OsCallAlert {
-            call_id: last_sounding_call_id.clone(),
-        });
-    }
-    let mut actor = actor::AccountActor::new(
+    let (mut actor, mut policy_rx) = actor::AccountActor::new(
         endpoint,
         ffmpeg,
         control,
         channel,
         video_channel,
         initial_video_visible,
-        last_sounding_call_id,
+        call_alerts,
     );
 
     let mut audio_tick = interval(Duration::from_millis(20));
@@ -1872,9 +1864,9 @@ async fn run_account_actor(
                 actor.on_audio_tick().await;
                 ControlFlow::Continue(())
             }
-            Ok(()) = sounding_rx.changed() => {
-                let next = sounding_rx.borrow_and_update().get(&actor.endpoint.account).cloned();
-                actor.alert_sounding(next);
+            Ok(()) = policy_rx.changed() => {
+                let next = policy_rx.borrow_and_update().directive_for(&actor.endpoint.account);
+                actor.apply_audio_directive(next);
                 ControlFlow::Continue(())
             }
             _ = async {
@@ -1993,7 +1985,7 @@ pub async fn call_connect(
     };
     let control_format = control.format;
     let hello_json = sanitized_event_value(&hello_event).map_err(|error| error.to_string())?;
-    let sounding_rx = state.notifications.subscribe_sounding_calls();
+    let call_alerts = state.notifications.call_alerts.clone();
 
     let (tx, previous) = {
         let mut accounts = state.calls.accounts.lock().await;
@@ -2016,7 +2008,7 @@ pub async fn call_connect(
             channel,
             video_channel,
             video_visible.unwrap_or(true),
-            sounding_rx,
+            call_alerts,
             actor_cancel,
         ));
         let replaced = accounts.insert(
@@ -2978,9 +2970,9 @@ mod tests {
             Ok(())
         });
 
-        let mut initial_sounding = HashMap::new();
-        initial_sounding.insert("acc".into(), "offer-7".into());
-        let (sounding_tx, sounding_rx) = watch::channel(initial_sounding);
+        let call_alerts =
+            crate::call_notifications::CallAlertStore::new(cancel.clone(), true, true);
+        call_alerts.store_test_os_alert("acc", "offer-7");
         let actor_task = tokio::spawn(run_account_actor(
             endpoint,
             None,
@@ -2989,7 +2981,7 @@ mod tests {
             channel,
             None,
             true,
-            sounding_rx,
+            call_alerts.clone(),
             cancel.clone(),
         ));
 
@@ -3013,7 +3005,7 @@ mod tests {
             Some("secret-owner-token-never-expose")
         );
 
-        sounding_tx.send(HashMap::new()).unwrap();
+        call_alerts.clear_all_alerts();
         tokio::time::sleep(Duration::from_millis(20)).await;
         cancel.cancel();
         actor_task.await.unwrap();
@@ -3027,15 +3019,15 @@ mod tests {
             "interleaved call.state event must not be swallowed: {packets:?}"
         );
         assert!(
-            packets
-                .iter()
-                .any(|p| p["type"] == "osCallAlert" && p["callId"] == "offer-7"),
+            packets.iter().any(|p| p["type"] == "osCallAlert"
+                && p["callId"] == "offer-7"
+                && p["mode"] == "os"),
             "initial sounding OS alert must be forwarded to the WebView: {packets:?}"
         );
         assert!(
             packets
                 .iter()
-                .any(|p| p["type"] == "osCallAlert" && p["callId"].is_null()),
+                .any(|p| p["type"] == "osCallAlert" && p["callId"].is_null() && p["mode"] == "app"),
             "cleared sounding OS alert must be forwarded to the WebView: {packets:?}"
         );
         for packet in packets.iter() {
@@ -3524,7 +3516,6 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
         let channel = Channel::new(|_| Ok(()));
-        let (_sounding_tx, sounding_rx) = watch::channel(HashMap::new());
         let actor_task = tokio::spawn(run_account_actor(
             endpoint,
             None,
@@ -3533,7 +3524,7 @@ mod tests {
             channel,
             None,
             true,
-            sounding_rx,
+            crate::call_notifications::CallAlertStore::new(cancel.clone(), true, true),
             cancel.clone(),
         ));
 
@@ -3730,7 +3721,6 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
         let channel = Channel::new(|_| Ok(()));
-        let (_sounding_tx, sounding_rx) = watch::channel(HashMap::new());
         let actor_task = tokio::spawn(run_account_actor(
             endpoint,
             None,
@@ -3739,7 +3729,7 @@ mod tests {
             channel,
             None,
             true,
-            sounding_rx,
+            crate::call_notifications::CallAlertStore::new(cancel.clone(), true, true),
             cancel.clone(),
         ));
 

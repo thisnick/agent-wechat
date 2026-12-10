@@ -132,10 +132,10 @@ export class NativeTransport {
     }
     return result;
   }
-  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async request<T>(path: string, init: RequestInit = {}, timeoutMs = this.timeoutMs): Promise<T> {
     // Paths are constructed by these methods, never supplied as caller URLs.
     if (!path.startsWith("v1/") || path.includes("://")) throw new Error("Invalid native API path");
-    const response = await this.response(path, init);
+    const response = await this.response(path, init, false, timeoutMs);
     if (response.status === 204) return undefined as T;
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as T;
   }

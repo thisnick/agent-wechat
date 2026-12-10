@@ -197,6 +197,24 @@ fn item_row(row: &Row<'_>) -> rusqlite::Result<FavoriteItem> {
     })
 }
 
+fn source_row(row: &Row<'_>) -> rusqlite::Result<FavoriteSourceRow> {
+    let number = |index| Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(index)?.unwrap_or(0));
+    Ok(FavoriteSourceRow {
+        local_id: row.get(0)?,
+        id: number(1)? as u32,
+        item_type: number(2)? as i32,
+        update_time: number(3)? as u32,
+        content: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        upload_status: row
+            .get::<_, Option<i64>>(5)?
+            .and_then(FavoriteUploadStatus::from_stored),
+        trans_res_status: row
+            .get::<_, Option<i64>>(6)?
+            .and_then(FavoriteTransferStatus::from_stored),
+        upload_error_code: number(7)?,
+    })
+}
+
 fn with_tags(db: &Connection, mut item: FavoriteItem) -> Result<FavoriteItem> {
     let mut query = db.prepare_cached(
         "SELECT tag_server_id FROM fav_bind_tag_db_item WHERE fav_local_id=?1 ORDER BY rowid",
@@ -352,25 +370,7 @@ impl ProfileReader {
              ORDER BY COALESCE(server_id,0)=0, local_id LIMIT ?2",
         )?;
         let rows = statement
-            .query_map(params![source_id, MAX_SOURCE_ROWS as i64], |row| {
-                let number = |index| {
-                    Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(index)?.unwrap_or(0))
-                };
-                Ok(FavoriteSourceRow {
-                    local_id: row.get(0)?,
-                    id: number(1)? as u32,
-                    item_type: number(2)? as i32,
-                    update_time: number(3)? as u32,
-                    content: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    upload_status: row
-                        .get::<_, Option<i64>>(5)?
-                        .and_then(FavoriteUploadStatus::from_stored),
-                    trans_res_status: row
-                        .get::<_, Option<i64>>(6)?
-                        .and_then(FavoriteTransferStatus::from_stored),
-                    upload_error_code: number(7)?,
-                })
-            })?
+            .query_map(params![source_id, MAX_SOURCE_ROWS as i64], source_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }

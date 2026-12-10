@@ -42,6 +42,7 @@ import {
   type CallSessionTransport,
   type CallTransportCallbacks,
   type LocalPreviewSurface,
+  type OsCallAlertMode,
   type RemoteVideoFrame,
 } from "./media-backend.ts";
 import { CallSoundPlayer, type CallSoundController } from "./ringtone.ts";
@@ -571,7 +572,7 @@ export class CallController {
   private started = false;
   private probedOnce = false;
   private disposed = false;
-  private osSoundingCallId: string | null = null;
+  private osAlert: { callId: string | null; mode: OsCallAlertMode } = { callId: null, mode: "app" };
   private probeAbort: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = 1000;
@@ -669,7 +670,7 @@ export class CallController {
     if (this.state.currentCall?.ownedByThisClient || this.soundSession.hasPendingDial()) return;
     this.ringtone.stop();
     this.started = false;
-    this.osSoundingCallId = null;
+    this.osAlert = { callId: null, mode: "app" };
     this.probeAbort?.abort();
     this.probeAbort = null;
     if (this.reconnectTimer) {
@@ -687,7 +688,7 @@ export class CallController {
   close(): void {
     this.disposed = true;
     this.started = false;
-    this.osSoundingCallId = null;
+    this.osAlert = { callId: null, mode: "app" };
     this.soundSession.resetAll();
     this.probeAbort?.abort();
     this.probeAbort = null;
@@ -1075,8 +1076,8 @@ export class CallController {
         onMediaError: (code) => {
           if (!this.disposed) this.update({ mediaWarning: code });
         },
-        onOsCallAlert: (callId) => {
-          this.osSoundingCallId = callId;
+        onOsCallAlert: (callId, mode) => {
+          this.osAlert = { callId, mode: mode ?? (callId ? "os" : "app") };
           if (!this.disposed) this.syncRingtone();
         },
       });
@@ -1328,7 +1329,7 @@ export class CallController {
 
   private handleDisconnect(code: string): void {
     if (this.disposed || !this.started) return;
-    this.osSoundingCallId = null;
+    this.osAlert = { callId: null, mode: "app" };
     this.soundSession.onDisconnected();
     this.ringtone.stop();
     this.stopDurationTimer();
@@ -1377,6 +1378,8 @@ export class CallController {
 
   private syncRingtone(): void {
     const offer = this.state.currentOffer;
+    const { callId, mode } = this.osAlert;
+    const hostSuppressesIncoming = mode === "silent" || (!!offer && (mode === "os" || mode === "pending") && callId === offer.callId);
     const resolved = resolveCallSoundCue({
       started: this.started,
       disposed: this.disposed,
@@ -1387,7 +1390,7 @@ export class CallController {
       startedConferenceCallIds: this.soundSession.startedConferenceCallIds,
       currentOfferKey: offerKey(offer),
       dismissedOfferKey: this.state.dismissedOfferKey,
-      hostSuppressesIncoming: Boolean(offer && this.osSoundingCallId === offer.callId),
+      hostSuppressesIncoming,
       currentCall: this.state.currentCall,
       ownUsername: this.getOwnUsername(),
       ringtoneMuted: this.state.ringtoneMuted,

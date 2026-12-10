@@ -268,7 +268,26 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "favorite_change_uncertain",
     ),
-    (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_DETAILS_FAILED,
+        502,
+        "favorite_details_failed",
+    ),
+    (
+        codes::FAVORITE_DETAILS_INCOMPLETE,
+        409,
+        "favorite_details_incomplete",
+    ),
+    (
+        codes::FAVORITE_ITEM_NOT_FOUND,
+        404,
+        "favorite_item_not_found",
+    ),
+    (
+        codes::FAVORITE_MEDIA_TOO_LARGE,
+        413,
+        "favorite_media_too_large",
+    ),
     (
         codes::FAVORITE_MEDIA_UNAVAILABLE,
         409,
@@ -279,7 +298,24 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         502,
         "favorite_media_upload_failed",
     ),
+    (codes::FAVORITE_NOT_A_NOTE, 400, "favorite_not_a_note"),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
+    (codes::FAVORITE_NOTE_CHANGED, 409, "favorite_note_changed"),
+    (
+        codes::FAVORITE_NOTE_CONFLICT_UNSAVED,
+        409,
+        "favorite_note_conflict_unsaved",
+    ),
+    (
+        codes::FAVORITE_NOTE_ITEM_NOT_FOUND,
+        404,
+        "favorite_note_item_not_found",
+    ),
+    (
+        codes::FAVORITE_NOTE_MEDIA_LIMIT,
+        400,
+        "favorite_note_media_limit",
+    ),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,
         500,
@@ -288,8 +324,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::FAVORITE_TAG_NOT_FOUND, 404, "favorite_tag_not_found"),
     (
         codes::FAVORITES_SECURITY_CHECK_REQUIRED,
-        500,
-        "operation_failed",
+        409,
+        "favorites_security_check_required",
     ),
     (
         codes::FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS,
@@ -396,6 +432,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::IMAGE_DECODE_FAILED, 500, "operation_failed"),
     (codes::IMAGE_DECODE_LIMIT, 500, "operation_failed"),
+    (codes::IMAGE_SIZE_LIMIT, 413, "image_size_limit"),
     (codes::INCOMPLETE_GROUP_REPLY, 500, "operation_failed"),
     (codes::INVALID_ACCEPTED_MEDIA, 400, "invalid_request"),
     (codes::INVALID_ACCEPTED_TEXT, 400, "invalid_request"),
@@ -449,6 +486,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_request",
     ),
+    (codes::INVALID_FAVORITE_NOTE, 400, "invalid_favorite_note"),
     (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
     (codes::INVALID_FAVORITE_TEXT, 400, "invalid_favorite_text"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
@@ -605,6 +643,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         503,
         "media_encoder_unavailable",
     ),
+    (codes::MEDIA_EXPIRED, 410, "media_expired"),
     (
         codes::MEDIA_IDENTITY_UNAVAILABLE,
         409,
@@ -1259,6 +1298,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE,
         400,
         "unsupported_favorite_message_type",
+    ),
+    (
+        codes::UNSUPPORTED_FAVORITE_NOTE,
+        400,
+        "unsupported_favorite_note",
     ),
     (
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE,

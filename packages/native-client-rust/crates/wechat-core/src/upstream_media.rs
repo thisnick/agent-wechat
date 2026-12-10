@@ -105,12 +105,35 @@ pub trait MediaTransport {
     ) -> Result<UploadedMedia> {
         self.upload_video_original(&block_on(prepared.to_memory())?, task_id, progress)
     }
-    /// Upload one file to the Favorites CDN storage.
+    /// Upload one file to the Favorites CDN storage (`/uploadstorage` up to 25
+    /// MiB, `/uploadstoragev4` above 25 MiB up to 200 MiB).
     fn upload_favorite(
         &self,
-        _prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+        _prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+    }
+    /// Download one Favorites CDN attachment (`/downloadstorage` or
+    /// `/downloadstoragev4`) into memory.
+    fn download_favorite(
+        &self,
+        _descriptor: &wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        _progress: Progress<'_>,
+    ) -> Result<DownloadedMedia> {
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+    }
+    /// Download one Favorites CDN attachment into `sink` without buffering the
+    /// whole file in memory. Bytes in `sink` are unverified until this returns
+    /// `Ok`.
+    fn download_favorite_to(
+        &self,
+        descriptor: &wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        progress: Progress<'_>,
+        sink: &mut (dyn std::io::Write + Send),
+    ) -> Result<DownloadReceipt> {
+        let (bytes, receipt) = self.download_favorite(descriptor, progress)?.into_parts();
+        sink.write_all(&bytes)?;
+        Ok(receipt)
     }
 }
 
@@ -123,7 +146,7 @@ pub struct NativeMediaTransport {
 }
 
 /// Per-request CDN deadline for daemon media transfers.
-const CDN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+pub(crate) const CDN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
 impl NativeMediaTransport {
     /// The account's CDN from its `config`, on `transport`'s HTTP client and
@@ -297,12 +320,38 @@ impl MediaTransport for NativeMediaTransport {
     }
     fn upload_favorite(
         &self,
-        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         block_on(
             self.cdn
-                .upload_favorite_async(prepared, &*self.http, &*self.clock),
+                .upload_favorite_source_async(prepared, &*self.http, &*self.clock),
         )
+    }
+    fn download_favorite(
+        &self,
+        descriptor: &wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        progress: Progress<'_>,
+    ) -> Result<DownloadedMedia> {
+        block_on(self.cdn.download_favorite_with_progress_async(
+            descriptor,
+            &*self.http,
+            &*self.clock,
+            progress,
+        ))
+    }
+    fn download_favorite_to(
+        &self,
+        descriptor: &wechat_protocol::favorites::FavoriteDownloadDescriptor,
+        progress: Progress<'_>,
+        sink: &mut (dyn std::io::Write + Send),
+    ) -> Result<DownloadReceipt> {
+        block_on(self.cdn.download_favorite_to_with_progress_async(
+            descriptor,
+            &*self.http,
+            &*self.clock,
+            progress,
+            &mut WriteSink(sink),
+        ))
     }
     fn upload_video_original_file(
         &self,

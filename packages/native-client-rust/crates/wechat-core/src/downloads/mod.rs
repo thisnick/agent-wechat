@@ -4,7 +4,7 @@
 //! in a bounded, TTL-evicted in-memory registry on [`CoreShared`], invalidated on logout
 //! or ownership-generation changes, and `/content` streams verified media bytes directly
 //! in 64 KiB chunks.
-mod candidates;
+pub(crate) mod candidates;
 mod finalize;
 mod plan;
 mod registry;
@@ -23,6 +23,7 @@ pub(crate) use plan::{
     MSG_TYPE_VIDEO,
 };
 pub(crate) use registry::DownloadRegistry;
+pub use render::{deduplicate_name, extension_for_mime, sanitize_filename};
 pub use types::*;
 pub use zip_stream::extract_zip_file_to_new_dir;
 

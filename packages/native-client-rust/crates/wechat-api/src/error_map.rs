@@ -52,12 +52,32 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // A Favorites change was sent but its outcome is unknown; it is not sent
     // again, and the next sync shows what the server holds.
     ("favorite_change_uncertain", StatusCode::BAD_GATEWAY),
+    // Refreshing a favorite's details from WeChat before editing failed.
+    ("favorite_details_failed", StatusCode::BAD_GATEWAY),
+    // A favorite's stored details are not complete yet, even after refreshing.
+    ("favorite_details_incomplete", StatusCode::CONFLICT),
+    // A favorite `<dataitem>` ID (`dataId`) was not found in the stored favorite.
+    ("favorite_item_not_found", StatusCode::NOT_FOUND),
+    // A note or favorite attachment exceeds WeChat's 200 MiB per-file limit.
+    ("favorite_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     // A picture's or video's file could not be read before an add.
     ("favorite_media_unavailable", StatusCode::CONFLICT),
     // A picture's or video's upload failed; nothing was added.
     ("favorite_media_upload_failed", StatusCode::BAD_GATEWAY),
+    // Only a note can be edited; this favorite is not a note.
+    ("favorite_not_a_note", StatusCode::BAD_REQUEST),
     ("favorite_not_found", StatusCode::NOT_FOUND),
+    ("favorite_note_conflict_unsaved", StatusCode::CONFLICT),
+    // The stored note kept changing while the account lock was released for
+    // body re-uploads after a media change; re-read and retry the edit.
+    ("favorite_note_changed", StatusCode::CONFLICT),
+    // An `existing` dataId in a note edit was not found in the stored note.
+    ("favorite_note_item_not_found", StatusCode::NOT_FOUND),
+    // A note may hold at most 30 media attachments.
+    ("favorite_note_media_limit", StatusCode::BAD_REQUEST),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
+    // WeChat asked for a security check on the phone before returning details.
+    ("favorites_security_check_required", StatusCode::CONFLICT),
     ("forbidden", StatusCode::FORBIDDEN),
     ("forward_disabled", StatusCode::FORBIDDEN),
     ("forward_media_unavailable", StatusCode::CONFLICT),
@@ -66,11 +86,13 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("forward_source_thread_mismatch", StatusCode::BAD_REQUEST),
     ("group_note_send_pending", StatusCode::CONFLICT),
     ("group_note_unavailable", StatusCode::NOT_FOUND),
+    ("image_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
     ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
     ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
     ("invalid_contact_snapshot", StatusCode::CONFLICT),
+    ("invalid_favorite_note", StatusCode::BAD_REQUEST),
     ("invalid_favorite_tag", StatusCode::BAD_REQUEST),
     ("invalid_favorite_text", StatusCode::BAD_REQUEST),
     ("invalid_favorite_type", StatusCode::BAD_REQUEST),
@@ -87,6 +109,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_pack_id", StatusCode::BAD_REQUEST),
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
+    ("media_expired", StatusCode::GONE),
     ("message_not_found", StatusCode::NOT_FOUND),
     ("moment_comment_not_deletable", StatusCode::CONFLICT),
     ("moment_comment_not_found", StatusCode::NOT_FOUND),
@@ -146,6 +169,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
     ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
     ("unsupported_favorite_message_type", StatusCode::BAD_REQUEST),
+    // A note this build cannot edit verbatim: for example one with voice
+    // notes, locations, Markdown bodies or unmodeled fields an edit would drop.
+    ("unsupported_favorite_note", StatusCode::BAD_REQUEST),
     ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
     (
         "unsupported_sticker_send_format",

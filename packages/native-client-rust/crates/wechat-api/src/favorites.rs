@@ -1,15 +1,16 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
-//! official profile, and adding chat messages, text or notes, deleting
-//! favorites and changing tags on WeChat.
+//! official profile, and adding chat messages, text or notes, editing a
+//! note's text, deleting favorites and changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
 //! and never retried; see `wechat_core`'s `favorites_writes.rs` and
 //! `favorites_add.rs`.
 use super::*;
-use axum::routing::patch;
+use axum::routing::{patch, put};
+pub(crate) use wechat_core::FavoriteNoteInput;
 use wechat_core::{
-    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
-    FavoriteTagsChange, FavoriteType,
+    FavoriteAdd, FavoriteChange, FavoriteFilter, FavoriteList, FavoriteNoteChange, FavoriteTagName,
+    FavoriteTags, FavoriteTagsChange, FavoriteType,
 };
 use wechat_error::codes;
 
@@ -19,6 +20,15 @@ pub(super) fn routes() -> Router<App> {
         .api_route(
             "/v1/accounts/{a}/favorites/{id}",
             get(item).patch(update_tags).delete(delete),
+        )
+        .api_route("/v1/accounts/{a}/favorites/{id}/note", put(set_note))
+        .api_route(
+            "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media",
+            get(item_media),
+        )
+        .api_route(
+            "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media-transfers",
+            post(item_media_transfer),
         )
         .api_route("/v1/accounts/{a}/favorite-tags", get(tags))
         .api_route(
@@ -46,15 +56,6 @@ pub(crate) struct FavoriteAddInput {
     /// note, even with the same text.
     #[serde(default)]
     note: Option<FavoriteNoteInput>,
-}
-
-/// A note to make in Favorites.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct FavoriteNoteInput {
-    /// The note's text. Each line becomes a paragraph; empty lines are kept.
-    /// At most 100,000 characters, and 10,000 in one line.
-    text: String,
 }
 
 /// Tags to add to a favorite and to remove from it, sent to WeChat together.
@@ -130,7 +131,7 @@ async fn add(
     let add = match (input.message_id, input.text, input.note) {
         (Some(message_id), None, None) => app.core.add_favorite(&a, &message_id).await?,
         (None, Some(text), None) => app.core.add_favorite_text(&a, &text).await?,
-        (None, None, Some(note)) => app.core.add_favorite_note(&a, &note.text).await?,
+        (None, None, Some(note)) => app.core.add_favorite_note_input(&a, &note).await?,
         _ => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
     };
     Ok(Json(add))
@@ -144,6 +145,37 @@ async fn item(
     c.require(Some(&a), "read")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
     Ok(Json(app.core.favorite(&a, id).await?))
+}
+
+async fn item_media(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, data_id)): Path<(String, String, String)>,
+) -> ApiResult<Json<contracts::NativeMediaAssets>> {
+    c.require(Some(&a), "media")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    let items = app
+        .core
+        .media(&a)
+        .favorite_item_assets(id, &data_id)
+        .await?;
+    Ok(Json(contracts::NativeMediaAssets { items }))
+}
+
+async fn item_media_transfer(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, data_id)): Path<(String, String, String)>,
+    Json(input): Json<wechat_core::FavoriteMediaTransferRequest>,
+) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
+    c.require(Some(&a), "media")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    let job = app
+        .core
+        .media(&a)
+        .favorite_item_transfer(id, &data_id, input)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
 async fn tags(
@@ -177,6 +209,19 @@ async fn update_tags(
         app.core
             .update_favorite_tags(&a, id, input.add_tags, input.remove_tags)
             .await?,
+    ))
+}
+
+async fn set_note(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(input): Json<FavoriteNoteInput>,
+) -> ApiResult<Json<FavoriteNoteChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    Ok(Json(
+        app.core.edit_favorite_note_input(&a, id, &input).await?,
     ))
 }
 

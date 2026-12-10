@@ -2218,6 +2218,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "description": "A note to make, as WeChat's note editor makes one. Each add makes a new\nnote, even with the same text."
           },
           "text": {
@@ -2336,8 +2337,15 @@
         "type": "object"
       },
       "FavoriteDataItem": {
-        "description": "One attachment or entry inside a favorite. Its content is not downloaded.",
+        "description": "One attachment or entry inside a favorite. Use the item's media routes to\nlist and download its copies.",
         "properties": {
+          "dataId": {
+            "description": "WeChat's identifier for this entry (`dataid`). Pass it in an `existing`\nblock when editing a note to keep the attachment, or to the item's media\nroutes to list and download its copies. Null when the entry has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "description": "Description or text. Null when there is none.",
             "type": [
@@ -2347,6 +2355,13 @@
           },
           "format": {
             "description": "File format, such as `pdf`. Null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "htmlId": {
+            "description": "HTML placeholder identifier (`htmlid`), such as `WeNoteHtmlFile` for a\nnote body or `WeNote_1` for an inline attachment in a note. Null when\nthe entry has none.",
             "type": [
               "string",
               "null"
@@ -2382,6 +2397,8 @@
           }
         },
         "required": [
+          "dataId",
+          "htmlId",
           "type",
           "typeCode",
           "title",
@@ -2576,18 +2593,239 @@
         ],
         "type": "object"
       },
-      "FavoriteNoteInput": {
+      "FavoriteMediaTransferRequest": {
         "additionalProperties": false,
-        "description": "A note to make in Favorites.",
+        "description": "Request to download one copy of a favorite item's attachment.",
         "properties": {
-          "text": {
-            "description": "The note's text. Each line becomes a paragraph; empty lines are kept.\nAt most 100,000 characters, and 10,000 in one line.",
-            "type": "string"
+          "assetId": {
+            "default": null,
+            "description": "ID of the specific attachment to download. When null, the daemon picks the attachment that\nmatches `quality`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quality": {
+            "$ref": "#/components/schemas/MediaVariant",
+            "default": "best",
+            "description": "Which copy to download. The default is `best`."
+          }
+        },
+        "type": "object"
+      },
+      "FavoriteNoteBlock": {
+        "description": "One ordered block in a Favorites note's `blocks` list.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Text paragraphs. Each line becomes a paragraph and empty lines are kept.",
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "description": "The text to insert. Across all text blocks in the note, at most\n100,000 characters total and 10,000 characters per line.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture staged through `POST /v1/accounts/{account}/uploads`.",
+            "properties": {
+              "kind": {
+                "const": "image",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID returned by `POST /v1/accounts/{account}/uploads`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A video staged through `POST /v1/accounts/{account}/uploads`.",
+            "properties": {
+              "kind": {
+                "const": "video",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID returned by `POST /v1/accounts/{account}/uploads`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A file staged through `POST /v1/accounts/{account}/uploads`.",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID returned by `POST /v1/accounts/{account}/uploads`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture, video or file copied from an existing chat message.",
+            "properties": {
+              "kind": {
+                "const": "message",
+                "type": "string"
+              },
+              "messageId": {
+                "description": "Message ID from the message list (picture, video or file message).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An existing picture, video or file kept from the note being edited.\nValid only on `PUT /v1/accounts/{account}/favorites/{id}/note`.",
+            "properties": {
+              "dataId": {
+                "description": "Stored attachment `dataId`, from `GET /v1/accounts/{account}/favorites/{id}`.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "existing",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "dataId"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FavoriteNoteChange": {
+        "description": "The outcome of editing a favorite note's text.",
+        "properties": {
+          "conflictCopyId": {
+            "description": "Server ID of the conflict-copy note when `outcome` is `conflict_copy`;\nnull otherwise.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "ID of the edited note.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteNoteChangeOutcome",
+            "description": "What happened."
+          },
+          "profileError": {
+            "description": "Why the profile could not be updated after WeChat answered; null when\nit was, or when nothing needed storing. The next sync updates it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused the edit or the conflict copy;\nnull otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
-          "text"
+          "id",
+          "outcome",
+          "conflictCopyId",
+          "serviceCode",
+          "profileError"
         ],
+        "type": "object"
+      },
+      "FavoriteNoteChangeOutcome": {
+        "description": "What happened to a favorite note edit.",
+        "oneOf": [
+          {
+            "const": "applied",
+            "description": "WeChat replaced the note's text.",
+            "type": "string"
+          },
+          {
+            "const": "conflict_copy",
+            "description": "The note changed elsewhere (service code -435): the edit was saved as a\nnew conflict-copy note (`conflictCopyId`) and the original note was left\nuntouched.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "WeChat refused the edit or the conflict copy; `serviceCode` gives its\nresult.",
+            "type": "string"
+          },
+          {
+            "const": "unconfirmed",
+            "description": "WeChat's answer was lost and the sync that followed did not show the\nchange or conflict copy. Repeating the edit after a pending conflict\ncopy resends the copy with the same client ID instead of creating a\nsecond one.",
+            "type": "string"
+          }
+        ]
+      },
+      "FavoriteNoteInput": {
+        "additionalProperties": false,
+        "description": "Content for creating a Favorites note (`POST /v1/accounts/{account}/favorites`)\nor replacing one (`PUT /v1/accounts/{account}/favorites/{id}/note`).\nGive either `text` or `blocks`, not both.",
+        "properties": {
+          "blocks": {
+            "description": "Ordered text and media blocks for the note (at most 30 media attachments).",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteNoteBlock"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Plain text for the note. When creating a note, produces a text-only note.\nWhen editing a note, replaces its text while keeping every stored media\nattachment after the text. Each line becomes a paragraph; empty lines\nare kept. At most 100,000 characters, and 10,000 in one line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "FavoriteQuery": {
@@ -3572,6 +3810,15 @@
               "null"
             ]
           },
+          "favoriteId": {
+            "description": "ID of the favorite the attachment belongs to, when it belongs to a favorite item.\nOmitted for other attachments.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "filename": {
             "description": "File name of the attachment, when it has one. Null otherwise.",
             "type": [
@@ -3584,7 +3831,7 @@
             "type": "string"
           },
           "itemId": {
-            "description": "ID of the chat-history item the attachment belongs to, when the message is a forwarded chat\nhistory (see `chatHistory` on the message). Omitted for other attachments.",
+            "description": "ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to.\nOmitted for other attachments.",
             "type": [
               "string",
               "null"
@@ -14882,7 +15129,7 @@
             ]
           }
         ],
-        "summary": "Add a chat message (a text, link, location, picture or video) or a piece of text to Favorites on WeChat, or make a note. Adding the same message or text again moves its favorite to the top; each note is new.",
+        "summary": "Add a chat message (a text, link, location, picture or video) or a piece of text to Favorites on WeChat, or make a note (plain text or ordered blocks with pictures, videos and files). Adding the same message or text again moves its favorite to the top; each note is new.",
         "tags": [
           "favorites"
         ],
@@ -15072,6 +15319,226 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteTagsChange"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media": {
+      "get": {
+        "operationId": "listFavoriteItemMedia",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Data item ID inside the favorite, from `dataItems[].dataId`.",
+            "in": "path",
+            "name": "dataId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMediaAssets"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "List the copies of one favorite item's picture, video, file or note body, using a `dataId` from the favorite's `dataItems`, and whether each file is available. Never starts a download; text items or items without CDN data list nothing.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeMediaAssets"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media-transfers": {
+      "post": {
+        "operationId": "startFavoriteItemMediaTransfer",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Data item ID inside the favorite, from `dataItems[].dataId`.",
+            "in": "path",
+            "name": "dataId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteMediaTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Start downloading one copy of a favorite item's picture, video, file or note body. Takes no idempotency key: a repeat joins the running job or returns immediately when the asset is already available.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/FavoriteMediaTransferRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/note": {
+      "put": {
+        "operationId": "setFavoriteNote",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteNoteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteNoteChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Replace a note's text (keeping any stored pictures, videos and files) or its ordered blocks on WeChat, as WeChat's note editor saves an edit. If the note changed elsewhere (-435), saves the edit as a conflict-copy note and leaves the original untouched.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteNoteChange"
           }
         ]
       }
