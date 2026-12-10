@@ -238,7 +238,7 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
-    /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note, --image, --video, --file or --from-message. Adding the same message or text again moves its favorite to the top; each note is new.
+    /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes). Adding the same message or text again moves its favorite to the top; each note is new.
     Add {
         /// Message ID from wx messages list --json (the id field). Leave out when giving --text or note flags.
         #[arg(
@@ -252,7 +252,7 @@ pub enum FavoriteCommand {
         #[command(flatten)]
         note_args: AddNoteArgs,
     },
-    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message.
+    /// Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes).
     Set {
         /// Favorite ID from favorites list.
         id: u32,
@@ -369,6 +369,11 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
     }
 }
 
+/// Timeout for Favorites add/edit requests that may upload media up to 200 MiB.
+const FAVORITE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
+/// Read chunk size when streaming a local file to `POST /uploads`.
+const UPLOAD_STREAM_CHUNK: usize = 256 * 1024;
+
 async fn run_add(
     remote: &Remote,
     message_id: Option<String>,
@@ -384,7 +389,14 @@ async fn run_add(
         }
         _ => bail!("invalid input: give a message ID, --text or note flags"),
     };
-    let result = change(remote, reqwest::Method::POST, "favorites", Some(body)).await;
+    let result = change_with_timeout(
+        remote,
+        reqwest::Method::POST,
+        "favorites",
+        Some(body),
+        FAVORITE_UPLOAD_TIMEOUT,
+    )
+    .await;
     release_uploads(remote, &uploaded).await;
     let value = result?;
     if let Some(exit) = add_exit(&value)? {
@@ -395,11 +407,12 @@ async fn run_add(
 
 async fn run_set_note(remote: &Remote, id: u32, note_blocks: Vec<NoteBlockArg>) -> Result<Value> {
     let (note, uploaded) = stage_note_input(remote, note_blocks).await?;
-    let result = change(
+    let result = change_with_timeout(
         remote,
         reqwest::Method::PUT,
         &format!("favorites/{id}/note"),
         Some(serde_json::to_value(note)?),
+        FAVORITE_UPLOAD_TIMEOUT,
     )
     .await;
     release_uploads(remote, &uploaded).await;
@@ -474,23 +487,61 @@ async fn stage_note_input(
 }
 
 async fn upload_local_file(remote: &Remote, path: &std::path::Path) -> Result<String> {
-    let meta =
-        std::fs::metadata(path).with_context(|| format!("failed to read {}", path.display()))?;
-    if meta.len() == 0 {
+    let file =
+        std::fs::File::open(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let length = file
+        .metadata()
+        .with_context(|| format!("failed to read {}", path.display()))?
+        .len();
+    if length == 0 {
         bail!("file {} is empty", path.display());
     }
-    if meta.len() > wechat_media::MAX_FILE_BYTES as u64 {
+    if length > wechat_media::MAX_FILE_BYTES as u64 {
         bail!("file {} exceeds upload limit", path.display());
     }
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .context("invalid file name")?;
-    let bytes =
-        std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+        .context("invalid file name")?
+        .to_owned();
+    let stream = futures_util::stream::try_unfold(file, |mut file| async move {
+        tokio::task::spawn_blocking(
+            move || -> std::io::Result<Option<(Vec<u8>, std::fs::File)>> {
+                use std::io::Read;
+                let mut buf = vec![0u8; UPLOAD_STREAM_CHUNK];
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    return Ok(None);
+                }
+                buf.truncate(n);
+                Ok(Some((buf, file)))
+            },
+        )
+        .await
+        .map_err(std::io::Error::other)?
+    });
+    let part =
+        reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), length)
+            .file_name(name)
+            .mime_str("application/octet-stream")?;
+    let response = remote
+        .http
+        .post(remote.base.join(&remote.path("uploads")?)?)
+        .bearer_auth(remote.bearer_token())
+        .timeout(FAVORITE_UPLOAD_TIMEOUT)
+        .multipart(reqwest::multipart::Form::new().part("file", part))
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let value: Value = response.json().await.unwrap_or(Value::Null);
+        bail!(
+            "upload failed({status}): {}",
+            value["error"]["code"].as_str().unwrap_or("request_failed")
+        );
+    }
     let source: wechat_store::OwnedMediaSource =
-        serde_json::from_value(remote.upload(bytes, name).await?)
-            .context("upload identity missing")?;
+        serde_json::from_value(response.json().await?).context("upload identity missing")?;
     Ok(source.id)
 }
 
@@ -555,6 +606,22 @@ async fn change(
     remote
         .request(method, &remote.path(suffix)?, body, None)
         .await
+}
+
+/// Send one change with an explicit request timeout, for Favorites routes that
+/// may upload media up to 200 MiB.
+async fn change_with_timeout(
+    remote: &Remote,
+    method: reqwest::Method,
+    suffix: &str,
+    body: Option<Value>,
+    timeout: Duration,
+) -> Result<Value> {
+    let response = remote
+        .response_with_revision(method, &remote.path(suffix)?, body, None, timeout, None)
+        .await?;
+    let bytes = bounded_bytes(response, 32 * 1024 * 1024).await?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 /// Remove each favorite in turn, stopping at the first request that fails

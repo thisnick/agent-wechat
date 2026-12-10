@@ -10,9 +10,8 @@ use wechat_protocol::favorites::{
     favorite_file_key, favorite_note_body_digest, favorite_note_html, next_favorite_note_html_id,
     FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType,
     FavoriteNoteMediaItem, FavoriteNoteMediaKind, FavoriteNotePart, FavoriteRichNoteEdit,
-    FavoriteRichNoteItem, FavoriteStoredNote, PreparedFavoriteUpload, CHECK_LIMIT,
-    FAVORITE_UPLOAD_LIMIT, NOTE_FILE_SIZE_LIMIT, NOTE_LINE_LIMIT, NOTE_MEDIA_LIMIT,
-    NOTE_TEXT_LIMIT,
+    FavoriteRichNoteItem, FavoriteStoredNote, PreparedFavoriteSource, CHECK_LIMIT,
+    NOTE_FILE_SIZE_LIMIT, NOTE_LINE_LIMIT, NOTE_MEDIA_LIMIT, NOTE_TEXT_LIMIT,
 };
 
 #[path = "favorites_note_media_prepare.rs"]
@@ -88,15 +87,17 @@ pub(super) enum ValidatedNoteInput<'a> {
     Blocks(&'a [FavoriteNoteBlock]),
 }
 
-/// One newly added media attachment whose raw bytes, optional thumbnail and
-/// metadata are prepared and ready to check with CGI 8756 and upload on a miss.
+/// One newly added media attachment whose streaming file, digests, optional
+/// thumbnail and metadata are prepared and ready to check with CGI 8756 and
+/// upload on a miss.
 #[derive(Clone)]
 pub(super) struct PreparedNoteMedia {
     pub(super) kind: FavoriteNoteMediaKind,
     pub(super) format: String,
     pub(super) title: String,
     pub(super) duration: u32,
-    pub(super) data: Vec<u8>,
+    pub(super) data: Arc<crate::media::plain::PlainFile>,
+    pub(super) digest: FavoriteFileDigest,
     pub(super) thumb: Option<Vec<u8>>,
 }
 
@@ -184,17 +185,12 @@ pub(super) fn check_note_blocks(blocks: &[FavoriteNoteBlock], allow_existing: bo
     Ok(())
 }
 
-/// Enforce the official 0-byte / 200 MiB note limits and the 25 MiB single-request
-/// Favorites upload cap (above which the official client uses `/uploadstoragev4`).
+/// Enforce the official 0-byte and 200 MiB Favorites per-file limits.
 pub(super) fn check_note_file_size(byte_length: u64, empty_code: ErrorCode) -> Result<()> {
     ensure!(byte_length > 0, empty_code);
     ensure!(
         byte_length <= NOTE_FILE_SIZE_LIMIT,
         codes::FAVORITE_MEDIA_TOO_LARGE
-    );
-    ensure!(
-        byte_length <= FAVORITE_UPLOAD_LIMIT as u64,
-        codes::FAVORITE_LARGE_UPLOAD_UNSUPPORTED
     );
     Ok(())
 }
@@ -238,8 +234,7 @@ impl Core {
                 None => {
                     let key =
                         favorite_file_key(&entry.data_id, &entry.digest.full_md5, entry.thumbnail);
-                    let raw = pending_bytes(&entry.target, &html, media_bytes)?;
-                    let prepared = PreparedFavoriteUpload::prepare(raw, entry.file_type, &key)?;
+                    let prepared = prepare_pending_upload(&entry, &html, media_bytes, &key)?;
                     call.fetch(self, account, |state| {
                         self.account_upstream(account)?
                             .favorites_upload(state, &prepared)
@@ -308,15 +303,15 @@ fn collect_pending_uploads(
     for (idx, media) in item.media_items().enumerate() {
         let prepared = media_bytes.get(idx).and_then(|slot| slot.as_ref());
         if media.data.is_none() {
-            let bytes = prepared
-                .map(|p| p.data.as_slice())
+            let digest = prepared
+                .map(|p| p.digest.clone())
                 .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
             pending.push(PendingNoteUpload {
                 target: UploadTarget::MediaData(idx),
                 data_id: media.data_id.clone(),
                 thumbnail: false,
                 file_type: media.kind.file_type(),
-                digest: FavoriteFileDigest::of(bytes)?,
+                digest,
             });
         }
         if media.thumb.is_none() && media.kind != FavoriteNoteMediaKind::File {
@@ -336,23 +331,35 @@ fn collect_pending_uploads(
     Ok(pending)
 }
 
-fn pending_bytes<'a>(
-    target: &UploadTarget,
-    html: &'a str,
-    media_bytes: &'a [Option<PreparedNoteMedia>],
-) -> Result<&'a [u8]> {
-    match target {
-        UploadTarget::Body => Ok(html.as_bytes()),
-        UploadTarget::MediaData(idx) => media_bytes
-            .get(*idx)
-            .and_then(|slot| slot.as_ref())
-            .map(|p| p.data.as_slice())
-            .context(codes::FAVORITE_MEDIA_UNAVAILABLE),
-        UploadTarget::MediaThumb(idx) => media_bytes
-            .get(*idx)
-            .and_then(|slot| slot.as_ref())
-            .and_then(|p| p.thumb.as_deref())
-            .context(codes::FAVORITE_MEDIA_UNAVAILABLE),
+fn prepare_pending_upload(
+    entry: &PendingNoteUpload,
+    html: &str,
+    media_bytes: &[Option<PreparedNoteMedia>],
+    key: &str,
+) -> Result<PreparedFavoriteSource> {
+    match &entry.target {
+        UploadTarget::Body => {
+            PreparedFavoriteSource::from_bytes(html.as_bytes(), entry.file_type, key)
+        }
+        UploadTarget::MediaData(idx) => {
+            let prepared = media_bytes
+                .get(*idx)
+                .and_then(|slot| slot.as_ref())
+                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+            let file = prepared
+                .data
+                .open()
+                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+            PreparedFavoriteSource::from_file(file, prepared.digest.clone(), entry.file_type, key)
+        }
+        UploadTarget::MediaThumb(idx) => {
+            let thumb = media_bytes
+                .get(*idx)
+                .and_then(|slot| slot.as_ref())
+                .and_then(|p| p.thumb.as_deref())
+                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+            PreparedFavoriteSource::from_bytes(thumb, entry.file_type, key)
+        }
     }
 }
 
@@ -392,7 +399,7 @@ pub(super) fn new_note_media_item(
         data_source_id: String::new(),
         format: prepared.format.clone(),
         title: prepared.title.clone(),
-        desc: wechat_protocol::favorites::favorite_note_size_desc(prepared.data.len() as u64),
+        desc: wechat_protocol::favorites::favorite_note_size_desc(u64::from(prepared.digest.size)),
         duration: prepared.duration,
         data: None,
         thumb: None,
@@ -547,7 +554,9 @@ pub(super) fn edit_dedup_key(plan: &PreparedNoteEdit) -> Result<String> {
                     PreparedNoteBlock::NewMedia(media) => {
                         material.push(b'M');
                         material.extend_from_slice(&media.kind.data_type().to_le_bytes());
-                        material.extend_from_slice(&wechat_protocol::crypto::md5(&media.data));
+                        let raw_md5 = decode_md5_hex(&media.digest.full_md5)
+                            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                        material.extend_from_slice(&raw_md5);
                         push(&mut material, media.format.as_bytes());
                         push(&mut material, media.title.as_bytes());
                         material.extend_from_slice(&media.duration.to_le_bytes());
@@ -559,4 +568,14 @@ pub(super) fn edit_dedup_key(plan: &PreparedNoteEdit) -> Result<String> {
             )))
         }
     }
+}
+
+fn decode_md5_hex(hex: &str) -> Result<[u8; 16]> {
+    ensure!(hex.len() == 32 && hex.is_ascii(), "invalid MD5 hex length");
+    let mut out = [0u8; 16];
+    for (slot, chunk) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+        let pair = std::str::from_utf8(chunk)?;
+        *slot = u8::from_str_radix(pair, 16)?;
+    }
+    Ok(out)
 }

@@ -9,7 +9,7 @@ use wechat_protocol::{
     favorites::{
         FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
         FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileType, FavoriteItemChange,
-        FavoriteObject, FavoriteTouchReply, FavoritesInfo, PreparedFavoriteUpload,
+        FavoriteObject, FavoriteTouchReply, FavoritesInfo, PreparedFavoriteSource,
     },
     protobuf as p,
 };
@@ -175,7 +175,7 @@ impl crate::upstream::Upstream for Server {
     fn favorites_upload(
         &self,
         _: &mut AccountState,
-        prepared: &PreparedFavoriteUpload,
+        prepared: &PreparedFavoriteSource,
     ) -> Result<FavoriteCdnFile> {
         self.sent.lock().unwrap().push(Sent::Upload(
             prepared.file_type,
@@ -666,3 +666,6 @@ mod note;
 
 #[path = "favorites_add_note_media_tests.rs"]
 mod note_media;
+
+#[path = "favorites_v4_tests.rs"]
+mod v4;

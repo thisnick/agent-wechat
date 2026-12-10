@@ -7,10 +7,13 @@
 //! The data and the thumbnail of an item are separate files. Each is
 //! encrypted with its own random AES-128 key; the item's XML carries the CDN
 //! file ID and that key, so the server needs neither in the upload.
+use crate::media::AsyncUploadSource;
+use crate::transport::TransportFuture;
 use crate::{protobuf as p, wire, AccountState};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::Arc;
 use zeroize::Zeroize;
 
 pub(crate) const CHECK_CGI: u16 = 8756;
@@ -19,11 +22,19 @@ pub(crate) const CHECK_PATH: &str = "/cgi-bin/micromsg-bin/batchcheckfastupload"
 /// Most files one fast-upload check names; the official client checks in
 /// batches of this size.
 pub const CHECK_LIMIT: usize = 10;
-/// Most plaintext bytes of one file uploaded to Favorites storage here. The
-/// official client uses another route for larger files.
+/// Legacy in-memory Favorites upload bound (25 MiB minus 17 bytes). Larger
+/// files stream through [`PreparedFavoriteSource`]; files up to
+/// [`FAVORITE_V4_THRESHOLD`] (25 MiB) use `/uploadstorage`, and files above it
+/// up to [`super::NOTE_FILE_SIZE_LIMIT`] (200 MiB) use `/uploadstoragev4`.
 pub const FAVORITE_UPLOAD_LIMIT: usize = crate::media::MAX_NATIVE_UPLOAD_BYTES;
+/// Plaintext size threshold (25 MiB) above which Favorites CDN uploads switch
+/// from `/uploadstorage` (128 KiB chunks) to `/uploadstoragev4` (`filetype = 10007`,
+/// 512 KiB chunks).
+pub const FAVORITE_V4_THRESHOLD: usize = 25 * 1024 * 1024;
 const MAX_ID: usize = 4096;
 const MAX_RESULTS: usize = 1024;
+/// Fixed slice size when hashing a streaming upload source.
+const DIGEST_STREAM_STEP: usize = 64 * 1024;
 
 /// The CDN file type of a Favorites upload. It follows the item, not the
 /// file: a video's thumbnail is uploaded as a video file.
@@ -63,10 +74,10 @@ pub struct FavoriteFileDigest {
 
 impl FavoriteFileDigest {
     /// The digests of `bytes`, which must not be empty or over
-    /// [`FAVORITE_UPLOAD_LIMIT`].
+    /// [`super::NOTE_FILE_SIZE_LIMIT`].
     pub fn of(bytes: &[u8]) -> Result<Self> {
         ensure!(
-            !bytes.is_empty() && bytes.len() <= FAVORITE_UPLOAD_LIMIT,
+            !bytes.is_empty() && bytes.len() as u64 <= super::NOTE_FILE_SIZE_LIMIT,
             "Favorite file is empty or too large"
         );
         let mut head = [0u8; 256];
@@ -76,6 +87,37 @@ impl FavoriteFileDigest {
             head256md5: hex::encode(crate::crypto::md5(&head)),
             full_md5: hex::encode(crate::crypto::md5(bytes)),
             size: bytes.len() as u32,
+        })
+    }
+
+    /// Compute the digests of `source` by streaming in fixed-size slices without
+    /// buffering the whole file. Rejects empty sources and sources over
+    /// [`super::NOTE_FILE_SIZE_LIMIT`] before reading any bytes.
+    pub async fn from_source(source: &dyn AsyncUploadSource, length: u64) -> Result<Self> {
+        ensure!(
+            length > 0 && length <= super::NOTE_FILE_SIZE_LIMIT,
+            "Favorite file is empty or too large"
+        );
+        let mut head = [0u8; 256];
+        let mut head_filled = 0usize;
+        let mut hasher = crate::crypto::Md5Hasher::new()?;
+        let mut buf = zeroize::Zeroizing::new(vec![0u8; DIGEST_STREAM_STEP]);
+        let mut offset = 0u64;
+        while offset < length {
+            let take = ((length - offset).min(DIGEST_STREAM_STEP as u64)) as usize;
+            source.read_at(offset, &mut buf[..take]).await?;
+            if head_filled < head.len() {
+                let copy = (head.len() - head_filled).min(take);
+                head[head_filled..head_filled + copy].copy_from_slice(&buf[..copy]);
+                head_filled += copy;
+            }
+            hasher.update(&buf[..take])?;
+            offset += take as u64;
+        }
+        Ok(Self {
+            head256md5: hex::encode(crate::crypto::md5(&head)),
+            full_md5: hex::encode(hasher.finish()?),
+            size: u32::try_from(length)?,
         })
     }
 }
@@ -263,18 +305,25 @@ impl fmt::Debug for PreparedFavoriteUpload {
 }
 
 impl PreparedFavoriteUpload {
-    /// Encrypt `raw` with a new random key.
+    /// Encrypt `raw` with a new random key. Accepts up to
+    /// [`FAVORITE_V4_THRESHOLD`] (25 MiB); use [`PreparedFavoriteSource`] to
+    /// stream larger files up to [`super::NOTE_FILE_SIZE_LIMIT`].
     pub fn prepare(raw: &[u8], file_type: FavoriteFileType, file_key: &str) -> Result<Self> {
         Self::with_key(raw, file_type, file_key, &crate::crypto::random::<16>()?)
     }
 
-    /// Encrypt `raw` with `key`.
+    /// Encrypt `raw` with `key`. Accepts up to [`FAVORITE_V4_THRESHOLD`]
+    /// (25 MiB); use [`PreparedFavoriteSource`] to stream larger files.
     pub fn with_key(
         raw: &[u8],
         file_type: FavoriteFileType,
         file_key: &str,
         key: &[u8],
     ) -> Result<Self> {
+        ensure!(
+            !raw.is_empty() && raw.len() <= FAVORITE_V4_THRESHOLD,
+            "Favorite file is empty or too large"
+        );
         let digest = FavoriteFileDigest::of(raw)?;
         ensure!(
             key.len() == 16
@@ -300,9 +349,167 @@ impl PreparedFavoriteUpload {
         ensure!(
             self.aes_key.len() == 16
                 && self.file_key.len() == 32
+                && self.file_key.bytes().all(|b| b.is_ascii_hexdigit())
                 && self.digest.size != 0
-                && self.digest.size as usize <= FAVORITE_UPLOAD_LIMIT
+                && self.digest.size as usize <= FAVORITE_V4_THRESHOLD
                 && self.encrypted.len() == (self.digest.size as usize / 16 + 1) * 16,
+            "Invalid prepared Favorites upload"
+        );
+        Ok(())
+    }
+}
+
+/// In-memory [`AsyncUploadSource`] for small Favorites payloads such as note
+/// HTML bodies and thumbnails.
+struct BytesUploadSource(Arc<[u8]>);
+
+impl AsyncUploadSource for BytesUploadSource {
+    fn read_at<'a>(&'a self, offset: u64, buf: &'a mut [u8]) -> TransportFuture<'a, Result<()>> {
+        let result = (|| {
+            let start = usize::try_from(offset)?;
+            let end = start
+                .checked_add(buf.len())
+                .filter(|&end| end <= self.0.len())
+                .ok_or_else(|| anyhow::anyhow!("Upload source changed"))?;
+            buf.copy_from_slice(&self.0[start..end]);
+            Ok(())
+        })();
+        Box::pin(std::future::ready(result))
+    }
+}
+
+/// One file ready to stream to the Favorites CDN storage from an
+/// [`AsyncUploadSource`], encrypted one chunk at a time without holding the
+/// whole file in memory.
+///
+/// Files up to [`FAVORITE_V4_THRESHOLD`] (25 MiB) upload over `/uploadstorage`
+/// in 128 KiB chunks; files above it up to [`super::NOTE_FILE_SIZE_LIMIT`]
+/// (200 MiB) upload over `/uploadstoragev4` (`filetype = 10007`) in 512 KiB
+/// chunks.
+#[derive(Clone)]
+pub struct PreparedFavoriteSource {
+    /// CDN file type for `/uploadstorage` uploads (`<= 25 MiB`). Uploads over
+    /// `/uploadstoragev4` send `filetype = 10007`.
+    pub file_type: FavoriteFileType,
+    /// The random AES-128 key.
+    pub aes_key: Vec<u8>,
+    /// The upload's `filekey` ([`favorite_file_key`]).
+    pub file_key: String,
+    /// The plaintext's digests and byte size.
+    pub digest: FavoriteFileDigest,
+    source: Arc<dyn AsyncUploadSource>,
+}
+
+impl Drop for PreparedFavoriteSource {
+    fn drop(&mut self) {
+        self.aes_key.zeroize();
+    }
+}
+
+impl fmt::Debug for PreparedFavoriteSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedFavoriteSource")
+            .field("file_type", &self.file_type)
+            .field("size", &self.digest.size)
+            .field("uses_v4", &self.uses_v4())
+            .field("material", &"[redacted]")
+            .finish()
+    }
+}
+
+impl PreparedFavoriteSource {
+    /// Prepare a streaming upload backed by `source` with a new random AES-128
+    /// key. Plaintext length must be between 1 byte and
+    /// [`super::NOTE_FILE_SIZE_LIMIT`] (200 MiB).
+    pub fn prepare(
+        source: Arc<dyn AsyncUploadSource>,
+        digest: FavoriteFileDigest,
+        file_type: FavoriteFileType,
+        file_key: &str,
+    ) -> Result<Self> {
+        Self::with_key(
+            source,
+            digest,
+            file_type,
+            file_key,
+            &crate::crypto::random::<16>()?,
+        )
+    }
+
+    /// Prepare a streaming upload backed by `source` with `key`. Plaintext
+    /// length must be between 1 byte and [`super::NOTE_FILE_SIZE_LIMIT`]
+    /// (200 MiB).
+    pub fn with_key(
+        source: Arc<dyn AsyncUploadSource>,
+        digest: FavoriteFileDigest,
+        file_type: FavoriteFileType,
+        file_key: &str,
+        key: &[u8],
+    ) -> Result<Self> {
+        let prepared = Self {
+            file_type,
+            aes_key: key.to_vec(),
+            file_key: file_key.to_owned(),
+            digest,
+            source,
+        };
+        prepared.validate()?;
+        Ok(prepared)
+    }
+
+    /// Prepare a streaming upload from an in-memory byte slice, for small
+    /// payloads such as note HTML bodies and thumbnails.
+    pub fn from_bytes(raw: &[u8], file_type: FavoriteFileType, file_key: &str) -> Result<Self> {
+        let digest = FavoriteFileDigest::of(raw)?;
+        let source: Arc<dyn AsyncUploadSource> = Arc::new(BytesUploadSource(Arc::from(raw)));
+        Self::prepare(source, digest, file_type, file_key)
+    }
+
+    /// Prepare a streaming upload from an open file on native targets, using
+    /// its precomputed `digest`. Rejects files above
+    /// [`super::NOTE_FILE_SIZE_LIMIT`] before reading any bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_file(
+        file: std::fs::File,
+        digest: FavoriteFileDigest,
+        file_type: FavoriteFileType,
+        file_key: &str,
+    ) -> Result<Self> {
+        ensure!(
+            digest.size != 0 && u64::from(digest.size) <= super::NOTE_FILE_SIZE_LIMIT,
+            "Favorite file is empty or too large"
+        );
+        let source = crate::media::FileUploadSource::new(file, u64::from(digest.size))?;
+        Self::prepare(Arc::new(source), digest, file_type, file_key)
+    }
+
+    /// The AES key as the item's XML carries it: 32 lowercase hex digits.
+    pub fn key_hex(&self) -> String {
+        hex::encode(&self.aes_key)
+    }
+
+    /// Ciphertext byte length (plaintext padded with PKCS#7 to a 16-byte boundary).
+    pub fn encrypted_len(&self) -> u64 {
+        ((u64::from(self.digest.size) / 16) + 1) * 16
+    }
+
+    /// True when the plaintext exceeds [`FAVORITE_V4_THRESHOLD`] (25 MiB) and
+    /// therefore uploads through `/uploadstoragev4` (`filetype = 10007`, 512 KiB chunks).
+    pub fn uses_v4(&self) -> bool {
+        u64::from(self.digest.size) > FAVORITE_V4_THRESHOLD as u64
+    }
+
+    pub(crate) fn source(&self) -> &dyn AsyncUploadSource {
+        &*self.source
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.aes_key.len() == 16
+                && self.file_key.len() == 32
+                && self.file_key.bytes().all(|b| b.is_ascii_hexdigit())
+                && self.digest.size != 0
+                && u64::from(self.digest.size) <= super::NOTE_FILE_SIZE_LIMIT,
             "Invalid prepared Favorites upload"
         );
         Ok(())

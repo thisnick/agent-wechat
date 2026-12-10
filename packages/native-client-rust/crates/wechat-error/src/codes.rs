@@ -93,7 +93,6 @@ codes! {
     FAVORITE_CHANGE_UNCERTAIN = "favorite_change_uncertain",
     FAVORITE_DETAILS_FAILED = "favorite_details_failed",
     FAVORITE_DETAILS_INCOMPLETE = "favorite_details_incomplete",
-    FAVORITE_LARGE_UPLOAD_UNSUPPORTED = "favorite_large_upload_unsupported",
     FAVORITE_MEDIA_TOO_LARGE = "favorite_media_too_large",
     FAVORITE_MEDIA_UNAVAILABLE = "favorite_media_unavailable",
     FAVORITE_MEDIA_UPLOAD_FAILED = "favorite_media_upload_failed",

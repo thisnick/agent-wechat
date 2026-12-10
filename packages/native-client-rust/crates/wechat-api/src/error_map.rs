@@ -56,14 +56,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_details_failed", StatusCode::BAD_GATEWAY),
     // A favorite's stored details are not complete yet, even after refreshing.
     ("favorite_details_incomplete", StatusCode::CONFLICT),
-    // A note attachment fits WeChat's 200 MiB note limit, but exceeds the
-    // 25 MiB single-request Favorites upload limit; chunked upload is not
-    // supported yet.
-    (
-        "favorite_large_upload_unsupported",
-        StatusCode::NOT_IMPLEMENTED,
-    ),
-    // A note attachment exceeds WeChat's 200 MiB per-file limit.
+    // A note or favorite attachment exceeds WeChat's 200 MiB per-file limit.
     ("favorite_media_too_large", StatusCode::PAYLOAD_TOO_LARGE),
     // A picture's or video's file could not be read before an add.
     ("favorite_media_unavailable", StatusCode::CONFLICT),

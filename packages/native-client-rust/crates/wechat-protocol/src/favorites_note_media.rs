@@ -34,9 +34,9 @@ pub(super) const VIDEO_DATA_TYPE: u32 = 4;
 /// Most media attachments one note holds, as the official editor enforces.
 pub const NOTE_MEDIA_LIMIT: usize = 30;
 /// Most bytes of one attachment in a note, as the official editor enforces
-/// (200 MiB). Above [`crate::favorites::FAVORITE_UPLOAD_LIMIT`], the official
-/// client switches to a chunked Favorites upload route that this crate does
-/// not implement yet.
+/// (200 MiB). Files up to [`crate::favorites::FAVORITE_V4_THRESHOLD`] (25 MiB)
+/// upload over `/uploadstorage`; larger files up to this limit stream over
+/// `/uploadstoragev4` via [`crate::favorites::PreparedFavoriteSource`].
 pub const NOTE_FILE_SIZE_LIMIT: u64 = 200 * 1024 * 1024;
 
 /// The kind of one media attachment in a note: a picture, a video or a file.

@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 use wechat_protocol::favorites::{
     favorite_file_key, favorite_note_body_digest, favorite_note_device_id, favorite_note_source_id,
     next_favorite_note_html_id, FavoriteFastUploadCheck, FavoriteFileType, FavoriteNoteItem,
-    FavoriteNotePart, FavoriteRichNoteItem, PreparedFavoriteUpload, NOTE_LINE_LIMIT,
+    FavoriteNotePart, FavoriteRichNoteItem, PreparedFavoriteSource, NOTE_LINE_LIMIT,
     NOTE_TEXT_LIMIT,
 };
 
@@ -217,7 +217,7 @@ impl Core {
             Some(file) => file,
             None => {
                 let key = favorite_file_key(&item.body_data_id, &digest.full_md5, false);
-                let prepared = PreparedFavoriteUpload::prepare(
+                let prepared = PreparedFavoriteSource::from_bytes(
                     html.as_bytes(),
                     FavoriteFileType::Image,
                     &key,

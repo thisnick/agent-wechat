@@ -323,7 +323,7 @@ async fn add_media_note_stages_uploads_sends_blocks_and_releases_uploads() {
     let app = Router::new()
         .route(
             "/v1/accounts/one/uploads",
-            post(|| async {
+            post(|_body: axum::body::Bytes| async {
                 Json(json!({
                     "id": "up-1",
                     "name": "doc.bin",
@@ -516,7 +516,7 @@ async fn spawn_upload_mock() -> (UploadMockState, Remote, tokio::task::JoinHandl
     let app = Router::new()
         .route(
             "/v1/accounts/one/uploads",
-            post(|State(state): State<UploadMockState>| async move {
+            post(|State(state): State<UploadMockState>, _body: axum::body::Bytes| async move {
                 let n = state.next_upload.fetch_add(1, Ordering::SeqCst) + 1;
                 if state.fail_upload_on.load(Ordering::SeqCst) == n {
                     return (

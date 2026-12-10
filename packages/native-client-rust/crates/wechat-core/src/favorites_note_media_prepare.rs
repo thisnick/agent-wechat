@@ -4,11 +4,14 @@
 use super::super::*;
 use super::{check_note_file_size, FavoriteNoteBlock, PreparedNoteBlock, PreparedNoteMedia};
 use crate::downloads::{MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_RECALLED_SYS, MSG_TYPE_VIDEO};
+use crate::media::plain::PlainFile;
 use crate::{MediaAsset, MediaVariant};
 use anyhow::{bail, ensure, Context, Result};
-use std::io::Read;
+use std::io::{BufReader, Read};
 use wechat_error::codes;
-use wechat_protocol::favorites::{FavoriteNoteMediaKind, FAVORITE_UPLOAD_LIMIT};
+use wechat_protocol::favorites::{
+    FavoriteNoteMediaKind, FAVORITE_V4_THRESHOLD, NOTE_FILE_SIZE_LIMIT,
+};
 
 /// Maximum bytes of message XML inspected when reading a file attachment message.
 const MAX_APP_XML: usize = 256 * 1024;
@@ -51,11 +54,98 @@ fn container_ext(container: &str) -> &'static str {
     }
 }
 
+/// Guess an image's format by reading only its leading magic bytes from `file`.
+fn guess_image_file_format(file: &PlainFile) -> Option<image::ImageFormat> {
+    let reader = BufReader::new(file.open().ok()?);
+    image::ImageReader::new(reader)
+        .with_guessed_format()
+        .ok()?
+        .format()
+}
+
+/// EXIF orientation of an image file, or upright when it records none.
+fn source_orientation_file(file: &PlainFile) -> image::metadata::Orientation {
+    use image::ImageDecoder;
+    let Ok(raw) = file.open() else {
+        return image::metadata::Orientation::NoTransforms;
+    };
+    image::ImageReader::new(BufReader::new(raw))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_decoder().ok())
+        .and_then(|mut decoder| decoder.orientation().ok())
+        .unwrap_or(image::metadata::Orientation::NoTransforms)
+}
+
+/// Decode a JPEG above 16M pixels directly from `file` with IDCT scaling so
+/// thumbnail generation stays within the 128 MiB allocation bound.
+fn decode_large_jpeg_file(file: &PlainFile) -> Result<image::DynamicImage> {
+    use jpeg_decoder::PixelFormat;
+
+    let failure = |_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED);
+    let mut decoder = jpeg_decoder::Decoder::new(BufReader::new(file.open()?));
+    decoder.set_max_decoding_buffer_size(128 * 1024 * 1024);
+    decoder.read_info().map_err(failure)?;
+    let info = decoder.info().context(codes::IMAGE_DECODE_FAILED)?;
+    ensure!(
+        matches!(info.pixel_format, PixelFormat::L8 | PixelFormat::RGB24),
+        codes::UNSUPPORTED_MEDIA
+    );
+    let (width, height) = decoder.scale(1280, 1280).map_err(failure)?;
+    let (width, height) = (u32::from(width), u32::from(height));
+    ensure!(
+        u64::from(width) * u64::from(height) <= 16_777_216,
+        codes::IMAGE_DECODE_LIMIT
+    );
+    let pixels = decoder.decode().map_err(failure)?;
+    match info.pixel_format {
+        PixelFormat::L8 => {
+            image::GrayImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageLuma8)
+        }
+        PixelFormat::RGB24 => {
+            image::RgbImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageRgb8)
+        }
+        _ => unreachable!(),
+    }
+    .context(codes::IMAGE_DECODE_FAILED)
+}
+
+/// Decode an image file (up to 200 MiB) from disk without buffering the raw
+/// file in memory, keeping the same dimension and pixel-buffer limits as
+/// `crate::media::decode_send_image`.
+fn decode_image_file(file: &PlainFile) -> Result<image::DynamicImage> {
+    let format =
+        guess_image_file_format(file).ok_or_else(|| anyhow::anyhow!(codes::UNSUPPORTED_MEDIA))?;
+    let (width, height) = image::ImageReader::with_format(BufReader::new(file.open()?), format)
+        .into_dimensions()
+        .map_err(|_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED))?;
+    let pixels = u64::from(width) * u64::from(height);
+    ensure!(
+        width > 0 && height > 0 && width <= 8192 && height <= 8192,
+        codes::IMAGE_DECODE_LIMIT
+    );
+    if format == image::ImageFormat::Jpeg && pixels > 16_777_216 {
+        ensure!(pixels <= 64_000_000, codes::IMAGE_DECODE_LIMIT);
+        return decode_large_jpeg_file(file);
+    }
+    ensure!(pixels <= 16_777_216, codes::IMAGE_DECODE_LIMIT);
+    let mut reader = image::ImageReader::with_format(BufReader::new(file.open()?), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED))
+}
+
 /// Build an upright JPEG thumbnail (at most 240 px on the longest side and
-/// 65,520 bytes) from a picture's source bytes without re-encoding the original.
-fn image_thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut decoded = crate::media::decode_send_image(bytes)?;
-    decoded.apply_orientation(crate::media::source_orientation(bytes));
+/// 65,520 bytes) from a picture file without buffering or re-encoding the
+/// original.
+fn image_thumbnail_file(file: &PlainFile) -> Result<Vec<u8>> {
+    let mut decoded = decode_image_file(file)?;
+    decoded.apply_orientation(source_orientation_file(file));
     crate::media::fit_jpeg(
         &decoded,
         IMAGE_THUMB_MAX_EDGE,
@@ -206,13 +296,12 @@ impl Core {
         let name_ext = extension_from_name(&meta.name);
         match kind {
             FavoriteNoteMediaKind::Image => {
-                let data = file.read_bounded(FAVORITE_UPLOAD_LIMIT)?;
-                let detected = image::guess_format(&data)
-                    .ok()
+                let detected = guess_image_file_format(&file)
                     .and_then(image_format_ext)
                     .context(codes::INVALID_FAVORITE_NOTE)?;
-                let thumb = image_thumbnail(&data)
+                let thumb = image_thumbnail_file(&file)
                     .map_err(|_| anyhow::anyhow!(codes::INVALID_FAVORITE_NOTE))?;
+                let digest = file.favorite_digest()?;
                 let format = if name_ext.is_empty() {
                     detected.to_owned()
                 } else {
@@ -225,7 +314,8 @@ impl Core {
                     format,
                     title,
                     duration: 0,
-                    data,
+                    data: Arc::new(file),
+                    digest,
                     thumb: Some(thumb),
                 })
             }
@@ -253,7 +343,7 @@ impl Core {
                     }
                     Err(_) => bail!(codes::INVALID_FAVORITE_NOTE),
                 };
-                let data = file.read_bounded(FAVORITE_UPLOAD_LIMIT)?;
+                let digest = file.favorite_digest()?;
                 let format = if name_ext.is_empty() {
                     container_ext(container).to_owned()
                 } else {
@@ -266,19 +356,21 @@ impl Core {
                     format,
                     title,
                     duration,
-                    data,
+                    data: Arc::new(file),
+                    digest,
                     thumb: Some(thumb),
                 })
             }
             FavoriteNoteMediaKind::File => {
-                let data = file.read_bounded(FAVORITE_UPLOAD_LIMIT)?;
+                let digest = file.favorite_digest()?;
                 let title = usable_name(Some(&meta.name)).unwrap_or_else(|| "file".into());
                 Ok(PreparedNoteMedia {
                     kind,
                     format: name_ext,
                     title,
                     duration: 0,
-                    data,
+                    data: Arc::new(file),
+                    digest,
                     thumb: None,
                 })
             }
@@ -292,17 +384,21 @@ impl Core {
         message_id: &str,
     ) -> Result<PreparedNoteMedia> {
         let info = self.inspect_chat_note_message(account, message_id).await?;
-        self.check_chat_note_asset_sizes(account, message_id)
+        self.check_chat_favorite_asset_sizes(account, message_id)
             .await?;
         let cancel = AtomicBool::new(false);
-        let limit = FAVORITE_UPLOAD_LIMIT as u64;
         let data_asset = self
-            .resolve_source_media_asset(account, message_id, &cancel, Some(limit))
+            .resolve_source_media_asset(account, message_id, &cancel, Some(NOTE_FILE_SIZE_LIMIT))
             .await
             .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
         let thumb_asset = match info.kind {
             FavoriteNoteMediaKind::Image | FavoriteNoteMediaKind::Video => self
-                .resolve_source_thumbnail(account, message_id, &cancel, limit)
+                .resolve_source_thumbnail(
+                    account,
+                    message_id,
+                    &cancel,
+                    FAVORITE_V4_THRESHOLD as u64,
+                )
                 .await
                 .ok()
                 .flatten(),
@@ -385,9 +481,9 @@ impl Core {
     }
 
     /// Refuse a chat message whose known non-thumbnail copies are all over
-    /// `FAVORITE_UPLOAD_LIMIT` with the exact size code (413 vs 501) before
-    /// attempting any download.
-    async fn check_chat_note_asset_sizes(
+    /// `NOTE_FILE_SIZE_LIMIT` (200 MiB) with `FAVORITE_MEDIA_TOO_LARGE` before
+    /// attempting any download or read.
+    pub(in crate::runtime::favorites) async fn check_chat_favorite_asset_sizes(
         self: &Arc<Self>,
         account: &str,
         message_id: &str,
@@ -409,7 +505,7 @@ impl Core {
         let any_fits = candidates.iter().any(|a| {
             a.byte_length
                 .or(a.advertised_byte_length)
-                .is_none_or(|n| n <= FAVORITE_UPLOAD_LIMIT as u64)
+                .is_none_or(|n| n <= NOTE_FILE_SIZE_LIMIT)
         });
         if !any_fits {
             if let Some(smallest) = candidates
@@ -423,6 +519,27 @@ impl Core {
         Ok(())
     }
 
+    fn read_chat_thumbnail(&self, account: &str, asset: Option<MediaAsset>) -> Option<Vec<u8>> {
+        let asset = asset?;
+        let stream = self
+            .media_content_stream(account, &asset.id, |_, _| None)
+            .ok()?;
+        let thumb_content_type = stream.content_type;
+        let mut bytes = Vec::new();
+        stream
+            .body
+            .take(FAVORITE_V4_THRESHOLD as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.is_empty() || bytes.len() > FAVORITE_V4_THRESHOLD {
+            return None;
+        }
+        if thumb_content_type == "image/x-wxgf" {
+            bytes = wechat_media::wxgf_preview(&bytes).ok()?.bytes;
+        }
+        (!bytes.is_empty() && bytes.len() <= FAVORITE_V4_THRESHOLD).then_some(bytes)
+    }
+
     fn read_chat_note_media_blocking(
         &self,
         account: &str,
@@ -430,72 +547,49 @@ impl Core {
         data_asset: MediaAsset,
         thumb_asset: Option<MediaAsset>,
     ) -> Result<PreparedNoteMedia> {
-        let stream = self
-            .media_content_stream(account, &data_asset.id, |_, _| None)
-            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-        let content_type = stream.content_type.clone();
-        let mut data = Vec::new();
-        stream
-            .body
-            .take(FAVORITE_UPLOAD_LIMIT as u64 + 1)
-            .read_to_end(&mut data)
-            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-        if data.len() > FAVORITE_UPLOAD_LIMIT {
-            let known = data_asset
-                .byte_length
-                .or(data_asset.advertised_byte_length)
-                .unwrap_or(data.len() as u64);
-            check_note_file_size(known, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-        }
-        check_note_file_size(data.len() as u64, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-        let read_thumb = |asset: Option<MediaAsset>| -> Option<Vec<u8>> {
-            let asset = asset?;
-            let stream = self
-                .media_content_stream(account, &asset.id, |_, _| None)
-                .ok()?;
-            let thumb_content_type = stream.content_type;
-            let mut bytes = Vec::new();
-            stream
-                .body
-                .take(FAVORITE_UPLOAD_LIMIT as u64 + 1)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            if bytes.is_empty() || bytes.len() > FAVORITE_UPLOAD_LIMIT {
-                return None;
-            }
-            if thumb_content_type == "image/x-wxgf" {
-                bytes = wechat_media::wxgf_preview(&bytes).ok()?.bytes;
-            }
-            (!bytes.is_empty() && bytes.len() <= FAVORITE_UPLOAD_LIMIT).then_some(bytes)
-        };
+        let (content_type, file) =
+            self.favorite_asset_file(account, &data_asset.id, NOTE_FILE_SIZE_LIMIT)?;
         match info.kind {
             FavoriteNoteMediaKind::Image => {
                 let converted_wxgf = content_type == "image/x-wxgf";
-                if converted_wxgf {
-                    data = wechat_media::wxgf_preview(&data)
+                let (file, format) = if converted_wxgf {
+                    let raw = file
+                        .read_bounded(FAVORITE_V4_THRESHOLD)
+                        .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                    let converted = wechat_media::wxgf_preview(&raw)
                         .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?
                         .bytes;
-                    check_note_file_size(data.len() as u64, codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-                }
-                let thumb = read_thumb(thumb_asset).or_else(|| image_thumbnail(&data).ok());
-                let format = if converted_wxgf {
-                    converted_wxgf_format(&data).to_owned()
+                    check_note_file_size(
+                        converted.len() as u64,
+                        codes::FAVORITE_MEDIA_UNAVAILABLE,
+                    )?;
+                    let format = converted_wxgf_format(&converted).to_owned();
+                    let converted_file =
+                        PlainFile::write_with("wechat-favorite-wxgf-", |output| {
+                            output.write_all(&converted)?;
+                            Ok(())
+                        })?;
+                    (converted_file, format)
                 } else {
                     let asset_ext = data_asset
                         .filename
                         .as_deref()
                         .map(extension_from_name)
                         .unwrap_or_default();
-                    if asset_ext.is_empty() {
-                        image::guess_format(&data)
-                            .ok()
+                    let format = if asset_ext.is_empty() {
+                        guess_image_file_format(&file)
                             .and_then(image_format_ext)
                             .unwrap_or("jpg")
                             .to_owned()
                     } else {
                         asset_ext
-                    }
+                    };
+                    (file, format)
                 };
+                let thumb = self
+                    .read_chat_thumbnail(account, thumb_asset)
+                    .or_else(|| image_thumbnail_file(&file).ok());
+                let digest = file.favorite_digest()?;
                 let title = usable_name(data_asset.filename.as_deref())
                     .map(|name| {
                         if converted_wxgf {
@@ -510,7 +604,8 @@ impl Core {
                     format,
                     title,
                     duration: 0,
-                    data,
+                    data: Arc::new(file),
+                    digest,
                     thumb,
                 })
             }
@@ -518,10 +613,12 @@ impl Core {
                 let duration = if info.duration != 0 {
                     info.duration
                 } else {
-                    crate::media::video_duration(&data, || Ok(())).unwrap_or(0)
+                    crate::media::video_duration_file(&file, || Ok(())).unwrap_or(0)
                 };
-                let thumb = read_thumb(thumb_asset)
-                    .or_else(|| crate::media::video_thumbnail(&data, || Ok(())).ok());
+                let thumb = self
+                    .read_chat_thumbnail(account, thumb_asset)
+                    .or_else(|| crate::media::video_thumbnail_file(&file, || Ok(())).ok());
+                let digest = file.favorite_digest()?;
                 let asset_ext = data_asset
                     .filename
                     .as_deref()
@@ -539,11 +636,13 @@ impl Core {
                     format,
                     title,
                     duration,
-                    data,
+                    data: Arc::new(file),
+                    digest,
                     thumb,
                 })
             }
             FavoriteNoteMediaKind::File => {
+                let digest = file.favorite_digest()?;
                 let title = usable_name(info.title.as_deref())
                     .or_else(|| usable_name(data_asset.filename.as_deref()))
                     .unwrap_or_else(|| "file".into());
@@ -556,7 +655,8 @@ impl Core {
                     format,
                     title,
                     duration: 0,
-                    data,
+                    data: Arc::new(file),
+                    digest,
                     thumb: None,
                 })
             }

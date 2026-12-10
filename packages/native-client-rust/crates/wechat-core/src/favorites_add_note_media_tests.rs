@@ -4,7 +4,7 @@
 use super::*;
 use wechat_protocol::favorites::{
     favorite_note_body_digest, favorite_note_size_desc, FavoriteFileDigest, FavoriteFileType,
-    FAVORITE_UPLOAD_LIMIT, NOTE_FILE_SIZE_LIMIT, NOTE_MEDIA_LIMIT,
+    NOTE_FILE_SIZE_LIMIT, NOTE_MEDIA_LIMIT,
 };
 
 fn tiny_jpeg(width: u32, height: u32) -> Vec<u8> {
@@ -373,36 +373,7 @@ async fn note_media_limits_and_invalid_inputs_are_refused_before_sending() {
         .unwrap_err();
     assert!(codes::FAVORITE_NOTE_MEDIA_LIMIT.is(&error), "{error:#}");
 
-    // > 25 MiB (FAVORITE_UPLOAD_LIMIT) is refused as unsupported v4 upload (501).
-    core.store
-        .create_media_source(
-            "one",
-            "over-25m",
-            "big.bin",
-            "application/octet-stream",
-            FAVORITE_UPLOAD_LIMIT as u64 + 1,
-            &"a".repeat(64),
-            &[1],
-        )
-        .unwrap();
-    let error = core
-        .add_favorite_note_input(
-            "one",
-            &FavoriteNoteInput {
-                text: None,
-                blocks: Some(vec![FavoriteNoteBlock::File {
-                    source_id: "over-25m".into(),
-                }]),
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        codes::FAVORITE_LARGE_UPLOAD_UNSUPPORTED.is(&error),
-        "{error:#}"
-    );
-
-    // > 200 MiB (NOTE_FILE_SIZE_LIMIT) is refused as too large (413).
+    // > 200 MiB (NOTE_FILE_SIZE_LIMIT) is refused as too large (413) before reading.
     core.store
         .create_media_source(
             "one",

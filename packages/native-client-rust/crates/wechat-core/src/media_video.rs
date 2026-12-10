@@ -544,7 +544,13 @@ mod tests {
             for source in sources {
                 assert_eq!(inspect_video_container(&source).unwrap(), expected_type);
                 let source_hash = openssl::sha::sha256(&source);
-                let seconds = super::super::video_duration(&source, || Ok(())).unwrap();
+                let source_file =
+                    super::super::PlainFile::write_with("wechat-video-test-", |out| {
+                        out.write_all(&source)?;
+                        Ok(())
+                    })
+                    .unwrap();
+                let seconds = super::super::video_duration_file(&source_file, || Ok(())).unwrap();
                 let normal = prepare_normal(&source, seconds, || Ok(())).unwrap();
                 assert_eq!(inspect_video_container(&normal).unwrap(), "video/mp4");
                 assert!(normal.len() <= OUTPUT_LIMIT);

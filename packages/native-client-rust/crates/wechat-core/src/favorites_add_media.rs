@@ -17,17 +17,20 @@
 //! The official client asks the server to copy media it has no local copy of
 //! (CGI 14477 and 17409); that path is not used here.
 use super::*;
+use crate::media::plain::PlainFile;
 use std::io::Read;
 use wechat_profile::FavoriteSourceRow;
 use wechat_protocol::favorites::{
     favorite_file_key, stored_favorite_media, FavoriteCdnFile, FavoriteFastUploadCheck,
     FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType, FavoriteMediaContent,
-    FavoriteStoredMedia, PreparedFavoriteUpload, FAVORITE_UPLOAD_LIMIT,
+    FavoriteStoredMedia, PreparedFavoriteSource, FAVORITE_V4_THRESHOLD, NOTE_FILE_SIZE_LIMIT,
 };
 
-/// The bytes of a picture's or video's files.
+/// The streaming main file, precomputed digests and optional thumbnail of a
+/// picture or video message being added to Favorites.
 pub(super) struct FavoriteMediaBytes {
-    data: Vec<u8>,
+    data: PlainFile,
+    digest: FavoriteFileDigest,
     thumb: Option<Vec<u8>>,
 }
 
@@ -96,40 +99,45 @@ impl Core {
         if !needed {
             return Ok(None);
         }
+        self.check_chat_favorite_asset_sizes(account, message_id)
+            .await?;
         let cancel = AtomicBool::new(false);
-        let limit = FAVORITE_UPLOAD_LIMIT as u64;
         let data = self
-            .resolve_source_media_asset(account, message_id, &cancel, Some(limit))
+            .resolve_source_media_asset(account, message_id, &cancel, Some(NOTE_FILE_SIZE_LIMIT))
             .await
             .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
         // Without a thumbnail the add goes without one.
         let thumb = self
-            .resolve_source_thumbnail(account, message_id, &cancel, limit)
+            .resolve_source_thumbnail(account, message_id, &cancel, FAVORITE_V4_THRESHOLD as u64)
             .await
             .ok()
             .flatten();
         let core = self.clone();
         let account = account.to_owned();
         blocking(move || {
-            let data = core
-                .favorite_asset_bytes(&account, &data.id)
-                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-            let thumb = thumb.and_then(|thumb| core.favorite_asset_bytes(&account, &thumb.id).ok());
-            Ok(Some(FavoriteMediaBytes { data, thumb }))
+            let (_, data) = core.favorite_asset_file(&account, &data.id, NOTE_FILE_SIZE_LIMIT)?;
+            let digest = data.favorite_digest()?;
+            let thumb = thumb.and_then(|thumb| core.favorite_thumb_bytes(&account, &thumb.id).ok());
+            Ok(Some(FavoriteMediaBytes {
+                data,
+                digest,
+                thumb,
+            }))
         })
         .await
     }
 
-    /// The verified bytes of a cached attachment, up to the upload limit.
-    fn favorite_asset_bytes(&self, account: &str, asset_id: &str) -> Result<Vec<u8>> {
+    /// The verified bytes of a cached thumbnail, up to the single-request
+    /// upload threshold.
+    fn favorite_thumb_bytes(&self, account: &str, asset_id: &str) -> Result<Vec<u8>> {
         let stream = self.media_content_stream(account, asset_id, |_, _| None)?;
         let mut bytes = Vec::new();
         stream
             .body
-            .take(FAVORITE_UPLOAD_LIMIT as u64 + 1)
+            .take(FAVORITE_V4_THRESHOLD as u64 + 1)
             .read_to_end(&mut bytes)?;
         ensure!(
-            !bytes.is_empty() && bytes.len() <= FAVORITE_UPLOAD_LIMIT,
+            !bytes.is_empty() && bytes.len() <= FAVORITE_V4_THRESHOLD,
             codes::FAVORITE_MEDIA_UNAVAILABLE
         );
         Ok(bytes)
@@ -150,19 +158,23 @@ impl Core {
         let Some((media, file_type)) = media_content(&mut item.content) else {
             return Ok(());
         };
+        enum ChatUploadTarget {
+            Data,
+            Thumb,
+        }
         // Files already on the CDN are kept; the main file is required.
         let mut files = vec![];
         if media.data.is_none() {
-            let data = bytes
+            let digest = bytes
                 .as_ref()
-                .map(|bytes| bytes.data.as_slice())
+                .map(|bytes| bytes.digest.clone())
                 .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-            files.push(("0", data, FavoriteFileDigest::of(data)?));
+            files.push(("0", ChatUploadTarget::Data, digest));
         }
         let thumb = bytes.as_ref().and_then(|bytes| bytes.thumb.as_deref());
         if let Some(thumb) = thumb.filter(|_| media.thumb.is_none()) {
             if let Ok(digest) = FavoriteFileDigest::of(thumb) {
-                files.push(("1", thumb, digest));
+                files.push(("1", ChatUploadTarget::Thumb, digest));
             }
         }
         if files.is_empty() {
@@ -186,13 +198,32 @@ impl Core {
             Err(error) if authentication_required(&error) => return Err(error),
             Err(_) => vec![],
         };
-        for ((suffix, raw, digest), check) in files.into_iter().zip(&checks) {
+        for ((suffix, target, digest), check) in files.into_iter().zip(&checks) {
             let thumbnail = suffix == "1";
             let file = match found_file(&found, check) {
                 Some(file) => file,
                 None => {
                     let key = favorite_file_key(&media.data_id, &digest.full_md5, thumbnail);
-                    let prepared = PreparedFavoriteUpload::prepare(raw, file_type, &key)?;
+                    let prepared = match target {
+                        ChatUploadTarget::Data => {
+                            let data_file = bytes
+                                .as_ref()
+                                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?
+                                .data
+                                .open()
+                                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                            PreparedFavoriteSource::from_file(
+                                data_file,
+                                digest.clone(),
+                                file_type,
+                                &key,
+                            )?
+                        }
+                        ChatUploadTarget::Thumb => {
+                            let raw = thumb.context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+                            PreparedFavoriteSource::from_bytes(raw, file_type, &key)?
+                        }
+                    };
                     call.fetch(self, account, |state| {
                         self.account_upstream(account)?
                             .favorites_upload(state, &prepared)

@@ -279,11 +279,6 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_details_incomplete",
     ),
     (
-        codes::FAVORITE_LARGE_UPLOAD_UNSUPPORTED,
-        501,
-        "favorite_large_upload_unsupported",
-    ),
-    (
         codes::FAVORITE_MEDIA_TOO_LARGE,
         413,
         "favorite_media_too_large",

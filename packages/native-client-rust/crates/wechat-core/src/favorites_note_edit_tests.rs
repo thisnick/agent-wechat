@@ -11,7 +11,7 @@ use wechat_protocol::{
         favorite_note_body_digest, favorite_note_html, parse_favorite_note, FavoriteAddReply,
         FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile, FavoriteEditReply,
         FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteItemChange, FavoriteObject,
-        FavoriteTagChange, FavoritesInfo, PreparedFavoriteUpload, ADD_MISSING_FILES,
+        FavoriteTagChange, FavoritesInfo, PreparedFavoriteSource, ADD_MISSING_FILES,
         EDIT_VERSION_CONFLICT,
     },
     protobuf as p,
@@ -373,7 +373,7 @@ impl crate::upstream::Upstream for Server {
     fn favorites_upload(
         &self,
         _: &mut AccountState,
-        prepared: &PreparedFavoriteUpload,
+        prepared: &PreparedFavoriteSource,
     ) -> Result<FavoriteCdnFile> {
         self.sent
             .lock()
