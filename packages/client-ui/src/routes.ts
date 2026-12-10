@@ -76,7 +76,7 @@ export const routeTable: readonly RouteEntry[] = [
     description: "The chat list of an account.",
   },
   {
-    pattern: "/{server}/{account}/chats/minimized",
+    pattern: "/{server}/{account}/minimized",
     name: "minimized-chats",
     description: "Folded chats inside Minimized Groups for one account.",
   },

@@ -34,7 +34,7 @@ test("addresses follow the published patterns", () => {
   assert.equal(formatRoute({ name: "accounts", server: "s" }), "#/s/accounts");
   assert.equal(formatRoute({ name: "login", server: "s", account: "a" }), "#/s/a/login");
   assert.equal(formatRoute({ name: "chats", server: "s", account: "a" }), "#/s/a/chats");
-  assert.equal(formatRoute({ name: "minimized-chats", server: "s", account: "a" }), "#/s/a/chats/minimized");
+  assert.equal(formatRoute({ name: "minimized-chats", server: "s", account: "a" }), "#/s/a/minimized");
   assert.equal(formatRoute({ name: "chat", server: "s", account: "a", thread: "t" }), "#/s/a/chats/t");
   assert.equal(formatRoute({ name: "message", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/message/m");
   assert.equal(formatRoute({ name: "media", server: "s", account: "a", thread: "t", message: "m" }), "#/s/a/chats/t/media/m");
@@ -61,6 +61,7 @@ test("an identifier named like a route word is still an identifier", () => {
   assert.deepEqual(parseRoute("#/servers/accounts"), { name: "accounts", server: "servers" });
   assert.deepEqual(parseRoute("#/s/accounts/chats"), { name: "chats", server: "s", account: "accounts" });
   assert.deepEqual(parseRoute("#/s/a/chats/info"), { name: "chat", server: "s", account: "a", thread: "info" });
+  assert.deepEqual(parseRoute("#/s/a/chats/minimized"), { name: "chat", server: "s", account: "a", thread: "minimized" });
   assert.deepEqual(parseRoute("#/s/a/chats/chats/info"), { name: "info", server: "s", account: "a", thread: "chats" });
 });
 
