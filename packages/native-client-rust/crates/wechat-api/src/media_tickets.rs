@@ -486,7 +486,7 @@ pub(crate) fn parse_media_ticket_route(
     {
         let raw_id = segments[2];
         let favorite_id: u32 = raw_id
-            .parse()
+            .parse::<u32>()
             .ok()
             .filter(|id| *id != 0 && id.to_string() == raw_id)?;
         let (ticket, variant) = parse_variant_ticket_query(query)?;
