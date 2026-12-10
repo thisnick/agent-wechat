@@ -34,6 +34,7 @@ import {
   Copy,
   Folder,
   FolderOutput,
+  Bookmark,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
@@ -103,6 +104,7 @@ export function Icon({ name }: { name: string }) {
       copy: Copy,
       folder: Folder,
       "folder-output": FolderOutput,
+      bookmark: Bookmark,
     } as Record<string, typeof MessageSquareX>
   )[name];
   if (component) {

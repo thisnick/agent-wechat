@@ -22,7 +22,7 @@ function threadLiveCall(threadId: string, callState: CallControllerState | null)
   return undefined;
 }
 
-/** The narrow navigation rail: chats, contacts, settings and the account button. */
+/** The narrow navigation rail: chats, contacts, favorites, settings and the account button. */
 export function ChatsRail({
   connection,
   state,
@@ -39,7 +39,7 @@ export function ChatsRail({
   state: SessionState;
   account: Account | undefined;
   here: { server: string; account: string };
-  section: "chats" | "contacts";
+  section: "chats" | "contacts" | "favorites";
   listRoute: Route;
   onOpenChats?: () => void;
   requests: ReturnType<typeof useContactRequests>;
@@ -69,6 +69,14 @@ export function ChatsRail({
             {requests.count}
           </span>
         )}
+      </button>
+      <button
+        type="button"
+        className={`nav-btn ${section === "favorites" ? "active" : ""}`}
+        aria-label={t("main.favorites")}
+        onClick={() => router.push({ name: "favorites", ...here })}
+      >
+        <Icon name="bookmark" />
       </button>
       <div className="rail-spacer" />
       <button className="nav-btn" aria-label={t("main.settings")} onClick={() => router.push({ name: "settings", ...here })}>

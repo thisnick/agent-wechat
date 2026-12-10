@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { NativeMessage } from "@agent-wechat/shared";
+import { isFavoritableMessage, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
+import { readableError } from "./session.ts";
 import { canRecall } from "./message-recall.ts";
 import { messagePresentation } from "./message-presentation.ts";
 import { useMediaViewer } from "./media-viewer-context.ts";
@@ -25,9 +26,11 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
   const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
+  const favoritable = isFavoritableMessage(message);
   const saveKey = useRef(crypto.randomUUID()),
-    saveBusy = useRef(false);
-  const [status, setStatus] = useState("");
+    saveBusy = useRef(false),
+    favoriteBusy = useRef(false);
+  const [status, setStatus] = useState<{ text: string; persistent?: boolean } | null>(null);
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -39,8 +42,8 @@ export function MessageActions({ message, connection }: { message: NativeMessage
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [open]);
   useEffect(() => {
-    if (!status) return;
-    const timer = setTimeout(() => setStatus(""), 2000);
+    if (!status || status.persistent) return;
+    const timer = setTimeout(() => setStatus(null), 2500);
     return () => clearTimeout(timer);
   }, [status]);
   if (forward?.selecting) return null;
@@ -52,7 +55,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
         )}
         {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
-        {(copyable || photo || sticker || selectable) && (
+        {(copyable || photo || sticker || selectable || favoritable) && (
           <details
             key="more"
             className="message-menu"
@@ -70,6 +73,31 @@ export function MessageActions({ message, connection }: { message: NativeMessage
               <Icon name="more" />
             </summary>
             <div className="message-menu-items">
+              {favoritable && (
+                <button
+                  key="favorite-message"
+                  type="button"
+                  onClick={() => {
+                    if (favoriteBusy.current) return;
+                    favoriteBusy.current = true;
+                    setStatus({ text: t("favorites.savingToFavorites"), persistent: true });
+                    void connection.session.client
+                      .addFavorite(message.accountId, { messageId: message.id })
+                      .then((result) => {
+                        if (result.outcome === "applied") setStatus({ text: t("favorites.savedToFavorites") });
+                        else if (result.outcome === "unconfirmed") setStatus({ text: t("favorites.saveUnconfirmedShort") });
+                        else setStatus({ text: t("favorites.saveRefused") });
+                      })
+                      .catch((error) => setStatus({ text: readableError(error) }))
+                      .finally(() => {
+                        favoriteBusy.current = false;
+                      });
+                    if (menu.current) menu.current.open = false;
+                  }}
+                >
+                  {t("favorites.favoriteAction")}
+                </button>
+              )}
               {selectable && (
                 <button
                   key="select-messages"
@@ -88,7 +116,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   onClick={() => {
                     if (saveBusy.current) return;
                     saveBusy.current = true;
-                    setStatus(t("stickers.saving"));
+                    setStatus({ text: t("stickers.saving"), persistent: true });
                     const client = connection.session.client,
                       account = message.accountId;
                     void (async () => {
@@ -108,9 +136,9 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                         account,
                         await client.addCustomSticker(account, { source: { kind: "message", messageId: message.id, assetId: asset.id } }, saveKey.current),
                       );
-                      setStatus(t("stickers.savedReceived"));
+                      setStatus({ text: t("stickers.savedReceived") });
                     })()
-                      .catch((error) => setStatus(error instanceof Error ? error.message : t("stickers.originalUnavailable")))
+                      .catch((error) => setStatus({ text: error instanceof Error ? error.message : t("stickers.originalUnavailable") }))
                       .finally(() => {
                         saveBusy.current = false;
                       });
@@ -126,8 +154,8 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   onClick={() => {
                     void navigator.clipboard
                       .writeText(message.body!)
-                      .then(() => setStatus(t("messageActions.copied")))
-                      .catch(() => setStatus(t("messageActions.couldnTCopyText")));
+                      .then(() => setStatus({ text: t("messageActions.copied") }))
+                      .catch(() => setStatus({ text: t("messageActions.couldnTCopyText") }));
                     if (menu.current) menu.current.open = false;
                   }}
                 >
@@ -151,7 +179,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
       </div>
       {status && (
         <small className="message-action-status" role="status">
-          {status}
+          {status.text}
         </small>
       )}
     </>

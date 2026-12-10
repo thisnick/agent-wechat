@@ -18,6 +18,9 @@ export type RouteName =
   | "contacts"
   | "contact-labels"
   | "friend-requests"
+  | "favorites"
+  | "favorite-new"
+  | "favorite"
   | "new-chat"
   | "settings";
 
@@ -34,6 +37,9 @@ export type Route =
   | { name: "contacts"; server: string; account: string }
   | { name: "contact-labels"; server: string; account: string }
   | { name: "friend-requests"; server: string; account: string }
+  | { name: "favorites"; server: string; account: string }
+  | { name: "favorite-new"; server: string; account: string }
+  | { name: "favorite"; server: string; account: string; favorite: string }
   | { name: "new-chat"; server: string; account: string }
   | { name: "settings"; server: string; account: string };
 
@@ -111,6 +117,21 @@ export const routeTable: readonly RouteEntry[] = [
     pattern: "/{server}/{account}/contacts",
     name: "contacts",
     description: "The contact list of an account.",
+  },
+  {
+    pattern: "/{server}/{account}/favorites",
+    name: "favorites",
+    description: "Saved favorites and tags for one account.",
+  },
+  {
+    pattern: "/{server}/{account}/favorites/new",
+    name: "favorite-new",
+    description: "The editor for creating a new favorite note or text snippet.",
+  },
+  {
+    pattern: "/{server}/{account}/favorites/{favorite}",
+    name: "favorite",
+    description: "One saved favorite with its details and tags.",
   },
   {
     pattern: "/{server}/{account}/new-chat",

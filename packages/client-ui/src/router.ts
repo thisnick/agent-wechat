@@ -3,6 +3,7 @@ import { formatRoute, parseRoute, type Route } from "./routes.ts";
 
 type Environment = Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">;
 type Entry = { from?: string } | null;
+export type NavigationGuard = (route: Route, proceed: () => void) => boolean;
 
 /**
  * The address bar as a small store. `push` adds a history entry, `replace`
@@ -12,11 +13,24 @@ type Entry = { from?: string } | null;
  */
 export function createRouter(win: Environment) {
   const listeners = new Set<() => void>();
+  const guards = new Set<NavigationGuard>();
   const notify = () => {
     for (const listener of [...listeners]) listener();
   };
   const hash = () => win.location.hash;
   const from = () => (win.history.state as Entry)?.from;
+  function guard(fn: NavigationGuard): () => void {
+    guards.add(fn);
+    return () => {
+      guards.delete(fn);
+    };
+  }
+  function blocked(route: Route, proceed: () => void): boolean {
+    for (const fn of [...guards]) {
+      if (fn(route, proceed)) return true;
+    }
+    return false;
+  }
   function subscribe(listener: () => void): () => void {
     if (!listeners.size) {
       win.addEventListener("hashchange", notify);
@@ -34,8 +48,13 @@ export function createRouter(win: Environment) {
   function push(route: Route): void {
     const next = formatRoute(route);
     if (next === hash()) return;
-    win.history.pushState({ from: hash() } satisfies Entry, "", next);
-    notify();
+    const commit = () => {
+      if (next === hash()) return;
+      win.history.pushState({ from: hash() } satisfies Entry, "", next);
+      notify();
+    };
+    if (blocked(route, commit)) return;
+    commit();
   }
   function replace(route: Route): void {
     const next = formatRoute(route);
@@ -55,7 +74,7 @@ export function createRouter(win: Environment) {
     if (from() !== undefined) win.history.back();
     else replace(fallback);
   }
-  return { subscribe, hash, push, replace, up, back };
+  return { subscribe, guard, hash, push, replace, up, back };
 }
 
 export type Router = ReturnType<typeof createRouter>;

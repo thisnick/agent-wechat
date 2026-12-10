@@ -137,3 +137,60 @@
     animation: none;
   }
 }
+
+.dismissible-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: #555459;
+  font-size: 12px;
+  line-height: 1.4;
+  max-width: 100%;
+}
+
+.dismissible-tip-icon {
+  flex-shrink: 0;
+  color: #6b6a6f;
+}
+
+.dismissible-tip-text {
+  min-width: 0;
+}
+
+.dismissible-tip-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: #6b6a6f;
+  flex-shrink: 0;
+}
+
+.dismissible-tip-close:hover {
+  background: #ececed;
+  color: var(--ink);
+}
+
+
+.dark .dismissible-tip {
+  background: #2b2b2d;
+  border-color: #3d3d40;
+  color: #c5c4c9;
+}
+
+.dark .dismissible-tip-icon,
+.dark .dismissible-tip-close {
+  color: #a3a2a7;
+}
+
+.dark .dismissible-tip-close:hover {
+  background: #3a3a3d;
+  color: #f0f0f2;
+}
+

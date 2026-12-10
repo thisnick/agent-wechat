@@ -16,6 +16,8 @@ const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 
 #[path = "contact_engine.rs"]
 mod contacts;
+#[path = "favorites_engine.rs"]
+mod favorites;
 #[path = "group_engine.rs"]
 mod groups;
 #[path = "media_engine.rs"]
@@ -90,6 +92,7 @@ impl Engine {
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
         contacts::openim::create(&db)?;
+        favorites::create(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -299,6 +302,9 @@ impl Engine {
             }
             Request::Media { session, request } => media::request(&mut db, &session, request),
             Request::Moments { session, request } => moments::request(&mut db, &session, request),
+            Request::Favorites { session, request } => {
+                favorites::request(&mut db, &session, request)
+            }
             Request::StartLogin {
                 account,
                 device,
@@ -690,11 +696,17 @@ impl Engine {
                 } else {
                     false
                 };
+                let favorites = if !notified && !moments && !openim {
+                    favorites::take_notice(&db, &session.account)?
+                } else {
+                    false
+                };
                 Ok(serde_json::to_value(PollReply {
                     sequence,
                     notified,
                     moments,
                     openim,
+                    favorites,
                 })?)
             }
         }
@@ -747,6 +759,9 @@ impl Engine {
                 up_to,
                 notify,
             } => return moments::remote_notices_read(&mut db, &account, up_to, notify),
+            Control::SeedFavorites { account, notify } => {
+                return favorites::seed_favorites(&mut db, &account, notify);
+            }
             Control::GroupFault { account, fault } => {
                 seed(&mut db, &account)?;
                 db.execute(

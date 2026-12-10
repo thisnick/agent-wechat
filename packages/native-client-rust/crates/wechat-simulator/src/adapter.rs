@@ -10,8 +10,8 @@ use std::{
 use wechat_core::moments_upstream::{MomentsReply, MomentsRequest};
 use wechat_core::upstream::{LoginChallenge, PushConnection, Upstream, UpstreamKind};
 use wechat_protocol::{
-    moments,
-    push::{Notification, SYNC_NOTIFY_COMMAND},
+    favorites, moments,
+    push::{Notification, FAVORITES_NOTIFY_COMMAND, SYNC_NOTIFY_COMMAND},
     wire::{Heartbeat, SyncBatch, TextSendResult},
     AccountState, DeviceProfile, LoginStatus, NativeOptions,
 };
@@ -257,6 +257,149 @@ impl Upstream for SimulatorUpstream {
     }
     fn answers_openim(&self) -> bool {
         true
+    }
+    fn answers_favorites(&self) -> bool {
+        true
+    }
+    fn favorites_info(&self, state: &mut AccountState) -> Result<favorites::FavoritesInfo> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Info,
+        })
+    }
+    fn favorites_sync_page(
+        &self,
+        state: &mut AccountState,
+        selector: favorites::FavoriteSyncSelector,
+        key: &[u8],
+        scene: favorites::FavoriteSyncScene,
+    ) -> Result<favorites::FavoriteSyncPage> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::SyncPage {
+                selector,
+                key: key.to_vec(),
+                scene,
+            },
+        })
+    }
+    fn favorites_batch_get(
+        &self,
+        state: &mut AccountState,
+        ids: &[u32],
+    ) -> Result<favorites::FavoriteBatch> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::BatchGet { ids: ids.to_vec() },
+        })
+    }
+    fn favorites_delete(
+        &self,
+        state: &mut AccountState,
+        ids: &[u32],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Delete { ids: ids.to_vec() },
+        })
+    }
+    fn favorites_bind_tags(
+        &self,
+        state: &mut AccountState,
+        bindings: &[favorites::FavoriteTagBinding],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::BindTags {
+                bindings: bindings.to_vec(),
+            },
+        })
+    }
+    fn favorites_rename_tags(
+        &self,
+        state: &mut AccountState,
+        renames: &[favorites::FavoriteTagRename],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::RenameTags {
+                renames: renames.to_vec(),
+            },
+        })
+    }
+    fn favorites_delete_tags(
+        &self,
+        state: &mut AccountState,
+        ids: &[u32],
+    ) -> Result<favorites::FavoriteChangeReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::DeleteTags { ids: ids.to_vec() },
+        })
+    }
+    fn favorites_add(
+        &self,
+        state: &mut AccountState,
+        request: &favorites::FavoriteAddRequest,
+    ) -> Result<favorites::FavoriteAddReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Add {
+                request: request.clone(),
+            },
+        })
+    }
+    fn favorites_check_fast_upload(
+        &self,
+        state: &mut AccountState,
+        checks: &[favorites::FavoriteFastUploadCheck],
+    ) -> Result<Vec<favorites::FavoriteFastUploadResult>> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::CheckFastUpload {
+                checks: checks.to_vec(),
+            },
+        })
+    }
+    fn favorites_upload(
+        &self,
+        state: &mut AccountState,
+        prepared: &favorites::PreparedFavoriteUpload,
+    ) -> Result<favorites::FavoriteCdnFile> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Upload {
+                file_type: prepared.file_type,
+                file_key: prepared.file_key.clone(),
+                aes_key_hex: prepared.key_hex(),
+                digest: prepared.digest.clone(),
+            },
+        })
+    }
+    fn favorites_touch(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        update_time: u32,
+    ) -> Result<favorites::FavoriteTouchReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Touch { id, update_time },
+        })
+    }
+    fn favorites_edit(
+        &self,
+        state: &mut AccountState,
+        id: u32,
+        xml: &str,
+    ) -> Result<favorites::FavoriteEditReply> {
+        self.rpc(&Request::Favorites {
+            session: self.session(state)?,
+            request: FavoritesRpc::Edit {
+                id,
+                xml: xml.to_owned(),
+            },
+        })
     }
     /// The sync, one post, likes, comments, unlikes and comment deletions,
     /// publishing and deleting the account's own posts, and feed and album
@@ -712,6 +855,12 @@ impl PushConnection for SimulatorPush {
             return Ok(Some(Notification {
                 command: SYNC_NOTIFY_COMMAND,
                 selector,
+            }));
+        }
+        if reply.favorites {
+            return Ok(Some(Notification {
+                command: FAVORITES_NOTIFY_COMMAND,
+                selector: 0,
             }));
         }
         std::thread::sleep(timeout.min(Duration::from_millis(100)));
