@@ -344,6 +344,9 @@
   min-width: 0;
   min-height: 0;
   background: #141517;
+}
+
+.streaming-video-wrap.is-resolving {
   overflow: hidden;
 }
 

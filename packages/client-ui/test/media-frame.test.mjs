@@ -776,7 +776,13 @@ function fireReactProp(node, propName, event = {}) {
   const propsKey = Object.keys(node).find((key) => key.startsWith("__reactProps$"));
   const handler = propsKey ? node[propsKey]?.[propName] : undefined;
   assert.equal(typeof handler, "function", `expected React ${propName} handler on node`);
-  handler({ currentTarget: node, target: node, ...event });
+  handler({
+    currentTarget: node,
+    target: node,
+    preventDefault() {},
+    stopPropagation() {},
+    ...event,
+  });
 }
 
 test("StreamingVideo auto-recovers once on ticketed playback error restoring currentTime and play state, without looping", async () => {
@@ -807,71 +813,316 @@ test("StreamingVideo auto-recovers once on ticketed playback error restoring cur
       isDesktop: false,
     }),
   );
-  const firstVideo = findByTag(view.container, "video")[0];
-  assert.equal(firstVideo.getAttribute("src"), "https://hub.example:6174/v1/accounts/acc1/media/vid_1/content?ticket=tk_1");
+  try {
+    const firstVideo = findByTag(view.container, "video")[0];
+    assert.equal(firstVideo.getAttribute("src"), "https://hub.example:6174/v1/accounts/acc1/media/vid_1/content?ticket=tk_1");
 
-  // Simulate playing at 42.5s at 1.25x speed, then hitting an expired-ticket 401 playback error.
-  firstVideo.currentTime = 42.5;
-  firstVideo.playbackRate = 1.25;
-  await view.flush(async () => {
-    fireReactProp(firstVideo, "onPlay");
-    fireReactProp(firstVideo, "onTimeUpdate");
-    fireReactProp(firstVideo, "onRateChange");
-    fireReactProp(firstVideo, "onError");
-  });
+    // Simulate playing at 42.5s at 1.25x speed, then hitting an expired-ticket 401 playback error.
+    firstVideo.currentTime = 42.5;
+    firstVideo.playbackRate = 1.25;
+    await view.flush(async () => {
+      fireReactProp(firstVideo, "onPlay");
+      fireReactProp(firstVideo, "onTimeUpdate");
+      fireReactProp(firstVideo, "onRateChange");
+      fireReactProp(firstVideo, "onError");
+    });
 
-  // StreamingVideo automatically minted tk_2 instead of showing the error screen.
-  assert.equal(ticketNum, 2);
-  const recoveredVideo = findByTag(view.container, "video")[0];
-  assert.ok(recoveredVideo, "recovered video element should mount with fresh ticket");
-  assert.equal(recoveredVideo.getAttribute("src"), "https://hub.example:6174/v1/accounts/acc1/media/vid_1/content?ticket=tk_2");
+    // StreamingVideo automatically minted tk_2 instead of showing the error screen.
+    assert.equal(ticketNum, 2);
+    const recoveredVideo = findByTag(view.container, "video")[0];
+    assert.ok(recoveredVideo, "recovered video element should mount with fresh ticket");
+    assert.equal(recoveredVideo.getAttribute("src"), "https://hub.example:6174/v1/accounts/acc1/media/vid_1/content?ticket=tk_2");
 
-  let playCalls = 0;
-  recoveredVideo.duration = 120;
-  recoveredVideo.currentTime = 0;
-  recoveredVideo.playbackRate = 1;
-  recoveredVideo.play = async () => {
-    playCalls += 1;
+    let playCalls = 0;
+    recoveredVideo.duration = 120;
+    recoveredVideo.currentTime = 0;
+    recoveredVideo.playbackRate = 1;
+    recoveredVideo.play = async () => {
+      playCalls += 1;
+    };
+    await view.flush(async () => {
+      fireReactProp(recoveredVideo, "onLoadedMetadata");
+    });
+    assert.equal(recoveredVideo.currentTime, 42.5);
+    assert.equal(recoveredVideo.playbackRate, 1.25);
+    assert.equal(playCalls, 1);
+
+    // If the restored seek itself fails before `onSeeked` completes (e.g. mid-stream 502 / corrupt segment),
+    // do NOT auto-recover infinitely: surface the Retry button directly.
+    await view.flush(async () => {
+      fireReactProp(recoveredVideo, "onError");
+    });
+    assert.equal(ticketNum, 2);
+    assert.equal(findByTag(view.container, "video").length, 0);
+    assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
+
+    // Manual Retry clears the counter and mints tk_3; once `onSeeked` succeeds, a future expiry can auto-recover again.
+    const retryBtn = findByClass(view.container, "media-frame-retry")[0];
+    await view.flush(async () => {
+      fireReactProp(retryBtn, "onClick");
+    });
+    assert.equal(ticketNum, 3);
+    const thirdVideo = findByTag(view.container, "video")[0];
+    thirdVideo.duration = 120;
+    thirdVideo.play = async () => {};
+    await view.flush(async () => {
+      fireReactProp(thirdVideo, "onLoadedMetadata");
+      fireReactProp(thirdVideo, "onSeeked");
+    });
+    await view.flush(async () => {
+      fireReactProp(thirdVideo, "onError");
+    });
+    assert.equal(ticketNum, 4);
+    const fourthVideo = findByTag(view.container, "video")[0];
+    await view.flush(async () => {
+      fireReactProp(fourthVideo, "onError");
+    });
+    assert.equal(ticketNum, 4);
+    assert.equal(findByTag(view.container, "video").length, 0);
+    assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("MediaLightbox renders videos without TransformWrapper or showModal and exits fullscreen before closing on Escape/CloseWatcher", async () => {
+  const doc = ensureFakeDom();
+  installDomExtras(doc);
+  const { MediaLightbox } = await import("../src/media-lightbox.tsx");
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const prevDocAdd = doc.addEventListener;
+  const prevDocRemove = doc.removeEventListener;
+  const prevWinAdd = globalThis.window.addEventListener;
+  const prevWinRemove = globalThis.window.removeEventListener;
+  const prevCloseWatcher = globalThis.window.CloseWatcher;
+  const prevExitFs = doc.exitFullscreen;
+
+  const addTo = (map, type, fn) => {
+    if (!map.has(type)) map.set(type, new Set());
+    map.get(type).add(fn);
   };
-  await view.flush(async () => {
-    fireReactProp(recoveredVideo, "onLoadedMetadata");
-  });
-  assert.equal(recoveredVideo.currentTime, 42.5);
-  assert.equal(recoveredVideo.playbackRate, 1.25);
-  assert.equal(playCalls, 1);
+  const removeFrom = (map, type, fn) => {
+    map.get(type)?.delete(fn);
+  };
+  doc.addEventListener = (type, fn) => addTo(docListeners, type, fn);
+  doc.removeEventListener = (type, fn) => removeFrom(docListeners, type, fn);
+  globalThis.window.addEventListener = (type, fn) => addTo(winListeners, type, fn);
+  globalThis.window.removeEventListener = (type, fn) => removeFrom(winListeners, type, fn);
 
-  // If the restored seek itself fails before `onSeeked` completes (e.g. mid-stream 502 / corrupt segment),
-  // do NOT auto-recover infinitely: surface the Retry button directly.
-  await view.flush(async () => {
-    fireReactProp(recoveredVideo, "onError");
-  });
-  assert.equal(ticketNum, 2);
-  assert.equal(findByTag(view.container, "video").length, 0);
-  assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
+  const watchers = [];
+  globalThis.window.CloseWatcher = class FakeCloseWatcher {
+    constructor() {
+      this.handlers = new Set();
+      this.destroyed = false;
+      watchers.push(this);
+    }
+    addEventListener(type, fn) {
+      if (type === "close") this.handlers.add(fn);
+    }
+    fireClose() {
+      if (this.destroyed) return;
+      for (const fn of [...this.handlers]) fn({});
+    }
+    destroy() {
+      this.destroyed = true;
+      this.handlers.clear();
+    }
+  };
 
-  // Manual Retry clears the counter and mints tk_3; once `onSeeked` succeeds, a future expiry can auto-recover again.
-  const retryBtn = findByClass(view.container, "media-frame-retry")[0];
-  await view.flush(async () => {
-    fireReactProp(retryBtn, "onClick");
-  });
-  assert.equal(ticketNum, 3);
-  const thirdVideo = findByTag(view.container, "video")[0];
-  thirdVideo.duration = 120;
-  thirdVideo.play = async () => {};
-  await view.flush(async () => {
-    fireReactProp(thirdVideo, "onLoadedMetadata");
-    fireReactProp(thirdVideo, "onSeeked");
-  });
-  await view.flush(async () => {
-    fireReactProp(thirdVideo, "onError");
-  });
-  assert.equal(ticketNum, 4);
-  const fourthVideo = findByTag(view.container, "video")[0];
-  await view.flush(async () => {
-    fireReactProp(fourthVideo, "onError");
-  });
-  assert.equal(ticketNum, 4);
-  assert.equal(findByTag(view.container, "video").length, 0);
-  assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
-  await view.unmount();
+  let closeCalls = 0;
+  let exitFsCalls = 0;
+  let showModalCalls = 0;
+  const baseCreateElement = doc.createElement;
+  doc.createElement = (tag) => {
+    const node = baseCreateElement(tag);
+    if (tag.toLowerCase() === "dialog") {
+      node.showModal = () => {
+        showModalCalls += 1;
+      };
+      node.focus = () => {};
+    }
+    return node;
+  };
+  doc.exitFullscreen = async () => {
+    exitFsCalls += 1;
+    doc.fullscreenElement = null;
+    for (const fn of [...(docListeners.get("fullscreenchange") ?? [])]) fn({});
+  };
+
+  const view = await renderTree(
+    createElement(MediaLightbox, {
+      open: true,
+      items: [{ id: "vid1", kind: "video" }],
+      index: 0,
+      getKey: (item) => item.id,
+      isImage: () => false,
+      getItemLabel: () => "Video 1",
+      headerInfo: createElement("strong", null, "Test Video"),
+      renderStage: () => createElement("video", { id: "stage-vid", controls: true }),
+      renderThumbnail: () => null,
+      canPrevious: false,
+      canNext: false,
+      onMove: () => {},
+      onSelect: () => {},
+      onClose: () => {
+        closeCalls += 1;
+      },
+    }),
+  );
+
+  try {
+    assert.equal(showModalCalls, 0, "MediaLightbox must not call showModal() so fullscreen video never hits modal inert top-layer conflicts");
+    const dialogs = findByTag(doc.body, "dialog");
+    assert.equal(dialogs.length, 1);
+    assert.equal(findByClass(dialogs[0], "photo-video-stage").length, 1, "video uses plain untransformed .photo-video-stage");
+    assert.equal(findByClass(dialogs[0], "photo-transform").length, 0, "video must not mount react-zoom-pan-pinch TransformComponent");
+    assert.equal(findByClass(dialogs[0], "photo-viewer-body").filter((n) => String(n.getAttribute("class") ?? "").includes("is-video")).length, 1);
+
+    // Simulate entering native video fullscreen: first Back/CloseWatcher signal exits fullscreen ONLY (does not close lightbox).
+    const vid = findByTag(dialogs[0], "video")[0];
+    doc.fullscreenElement = vid;
+    for (const fn of [...(docListeners.get("fullscreenchange") ?? [])]) fn({});
+    const activeWatcher = watchers.find((w) => !w.destroyed);
+    assert.ok(activeWatcher, "CloseWatcher should be armed");
+    await view.flush(async () => {
+      activeWatcher.fireClose();
+    });
+    assert.equal(exitFsCalls, 1, "CloseWatcher exits native fullscreen first");
+    assert.equal(closeCalls, 0, "lightbox stays open when exiting native fullscreen");
+
+    // A fresh watcher is re-armed for the next Back/Escape once outside fullscreen.
+    const nextWatcher = watchers.find((w) => !w.destroyed);
+    assert.ok(nextWatcher && nextWatcher !== activeWatcher, "fresh CloseWatcher should re-arm after fullscreen exit");
+  } finally {
+    await view.unmount();
+    doc.fullscreenElement = null;
+    doc.createElement = baseCreateElement;
+    doc.addEventListener = prevDocAdd;
+    doc.removeEventListener = prevDocRemove;
+    doc.exitFullscreen = prevExitFs;
+    globalThis.window.addEventListener = prevWinAdd;
+    globalThis.window.removeEventListener = prevWinRemove;
+    globalThis.window.CloseWatcher = prevCloseWatcher;
+  }
+});
+
+function DismissableLayerHarness({ useDismissableLayer, open, isInside, onDismiss }) {
+  useDismissableLayer(open, { isInside, onDismiss });
+  return null;
+}
+
+test("useDismissableLayer closes app menus on capture pointerdown outside, Escape, fullscreenchange, popstate, and CloseWatcher", async () => {
+  const doc = ensureFakeDom();
+  installDomExtras(doc);
+  const { useDismissableLayer } = await import("../src/use-dismissable-layer.ts");
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const prevDocAdd = doc.addEventListener;
+  const prevDocRemove = doc.removeEventListener;
+  const prevWinAdd = globalThis.window.addEventListener;
+  const prevWinRemove = globalThis.window.removeEventListener;
+  const prevCloseWatcher = globalThis.window.CloseWatcher;
+
+  doc.addEventListener = (type, fn, capture) => {
+    const key = `${type}:${Boolean(capture)}`;
+    if (!docListeners.has(key)) docListeners.set(key, new Set());
+    docListeners.get(key).add(fn);
+  };
+  doc.removeEventListener = (type, fn, capture) => {
+    docListeners.get(`${type}:${Boolean(capture)}`)?.delete(fn);
+  };
+  globalThis.window.addEventListener = (type, fn) => {
+    if (!winListeners.has(type)) winListeners.set(type, new Set());
+    winListeners.get(type).add(fn);
+  };
+  globalThis.window.removeEventListener = (type, fn) => {
+    winListeners.get(type)?.delete(fn);
+  };
+
+  let latestWatcher = null;
+  globalThis.window.CloseWatcher = class FakeLayerWatcher {
+    constructor() {
+      this.handlers = new Set();
+      latestWatcher = this;
+    }
+    addEventListener(type, fn) {
+      if (type === "close") this.handlers.add(fn);
+    }
+    fireClose() {
+      for (const fn of [...this.handlers]) fn({});
+    }
+    destroy() {
+      this.handlers.clear();
+    }
+  };
+
+  const insideNode = doc.createElement("div");
+  const outsideNode = doc.createElement("video");
+  let dismissCount = 0;
+  const harnessProps = {
+    useDismissableLayer,
+    open: true,
+    isInside: (target) => target === insideNode,
+    onDismiss: () => {
+      dismissCount += 1;
+    },
+  };
+
+  try {
+    // 1. Capture-phase pointerdown outside dismisses (even on <video>); inside does not.
+    let v = await renderTree(createElement(DismissableLayerHarness, harnessProps));
+    for (const fn of [...(docListeners.get("pointerdown:true") ?? [])]) fn({ target: insideNode });
+    assert.equal(dismissCount, 0);
+    for (const fn of [...(docListeners.get("pointerdown:true") ?? [])]) fn({ target: outsideNode });
+    assert.equal(dismissCount, 1);
+    await v.unmount();
+
+    // 2. fullscreenchange dismisses any open app menu.
+    v = await renderTree(createElement(DismissableLayerHarness, harnessProps));
+    for (const fn of [...(docListeners.get("fullscreenchange:false") ?? [])]) fn({});
+    assert.equal(dismissCount, 2);
+    await v.unmount();
+
+    // 3. popstate (Android Back history navigation) dismisses.
+    v = await renderTree(createElement(DismissableLayerHarness, harnessProps));
+    for (const fn of [...(winListeners.get("popstate") ?? [])]) fn({});
+    assert.equal(dismissCount, 3);
+    await v.unmount();
+
+    // 4. CloseWatcher (Android Back) dismisses cleanly.
+    v = await renderTree(createElement(DismissableLayerHarness, harnessProps));
+    assert.ok(latestWatcher);
+    latestWatcher.fireClose();
+    assert.equal(dismissCount, 4);
+    await v.unmount();
+
+    // 5. Capture-phase Escape stops propagation and dismisses.
+    v = await renderTree(createElement(DismissableLayerHarness, harnessProps));
+    let stopped = false;
+    let prevented = false;
+    for (const fn of [...(docListeners.get("keydown:true") ?? [])]) {
+      fn({
+        key: "Escape",
+        stopPropagation() {
+          stopped = true;
+        },
+        preventDefault() {
+          prevented = true;
+        },
+      });
+    }
+    assert.equal(stopped, true);
+    assert.equal(prevented, true);
+    assert.equal(dismissCount, 5);
+    await v.unmount();
+  } finally {
+    doc.addEventListener = prevDocAdd;
+    doc.removeEventListener = prevDocRemove;
+    globalThis.window.addEventListener = prevWinAdd;
+    globalThis.window.removeEventListener = prevWinRemove;
+    globalThis.window.CloseWatcher = prevCloseWatcher;
+  }
 });

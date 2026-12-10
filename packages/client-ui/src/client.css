@@ -1295,6 +1295,7 @@ input:focus-visible {
 .photo-viewer {
   position: fixed;
   inset: 0;
+  z-index: 2500;
   width: 100vw;
   height: 100dvh;
   max-width: none;
@@ -1311,6 +1312,9 @@ input:focus-visible {
   --ink: #eee;
   --muted: #b4b7b2;
   --bubble: #2c2e2c;
+}
+.photo-viewer:focus {
+  outline: none;
 }
 .photo-viewer::backdrop {
   background: #171817e6;
@@ -1339,6 +1343,9 @@ input:focus-visible {
   min-height: 0;
   width: 100%;
   overflow: hidden;
+}
+.photo-viewer-body.is-video {
+  overflow: visible;
 }
 .photo-viewer-body > .icon-btn {
   position: absolute;
@@ -1733,6 +1740,14 @@ input:focus-visible {
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+.photo-stage.photo-video-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
 }
 .photo-stage {
   touch-action: pan-y;

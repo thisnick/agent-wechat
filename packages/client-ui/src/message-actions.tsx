@@ -16,6 +16,7 @@ import { prefillFromMessage } from "./moments/moment-composer-state.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
+import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import { waitStickerJob } from "./stickers.tsx";
 
 export function MessageActions({ message, connection }: { message: NativeMessage; connection: Connection }) {
@@ -37,14 +38,18 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const [status, setStatus] = useState<{ text: string; persistent?: boolean } | null>(null);
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const dismiss = (event: PointerEvent) => {
-      if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
-    };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, [open]);
+  useDismissableLayer(open, {
+    isInside: (target) => Boolean(menu.current?.contains(target)),
+    onDismiss: () => {
+      if (menu.current) menu.current.open = false;
+    },
+    onEscapeDismiss: () => {
+      if (menu.current) {
+        menu.current.open = false;
+        menu.current.querySelector("summary")?.focus();
+      }
+    },
+  });
   useEffect(() => {
     if (!status || status.persistent) return;
     const timer = setTimeout(() => setStatus(null), 2500);

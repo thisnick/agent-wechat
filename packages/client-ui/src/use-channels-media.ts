@@ -154,9 +154,7 @@ function useMessageChannelsAdapter(source: Extract<ChannelsMediaSource, { kind: 
       !thumbWorking &&
       (thumbnail.state === "failed" || thumbnail.state === "expired" || thumbnail.state === "cancelled"),
   );
-  const failed = Boolean(
-    source && !coverUrl && (Boolean(media.error) || Boolean(brokenUrl && rawUrl === brokenUrl) || previewFailed || thumbAssetFailed),
-  );
+  const failed = Boolean(source && !coverUrl && (Boolean(media.error) || Boolean(brokenUrl && rawUrl === brokenUrl) || previewFailed || thumbAssetFailed));
   const loading = Boolean(
     source &&
       visible &&

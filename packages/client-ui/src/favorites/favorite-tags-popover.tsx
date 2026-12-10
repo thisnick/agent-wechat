@@ -4,6 +4,7 @@ import { Check, Plus, Tag } from "lucide-react";
 import type { Favorite, FavoriteSummary, FavoriteTag, FavoriteTagName } from "@agent-wechat/shared";
 import { t } from "../i18n.ts";
 import { readableError } from "../session.ts";
+import { useDismissableLayer } from "../use-dismissable-layer.ts";
 import { TAG_MAX_CHARS, favoriteDisplayTitle, validateFavoriteTagName } from "./favorites-helpers.ts";
 import "./favorite-detail.css";
 
@@ -39,24 +40,13 @@ export function AddTagPopover({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    inputRef.current?.focus();
-    const onPointerDown = (event: PointerEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
+    if (open) inputRef.current?.focus();
   }, [open]);
+
+  useDismissableLayer(open, {
+    isInside: (target) => Boolean(wrapperRef.current?.contains(target)),
+    onDismiss: () => setOpen(false),
+  });
 
   const appliedIds = new Set(favorite.tags.map((tag) => tag.id));
   const query = value.trim().toLowerCase();

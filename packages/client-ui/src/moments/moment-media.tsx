@@ -226,7 +226,7 @@ export function MomentVideoPlayer({
   const ratio = positiveAspectRatio(item.width, item.height);
 
   return (
-    <div ref={element} className="moments-video" style={{ aspectRatio: String(ratio ?? 16 / 9) }}>
+    <div ref={element} className={`moments-video${playing ? " is-playing" : ""}`} style={{ aspectRatio: String(ratio ?? 16 / 9) }}>
       {playing ? (
         <>
           <StreamingVideo

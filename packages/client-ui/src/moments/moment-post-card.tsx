@@ -14,6 +14,7 @@ import {
   suggestMediaFilename,
 } from "../media-download.ts";
 import type { Account } from "../session.ts";
+import { useDismissableLayer } from "../use-dismissable-layer.ts";
 import type { MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { MomentCommentBar, MomentCommentPreview, MomentCommentThread } from "./moment-comments.tsx";
 import { MomentDeleteDialog } from "./moment-delete-dialog.tsx";
@@ -80,21 +81,10 @@ export function MomentPostCard({
     };
   }, []);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
+  useDismissableLayer(menuOpen, {
+    isInside: (target) => Boolean(menuRef.current?.contains(target)),
+    onDismiss: () => setMenuOpen(false),
+  });
 
   const authorName = resolveMomentAuthor(post.author, post.authorName, contacts, account);
   const timeText = mode === "detail" ? formatMomentDetailTime(post.createdAt) : formatMomentTime(post.createdAt);

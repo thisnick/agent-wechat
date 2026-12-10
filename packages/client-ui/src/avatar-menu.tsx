@@ -4,6 +4,7 @@ import type { NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { readableError } from "./session.ts";
+import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import "./pat.css";
 
 /**
@@ -39,17 +40,17 @@ export function AvatarMenu({
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const [status, setStatus] = useState<{ text: string; x: number; y: number } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
+  useDismissableLayer(Boolean(point), {
+    isInside: (target) => Boolean(menu.current?.contains(target)),
+    onDismiss: () => setPoint(null),
+  });
   useLayoutEffect(() => {
     if (!point) return;
     menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const dismiss = (event: Event) => {
-      if (event.type !== "pointerdown" || !menu.current?.contains(event.target as Node)) setPoint(null);
-    };
-    document.addEventListener("pointerdown", dismiss);
+    const dismiss = () => setPoint(null);
     window.addEventListener("resize", dismiss);
     document.addEventListener("scroll", dismiss, true);
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
       window.removeEventListener("resize", dismiss);
       document.removeEventListener("scroll", dismiss, true);
     };

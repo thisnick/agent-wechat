@@ -11,6 +11,7 @@ import {
   type PopoverViewport,
 } from "./info-popover-state.ts";
 import { Icon } from "./ui.tsx";
+import { getCloseWatcherConstructor } from "./use-dismissable-layer.ts";
 import "./info-popover.css";
 
 export type InfoPopoverHandle = {
@@ -138,15 +139,36 @@ function useOpenPopoverListeners(
       positionPanel();
     };
     const visualViewport = window.visualViewport;
+    let closed = false;
+    const dismissOnce = () => {
+      if (closed) return;
+      closed = true;
+      dismiss();
+    };
+    let watcher: { addEventListener: (type: "close" | "cancel", listener: (event: Event) => void) => void; destroy: () => void } | null = null;
+    const CloseWatcherCtor = getCloseWatcherConstructor();
+    if (CloseWatcherCtor) {
+      try {
+        watcher = new CloseWatcherCtor();
+        watcher.addEventListener("close", dismissOnce);
+      } catch {
+        watcher = null;
+      }
+    }
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("fullscreenchange", dismissOnce);
+    window.addEventListener("popstate", dismissOnce);
     document.addEventListener("scroll", repositionOrDismiss, true);
     window.addEventListener("resize", repositionOrDismiss);
     visualViewport?.addEventListener("resize", repositionOrDismiss);
     visualViewport?.addEventListener("scroll", repositionOrDismiss);
     return () => {
+      watcher?.destroy();
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("fullscreenchange", dismissOnce);
+      window.removeEventListener("popstate", dismissOnce);
       document.removeEventListener("scroll", repositionOrDismiss, true);
       window.removeEventListener("resize", repositionOrDismiss);
       visualViewport?.removeEventListener("resize", repositionOrDismiss);

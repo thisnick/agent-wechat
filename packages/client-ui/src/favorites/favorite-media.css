@@ -139,7 +139,6 @@
 
 .fav-video-card {
   border-radius: 12px;
-  overflow: hidden;
   border: 1px solid var(--line);
   background: var(--canvas);
 }
@@ -150,6 +149,10 @@
   aspect-ratio: 16 / 9;
   width: 100%;
   background: #141417;
+  border-radius: 11px 11px 0 0;
+}
+
+.fav-video-poster-stage {
   overflow: hidden;
 }
 
@@ -158,6 +161,7 @@
   height: 100%;
   display: block;
   background: #000000;
+  border-radius: 11px 11px 0 0;
 }
 
 .fav-video-poster-frame {
@@ -260,6 +264,7 @@
   padding: 10px 12px;
   border-top: 1px solid var(--line);
   background: var(--surface);
+  border-radius: 0 0 11px 11px;
 }
 
 .fav-video-meta {

@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Share2, Star } from "lucide-react";
 import type { Connection } from "./connection.ts";
 import { currentLanguage, t } from "./i18n.ts";
@@ -5,6 +6,7 @@ import { HubAvatar } from "./avatars.tsx";
 import { MessageCardAvatar } from "./message-summary.tsx";
 import type { ShareCardTarget } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
+import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import type { EditField } from "./contact-editor.ts";
 import type { RequestSelection } from "./contact-requests.tsx";
 import { SaveStatus } from "./contact-save-status.tsx";
@@ -45,6 +47,21 @@ export function ContactCard({
 }) {
   const state = useContactCardState({ connection, account, selection, changed, review });
   const { editor, receipt, removal, request, discovery, card, cardSummary, cardIsSelf, cardRecipientRef, friendId, contact } = state;
+  const moreMenuRef = useRef<HTMLDetailsElement>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  useDismissableLayer(moreMenuOpen, {
+    isInside: (target) => Boolean(moreMenuRef.current?.contains(target)),
+    onDismiss: () => {
+      if (moreMenuRef.current) moreMenuRef.current.open = false;
+    },
+    onEscapeDismiss: () => {
+      if (moreMenuRef.current) {
+        moreMenuRef.current.open = false;
+        moreMenuRef.current.querySelector("summary")?.focus();
+      }
+    },
+  });
 
   onFlushRef?.(editor.flush);
 
@@ -111,7 +128,7 @@ export function ContactCard({
           </button>
         )}
         {!removal && (request || friendId) && (
-          <details className="contact-more">
+          <details ref={moreMenuRef} className="contact-more" onToggle={(event) => setMoreMenuOpen(event.currentTarget.open)}>
             <summary aria-label={t("contactsUi.moreActions")}>
               <Icon name="more" />
             </summary>

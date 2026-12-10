@@ -8,6 +8,7 @@ import { FoldFeedback } from "./thread-folding.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { threadPreview } from "./thread-preview.ts";
 import { Icon } from "./ui.tsx";
+import { useDismissableLayer } from "./use-dismissable-layer.ts";
 
 export function ConversationRow({
   connection,
@@ -74,22 +75,22 @@ export function ConversationRow({
     setOpen(false);
     if (restore) (trigger.current?.disabled ? frame.current?.querySelector<HTMLButtonElement>(".chat-row") : trigger.current)?.focus({ preventScroll: true });
   };
+  useDismissableLayer(open, {
+    isInside: (target) => Boolean(menu.current?.contains(target) || trigger.current?.contains(target)),
+    onDismiss: () => close(false),
+    onEscapeDismiss: () => close(true),
+  });
   useLayoutEffect(() => {
     if (!open) return;
     const items = menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)');
     (items?.[0] ?? menu.current)?.focus();
-    const dismiss = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) close();
-    };
     const scrolled = (event: Event) => {
       const target = event.target;
       if (event.type === "resize" || target === document || (target instanceof Element && frame.current && target.contains(frame.current))) close(true);
     };
-    document.addEventListener("pointerdown", dismiss);
     window.addEventListener("resize", scrolled);
     document.addEventListener("scroll", scrolled, true);
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
       window.removeEventListener("resize", scrolled);
       document.removeEventListener("scroll", scrolled, true);
     };
@@ -101,6 +102,8 @@ export function ConversationRow({
       if (
         event.type === "resize" ||
         event.type === "pointerdown" ||
+        event.type === "fullscreenchange" ||
+        event.type === "popstate" ||
         target === document ||
         (target instanceof Element && frame.current && target.contains(frame.current))
       )
@@ -109,13 +112,17 @@ export function ConversationRow({
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") hideInfo();
     };
-    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("keydown", escape);
+    document.addEventListener("fullscreenchange", dismiss);
+    window.addEventListener("popstate", dismiss);
     document.addEventListener("scroll", dismiss, true);
     window.addEventListener("resize", dismiss);
     return () => {
-      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("keydown", escape);
+      document.removeEventListener("fullscreenchange", dismiss);
+      window.removeEventListener("popstate", dismiss);
       document.removeEventListener("scroll", dismiss, true);
       window.removeEventListener("resize", dismiss);
     };

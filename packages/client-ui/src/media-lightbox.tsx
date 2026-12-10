@@ -12,6 +12,7 @@ import { t } from "./i18n.ts";
 import { mediaSwipeDirection } from "./media-swipe.ts";
 import { requestVideoFullscreen } from "./streaming-video.tsx";
 import { Button } from "./ui.tsx";
+import { useLightboxLifecycle } from "./use-dismissable-layer.ts";
 
 export type MediaLightboxProps<T> = {
   open: boolean;
@@ -75,28 +76,49 @@ export function MediaLightbox<T>({
     thumbnails.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [currentKey]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const target = dialog.current;
-    const focused = document.activeElement;
-    target?.showModal();
-    return () => {
-      target?.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, [isOpen]);
+  useLightboxLifecycle(isOpen, dialog, onClose);
 
   if (!current) return null;
+
+  const filmstrip = showFilmstrip && (
+    <div ref={thumbnails} className="photo-thumbnails" aria-label={t("photoViewer.mediaThumbnails")}>
+      {filmstripLeading}
+      {items.map((item, position) => (
+        <button
+          key={getKey(item)}
+          type="button"
+          className="photo-thumbnail"
+          aria-label={getItemLabel(item, position)}
+          aria-current={position === index ? "true" : undefined}
+          onClick={() => onSelect(position)}
+        >
+          {renderThumbnail(item, position)}
+        </button>
+      ))}
+    </div>
+  );
+
+  const errorBanner = error && (
+    <p className="photo-viewer-error" role="status">
+      {error}
+    </p>
+  );
+
+  const arrows = showArrows && (
+    <>
+      <Button icon="back" label={t("photoViewer.previousItem")} disabled={!canPrevious || busy} onClick={() => onMove(-1)} className="photo-previous" />
+      <Button icon="chevron" label={t("photoViewer.nextItem")} disabled={!canNext || busy} onClick={() => onMove(1)} className="photo-next" />
+    </>
+  );
 
   return createPortal(
     <dialog
       ref={dialog}
+      open
+      tabIndex={-1}
       className="photo-viewer"
+      aria-modal="true"
       aria-label={t("photoViewer.mediaViewer")}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -116,70 +138,61 @@ export function MediaLightbox<T>({
         }
       }}
     >
-      <TransformWrapper
-        ref={transform}
-        disabled={!image}
-        minScale={1}
-        maxScale={4}
-        centerOnInit
-        centerZoomedOut
-        smooth={!reducedMotion}
-        doubleClick={{ disabled: true }}
-        zoomAnimation={{ disabled: reducedMotion, animationTime }}
-        autoAlignment={{
-          animationTime,
-          velocityAlignmentTime: animationTime,
-        }}
-        velocityAnimation={{ disabled: reducedMotion }}
-        panning={{ allowRightClickPan: false }}
-      >
-        <ResetPhotoZoom resetKey={currentKey} />
-        <div className="photo-viewer-head">
-          <div className="photo-viewer-info">{headerInfo}</div>
-          <div className="photo-viewer-tools">
-            {image ? (
+      {image ? (
+        <TransformWrapper
+          ref={transform}
+          minScale={1}
+          maxScale={4}
+          centerOnInit
+          centerZoomedOut
+          smooth={!reducedMotion}
+          doubleClick={{ disabled: true }}
+          zoomAnimation={{ disabled: reducedMotion, animationTime }}
+          autoAlignment={{
+            animationTime,
+            velocityAlignmentTime: animationTime,
+          }}
+          velocityAnimation={{ disabled: reducedMotion }}
+          panning={{ allowRightClickPan: false }}
+        >
+          <ResetPhotoZoom resetKey={currentKey} />
+          <div className="photo-viewer-head">
+            <div className="photo-viewer-info">{headerInfo}</div>
+            <div className="photo-viewer-tools">
               <PhotoZoomControls animationTime={animationTime} />
-            ) : (
+              {headerTools}
+              <Button icon="close" label={t("photoViewer.closeViewer")} onClick={onClose} />
+            </div>
+          </div>
+          <div className={`photo-viewer-body${showArrows ? " has-arrows" : ""}`}>
+            <PhotoCanvas animationTime={animationTime} navigate={onMove}>
+              {renderStage(current)}
+            </PhotoCanvas>
+            {arrows}
+          </div>
+          {filmstrip}
+          {errorBanner}
+        </TransformWrapper>
+      ) : (
+        <>
+          <div className="photo-viewer-head">
+            <div className="photo-viewer-info">{headerInfo}</div>
+            <div className="photo-viewer-tools">
               <Button icon="maximize" label={t("media.fullscreen")} onClick={() => requestVideoFullscreen(dialog.current?.querySelector("video") ?? null)} />
-            )}
-            {headerTools}
-            <Button icon="close" label={t("photoViewer.closeViewer")} onClick={onClose} />
+              {headerTools}
+              <Button icon="close" label={t("photoViewer.closeViewer")} onClick={onClose} />
+            </div>
           </div>
-        </div>
-        <div className={`photo-viewer-body${showArrows ? " has-arrows" : ""}`}>
-          <PhotoCanvas image={image} animationTime={animationTime} navigate={onMove}>
-            {renderStage(current)}
-          </PhotoCanvas>
-          {showArrows && (
-            <>
-              <Button icon="back" label={t("photoViewer.previousItem")} disabled={!canPrevious || busy} onClick={() => onMove(-1)} className="photo-previous" />
-              <Button icon="chevron" label={t("photoViewer.nextItem")} disabled={!canNext || busy} onClick={() => onMove(1)} className="photo-next" />
-            </>
-          )}
-        </div>
-        {showFilmstrip && (
-          <div ref={thumbnails} className="photo-thumbnails" aria-label={t("photoViewer.mediaThumbnails")}>
-            {filmstripLeading}
-            {items.map((item, position) => (
-              <button
-                key={getKey(item)}
-                type="button"
-                className="photo-thumbnail"
-                aria-label={getItemLabel(item, position)}
-                aria-current={position === index ? "true" : undefined}
-                onClick={() => onSelect(position)}
-              >
-                {renderThumbnail(item, position)}
-              </button>
-            ))}
+          <div className={`photo-viewer-body is-video${showArrows ? " has-arrows" : ""}`}>
+            <VideoStage showArrows={showArrows} navigate={onMove}>
+              {renderStage(current)}
+            </VideoStage>
+            {arrows}
           </div>
-        )}
-        {error && (
-          <p className="photo-viewer-error" role="status">
-            {error}
-          </p>
-        )}
-      </TransformWrapper>
+          {filmstrip}
+          {errorBanner}
+        </>
+      )}
     </dialog>,
     document.body,
   );
@@ -213,17 +226,87 @@ function ResetPhotoZoom({ resetKey }: { resetKey: string }) {
   return null;
 }
 
-function PhotoCanvas({
-  image,
-  animationTime,
-  navigate,
-  children,
-}: {
-  image: boolean;
-  animationTime: number;
-  navigate: (direction: -1 | 1) => void;
-  children: ReactNode;
-}) {
+function VideoStage({ showArrows, navigate, children }: { showArrows: boolean; navigate: (direction: -1 | 1) => void; children: ReactNode }) {
+  const gesture = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    moved: boolean;
+    cancelled: boolean;
+    pointerType: string;
+    startedAt: number;
+  } | null>(null);
+
+  if (!showArrows) {
+    // Plain untransformed container with zero pointer/touch wrappers so native `<video>`
+    // controls, fullscreen transitions, and `⋮` overflow menu outside-taps work cleanly.
+    return <div className="photo-stage photo-video-stage">{children}</div>;
+  }
+
+  function moved(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = gesture.current;
+    if (start && (event.pointerId !== start.id || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5)) start.moved = true;
+  }
+
+  return (
+    <div
+      className="photo-stage photo-video-stage"
+      onPointerDown={(event) => {
+        if ((event.target as Element).closest("video, button, a, input, select")) {
+          gesture.current = null;
+          return;
+        }
+        if (!event.isPrimary) {
+          if (gesture.current) {
+            gesture.current.moved = true;
+            gesture.current.cancelled = true;
+          }
+        } else {
+          gesture.current = {
+            id: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            moved: false,
+            cancelled: false,
+            pointerType: event.pointerType,
+            startedAt: event.timeStamp,
+          };
+        }
+      }}
+      onPointerMove={moved}
+      onPointerUp={(event) => {
+        moved(event);
+        const start = gesture.current;
+        if (!start || start.id !== event.pointerId) return;
+        const direction = mediaSwipeDirection({
+          pointerType: start.pointerType,
+          startX: start.x,
+          startY: start.y,
+          endX: event.clientX,
+          endY: event.clientY,
+          elapsed: event.timeStamp - start.startedAt,
+          startScale: 1,
+          endScale: 1,
+          cancelled: start.cancelled,
+        });
+        if (direction) {
+          start.moved = true;
+          navigate(direction);
+        }
+      }}
+      onPointerCancel={() => {
+        if (gesture.current) {
+          gesture.current.moved = true;
+          gesture.current.cancelled = true;
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function PhotoCanvas({ animationTime, navigate, children }: { animationTime: number; navigate: (direction: -1 | 1) => void; children: ReactNode }) {
   const zoomed = useTransformComponent(isZoomed);
   const { state, resetTransform, zoomToPoint } = useControls();
   const gesture = useRef<{
@@ -246,13 +329,13 @@ function PhotoCanvas({
   }
   return (
     <TransformComponent
-      wrapperClass={`photo-stage${image ? " photo-image-stage" : ""}${zoomed ? " is-zoomed" : ""}`}
+      wrapperClass={`photo-stage photo-image-stage${zoomed ? " is-zoomed" : ""}`}
       contentClass="photo-transform"
       wrapperProps={{
-        tabIndex: image ? 0 : undefined,
-        "aria-label": image ? t("photoViewer.imageCanvas") : undefined,
+        tabIndex: 0,
+        "aria-label": t("photoViewer.imageCanvas"),
         onPointerDown: (event) => {
-          // Leave native video controls, buttons and links to their own gestures.
+          // Leave buttons and links to their own gestures.
           if ((event.target as Element).closest("video, button, a, input, select")) {
             gesture.current = null;
             return;
@@ -302,13 +385,13 @@ function PhotoCanvas({
           }
         },
         onDragStart: (event) => {
-          if (image) event.preventDefault();
+          event.preventDefault();
         },
         onClick: (event) => {
-          if (image && event.button === 0 && !gesture.current?.moved && event.target instanceof HTMLImageElement) toggle(event.clientX, event.clientY);
+          if (event.button === 0 && !gesture.current?.moved && event.target instanceof HTMLImageElement) toggle(event.clientX, event.clientY);
         },
         onKeyDown: (event) => {
-          if (!image || event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
+          if (event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
           event.preventDefault();
           const bounds = event.currentTarget.getBoundingClientRect();
           toggle(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);

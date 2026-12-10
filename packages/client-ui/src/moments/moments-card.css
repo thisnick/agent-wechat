@@ -344,6 +344,10 @@
   overflow: hidden;
 }
 
+.moments-video.is-playing {
+  overflow: visible;
+}
+
 .moments-video > .streaming-video-wrap,
 .moments-video > .moments-video-poster-wrap {
   position: absolute;

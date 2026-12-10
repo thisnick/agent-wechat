@@ -800,6 +800,107 @@ export const momentsScenes = [
       await expect(page.locator(".pull-to-refresh-slot.is-ready")).toBeVisible();
     },
   },
+  {
+    name: "moments-video-fullscreen-menu",
+    route: "moments",
+    description:
+      "Phone-width touch scene verifying app overflow menu outside-tap dismissal and fullscreen video native overflow menu dismissal (tap outside + layered Escape/Back).",
+    viewports: ["compact"],
+    setup: momentsChannelsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`[data-moment-id="${world.channelsVideoPost}"]`)).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const videoPost = page.locator(`[data-moment-id="${world.channelsVideoPost}"]`);
+      await videoPost.scrollIntoViewIfNeeded();
+
+      // 1. App overflow menu on touch: tap to open, tap outside on touch to dismiss.
+      await videoPost.locator("button.moments-more-btn").tap();
+      const postMenu = videoPost.locator(".moments-card-menu");
+      await expect(postMenu).toBeVisible();
+      const authorBox = await videoPost.locator(".moments-author-meta").boundingBox();
+      expect(authorBox).not.toBeNull();
+      await page.touchscreen.tap(authorBox.x + 8, authorBox.y + 8);
+      await expect(postMenu).toBeHidden();
+
+      // 2. Open video lightbox: must render untransformed .photo-video-stage (no TransformWrapper).
+      await videoPost.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" }).tap();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      await expect(lightbox.locator(".photo-video-stage")).toHaveCount(1);
+      await expect(lightbox.locator(".photo-transform")).toHaveCount(0);
+      const videoEl = lightbox.locator("video.moments-lightbox-video");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+
+      // 3. Enter native video fullscreen via our Full screen button (targets <video> directly).
+      await lightbox.getByRole("button", { name: "Full screen" }).tap();
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName ?? null)).toBe("VIDEO");
+
+      // 4. Open native video overflow menu (⋮), dismiss via outside touch tap, then verify layered Escape.
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const inspectOverflow = async () => {
+          const doc = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+          const findNode = (node, pred) => {
+            if (!node) return null;
+            if (pred(node)) return node;
+            for (const list of [node.children, node.shadowRoots]) {
+              if (!list) continue;
+              for (const child of list) {
+                const hit = findNode(child, pred);
+                if (hit) return hit;
+              }
+            }
+            return null;
+          };
+          const vid = findNode(doc.root, (node) => node.nodeName === "VIDEO");
+          if (!vid) return { btnBox: null, closed: true };
+          const btn = findNode(vid, (node) => (node.attributes ?? []).some((a) => String(a).includes("overflow-button")));
+          const list = findNode(vid, (node) => (node.attributes ?? []).some((a) => String(a).includes("overflow-menu-list")));
+          let btnBox = null;
+          if (btn) {
+            try {
+              const box = await cdp.send("DOM.getBoxModel", { nodeId: btn.nodeId });
+              const q = box.model.border;
+              btnBox = { x: (q[0] + q[4]) / 2, y: (q[1] + q[5]) / 2 };
+            } catch {
+              btnBox = null;
+            }
+          }
+          const attrs = list?.attributes ?? [];
+          const ci = attrs.indexOf("class");
+          const cls = ci >= 0 ? String(attrs[ci + 1] ?? "") : "";
+          return { btnBox, closed: cls.split(/\s+/).includes("closed") };
+        };
+
+        await expect.poll(async () => Boolean((await inspectOverflow()).btnBox)).toBe(true);
+        const before = await inspectOverflow();
+        await page.touchscreen.tap(before.btnBox.x, before.btnBox.y);
+        await expect.poll(async () => (await inspectOverflow()).closed).toBe(false);
+
+        // Tap outside the menu on the video surface: menu dismisses while staying in fullscreen.
+        await page.touchscreen.tap(48, 120);
+        await expect.poll(async () => (await inspectOverflow()).closed).toBe(true);
+        expect(await page.evaluate(() => document.fullscreenElement?.tagName ?? null)).toBe("VIDEO");
+
+        // Re-open menu, then Escape #1 closes ONLY the menu; Escape #2 exits fullscreen ONLY (lightbox stays open).
+        await page.touchscreen.tap(before.btnBox.x, before.btnBox.y);
+        await expect.poll(async () => (await inspectOverflow()).closed).toBe(false);
+        await page.keyboard.press("Escape");
+        await expect.poll(async () => (await inspectOverflow()).closed).toBe(true);
+        expect(await page.evaluate(() => document.fullscreenElement?.tagName ?? null)).toBe("VIDEO");
+
+        await page.keyboard.press("Escape");
+        await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName ?? null)).toBeNull();
+        await expect(lightbox).toBeVisible();
+      } finally {
+        await cdp.detach().catch(() => {});
+      }
+      await assertCenteredBelowHeader(lightbox, videoEl, expect);
+    },
+  },
 ];
 
 async function assertCenteredBelowHeader(lightbox, media, expect) {
