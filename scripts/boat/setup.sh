@@ -10,6 +10,11 @@ PNPM_CLI_DIR="$HOME/.local/share/pnpm-cli"
 ENV_FILE="$STATE_DIR/env.sh"
 LOCK_HASH_FILE="$STATE_DIR/pnpm-lock.sha256"
 
+# Keep in sync with .github/workflows/native-client.yml.
+NEXTEST_VERSION="0.9.152"
+NEXTEST_SHA256_X86_64="d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a"
+NEXTEST_SHA256_AARCH64="ca1f81a5b86533eb45ab97e0064aa88e925e53aab9a698ca6331a7cad1f85f07"
+
 INSTALL_RUST=1
 INSTALL_NODE=1
 SKIP_PNPM_INSTALL=0
@@ -70,9 +75,12 @@ if [ -z "$RUST_TOOLCHAIN" ] || [ -z "$NODE_VERSION" ] || [ -z "$PNPM_VERSION" ];
   exit 1
 fi
 
-# 2. Install missing OS build packages (Boat Ubuntu 24.04 already includes cmake, ffmpeg, libpulse).
+# 2. Install missing OS build packages (Boat Ubuntu 24.04 already includes cmake, curl, ffmpeg, libpulse).
 MISSING_APT=()
 command -v cmake >/dev/null 2>&1 || MISSING_APT+=(cmake)
+if [ "$INSTALL_RUST" -eq 1 ] && ! command -v curl >/dev/null 2>&1; then
+  MISSING_APT+=(curl)
+fi
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
   MISSING_APT+=(ffmpeg)
 fi
@@ -106,6 +114,45 @@ if [ "$INSTALL_RUST" -eq 1 ]; then
       --component rustfmt \
       --component clippy \
       --target wasm32-unknown-unknown
+  fi
+
+  # Install pinned, SHA-256 verified cargo-nextest into ~/.local/bin (persisted in Boat snapshots).
+  CURRENT_NEXTEST="$("$HOME/.local/bin/cargo-nextest" nextest --version 2>/dev/null | head -n 1 | awk '{print $2}' || true)"
+  if [ "$CURRENT_NEXTEST" != "$NEXTEST_VERSION" ]; then
+    HOST_OS="$(uname -s)"
+    HOST_ARCH="$(uname -m)"
+    if [ "$HOST_OS" != "Linux" ]; then
+      echo "[boat-setup] Unsupported OS for cargo-nextest binary install: $HOST_OS" >&2
+      exit 1
+    fi
+    case "$HOST_ARCH" in
+      x86_64|amd64)
+        NEXTEST_ARCH="x86_64"
+        NEXTEST_SHA256="$NEXTEST_SHA256_X86_64"
+        ;;
+      aarch64|arm64)
+        NEXTEST_ARCH="aarch64"
+        NEXTEST_SHA256="$NEXTEST_SHA256_AARCH64"
+        ;;
+      *)
+        echo "[boat-setup] Unsupported architecture for cargo-nextest: $HOST_ARCH" >&2
+        exit 1
+        ;;
+    esac
+    echo "[boat-setup] Installing cargo-nextest $NEXTEST_VERSION ($NEXTEST_ARCH) into $HOME/.local/bin..."
+    (
+      NEXTEST_TMP="$(mktemp -d)"
+      trap 'rm -rf "$NEXTEST_TMP"' EXIT
+      NEXTEST_ARCHIVE="$NEXTEST_TMP/cargo-nextest.tar.gz"
+      curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 120 \
+        "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-${NEXTEST_ARCH}-unknown-linux-gnu.tar.gz" \
+        --output "$NEXTEST_ARCHIVE"
+      printf '%s  %s\n' "$NEXTEST_SHA256" "$NEXTEST_ARCHIVE" | sha256sum --check >/dev/null
+      tar --extract --gzip --file "$NEXTEST_ARCHIVE" --directory "$NEXTEST_TMP" cargo-nextest
+      chmod 755 "$NEXTEST_TMP/cargo-nextest"
+      mv -f "$NEXTEST_TMP/cargo-nextest" "$HOME/.local/bin/cargo-nextest"
+    )
+    hash -r
   fi
 fi
 
@@ -161,6 +208,22 @@ export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-1}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+# Scope tmpfs test temp dir to test runs (via AW_TEST_TMPDIR) so SQLCipher/profile test
+# fixtures avoid disk fsync overhead without redirecting large non-test temp files (e.g.
+# tarballs or container layers) into /dev/shm. Recreated on every exec because Boat cold
+# stops wipe tmpfs.
+if [ -z "${AW_TEST_TMPDIR:-}" ] && [ -d /dev/shm ] && [ -w /dev/shm ]; then
+  _aw_shm_avail_kb="$(df -Pk /dev/shm 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  case "$_aw_shm_avail_kb" in
+    ''|*[!0-9]*) _aw_shm_avail_kb=0 ;;
+  esac
+  if [ "$_aw_shm_avail_kb" -ge 524288 ] && mkdir -p /dev/shm/aw-tests 2>/dev/null && [ -w /dev/shm/aw-tests ]; then
+    export AW_TEST_TMPDIR=/dev/shm/aw-tests
+  fi
+  unset _aw_shm_avail_kb
+elif [ -n "${AW_TEST_TMPDIR:-}" ]; then
+  mkdir -p "$AW_TEST_TMPDIR" 2>/dev/null || true
+fi
 EOF
 
 # 6. Install JS dependencies only when missing or pnpm-lock.yaml changed.

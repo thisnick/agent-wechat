@@ -81,7 +81,7 @@
     "correctness/noUnusedImports": 2,
     "style/useConst": 1,
     "style/useTemplate": 8,
-    "suspicious/noTemplateCurlyInString": 3,
+    "suspicious/noTemplateCurlyInString": 1,
     "suspicious/useIterableCallbackReturn": 1
   }
 }
