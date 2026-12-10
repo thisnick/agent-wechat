@@ -83,13 +83,32 @@
 }
 
 .moments-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 30px;
   padding: 0 14px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
   color: var(--moments-muted);
   transition: background 140ms ease, color 140ms ease;
+}
+
+.moments-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-ink);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .moments-tab:hover:not(:disabled) {
@@ -560,6 +579,37 @@
     height: 54px;
     padding: 0 12px;
     gap: 8px;
+  }
+
+  .moments-topbar.has-tabs {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px 10px;
+    row-gap: 8px;
+  }
+
+  .moments-topbar.has-tabs .moments-topbar-left {
+    display: contents;
+  }
+
+  .moments-topbar.has-tabs .moments-topbar-title {
+    order: 1;
+    flex: 1;
+  }
+
+  .moments-topbar.has-tabs .moments-topbar-right {
+    order: 2;
+  }
+
+  .moments-topbar.has-tabs .moments-tabs {
+    order: 3;
+    width: 100%;
+  }
+
+  .moments-topbar.has-tabs .moments-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 0 8px;
   }
 
   .moments-topbar-title {

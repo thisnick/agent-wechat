@@ -21,6 +21,9 @@ export function MomentsAlbum({
   account,
   onOpenFeed,
   onOpenOwnAlbum,
+  onOpenNotices,
+  unreadCount,
+  unreadHasMore,
   onOpenAlbum,
   onOpenDetail,
   onOpenChat,
@@ -32,6 +35,9 @@ export function MomentsAlbum({
   account: Account | undefined;
   onOpenFeed: () => void;
   onOpenOwnAlbum: () => void;
+  onOpenNotices: () => void;
+  unreadCount: number;
+  unreadHasMore: boolean;
   onOpenAlbum: (author: string) => void;
   onOpenDetail: (postId: string) => void;
   onOpenChat: (threadId: string) => void;
@@ -60,8 +66,11 @@ export function MomentsAlbum({
                 kind: "tabs",
                 active: "album",
                 canOpenAlbum: Boolean(account?.ownUsername),
+                unreadCount,
+                unreadHasMore,
                 onOpenFeed,
                 onOpenOwnAlbum,
+                onOpenNotices,
               }
             : {
                 kind: "back",

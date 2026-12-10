@@ -15,6 +15,7 @@ import { HubAvatar } from "./avatars.tsx";
 import { router } from "./router.ts";
 import type { Route, ViewRoute } from "./routes.ts";
 import type { CallControllerState } from "./calls/call-controller.ts";
+import { formatNoticeBadgeCount } from "./moments/moment-notices-store.ts";
 
 function threadLiveCall(threadId: string, callState: CallControllerState | null): "active" | "invitation" | undefined {
   if (callState?.currentCall?.ownedByThisClient && (callState.currentCall.groupId === threadId || callState.activePeerId === threadId)) return "active";
@@ -32,6 +33,8 @@ export function ChatsRail({
   listRoute,
   onOpenChats,
   requests,
+  momentUnreadCount = 0,
+  momentUnreadHasMore = false,
   accountMenu,
   setAccountMenu,
 }: {
@@ -43,6 +46,8 @@ export function ChatsRail({
   listRoute: Route;
   onOpenChats?: () => void;
   requests: ReturnType<typeof useContactRequests>;
+  momentUnreadCount?: number;
+  momentUnreadHasMore?: boolean;
   accountMenu: boolean;
   setAccountMenu: (open: boolean) => void;
 }) {
@@ -81,10 +86,15 @@ export function ChatsRail({
       <button
         type="button"
         className={`nav-btn ${section === "moments" ? "active" : ""}`}
-        aria-label={t("moments.title")}
+        aria-label={momentUnreadCount > 0 ? t("moments.navUnreadLabel", { count: momentUnreadCount }) : t("moments.title")}
         onClick={() => router.push({ name: "moments", ...here })}
       >
         <Icon name="moments" />
+        {momentUnreadCount > 0 && (
+          <span className="contact-request-badge" aria-hidden="true">
+            {formatNoticeBadgeCount(momentUnreadCount, momentUnreadHasMore)}
+          </span>
+        )}
       </button>
       <div className="rail-spacer" />
       <button className="nav-btn" aria-label={t("main.settings")} onClick={() => router.push({ name: "settings", ...here })}>

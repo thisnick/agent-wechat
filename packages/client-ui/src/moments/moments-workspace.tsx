@@ -1,31 +1,33 @@
-import type { Moment } from "@agent-wechat/shared";
 import { AlertCircle, Camera } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
-import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
 import type { ViewRoute } from "../routes.ts";
 import type { Account, SessionState } from "../session.ts";
-import { MomentMediaTile } from "./moment-media.tsx";
 import { MomentPostCard } from "./moment-post-card.tsx";
 import { MomentsAlbum } from "./moments-album.tsx";
 import { MomentsDetail } from "./moments-detail.tsx";
+import { MomentsNotices } from "./moments-notices.tsx";
 import { MomentsTopbar } from "./moments-topbar.tsx";
+import { MomentsWideAside } from "./moments-wide-aside.tsx";
+import type { MomentNoticesHandle } from "./use-moment-notices.ts";
 import { useMomentsList } from "./use-moments-data.ts";
 import "./moments-card.css";
 import "./moments-engagement.css";
 import "./moments-layout.css";
+import "./moments-notices.css";
 
-type MomentsRoute = Extract<ViewRoute, { name: "moments" | "moment-album" | "moment-detail" }>;
+type MomentsRoute = Extract<ViewRoute, { name: "moments" | "moment-album" | "moment-notices" | "moment-detail" }>;
 
-/** Primary workspace router for Moments Feed, Own/Friend Album, and Post Detail. */
+/** Primary workspace router for Moments Feed, Own/Friend Album, Notifications, and Post Detail. */
 export function MomentsWorkspace({
   connection,
   state,
   account,
   here,
   view,
+  notices,
   onOpenChat,
 }: {
   connection: Connection;
@@ -33,6 +35,7 @@ export function MomentsWorkspace({
   account: Account | undefined;
   here: { server: string; account: string };
   view: MomentsRoute;
+  notices: MomentNoticesHandle;
   onOpenChat: (threadId: string) => void;
 }) {
   const accountId = state.account;
@@ -52,6 +55,7 @@ export function MomentsWorkspace({
   const openOwnAlbum = () => {
     if (account?.ownUsername) openAlbum(account.ownUsername);
   };
+  const openNotices = () => router.push({ name: "moment-notices", ...here });
   const openDetail = (postId: string) => router.push({ name: "moment-detail", ...here, postId });
   const backToFeed = () => router.up({ name: "moments", ...here });
 
@@ -64,8 +68,10 @@ export function MomentsWorkspace({
           accountId={accountId}
           contacts={state.contacts}
           account={account}
+          notices={notices}
           onOpenFeed={openFeed}
           onOpenOwnAlbum={openOwnAlbum}
+          onOpenNotices={openNotices}
           onOpenAlbum={openAlbum}
           onOpenDetail={openDetail}
         />
@@ -80,9 +86,26 @@ export function MomentsWorkspace({
           account={account}
           onOpenFeed={openFeed}
           onOpenOwnAlbum={openOwnAlbum}
+          onOpenNotices={openNotices}
+          unreadCount={notices.unreadCount}
+          unreadHasMore={notices.unreadHasMore}
           onOpenAlbum={openAlbum}
           onOpenDetail={openDetail}
           onOpenChat={onOpenChat}
+        />
+      )}
+      {view.name === "moment-notices" && (
+        <MomentsNotices
+          key={`notices:${accountId}`}
+          connection={connection}
+          accountId={accountId}
+          contacts={state.contacts}
+          account={account}
+          notices={notices}
+          onOpenFeed={openFeed}
+          onOpenOwnAlbum={openOwnAlbum}
+          onOpenNotices={openNotices}
+          onOpenDetail={openDetail}
         />
       )}
       {view.name === "moment-detail" && (
@@ -107,8 +130,10 @@ function MomentsFeed({
   accountId,
   contacts,
   account,
+  notices,
   onOpenFeed,
   onOpenOwnAlbum,
+  onOpenNotices,
   onOpenAlbum,
   onOpenDetail,
 }: {
@@ -116,8 +141,10 @@ function MomentsFeed({
   accountId: string;
   contacts: SessionState["contacts"];
   account: Account | undefined;
+  notices: MomentNoticesHandle;
   onOpenFeed: () => void;
   onOpenOwnAlbum: () => void;
+  onOpenNotices: () => void;
   onOpenAlbum: (username: string) => void;
   onOpenDetail: (postId: string) => void;
 }) {
@@ -132,8 +159,11 @@ function MomentsFeed({
           kind: "tabs",
           active: "feed",
           canOpenAlbum: Boolean(ownUsername),
+          unreadCount: notices.unreadCount,
+          unreadHasMore: notices.unreadHasMore,
           onOpenFeed,
           onOpenOwnAlbum,
+          onOpenNotices,
         }}
         refreshing={feed.refreshing}
         onRefresh={feed.refresh}
@@ -204,11 +234,15 @@ function MomentsFeed({
             )}
           </section>
 
-          {wide && ownUsername && (
+          {wide && (
             <MomentsWideAside
               connection={connection}
               accountId={accountId}
               ownUsername={ownUsername}
+              contacts={contacts}
+              account={account}
+              notices={notices}
+              onOpenNotices={onOpenNotices}
               onOpenOwnAlbum={onOpenOwnAlbum}
               onOpenDetail={onOpenDetail}
             />
@@ -216,85 +250,6 @@ function MomentsFeed({
         </div>
       </div>
     </div>
-  );
-}
-
-const ASIDE_SKELETON_SLOTS = ["slot-1", "slot-2", "slot-3", "slot-4", "slot-5", "slot-6"] as const;
-
-/** Quiet right aside shown at >=1440px with a 6-tile preview of the user's own album. */
-function MomentsWideAside({
-  connection,
-  accountId,
-  ownUsername,
-  onOpenOwnAlbum,
-  onOpenDetail,
-}: {
-  connection: Connection;
-  accountId: string;
-  ownUsername: string;
-  onOpenOwnAlbum: () => void;
-  onOpenDetail: (postId: string) => void;
-}) {
-  const [items, setItems] = useState<Moment[]>([]);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setLoaded(false);
-    void connection.session.client
-      .moments(accountId, { author: ownUsername, limit: 6 }, abort.signal)
-      .then((page) => {
-        if (abort.signal.aborted) return;
-        setItems(page.items.slice(0, 6));
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setLoaded(true);
-      });
-    return () => abort.abort();
-  }, [connection, accountId, ownUsername]);
-
-  return (
-    <aside className="moments-aside" aria-label={t("moments.myAlbumTab")}>
-      <section className="moments-aside-card">
-        <div className="moments-aside-head">
-          <h2>{t("moments.myAlbumTab")}</h2>
-          <button type="button" className="moments-aside-link" onClick={onOpenOwnAlbum}>
-            {t("moments.viewAll")}
-          </button>
-        </div>
-        {!loaded ? (
-          <div className="moments-aside-grid" aria-hidden="true">
-            {ASIDE_SKELETON_SLOTS.map((slot) => (
-              <span key={slot} className="moments-aside-tile is-skeleton" />
-            ))}
-          </div>
-        ) : items.length === 0 ? (
-          <p className="moments-aside-empty">{t("moments.emptyTitle")}</p>
-        ) : (
-          <div className="moments-aside-grid">
-            {items.map((post) => {
-              const cover = post.media[0];
-              return (
-                <button
-                  key={post.id}
-                  type="button"
-                  className={`moments-aside-tile${cover ? "" : " is-text"}`}
-                  aria-label={t("moments.openPostLabel")}
-                  onClick={() => onOpenDetail(post.id)}
-                >
-                  {cover ? (
-                    <MomentMediaTile connection={connection} account={accountId} postId={post.id} index={cover.index} variant="thumb" alt="" />
-                  ) : (
-                    <span>{emojiText(post.text.trim() || post.share?.title.trim() || t("moments.unsupportedPost"))}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-    </aside>
   );
 }
 

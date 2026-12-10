@@ -42,6 +42,7 @@ import { useMessageSelection } from "./message-selection.ts";
 import { FavoritesSidebar } from "./favorites/favorites-sidebar.tsx";
 import { parseFavoriteRouteId } from "./favorites/favorites-helpers.ts";
 import { useFavorites } from "./favorites/use-favorites.ts";
+import { useMomentNotices } from "./moments/use-moment-notices.ts";
 import { ShellWorkspace } from "./shell-workspace.tsx";
 import "./style.css";
 import "./onboarding.css";
@@ -521,7 +522,7 @@ function Chats({
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
   const section: "chats" | "contacts" | "favorites" | "moments" =
-    view.name === "moments" || view.name === "moment-album" || view.name === "moment-detail"
+    view.name === "moments" || view.name === "moment-album" || view.name === "moment-notices" || view.name === "moment-detail"
       ? "moments"
       : view.name === "contacts" || view.name === "friend-requests" || view.name === "contact-labels"
         ? "contacts"
@@ -539,6 +540,7 @@ function Chats({
     active: section === "favorites",
     selectedId: selectedFavoriteId,
   });
+  const momentNotices = useMomentNotices(connection, state.account);
   const routeThread = "thread" in view ? view.thread : null;
   const mobile =
     routeThread !== null ||
@@ -950,6 +952,8 @@ function Chats({
         listRoute={listRoute}
         onOpenChats={minimized.openChats}
         requests={requests}
+        momentUnreadCount={momentNotices.unreadCount}
+        momentUnreadHasMore={momentNotices.unreadHasMore}
         accountMenu={accountMenu}
         setAccountMenu={setAccountMenu}
       />
@@ -1053,6 +1057,7 @@ function Chats({
         requests={requests}
         setRequestSelection={setRequestSelection}
         favorites={favorites}
+        momentNotices={momentNotices}
         contactLabels={contactLabels}
         callController={callController}
         callSplitActive={callSplitActive}

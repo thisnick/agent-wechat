@@ -107,7 +107,8 @@ async function seedMomentsWorld(sim) {
   // Friend album visibility footer on Mei Chen's album
   await sim.momentAlbumNotice("sim_mei", "Only posts from the last 6 months are visible");
 
-  // Warm the feed and friend album caches on the hub so initial page loads are deterministic.
+  // Warm the feed and friend album caches on the hub and wait for synced notices so initial loads are deterministic.
+  await sim.momentNoticesSettled(6);
   await sim.client.moments(ACCOUNT.id, { refresh: true });
   await sim.client.moments(ACCOUNT.id, { author: "sim_mei", refresh: true });
 
@@ -119,6 +120,72 @@ async function seedMomentsWorld(sim) {
     videoPost,
     ownPost,
   };
+}
+
+/**
+ * Seeds a focused world for the Moments Notifications screen with both an
+ * earlier read notice on a text post (icon fallback) and fresh unread like,
+ * comment, and reply notices on photo and video posts.
+ */
+function momentsNoticesWorld(sim) {
+  return sim.snapshot("moments-notices", seedMomentsNoticesWorld);
+}
+
+async function seedMomentsNoticesWorld(sim) {
+  await sim.addAccount(ACCOUNT);
+  await sim.signIn(ACCOUNT);
+  await sim.warmAvatars(["sim_mei", "sim_daniel"], ["MC", "DP"]);
+
+  // Earlier text-only post with a notice that is already marked read.
+  await sim.advance(60);
+  const textPost = await sim.momentPost({
+    text: "Quiet afternoon walk around the neighborhood before sunset.",
+  });
+  await sim.advance(60);
+  await sim.momentAction({ post: textPost, from: "sim_daniel", kind: "like" });
+  await sim.momentNoticesSettled(1);
+  await sim.client.markMomentNoticesRead(ACCOUNT.id);
+
+  // Own photo post receiving fresh unread like + comment notices.
+  await sim.advance(120);
+  const ownPost = await sim.momentPost({
+    text: "Early coffee before heading out to the studio.",
+    location: { name: "Ferry Building", city: "San Francisco" },
+    media: [{ kind: "image", art: "coffee", width: 960, height: 640 }],
+  });
+  await sim.advance(60);
+  await sim.momentAction({ post: ownPost, from: "sim_mei", kind: "like" });
+  await sim.advance(30);
+  await sim.momentAction({
+    post: ownPost,
+    from: "sim_daniel",
+    kind: "comment",
+    text: "That morning pour-over looks great — save me a cup!",
+  });
+
+  // Video post with an unread reply notice.
+  await sim.advance(60);
+  const videoPost = await sim.momentPost({
+    author: "sim_mei",
+    text: "Harbor ferry crossing at dusk.",
+    location: { name: "Sausalito Ferry Pier" },
+    media: [{ kind: "video", art: "harbor", width: 960, height: 540, duration_seconds: 21 }],
+  });
+  await sim.advance(30);
+  const ownCommentId = await sim.commentMoment(videoPost, "Catching the late ferry back.");
+  await sim.advance(30);
+  await sim.momentAction({
+    post: videoPost,
+    from: "sim_mei",
+    kind: "comment",
+    text: "Meet you by the north pier when you land!",
+    replyTo: Number(ownCommentId),
+  });
+
+  await sim.momentNoticesSettled(4);
+  await sim.client.moments(ACCOUNT.id, { refresh: true });
+
+  return { ownPost, videoPost, textPost };
 }
 
 export const momentsScenes = [
@@ -147,6 +214,21 @@ export const momentsScenes = [
       await expect(page.getByRole("button", { name: "Message" })).toBeVisible();
       await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
       await expect(page.getByText("Only posts from the last 6 months are visible")).toBeVisible();
+    },
+  },
+  {
+    name: "moments-notices",
+    route: "moment-notices",
+    description: "The Moments Notifications screen with unread badge, All and Unread filters, Mark all read action, and like, comment, and reply rows.",
+    viewports: ["desktop", "narrow"],
+    setup: momentsNoticesWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+      await expect(page.getByText("That morning pour-over looks great — save me a cup!")).toBeVisible();
+      await expect(page.getByText("Meet you by the north pier when you land!")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Mark all read" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Moments, 3 unread notifications" })).toBeVisible();
     },
   },
   {

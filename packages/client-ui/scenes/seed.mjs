@@ -355,6 +355,14 @@ export function seeder(stack, { templates } = {}) {
     },
     /** Sets the album visibility notice returned on the final page of `author`'s Moments album. */
     momentAlbumNotice: (author, notice) => stack.control({ op: "moment_album_notice", account: ACCOUNT.id, author, notice }),
+    /** Waits until Moments sync has projected at least `minimum` notices into the profile. */
+    async momentNoticesSettled(minimum = 1) {
+      return until(
+        `at least ${minimum} Moments notice(s) to sync`,
+        async () => (await client.momentNotices(ACCOUNT.id, { limit: Math.max(minimum, 20) })).items,
+        (items) => items.length >= minimum,
+      );
+    },
     /** Likes a Moments post as the signed-in account through the hub API. */
     likeMoment: (postId) => client.likeMoment(ACCOUNT.id, postId),
     /** Comments on a Moments post as the signed-in account through the hub API and waits until committed. */

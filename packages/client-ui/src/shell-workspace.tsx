@@ -22,6 +22,7 @@ import { t } from "./i18n.ts";
 import type { MentionToken } from "./mentions.ts";
 import type { useMessageSelection } from "./message-selection.ts";
 import { MomentsWorkspace } from "./moments/moments-workspace.tsx";
+import type { MomentNoticesHandle } from "./moments/use-moment-notices.ts";
 import { PhotoViewer } from "./photo-viewer.tsx";
 import { canReply } from "./reply.ts";
 import { ReplyContext } from "./reply-context.ts";
@@ -59,6 +60,7 @@ export type ShellWorkspaceProps = {
   requests: ReturnType<typeof useContactRequests>;
   setRequestSelection: (selection: RequestSelection | null) => void;
   favorites: FavoritesState;
+  momentNotices: MomentNoticesHandle;
   contactLabels: ReturnType<typeof useContactLabels>;
   callController: CallController | null;
   callSplitActive: boolean;
@@ -141,6 +143,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     requests,
     setRequestSelection,
     favorites,
+    momentNotices,
     contactLabels,
     callController,
     callSplitActive,
@@ -193,7 +196,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     openMessageSenderCard,
   } = props;
 
-  if (view.name === "moments" || view.name === "moment-album" || view.name === "moment-detail") {
+  if (view.name === "moments" || view.name === "moment-album" || view.name === "moment-notices" || view.name === "moment-detail") {
     return (
       <MomentsWorkspace
         connection={connection}
@@ -201,6 +204,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
         account={account}
         here={here}
         view={view}
+        notices={momentNotices}
         onOpenChat={(threadId) => select(threadId, "push", false)}
       />
     );

@@ -1,14 +1,18 @@
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import { formatNoticeBadgeCount } from "./moment-notices-store.ts";
 
 export type MomentsTopbarMode =
   | {
       kind: "tabs";
-      active: "feed" | "album";
+      active: "feed" | "album" | "notices";
       canOpenAlbum: boolean;
+      unreadCount: number;
+      unreadHasMore?: boolean;
       onOpenFeed: () => void;
       onOpenOwnAlbum: () => void;
+      onOpenNotices: () => void;
     }
   | {
       kind: "back";
@@ -16,10 +20,10 @@ export type MomentsTopbarMode =
       onBack: () => void;
     };
 
-/** Sticky header shared across the Moments feed, albums, and post detail views. */
+/** Sticky header shared across the Moments feed, albums, notifications, and post detail views. */
 export function MomentsTopbar({ mode, refreshing, onRefresh }: { mode: MomentsTopbarMode; refreshing: boolean; onRefresh: () => void }) {
   return (
-    <header className="moments-topbar">
+    <header className={`moments-topbar${mode.kind === "tabs" ? " has-tabs" : ""}`}>
       <div className="moments-topbar-left">
         {mode.kind === "back" ? (
           <>
@@ -48,6 +52,20 @@ export function MomentsTopbar({ mode, refreshing, onRefresh }: { mode: MomentsTo
                 onClick={mode.onOpenOwnAlbum}
               >
                 {t("moments.myAlbumTab")}
+              </button>
+              <button
+                type="button"
+                className={`moments-tab moments-tab-notices${mode.active === "notices" ? " is-active" : ""}`}
+                aria-current={mode.active === "notices" ? "page" : undefined}
+                aria-label={mode.unreadCount > 0 ? t("moments.notificationsTabUnread", { count: mode.unreadCount }) : undefined}
+                onClick={mode.onOpenNotices}
+              >
+                <span>{t("moments.notificationsTab")}</span>
+                {mode.unreadCount > 0 && (
+                  <span className="moments-tab-badge" aria-hidden="true">
+                    {formatNoticeBadgeCount(mode.unreadCount, mode.unreadHasMore)}
+                  </span>
+                )}
               </button>
             </nav>
           </>
