@@ -338,6 +338,100 @@ impl Core {
         self.store
             .replace_blocked_batch_payload(account, id, sealed, &resealed)
     }
+    /// Prune up to `limit` aged message attachment rows whose safety requires
+    /// opening their sealed plan:
+    /// - profile-backed `file`/`video` rows whose XML carries `expected_md5 == profile_key`
+    ///   (leaving MD5-less sent/WeCom video thumbnails intact);
+    /// - byte-less `voice` rows whose plan holds `inline: None` (never dropping
+    ///   even a short inline voice clip that isn't yet in `media_0.db`).
+    pub(super) fn prune_recreatable_assets(
+        &self,
+        account: &str,
+        now: i64,
+        after: &str,
+        limit: usize,
+    ) -> Result<PlanStep> {
+        let rows = self
+            .store
+            .recreatable_plan_candidates_after(account, now, after, limit)?;
+        let examined = rows
+            .iter()
+            .map(|row| row.record.id.clone())
+            .collect::<Vec<_>>();
+        let mut pruned = 0;
+        for row in &rows {
+            let Ok(authorized) = self.asset_plan(account, &row.record) else {
+                continue;
+            };
+            let can_prune = match (row.record.kind.as_str(), row.profile_key.as_deref()) {
+                ("voice", None) => {
+                    matches!(authorized.plan, DownloadPlan::Voice { inline: None, .. })
+                }
+                ("file" | "video", Some(profile_key)) => {
+                    let expected_md5 = match &authorized.plan {
+                        DownloadPlan::Cdn { descriptor } => descriptor.expected_md5.as_deref(),
+                        DownloadPlan::TpHttp { descriptor } => descriptor.expected_md5.as_deref(),
+                        _ => None,
+                    };
+                    expected_md5 == Some(profile_key)
+                }
+                _ => false,
+            };
+            if can_prune
+                && self.store.delete_recreatable_media_asset(
+                    account,
+                    &row.record.id,
+                    &row.updated_at,
+                    &row.record.plan,
+                )?
+            {
+                pruned += 1;
+            }
+        }
+        Ok(step(pruned, &examined, limit))
+    }
+
+    /// Run [`Self::prune_recreatable_assets`] across all aged candidates for
+    /// one account, returning how many rows were removed.
+    pub(super) fn run_recreatable_plan_pruning(&self, account: &str, now: i64) -> Result<usize> {
+        let mut removed = 0;
+        let mut after = String::new();
+        for _ in 0..PLAN_STEPS {
+            let step = self.prune_recreatable_assets(account, now, &after, PLAN_STEP)?;
+            removed += step.rewritten;
+            let Some(next) = step.next else { break };
+            after = next;
+        }
+        Ok(removed)
+    }
+
+    /// [`Self::run_recreatable_plan_pruning`] one small step at a time under
+    /// the account's mutation guard.
+    pub(super) async fn guarded_recreatable_plan_pruning(
+        self: &Arc<Self>,
+        account: &str,
+        now: i64,
+    ) {
+        let mut after = String::new();
+        for _ in 0..PLAN_STEPS {
+            let from = after.clone();
+            let Some(step) = self
+                .guarded_storage_step(account, move |core, id| {
+                    core.prune_recreatable_assets(id, now, &from, PLAN_STEP)
+                })
+                .await
+            else {
+                break;
+            };
+            let Some(next) = step.next else { break };
+            if self.stopping.load(Ordering::Acquire) {
+                return;
+            }
+            after = next;
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// Run every rewrite for one account until none has work left.
     pub(super) fn run_plan_compaction(&self, account: &str) -> Result<PlanCompaction> {
         let mut total = PlanCompaction::default();

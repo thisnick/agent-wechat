@@ -67,10 +67,10 @@ pub use outgoing_recall::*;
 pub use pagination::*;
 pub use recalls::*;
 pub use retention::{
-    aged_runtime, key_digest, RetentionStep, RuntimeRetention, IDLE_ASSET_DAYS, PHASE_MARKER_DAYS,
-    READ_NOTIFICATION, RECENT_MESSAGE_BATCHES, REVIEW_DAYS, REVIEW_LIMIT, SIDECAR_MEDIA_DAYS,
-    SIDECAR_MEDIA_MAX_BYTES, SIDECAR_MEDIA_MAX_COUNT, SKIPPED_CONTROL_PER_FORM,
-    SKIPPED_CONTROL_TOTAL,
+    aged_runtime, key_digest, RecreatableAssetCandidate, RetentionStep, RuntimeRetention,
+    IDLE_ASSET_DAYS, PHASE_MARKER_DAYS, READ_NOTIFICATION, RECENT_MESSAGE_BATCHES, REVIEW_DAYS,
+    REVIEW_LIMIT, SIDECAR_MEDIA_DAYS, SIDECAR_MEDIA_MAX_BYTES, SIDECAR_MEDIA_MAX_COUNT,
+    SKIPPED_CONTROL_PER_FORM, SKIPPED_CONTROL_TOTAL,
 };
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};

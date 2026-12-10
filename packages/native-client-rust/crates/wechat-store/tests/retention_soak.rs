@@ -13,13 +13,11 @@ use std::{
 };
 use wechat_store::{
     audit_runtime, read_storage_usage, runtime_family_name, runtime_keys, unix_seconds,
-    RetentionStep, Store, RECENT_MESSAGE_BATCHES,
+    RetentionStep, Store, RECENT_MESSAGE_BATCHES, SIDECAR_MEDIA_MAX_COUNT,
+    SKIPPED_CONTROL_PER_FORM, SKIPPED_CONTROL_TOTAL,
 };
 
 const DAY: i64 = 86_400;
-const SKIPPED_CONTROL_PER_FORM: i64 = 32;
-const SKIPPED_CONTROL_TOTAL: i64 = 512;
-const SIDECAR_MEDIA_MAX_COUNT: i64 = 1_000;
 
 fn run_retention_to_completion(store: &Store, account: &str, now: i64) -> (RetentionStep, usize) {
     let mut total = RetentionStep::default();
@@ -231,7 +229,7 @@ fn seed_media_and_jobs(
                 "available",
             ),
             1 => ("voice", "normal", "available", Some("message"), "available"),
-            2 => ("voice", "encoded", "pending", None, "available"),
+            2 => ("image", "thumbnail", "pending", None, "available"),
             _ => ("image", "standard", "failed", None, "failed"),
         };
         let meta = format!(
@@ -347,7 +345,11 @@ fn check_stage_findings(
         }
     }
     if days >= 2 {
-        for family in ["apply-origin", "contact-notifications"] {
+        for family in [
+            "apply-origin",
+            "contact-notifications",
+            "openim-flag-change",
+        ] {
             let expected = if family == "apply-origin" { 1 } else { 0 };
             let rows = families.get(family).copied().unwrap_or(0);
             if rows > expected {
@@ -749,5 +751,107 @@ fn new_control_store_uses_incremental_auto_vacuum() {
     assert_eq!(
         mode, 2,
         "new control.sqlite should enable auto_vacuum=INCREMENTAL"
+    );
+}
+
+#[test]
+fn download_renewal_chain_keeps_predecessor_until_tail_ages_out_and_keeps_sent_stickers() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let now = unix_seconds();
+    let old_ts = chrono::DateTime::from_timestamp(now - 10 * DAY, 0)
+        .unwrap()
+        .to_rfc3339();
+    let fresh_ts = chrono::DateTime::from_timestamp(now - DAY, 0)
+        .unwrap()
+        .to_rfc3339();
+    {
+        let store = Store::open(&hub).unwrap();
+        store.create_account("a").unwrap();
+        store.put_runtime("a", "desired", b"connected").unwrap();
+        store.close().unwrap();
+    }
+    let db_path = hub.join("accounts/a/agent/control.sqlite");
+    {
+        let db = Connection::open(&db_path).unwrap();
+        // Renewal chain: job1 failed 10d ago, job2 succeeded 1d ago pointing after job1.
+        db.execute(
+            "INSERT INTO media_jobs(id,idempotency_key,request_hash,kind,state,phase,attempts,cancel_requested,retryable,error_code,data_json,payload,created_at,updated_at) \
+             VALUES('job1','download:asset_chain','h1','download','failed','failed',1,0,0,'timeout','{\"assetId\":\"asset_chain\"}',x'',?1,?1)",
+            params![old_ts],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO media_jobs(id,idempotency_key,request_hash,kind,state,phase,attempts,cancel_requested,retryable,error_code,data_json,payload,created_at,updated_at) \
+             VALUES('job2','download:asset_chain:after:job1','h2','download','cancelled','cancelled',1,0,0,'cancelled','{\"assetId\":\"asset_chain\"}',x'',?1,?1)",
+            params![fresh_ts],
+        )
+        .unwrap();
+        // Sent sticker asset with profile_key='sticker-message:...' must never be pruned.
+        db.execute(
+            "INSERT INTO media_assets(\
+                id,message_id,variant,kind,metadata_json,plan,payload,\
+                updated_at,payload_file,profile_key\
+             ) VALUES(\
+                'asset_sticker_sent','msg_s','original','sticker',\
+                '{\"id\":\"asset_sticker_sent\",\"state\":\"available\",\"officialWriteback\":\"complete\"}',\
+                x'01',NULL,?1,NULL,'sticker-message:2026-12:deadbeef'\
+             )",
+            params![old_ts],
+        )
+        .unwrap();
+    }
+    // At `now`, job2 is only 1d old so job1 MUST stay to preserve the renewal chain head.
+    {
+        let store = Store::open_existing(&hub).unwrap();
+        let _ = run_retention_to_completion(&store, "a", now);
+        store.close().unwrap();
+    }
+    {
+        let db = Connection::open(&db_path).unwrap();
+        let jobs: i64 = db
+            .query_row("SELECT count(*) FROM media_jobs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            jobs, 2,
+            "renewal chain predecessor must stay while tail is fresh"
+        );
+        let stickers: i64 = db
+            .query_row(
+                "SELECT count(*) FROM media_assets WHERE id='asset_sticker_sent'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stickers, 1,
+            "sent sticker asset must never be pruned by retention"
+        );
+    }
+    // After 10 more days, job2 ages out first, and then job1 ages out cleanly too.
+    {
+        let store = Store::open_existing(&hub).unwrap();
+        let _ = run_retention_to_completion(&store, "a", now + 10 * DAY);
+        let _ = run_retention_to_completion(&store, "a", now + 10 * DAY);
+        store.close().unwrap();
+    }
+    let db = Connection::open(&db_path).unwrap();
+    let jobs: i64 = db
+        .query_row("SELECT count(*) FROM media_jobs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        jobs, 0,
+        "entire renewal chain should prune cleanly once tail ages out"
+    );
+    let stickers: i64 = db
+        .query_row(
+            "SELECT count(*) FROM media_assets WHERE id='asset_sticker_sent'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        stickers, 1,
+        "sent sticker asset must remain even after 20 days"
     );
 }

@@ -791,6 +791,47 @@ async function checkExecutedQueryPlans(executedSql) {
   }
 }
 
+// Wait until startup `spawn_media_storage_maintenance` finishes its initial
+// sweep/compaction/retention pass on the seeded large store so its one-time
+// startup scans don't race the steady-state workload measurement window.
+async function waitStartupMaintenanceSettled() {
+  const maintenanceFns = new Set([
+    "sweep_media_files",
+    "embedded_media_payloads",
+    "retention_step",
+    "recreatable_plan_candidates_after",
+    "voice_plans_after",
+    "reusable_sticker_acquisitions_after",
+    "old_blocked_batches_after",
+  ]);
+  const maintenanceCount = (report) => {
+    let sum = 0;
+    for (const entry of report.store.statements ?? []) {
+      const fnName = counted.functionOf(entry.label, nativeRoot);
+      if (fnName && maintenanceFns.has(fnName)) sum += entry.count;
+    }
+    return sum;
+  };
+  let prev = -1;
+  let stable = 0;
+  let sawRetention = false;
+  for (let i = 0; i < 60; i++) {
+    const snap = await hubCounts();
+    const cur = maintenanceCount(snap);
+    if (!sawRetention && (snap.store.statements ?? []).some((e) => counted.functionOf(e.label, nativeRoot) === "retention_step")) {
+      sawRetention = true;
+    }
+    if (sawRetention && cur === prev) {
+      stable++;
+      if (stable >= 2) return;
+    } else {
+      stable = 0;
+      prev = cur;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
 // Seeds a stopped store to #1209 scale, runs one normal workload round plus
 // a short idle window so 1-second background loops execute against the large
 // tables, and asserts count bounds on SQLite FULLSCAN_STEP and AUTOINDEX plus
@@ -799,6 +840,7 @@ async function checkLargeStoreQueries() {
   const seeded = await seedLargeStore();
   await startHub();
   await waitConnected();
+  await waitStartupMaintenanceSettled();
   const before = await hubCounts();
   const largeRoundIndex = rounds % 3 === 2 ? rounds + 1 : rounds;
   await round(largeRoundIndex);

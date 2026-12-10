@@ -6,12 +6,14 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     fs,
+    net::SocketAddr,
     path::{Path, PathBuf},
+    sync::Arc,
 };
-use wechat_simulator::workspace;
+use wechat_core::Core;
+use wechat_simulator::{adapter::SimulatorUpstream, workspace};
 
 const DAY_SECONDS: i64 = 86_400;
-const MAX_RETENTION_STEPS: usize = 10_000;
 
 /// Reads each account's `control.sqlite`. Run only while the hub is stopped.
 pub(crate) fn audit(root: &Path) -> Result<()> {
@@ -71,24 +73,19 @@ fn run_pass(
     account: &str,
     now: i64,
 ) -> Result<(wechat_store::RetentionStep, usize, bool, bool)> {
-    let store = wechat_store::Store::open_existing(hub)?;
-    let mut total = wechat_store::RetentionStep::default();
-    let mut after = 0;
-    let mut steps = 0;
-    let mut finished = false;
-    for _ in 0..MAX_RETENTION_STEPS {
-        let step = store.retention_step(account, now, after)?;
-        total.add(&step);
-        after = step.runtime_after;
-        steps += 1;
-        if !step.more {
-            finished = true;
-            break;
-        }
-    }
-    let compacted = store.compact_control(account)?;
+    let store = Arc::new(wechat_store::Store::open_existing(hub)?);
+    // Offline retention never talks to upstream, but simulator stores require
+    // the dev upstream adapter and profile format key to open Core.
+    let offline_upstream = Arc::new(SimulatorUpstream::new(
+        SocketAddr::from(([127, 0, 0, 1], 1)),
+        "offline-retain-unused-token-00000000".into(),
+    )?);
+    let core = Core::with_upstream(store.clone(), None, offline_upstream)?;
+    core.configure_profile_format_key(&[9; 16])?;
+    let result = core.run_retention_pass_at(account, now)?;
+    drop(core);
     store.close()?;
-    Ok((total, steps, finished, compacted))
+    Ok(result)
 }
 
 fn account_agent_dirs(hub: &Path) -> Result<Vec<(String, PathBuf)>> {
@@ -258,7 +255,7 @@ fn table_breakdown(db: &Connection) -> Result<Value> {
 }
 
 /// Run `EXPLAIN QUERY PLAN` guard on JSON-encoded observed queries from `/wx-dev/counts`.
-pub fn check_plans(file: &Path) -> Result<()> {
+pub(crate) fn check_plans(file: &Path) -> Result<()> {
     let raw = fs::read_to_string(file)
         .with_context(|| format!("failed to read observed queries from {}", file.display()))?;
     let queries: Vec<wechat_store::query_plan_guard::ObservedQuery> = serde_json::from_str(&raw)?;
@@ -285,7 +282,7 @@ pub fn check_plans(file: &Path) -> Result<()> {
 /// across `runtime`, `media_assets`, `media_jobs`, `media_sources`,
 /// `apply_intents`, and `operations` so the large-store soak verifies indexed
 /// queries under realistic table sizes.
-pub fn seed_large(
+pub(crate) fn seed_large(
     root: &Path,
     account: &str,
     runtime_rows: usize,

@@ -54,7 +54,7 @@ to its job:
 | Tests | Workflow and job |
 | --- | --- |
 | `release/*.test.mjs`, except `preflight`, `merge` and `image` | `ci.yml` `release-tools`; `release/crates.test.mjs` also runs in `rust-crates.yml` |
-| `ci/*.test.*`, `boat/*.test.mjs`, `revyl/*.test.mjs`, `release/build.test.py`, `release/{preflight,merge,image}.test.mjs`, `smoke/media-assertions.test.mjs`, `smoke/soak-counts.test.mjs`, `smoke/soak-moments.test.mjs` | `ci.yml` `helpers` |
+| `ci/*.test.*`, `boat/*.test.mjs`, `revyl/*.test.mjs`, `release/build.test.py`, `release/{preflight,merge,image}.test.mjs`, `smoke/media-assertions.test.mjs`, `smoke/soak-counts.test.mjs`, `smoke/soak-moments.test.mjs`, `smoke/soak-retention.test.mjs` | `ci.yml` `helpers` |
 | `interfaces/*.test.mjs` | `interfaces.yml` |
 | `i18n/*.test.mjs` | `ci.yml` `ts` and `docs` |
 

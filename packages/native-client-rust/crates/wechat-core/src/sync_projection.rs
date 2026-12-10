@@ -512,11 +512,11 @@ impl Core {
     }
     /// Treat a command this build can't apply as handled, so its batch
     /// finishes and the profile's saved sync position can move. Its raw bytes
-    /// stay sealed under `sync-control:{receipt}` and a label of its kind,
-    /// never its content, under `skipped-control:{receipt}`; both are kept for
-    /// good, so a later version can find and apply skipped commands. The label
-    /// also feeds `wx store usage` (`skippedControls`), and the count is
-    /// reported under `/wx-dev/counts`.
+    /// are sealed under `sync-control:{receipt}` and a label of its kind,
+    /// never its content, under `skipped-control:{receipt}`. Retention bounds
+    /// the archive to at most 32 newest samples per command form, 512 total,
+    /// and 30 days. The label also feeds `wx store usage` (`skippedControls`),
+    /// and the count is reported under `/wx-dev/counts`.
     pub(super) fn skip_unsupported_command(
         &self,
         account: &str,

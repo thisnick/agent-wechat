@@ -66,6 +66,7 @@ use steps::{
 
 #[path = "retention_steps.rs"]
 mod steps;
+pub use steps::RecreatableAssetCandidate;
 
 /// Message batches whose payloads are kept for recall evidence and the voice
 /// fallback. Both readers look at no more than these.
@@ -2202,17 +2203,38 @@ mod tests {
             )
             .unwrap();
         let step = settle(&store, unix_seconds());
-        assert_eq!(step.idle_assets, 5);
-        for id in ["pending", "expired", "failed", "in-profile", "voice-small"] {
+        assert_eq!(step.idle_assets, 4);
+        for id in ["pending", "expired", "failed", "in-profile"] {
             assert!(store.media_asset("a", id).is_err(), "{id} stayed");
             assert!(
                 !store.is_retired_key("a", MEDIA_ASSET_ID, id).unwrap(),
                 "{id} must not inflate retired_keys"
             );
         }
-        for id in ["recent", "downloading", "unbound", "queued", "voice-inline"] {
+        // Byte-less voice rows stay in `retention_step` (even with small sealed
+        // plans that could hold short inline audio) and are surfaced to
+        // `wechat-core` via `recreatable_plan_candidates_after` so `plan` is
+        // unsealed before deletion.
+        for id in [
+            "recent",
+            "downloading",
+            "unbound",
+            "queued",
+            "voice-small",
+            "voice-inline",
+        ] {
             assert!(store.media_asset("a", id).is_ok(), "{id} was removed");
         }
+        let candidates: Vec<String> = store
+            .recreatable_plan_candidates_after("a", unix_seconds(), "", 50)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.record.id)
+            .collect();
+        assert_eq!(
+            candidates,
+            vec!["voice-inline".to_string(), "voice-small".to_string()]
+        );
         // Listing the message's media again recreates the same ID.
         asset("pending", Some("msg-1"), "pending", 0);
         assert_eq!(

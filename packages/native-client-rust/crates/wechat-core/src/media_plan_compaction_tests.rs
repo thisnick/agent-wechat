@@ -159,6 +159,16 @@ fn media_cache_repair_after_a_voice_rewrite_uses_only_owned_bytes() {
     let (encoded, assets) = storage_tests::profile_voice(&core);
     for asset in &assets {
         with_audio(&core, &asset.id, encoded.clone());
+        let mut pending = core.media_asset("one", &asset.id).unwrap();
+        pending.official_writeback = "pending".into();
+        core.store
+            .save_media_asset(
+                "one",
+                &asset.id,
+                &serde_json::to_value(&pending).unwrap(),
+                None,
+            )
+            .unwrap();
         let (bytes, mime) = if asset.variant == MediaVariant::Encoded {
             (encoded.clone(), "audio/silk")
         } else {
@@ -436,8 +446,20 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
     let thumbnails = core.media_assets("one", &message).unwrap();
     assert!(!thumbnails.is_empty());
     assert!(thumbnails.iter().all(|asset| asset.state == "pending"));
-    let (_, voice) = storage_tests::profile_voice(&core);
+    let (encoded, voice) = storage_tests::profile_voice(&core);
     let voice_message = voice[0].message_id.clone().unwrap();
+    // Voice note already in media_0.db restores directly as profile-backed
+    // `available` without writing sidecar copies under `agent/media/`.
+    assert!(voice.iter().all(|asset| asset.state == "available"));
+    for asset in &voice {
+        assert_eq!(
+            core.store
+                .media_asset_profile_key("one", &asset.id)
+                .unwrap()
+                .as_deref(),
+            Some("message")
+        );
+    }
     let old = (chrono::Utc::now() - chrono::Duration::days(8)).to_rfc3339();
     control(&dir)
         .execute(
@@ -479,9 +501,34 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
     for (asset, original) in voice_again.iter().zip(voice.iter()) {
         assert_eq!(
             core.media_asset("one", &asset.id).unwrap().state,
-            original.state
+            "available"
         );
+        assert_eq!(asset.state, original.state);
+        assert_eq!(
+            core.store
+                .media_asset_profile_key("one", &asset.id)
+                .unwrap()
+                .as_deref(),
+            Some("message")
+        );
+        let content = core.media_content("one", &asset.id).unwrap();
+        if asset.variant == MediaVariant::Encoded {
+            assert_eq!(content.bytes, encoded);
+        } else {
+            assert!(!content.bytes.is_empty());
+        }
     }
+    // Restoring profile-backed voice notes writes zero files into agent/media/.
+    let media_dir = dir.path().join("data/accounts/one/agent/media");
+    let sidecar_files: Vec<_> = std::fs::read_dir(&media_dir)
+        .ok()
+        .into_iter()
+        .flat_map(|entries| entries.flatten())
+        .collect();
+    assert!(
+        sidecar_files.is_empty(),
+        "profile-backed voice restoration should not copy bytes into agent/media/: {sidecar_files:?}"
+    );
     // A listing restarts the idle clock: rows listed after aging stay.
     control(&dir)
         .execute(
@@ -497,4 +544,139 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
         assert!(core.media_asset("one", &asset.id).is_ok());
     }
     assert_eq!(upstream.voice_transfers.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn short_inline_voice_and_md5less_hardlink_assets_stay_while_verified_recreatable_plans_prune() {
+    let (dir, core, _upstream) = counting_core();
+    let old = (chrono::Utc::now() - chrono::Duration::days(8)).to_rfc3339();
+
+    // 1. Short inline voice clip (<1024 bytes sealed) that is NOT in media_0.db:
+    //    must NEVER be pruned even when aged past 7 days.
+    let short_inline = b"#!AMR\n\x3c\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    let voice_xml = wechat_protocol::media_send::local_voice_xml(short_inline.len(), 1000).unwrap();
+    let voice_src = core
+        .project_accepted_media(
+            "one",
+            "filehelper",
+            34,
+            &voice_xml,
+            "",
+            1_700_000_200,
+            "9000000000000000003",
+            "short-voice-test",
+        )
+        .unwrap();
+    let voice_msg = crate::message_id(&voice_src).unwrap();
+    let voice_assets = core.media_assets("one", &voice_msg).unwrap();
+    assert_eq!(voice_assets.len(), 2);
+    // Attach short inline audio to the first variant (sealed < 1024 bytes),
+    // leave the second variant with inline: None.
+    with_audio(&core, &voice_assets[0].id, short_inline.clone());
+    assert!(
+        voice_plan(&core, &voice_assets[0].id).0 < 1024,
+        "test fixture should exercise the <1024 byte sealed plan case"
+    );
+    assert!(voice_plan(&core, &voice_assets[1].id).1.is_none());
+
+    // 2. Profile-backed file assets: one whose sealed plan has matching expected_md5
+    //    (recreatable -> prunes), and one whose sealed plan has expected_md5: None
+    //    (like a sent/WeCom video thumbnail -> MUST be kept).
+    let msg_identity = core
+        .asset_plan(
+            "one",
+            &core.store.media_asset("one", &voice_assets[0].id).unwrap(),
+        )
+        .unwrap()
+        .identity;
+    let md5_hex = "0123456789abcdef0123456789abcdef";
+    let make_file_asset = |id: &str, expected_md5: Option<&str>| {
+        let plan = DownloadPlan::Cdn {
+            descriptor: wechat_protocol::media::MediaDescriptor {
+                file_id: "3050020100044930470201000204".into(),
+                aes_key: vec![1; 16],
+                quality: wechat_protocol::media::MediaQuality::File,
+                expected_bytes: Some(128),
+                strict_size: false,
+                expected_md5: expected_md5.map(str::to_owned),
+                expires_at: None,
+            },
+        };
+        let sealed = core
+            .vault
+            .seal(
+                "one",
+                &format!("plan:{id}"),
+                &serde_json::to_vec(&identity::AuthorizedPlan {
+                    identity: msg_identity.clone(),
+                    favorite: None,
+                    plan,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let asset = MediaAsset {
+            id: id.into(),
+            account_id: "one".into(),
+            message_id: Some(voice_msg.clone()),
+            favorite_id: None,
+            item_id: None,
+            kind: MediaKind::File,
+            variant: MediaVariant::Original,
+            actual_variant: Some(MediaVariant::Original),
+            state: "available".into(),
+            content_type: Some("application/octet-stream".into()),
+            byte_length: Some(128),
+            advertised_byte_length: Some(128),
+            auto_download_allowed: Some(false),
+            sha256: Some("a".repeat(64)),
+            filename: Some("doc.bin".into()),
+            expires_at: None,
+            reason: None,
+            retryable: false,
+            job_id: None,
+            content_url: Some(format!("/v1/accounts/one/media/{id}/content")),
+            animation_frames: None,
+            preview: None,
+            official_writeback: "complete".into(),
+        };
+        let meta = serde_json::to_value(&asset).unwrap();
+        core.store
+            .put_media_asset(
+                "one",
+                &MediaAssetRecord {
+                    id: id.into(),
+                    message_id: Some(voice_msg.clone()),
+                    variant: "original".into(),
+                    kind: "file".into(),
+                    metadata: meta.clone(),
+                    plan: sealed,
+                    payload: None,
+                },
+            )
+            .unwrap();
+        core.store
+            .save_media_asset_in_profile("one", id, &meta, md5_hex)
+            .unwrap();
+    };
+    make_file_asset("asset_file_with_md5", Some(md5_hex));
+    make_file_asset("asset_file_without_md5", None);
+
+    control(&dir)
+        .execute(
+            "UPDATE media_assets SET updated_at=?1",
+            rusqlite::params![old],
+        )
+        .unwrap();
+    let report = core.maintain_media_storage("one").unwrap();
+    assert_eq!(report["retention"]["idleAssets"], 2, "{report}");
+
+    // Short inline voice note & MD5-less hardlink asset are kept intact.
+    assert!(core.media_asset("one", &voice_assets[0].id).is_ok());
+    assert_eq!(voice_plan(&core, &voice_assets[0].id).1, Some(short_inline));
+    assert!(core.media_asset("one", "asset_file_without_md5").is_ok());
+
+    // Inline-less voice row & MD5-matching file row were pruned cleanly.
+    assert!(core.media_asset("one", &voice_assets[1].id).is_err());
+    assert!(core.media_asset("one", "asset_file_with_md5").is_err());
 }

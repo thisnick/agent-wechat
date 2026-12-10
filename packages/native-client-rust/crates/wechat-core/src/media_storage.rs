@@ -328,27 +328,49 @@ impl Core {
         // upload is gone.
         let (previews, uploads, compacted) = self.finish_media_storage(account)?;
         let plans = self.run_plan_compaction(account)?;
-        let retention = self.run_retention(account)?;
-        let compacted = self.store.compact_control(account).unwrap_or(false) || compacted;
+        let now = chrono::Utc::now().timestamp();
+        let (retention, _, _, ret_compacted) = self.run_retention_at(account, now)?;
+        let compacted = ret_compacted || compacted;
         removed_previews += previews;
         Ok(
             json!({"sweptFiles":swept,"movedPayloads":moved,"releasedToProfile":released,"removedPreviews":removed_previews,"removedUploads":uploads,"compacted":compacted,"compactedPlans":plans,"retention":retention}),
         )
     }
-    /// Run sidecar retention for one account until no step has work left.
-    fn run_retention(&self, account: &str) -> Result<wechat_store::RetentionStep> {
-        let now = chrono::Utc::now().timestamp();
+    /// Run plan compaction, bounded sidecar retention steps, verified
+    /// recreatable media-asset pruning, and incremental compaction at timestamp
+    /// `now`. Returns `(totals, steps, finished, compacted)`.
+    pub fn run_retention_pass_at(
+        &self,
+        account: &str,
+        now: i64,
+    ) -> Result<(wechat_store::RetentionStep, usize, bool, bool)> {
+        let _ = self.run_plan_compaction(account)?;
+        self.run_retention_at(account, now)
+    }
+    /// Run sidecar retention, verified recreatable media-asset pruning, and
+    /// incremental compaction at timestamp `now`.
+    fn run_retention_at(
+        &self,
+        account: &str,
+        now: i64,
+    ) -> Result<(wechat_store::RetentionStep, usize, bool, bool)> {
         let mut total = wechat_store::RetentionStep::default();
         let mut after = 0;
+        let mut steps = 0;
+        let mut finished = false;
         for _ in 0..RETENTION_STEPS {
             let step = self.store.retention_step(account, now, after)?;
             total.add(&step);
             after = step.runtime_after;
+            steps += 1;
             if !step.more {
+                finished = true;
                 break;
             }
         }
-        Ok(total)
+        total.idle_assets += self.run_recreatable_plan_pruning(account, now)?;
+        let compacted = self.store.compact_control(account).unwrap_or(false);
+        Ok((total, steps, finished, compacted))
     }
     /// Run retention one small step at a time under the account's mutation
     /// guard, so other work for the account interleaves, then give freed
@@ -370,6 +392,9 @@ impl Core {
                 break;
             }
             tokio::task::yield_now().await;
+        }
+        if !self.stopping.load(Ordering::Acquire) {
+            self.guarded_recreatable_plan_pruning(account, now).await;
         }
         let _ = self
             .guarded_storage_step(account, |core, id| core.store.compact_control(id))

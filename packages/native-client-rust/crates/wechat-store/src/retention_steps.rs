@@ -447,8 +447,10 @@ fn retire_mutation_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Res
 }
 
 /// Remove finished download jobs older than [`IDLE_ASSET_DAYS`], along with
-/// their `job-event:` runtime note. Neither the key nor the job ID is added to
-/// `retired_keys`, so the attachment can always be fetched again cleanly.
+/// their `job-event:` runtime note, once no newer renewal link
+/// (`download:{asset_id}:after:{id}`) points past them. Neither the key nor
+/// the job ID is added to `retired_keys`, so the attachment can always be
+/// fetched again cleanly.
 pub(super) fn remove_download_jobs(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
     if *budget <= 0 {
         return Ok(0);
@@ -459,6 +461,12 @@ pub(super) fn remove_download_jobs(tx: &Transaction, now: i64, budget: &mut i64)
         "SELECT id FROM media_jobs \
          WHERE state IN ('available','failed','cancelled','expired','unsupported') \
            AND kind='download' AND retryable=0 AND updated_at<=?1 \
+           AND NOT EXISTS( \
+             SELECT 1 FROM media_jobs s \
+             WHERE s.idempotency_key='download:' \
+               ||coalesce(json_extract(media_jobs.data_json,'$.assetId'),'') \
+               ||':after:'||media_jobs.id \
+           ) \
          LIMIT ?2",
         params![cutoff(now, IDLE_ASSET_DAYS), (*budget).max(0)],
     )? {
@@ -471,10 +479,17 @@ pub(super) fn remove_download_jobs(tx: &Transaction, now: i64, budget: &mut i64)
 
 /// Remove recreatable message attachment rows older than [`IDLE_ASSET_DAYS`]
 /// when no download job or queued automatic download names them:
-/// - profile-backed `available` rows (`profile_key IS NOT NULL`);
-/// - byte-less `pending`, `expired`, `failed`, `cancelled` or `unsupported`
-///   rows (keeping `voice` rows whose plan is at least 1,024 bytes, which may
-///   still carry the only owned copy of a note's inline audio).
+/// - profile-backed `available` `image` and `voice` rows (`profile_key='message'`,
+///   recreatable directly from the official profile; sent stickers with
+///   `profile_key='sticker-message:...'` are kept);
+/// - byte-less non-voice `pending`, `expired`, `failed`, `cancelled` or
+///   `unsupported` rows.
+///
+/// Aged `file`/`video` profile-backed rows (which need XML `md5` verification)
+/// and byte-less `voice` rows (which need `inline: None` verification) are
+/// pruned after unsealing their plans in `wechat-core` via
+/// [`Store::recreatable_plan_candidates_after`] and
+/// [`Store::delete_recreatable_media_asset`].
 ///
 /// Their IDs are not added to `retired_keys`: listing the message's media
 /// deterministically recreates the same ID from the official profile.
@@ -489,12 +504,13 @@ pub(super) fn remove_idle_assets(tx: &Transaction, now: i64, budget: &mut i64) -
          WHERE message_id IS NOT NULL \
            AND updated_at<=?1 \
            AND ( \
-             (profile_key IS NOT NULL AND payload IS NULL AND payload_file IS NULL \
+             (profile_key='message' AND kind IN ('image','voice') \
+              AND payload IS NULL AND payload_file IS NULL \
               AND json_extract(metadata_json,'$.state')='available') \
              OR (payload IS NULL AND payload_file IS NULL AND profile_key IS NULL \
+                 AND kind!='voice' \
                  AND json_extract(metadata_json,'$.state') \
-                     IN ('pending','expired','failed','cancelled','unsupported') \
-                 AND (kind!='voice' OR length(plan)<1024)) \
+                     IN ('pending','expired','failed','cancelled','unsupported')) \
            ) \
            AND NOT EXISTS( \
              SELECT 1 FROM media_jobs j \
@@ -913,4 +929,118 @@ fn remove_moment_comments(tx: &Transaction, now: i64, budget: &mut i64) -> Resul
         removed += take(budget, 1);
     }
     Ok(removed)
+}
+
+/// An aged message attachment whose safe pruning depends on inspecting its
+/// sealed download plan in `wechat-core`: either a profile-backed `file`/`video`
+/// (verifying XML `expected_md5 == profile_key`) or a byte-less `voice` row
+/// (verifying `inline` is `None`).
+#[derive(Clone)]
+pub struct RecreatableAssetCandidate {
+    pub record: MediaAssetRecord,
+    pub profile_key: Option<String>,
+    pub updated_at: String,
+}
+
+impl Store {
+    /// Aged message attachments after `after` in ID order whose pruning requires
+    /// opening their sealed plan (`file`/`video` profile-backed rows and
+    /// byte-less `voice` rows). Reads only.
+    pub fn recreatable_plan_candidates_after(
+        &self,
+        account: &str,
+        now: i64,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<RecreatableAssetCandidate>> {
+        self.control(account, |db| {
+            let rows = {
+                let mut query = db.prepare(
+                    "SELECT id, profile_key, updated_at FROM media_assets a \
+                     WHERE message_id IS NOT NULL \
+                       AND updated_at<=?1 AND id>?2 \
+                       AND payload IS NULL AND payload_file IS NULL \
+                       AND ( \
+                         (profile_key IS NOT NULL AND kind IN ('file','video') \
+                          AND json_extract(metadata_json,'$.state')='available') \
+                         OR (profile_key IS NULL AND kind='voice' \
+                             AND json_extract(metadata_json,'$.state') \
+                                 IN ('pending','expired','failed','cancelled','unsupported')) \
+                       ) \
+                       AND NOT EXISTS( \
+                         SELECT 1 FROM media_jobs j \
+                         WHERE j.idempotency_key='download:'||a.id \
+                            OR (j.idempotency_key>='download:'||a.id||':after:' \
+                                AND j.idempotency_key<'download:'||a.id||':after;') \
+                       ) \
+                       AND NOT EXISTS( \
+                         SELECT 1 FROM media_jobs j \
+                         WHERE j.state IN ('queued','running') \
+                           AND json_extract(j.data_json,'$.assetId')=a.id \
+                       ) \
+                       AND NOT EXISTS( \
+                         SELECT 1 FROM runtime r \
+                         WHERE r.key IN ('received-media:'||a.id,'received-voice:'||a.id) \
+                       ) \
+                     ORDER BY id LIMIT ?3",
+                )?;
+                let mapped = query.query_map(
+                    params![cutoff(now, IDLE_ASSET_DAYS), after, limit as i64],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    },
+                )?;
+                mapped.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            rows.into_iter()
+                .map(|(id, profile_key, updated_at)| {
+                    Ok(RecreatableAssetCandidate {
+                        record: crate::media::read_asset(db, &id)?,
+                        profile_key,
+                        updated_at,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Delete a verified recreatable message attachment row if its `updated_at`
+    /// and `plan` have not changed and no download job or auto-download note
+    /// appeared in the meantime. Does not add to `retired_keys`.
+    pub fn delete_recreatable_media_asset(
+        &self,
+        account: &str,
+        id: &str,
+        expected_updated_at: &str,
+        expected_plan: &[u8],
+    ) -> Result<bool> {
+        self.control(account, |db| {
+            let deleted = db.execute(
+                "DELETE FROM media_assets \
+                 WHERE id=?1 AND updated_at=?2 AND plan=?3 \
+                   AND message_id IS NOT NULL AND payload IS NULL AND payload_file IS NULL \
+                   AND NOT EXISTS( \
+                     SELECT 1 FROM media_jobs j \
+                     WHERE j.idempotency_key='download:'||media_assets.id \
+                        OR (j.idempotency_key>='download:'||media_assets.id||':after:' \
+                            AND j.idempotency_key<'download:'||media_assets.id||':after;') \
+                   ) \
+                   AND NOT EXISTS( \
+                     SELECT 1 FROM media_jobs j \
+                     WHERE j.state IN ('queued','running') \
+                       AND json_extract(j.data_json,'$.assetId')=media_assets.id \
+                   ) \
+                   AND NOT EXISTS( \
+                     SELECT 1 FROM runtime r \
+                     WHERE r.key IN ('received-media:'||media_assets.id,'received-voice:'||media_assets.id) \
+                   )",
+                params![id, expected_updated_at, expected_plan],
+            )?;
+            Ok(deleted > 0)
+        })
+    }
 }

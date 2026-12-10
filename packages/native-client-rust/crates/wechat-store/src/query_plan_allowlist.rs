@@ -35,6 +35,11 @@ pub const TINY_TABLES: &[(&str, &str, &str)] = &[
         "event-stream consumer bookmarks (one row per local consumer, typically 0-5)",
     ),
     (
+        "control.sqlite",
+        "pagination_views",
+        "short-lived pagination cursor snapshots, strictly capped at 64 rows per account by save_pagination_view",
+    ),
+    (
         "*",
         "sqlite_schema",
         "SQLite catalog table read during schema checks",
@@ -45,6 +50,84 @@ pub const TINY_TABLES: &[(&str, &str, &str)] = &[
         "SQLite catalog table read during schema checks",
     ),
 ];
+
+/// Tables that hourly bounded `retention_step` maintenance is permitted to scan
+/// because schema v18 has no secondary `updated_at`/`state` indexes on them.
+/// High-volume tables (`runtime`, `apply_intents`, `events`) are deliberately
+/// excluded so any regression to a full-table scan on them inside retention
+/// fails `query_plan_guard`. Correlated `media_jobs` scans inside `media_assets`
+/// queries are also excluded by [`is_allowed_retention_scan`].
+pub const RETENTION_SCAN_TABLES: &[(&str, &str)] = &[
+    (
+        "outbox",
+        "own outgoing text sends (90d retention; no created_at/state index in schema v18)",
+    ),
+    (
+        "media_jobs",
+        "direct hourly retention queries over media_jobs (no updated_at index in schema v18)",
+    ),
+    (
+        "media_assets",
+        "hourly idle/sidecar/preview asset pruning (no updated_at index in schema v18)",
+    ),
+    (
+        "media_sources",
+        "hourly finished upload source pruning (small upload staging table)",
+    ),
+    (
+        "message_forwards",
+        "own outgoing message forwards (90d retention; small)",
+    ),
+    ("moment_posts", "own Moments posts (90d retention; small)"),
+    (
+        "moment_comments",
+        "own Moments comments (7d retention; small)",
+    ),
+    (
+        "group_mutations",
+        "own group changes (365d retention; small)",
+    ),
+    (
+        "contact_mutations",
+        "own contact changes (365d retention; small)",
+    ),
+    (
+        "outgoing_recalls",
+        "own outgoing recalls (365d retention; small)",
+    ),
+    (
+        "operations",
+        "hourly keyless operation retirement (no (kind,state,updated_at) index in schema v18)",
+    ),
+    (
+        "call_sessions",
+        "hourly ended call blob compaction (calls are rare)",
+    ),
+    (
+        "call_actions",
+        "hourly ended call action blob compaction (calls are rare)",
+    ),
+    (
+        "retired_keys",
+        "hourly retired digest pruning by retired_at (bounded by retired receipts)",
+    ),
+];
+
+/// Whether `retention_step` is allowed to `SCAN` `table` for `sql`.
+/// Never allows `runtime`, `apply_intents`, `events`, or correlated
+/// `media_jobs` scans inside a `media_assets` query.
+pub(crate) fn is_allowed_retention_scan(table: &str, sql: &str) -> bool {
+    if !RETENTION_SCAN_TABLES
+        .iter()
+        .any(|(allowed, _)| *allowed == table)
+    {
+        return false;
+    }
+    if table == "media_jobs" {
+        return sql.contains("FROM media_jobs") && !sql.contains("FROM media_assets");
+    }
+    true
+}
 
 /// Non-tiny query plan exceptions, each with a narrow match on the calling
 /// function + SQL fragment + issue kind and a documented one-line reason.
@@ -181,19 +264,43 @@ pub const QUERY_PLAN_EXCEPTIONS: &[QueryPlanException] = &[
         reason: "startup-only recovery over partial unique index one_unresolved_call and tiny call_actions table",
     },
     // --- Hourly maintenance & startup-only recovery without extra v18 indexes ---
+    // Note: `retention_step` `SCAN` exceptions are enforced per-table in
+    // `RETENTION_SCAN_TABLES` / `is_allowed_retention_scan` (never allowing
+    // `runtime`, `apply_intents`, `events`, or correlated `media_jobs` scans).
     QueryPlanException {
         database: "control.sqlite",
         function: "retention_step",
-        issue: "SCAN",
-        sql_contains: "FROM ",
-        reason: "hourly bounded retention_step maintenance over schema v18 tables without secondary updated_at indexes",
+        issue: "USE_TEMP_BTREE",
+        sql_contains: "FROM apply_intents WHERE stream IN",
+        reason: "hourly retention_step merges 6 indexed apply_intents_stream seeks in created_at order",
     },
     QueryPlanException {
         database: "control.sqlite",
         function: "retention_step",
         issue: "USE_TEMP_BTREE",
-        sql_contains: "FROM ",
-        reason: "hourly bounded retention_step ROW_NUMBER/window ordering over small review/batch slices",
+        sql_contains: "ROW_NUMBER() OVER",
+        reason: "hourly bounded retention_step ROW_NUMBER window over small review/pack slices",
+    },
+    QueryPlanException {
+        database: "control.sqlite",
+        function: "retention_step",
+        issue: "USE_TEMP_BTREE",
+        sql_contains: "ORDER BY a.updated_at ASC",
+        reason: "hourly LRU eviction sort over bounded sidecar-only media_assets",
+    },
+    QueryPlanException {
+        database: "control.sqlite",
+        function: "retention_step",
+        issue: "USE_TEMP_BTREE",
+        sql_contains: "ORDER BY updated_at ASC",
+        reason: "hourly bounded retention sort over aged small-table slices",
+    },
+    QueryPlanException {
+        database: "control.sqlite",
+        function: "retention_step",
+        issue: "USE_TEMP_BTREE",
+        sql_contains: "ORDER BY created_at ASC",
+        reason: "hourly bounded retention sort over aged small-table slices",
     },
     QueryPlanException {
         database: "control.sqlite",
@@ -236,7 +343,7 @@ pub const QUERY_PLAN_EXCEPTIONS: &[QueryPlanException] = &[
         function: "queued_sends",
         issue: "SCAN",
         sql_contains: "FROM outbox WHERE state='queued'",
-        reason: "outbox holds only own outgoing text sends (30d retention; no state index in schema v18)",
+        reason: "outbox holds only own outgoing text sends (90d retention; no state index in schema v18)",
     },
     QueryPlanException {
         database: "control.sqlite",
@@ -250,7 +357,7 @@ pub const QUERY_PLAN_EXCEPTIONS: &[QueryPlanException] = &[
         function: "pending_text_projections",
         issue: "SCAN",
         sql_contains: "FROM outbox WHERE state='accepted'",
-        reason: "outbox holds only own outgoing text sends (30d retention; no state index in schema v18)",
+        reason: "outbox holds only own outgoing text sends (90d retention; no state index in schema v18)",
     },
     QueryPlanException {
         database: "control.sqlite",

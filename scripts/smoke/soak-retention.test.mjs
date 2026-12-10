@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { formatUnknownFamilies, queryScanFindings, retentionFindings, runtimeFamilyName } from "./soak-retention.mjs";
 
@@ -113,22 +116,36 @@ test("formatUnknownFamilies names family and writer", () => {
   assert.match(lines[0], /groups\.rs/);
 });
 
-test("queryScanFindings flags unallowlisted full scans and any autoindex rows with caller", () => {
-  const nativeRoot = new URL("../../packages/native-client-rust", import.meta.url).pathname;
-  const runtimePrefixLabel = "control.sqlite from crates/wechat-store/src/operations.rs:515:9";
-  const findings = queryScanFindings(
-    {
-      store: {
-        statements: [{ label: runtimePrefixLabel, count: 2 }],
-        queries: {
-          fullscanSteps: [{ label: runtimePrefixLabel, count: 400_000 }],
-          autoindexRows: [{ label: runtimePrefixLabel, count: 12 }],
+test("queryScanFindings flags unallowlisted full scans and any autoindex rows with caller", async () => {
+  const fixtureRoot = await mkdtemp(join(tmpdir(), "soak-retention-"));
+  try {
+    const srcDir = join(fixtureRoot, "crates/wechat-store/src");
+    await mkdir(srcDir, { recursive: true });
+    await writeFile(join(srcDir, "operations.rs"), "pub fn runtime_prefix() {\n  query();\n}\npub fn queued_sends() {\n  query();\n}\n");
+    const runtimePrefixLabel = "control.sqlite from crates/wechat-store/src/operations.rs:2:3";
+    const queuedSendsLabel = "control.sqlite from crates/wechat-store/src/operations.rs:5:3";
+    const findings = queryScanFindings(
+      {
+        store: {
+          statements: [
+            { label: runtimePrefixLabel, count: 2 },
+            { label: queuedSendsLabel, count: 1 },
+          ],
+          queries: {
+            fullscanSteps: [
+              { label: runtimePrefixLabel, count: 400_000 },
+              { label: queuedSendsLabel, count: 4 },
+            ],
+            autoindexRows: [{ label: runtimePrefixLabel, count: 12 }],
+          },
         },
       },
-    },
-    nativeRoot,
-  );
-  assert.equal(findings.length, 2, JSON.stringify(findings));
-  assert.match(findings[0], /AUTOINDEX.*runtime_prefix.*12/);
-  assert.match(findings[1], /FULLSCAN_STEP.*runtime_prefix.*400000/);
+      fixtureRoot,
+    );
+    assert.equal(findings.length, 2, JSON.stringify(findings));
+    assert.match(findings[0], /AUTOINDEX.*runtime_prefix.*12/);
+    assert.match(findings[1], /FULLSCAN_STEP.*runtime_prefix.*400000/);
+  } finally {
+    await rm(fixtureRoot, { recursive: true, force: true });
+  }
 });

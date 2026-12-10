@@ -5,7 +5,7 @@
 use super::*;
 use rusqlite::{ffi, Connection};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::{c_int, c_uint, c_void, CStr},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Mutex, PoisonError},
@@ -168,8 +168,10 @@ struct TraceState {
     /// connection closes.
     pending: Option<Pending>,
     /// Distinct `(caller, sql)` already published to `Counters::executed_sql`
-    /// from this connection, avoiding contention on repeated statements.
-    seen_sql: HashSet<(Option<Caller>, String)>,
+    /// from this connection, keyed by caller so steady-state checks use
+    /// `HashSet::contains(&str)` without allocating a `String`.
+    seen_sql: HashMap<Option<Caller>, HashSet<String>>,
+    seen_sql_count: usize,
 }
 
 impl TraceState {
@@ -180,7 +182,8 @@ impl TraceState {
             committed: false,
             rolled_back: false,
             pending: None,
-            seen_sql: HashSet::new(),
+            seen_sql: HashMap::new(),
+            seen_sql_count: 0,
         }
     }
 }
@@ -265,13 +268,24 @@ impl ConnectionTrace {
         if !sql.is_empty()
             && !is_non_query_sql(sql)
             && !crate::store_counts::sql_suppressed()
-            && state.seen_sql.len() < MAX_EXECUTED_SQL
+            && state.seen_sql_count < MAX_EXECUTED_SQL
         {
             if let Ok(text) = std::str::from_utf8(sql) {
                 let trimmed = text.trim();
-                if !trimmed.is_empty() && state.seen_sql.insert((label.caller, trimmed.to_owned()))
-                {
-                    self.counted.counters.record_sql(label, trimmed.to_owned());
+                if !trimmed.is_empty() {
+                    let seen = state
+                        .seen_sql
+                        .get(&label.caller)
+                        .is_some_and(|queries| queries.contains(trimmed));
+                    if !seen {
+                        state
+                            .seen_sql
+                            .entry(label.caller)
+                            .or_default()
+                            .insert(trimmed.to_owned());
+                        state.seen_sql_count += 1;
+                        self.counted.counters.record_sql(label, trimmed.to_owned());
+                    }
                 }
             }
         }

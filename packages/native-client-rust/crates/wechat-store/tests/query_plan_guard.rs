@@ -1,9 +1,17 @@
 use rusqlite::{params, Connection};
 use serde_json::json;
 use wechat_store::{
-    query_plan_guard::{check_executed_sql, check_query_plans, observed_query},
+    query_plan_guard::{check_query_plans, ObservedQuery},
     unix_seconds, Database, Store,
 };
+
+fn observed(database: &str, label: &str, sql: &str) -> ObservedQuery {
+    ObservedQuery {
+        database: database.to_owned(),
+        label: label.to_owned(),
+        sql: sql.to_owned(),
+    }
+}
 
 #[test]
 fn executed_sql_across_store_operations_has_no_disallowed_plans() {
@@ -57,6 +65,12 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
     let _ = store.pending_recall_markers("a").unwrap();
     let _ = store.projecting_group_mutations("a").unwrap();
     let _ = store.retention_step("a", unix_seconds(), 200).unwrap();
+    let _ = store
+        .recreatable_plan_candidates_after("a", unix_seconds(), "", 50)
+        .unwrap();
+    let _ = store
+        .delete_recreatable_media_asset("a", "asset_missing", "2020-01-01T00:00:00Z", b"")
+        .unwrap();
 
     // Logout path
     store.put_runtime("a", "logout-fence", b"1").unwrap();
@@ -67,7 +81,8 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
         !executed.is_empty(),
         "trace hook should capture executed SQL statements"
     );
-    let findings = check_executed_sql(&executed).unwrap();
+    let observed_queries: Vec<ObservedQuery> = executed.iter().map(ObservedQuery::from).collect();
+    let findings = check_query_plans(&observed_queries).unwrap();
     assert!(
         findings.is_empty(),
         "disallowed query plan(s) found:\n{}",
@@ -82,25 +97,37 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
 #[test]
 fn plan_guard_catches_reverted_full_scan_and_names_table_and_function() {
     let reverted = vec![
-        observed_query(
-            Database::Control,
+        observed(
+            "control.sqlite",
             "control.sqlite from crates/wechat-store/src/operations.rs:515:9",
             "SELECT key,value FROM runtime WHERE substr(key,1,length(?1))=?1 ORDER BY key LIMIT ?2",
         ),
-        observed_query(
-            Database::Control,
+        observed(
+            "control.sqlite",
             "control.sqlite from crates/wechat-store/src/outbox.rs:84:9",
             "SELECT substr(key,14),value FROM runtime WHERE key LIKE 'read-pending:%' ORDER BY key LIMIT 100",
         ),
-        observed_query(
-            Database::Control,
+        observed(
+            "control.sqlite",
             "control.sqlite from crates/wechat-store/src/media.rs:457:9",
             "SELECT id FROM media_sources WHERE substr(id,1,length(?1))=?1 ORDER BY id LIMIT ?2",
         ),
-        observed_query(
-            Database::Control,
+        observed(
+            "control.sqlite",
             "control.sqlite from crates/wechat-store/src/operations.rs:515:9",
             "SELECT a.id FROM operations a JOIN operations b ON a.created_at=b.updated_at",
+        ),
+        // Regression check: `retention_step` allowlist must NEVER permit scanning
+        // `runtime` or a correlated `media_jobs` scan inside a `media_assets` query.
+        observed(
+            "control.sqlite",
+            "control.sqlite from crates/wechat-store/src/retention.rs:575:9",
+            "SELECT key FROM runtime WHERE key LIKE 'skipped-control:%'",
+        ),
+        observed(
+            "control.sqlite",
+            "control.sqlite from crates/wechat-store/src/retention.rs:575:9",
+            "SELECT id FROM media_assets a WHERE NOT EXISTS(SELECT 1 FROM media_jobs j WHERE json_extract(j.data_json,'$.assetId')=a.id)",
         ),
     ];
     let findings = check_query_plans(&reverted).unwrap();
@@ -125,6 +152,18 @@ fn plan_guard_catches_reverted_full_scan_and_names_table_and_function() {
     assert!(
         findings.iter().any(|f| f.issue == "AUTOMATIC_INDEX"),
         "missing AUTOMATIC_INDEX finding: {findings:#?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.issue == "SCAN"
+            && f.table == "runtime"
+            && f.sql.contains("LIKE 'skipped-control:%'")),
+        "retention_step must not allow SCAN runtime: {findings:#?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.issue == "SCAN"
+            && f.table == "media_jobs"
+            && f.sql.contains("FROM media_assets")),
+        "retention_step must not allow correlated SCAN media_jobs inside media_assets query: {findings:#?}"
     );
 }
 

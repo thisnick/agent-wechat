@@ -37,6 +37,7 @@ const PHASE_MARKER_FAMILIES = new Set([
   "partial-thread-exit-read",
   "friend-message-stage",
   "friend-attention-stage",
+  "openim-flag-change",
 ]);
 
 const TERMINAL_DOWNLOAD_STATES = new Set(["available", "failed", "cancelled", "expired", "unsupported"]);
@@ -170,8 +171,8 @@ function checkSkippedControlCap(findings, stage, audit) {
   }
 }
 
-function checkDay2(findings, audit) {
-  const stage = "[+2d]";
+function checkDay2(findings, audit, days) {
+  const stage = `[+${days}d]`;
   checkUnknownRuntime(findings, stage, audit);
   for (const family of PHASE_MARKER_FAMILIES) {
     const rows = runtimeFamilyRows(audit, family);
@@ -342,8 +343,8 @@ export function retentionFindings(passes, workload = {}) {
     byDay.set(pass.days, pass.audit);
   }
   if (byDay.has(0)) checkSkippedControlCap(findings, "[+0d]", byDay.get(0));
-  if (byDay.has(3)) checkDay2(findings, byDay.get(3));
-  else if (byDay.has(2)) checkDay2(findings, byDay.get(2));
+  if (byDay.has(3)) checkDay2(findings, byDay.get(3), 3);
+  else if (byDay.has(2)) checkDay2(findings, byDay.get(2), 2);
   if (byDay.has(9)) checkDay9(findings, byDay.get(9), workload);
   if (byDay.has(35)) checkDay35(findings, byDay.get(35));
   if (byDay.has(95)) checkDay95(findings, byDay.get(95));
@@ -357,13 +358,24 @@ export function retentionFindings(passes, workload = {}) {
 const TINY_REGISTRY_STEPS_PER_STATEMENT = 32;
 
 // Explicitly allowlisted control.sqlite callers for fullscanSteps on the
-// 200k-row large-store soak: only own outgoing text-send queries on `outbox`
-// (no `outbox(state)` index in schema v18; outbox is not driven by incoming
-// traffic and stays tiny). Every big table (runtime, apply_intents,
-// media_assets, media_jobs, media_sources, operations, events) has bound 0.
+// 200k-row large-store soak: only user-initiated action/mutation tables
+// (`outbox`, `group_mutations`, `contact_mutations`, `outgoing_recalls`,
+// `message_forwards`, `moment_posts`, `moment_comments`) that are not driven by
+// incoming traffic and lack secondary state indexes in schema v18, matching
+// `query_plan_allowlist.rs`. Every big table (`runtime`, `apply_intents`,
+// `media_assets`, `media_jobs`, `media_sources`, `operations`, `events`) has
+// bound 0.
 const ALLOWED_CONTROL_FULLSCAN_FUNCTIONS = new Map([
   ["queued_sends", 64],
   ["pending_text_projections", 64],
+  ["pending_outbox", 64],
+  ["projecting_group_mutations", 64],
+  ["pending_contact_mutations", 64],
+  ["pending_recalls", 64],
+  ["pending_forwards", 64],
+  ["recorded_moment_comment_ids", 64],
+  ["unfinished_moment_posts", 64],
+  ["save_pagination_view", 64],
 ]);
 
 /**

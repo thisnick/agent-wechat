@@ -10,7 +10,7 @@
 //! - any `AUTOMATIC ... INDEX`,
 //! - `USE TEMP B-TREE` on queries that touch non-tiny tables, unless the query
 //!   is explicitly allowlisted with a documented reason.
-use crate::{Database, ExecutedSql, Store};
+use crate::{ExecutedSql, Store};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,9 @@ use std::{
 
 #[path = "query_plan_allowlist.rs"]
 mod allowlist;
-pub use allowlist::{QueryPlanException, QUERY_PLAN_EXCEPTIONS, TINY_TABLES};
+pub use allowlist::{
+    QueryPlanException, QUERY_PLAN_EXCEPTIONS, RETENTION_SCAN_TABLES, TINY_TABLES,
+};
 
 /// One observed SQL statement paired with the database and caller label that
 /// executed it.
@@ -158,7 +160,7 @@ pub fn check_query_plans(queries: &[ObservedQuery]) -> Result<Vec<PlanFinding>> 
             }
             if let Some(scanned) = extract_scan_table(detail, tables, &aliases) {
                 if !is_tiny_table(&query.database, &scanned)
-                    && !is_allowlisted(&query.database, &function, "SCAN", sql)
+                    && !is_allowlisted(&query.database, &function, "SCAN", &scanned, sql)
                     && emitted.insert(("SCAN", scanned.clone()))
                 {
                     findings.push(PlanFinding {
@@ -174,7 +176,7 @@ pub fn check_query_plans(queries: &[ObservedQuery]) -> Result<Vec<PlanFinding>> 
             }
             if detail.contains("USE TEMP B-TREE")
                 && !all_tiny
-                && !is_allowlisted(&query.database, &function, "USE_TEMP_BTREE", sql)
+                && !is_allowlisted(&query.database, &function, "USE_TEMP_BTREE", "", sql)
             {
                 let table = referenced
                     .iter()
@@ -196,21 +198,6 @@ pub fn check_query_plans(queries: &[ObservedQuery]) -> Result<Vec<PlanFinding>> 
         }
     }
     Ok(findings)
-}
-
-/// Convenience helper for Rust store tests using [`crate::StoreCounts`].
-pub fn check_executed_sql(executed: &BTreeSet<ExecutedSql>) -> Result<Vec<PlanFinding>> {
-    let observed: Vec<ObservedQuery> = executed.iter().map(ObservedQuery::from).collect();
-    check_query_plans(&observed)
-}
-
-/// Convert [`Database`] + caller into an [`ObservedQuery`].
-pub fn observed_query(database: Database, label: &str, sql: &str) -> ObservedQuery {
-    ObservedQuery {
-        database: database.to_string(),
-        label: label.to_owned(),
-        sql: sql.to_owned(),
-    }
 }
 
 fn schema_tables(db: &Connection) -> Result<HashSet<String>> {
@@ -238,7 +225,14 @@ fn is_tiny_table(database: &str, table: &str) -> bool {
         .any(|(db, name, _)| (*db == "*" || *db == database) && name.eq_ignore_ascii_case(table))
 }
 
-fn is_allowlisted(database: &str, function: &str, issue: &str, sql: &str) -> bool {
+fn is_allowlisted(database: &str, function: &str, issue: &str, table: &str, sql: &str) -> bool {
+    if database == "control.sqlite"
+        && function == "retention_step"
+        && issue == "SCAN"
+        && allowlist::is_allowed_retention_scan(table, sql)
+    {
+        return true;
+    }
     QUERY_PLAN_EXCEPTIONS.iter().any(|entry| {
         (entry.database == "*" || entry.database == database)
             && (entry.function == "*" || entry.function == function)
@@ -441,7 +435,7 @@ fn is_sql_clause_keyword(word: &str) -> bool {
 
 /// Resolve the enclosing Rust `fn <name>` from a `#960` label such as
 /// `control.sqlite from crates/wechat-store/src/operations.rs:515:9`.
-pub fn resolve_function(label: &str, cache: &mut HashMap<PathBuf, Option<Vec<String>>>) -> String {
+fn resolve_function(label: &str, cache: &mut HashMap<PathBuf, Option<Vec<String>>>) -> String {
     let loc = label
         .strip_prefix("control.sqlite from ")
         .or_else(|| label.strip_prefix("registry.sqlite from "))
