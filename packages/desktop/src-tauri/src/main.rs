@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod call_notifications;
 mod calls;
 mod config;
 mod credentials;
@@ -12,6 +13,8 @@ mod notification_sound;
 mod notifications;
 mod transport;
 mod updates;
+#[cfg(any(windows, test))]
+mod windows_notifications;
 
 use anyhow::{bail, Context, Result};
 use config::{Config, Connection};
@@ -304,6 +307,7 @@ impl Desktop {
         data: PathBuf,
         binaries: PathBuf,
     ) -> Self {
+        let notifications = notifications::Notifications::from_config(&config);
         Self(Arc::new(DesktopState {
             app,
             inner: Mutex::new(Inner {
@@ -321,7 +325,7 @@ impl Desktop {
             requests: Arc::new(Mutex::new(HashMap::new())),
             quit: AtomicU8::new(0),
             hub_pid: AtomicU32::new(0),
-            notifications: notifications::Notifications::default(),
+            notifications,
             calls: calls::CallManager::default(),
             updates: updates::Updates::default(),
         }))
@@ -1520,10 +1524,7 @@ fn request_quit(app: tauri::AppHandle) {
     });
 }
 fn show_main_window(app: &tauri::AppHandle) {
-    let app_for_clear = app.clone();
-    tauri::async_runtime::spawn(async move {
-        notifications::clear_all_call_alerts(&app_for_clear.state::<Desktop>()).await;
-    });
+    notifications::dismiss_call_alerts(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -1614,12 +1615,10 @@ fn main() {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
+                notifications::set_window_focused(window.app_handle(), false);
             }
-            tauri::WindowEvent::Focused(true) => {
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    notifications::clear_all_call_alerts(&app.state::<Desktop>()).await;
-                });
+            tauri::WindowEvent::Focused(focused) => {
+                notifications::set_window_focused(window.app_handle(), *focused);
             }
             _ => {}
         })
