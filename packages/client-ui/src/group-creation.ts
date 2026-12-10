@@ -105,7 +105,7 @@ type Storage = {
   write(value: GroupReceipt | null): void;
 };
 type Snapshot = { receipt: GroupReceipt | null; busy: boolean; error: string };
-const THREAD_PREFERENCE_ACTIONS = new Set<string>(["pin", "mute", "fold"]);
+const THREAD_PREFERENCE_ACTIONS = new Set<GroupAction["action"]>(["pin", "mute"]);
 const isUnchangedContactMutation = (result: Record<string, unknown> | undefined): boolean =>
   result?.remoteOutcome === "not_applicable" && result.changed === false;
 
@@ -176,7 +176,7 @@ export class GroupMutations {
   }
   private matches(operation: NativeOperation, receipt: GroupReceipt): boolean {
     const result = operation?.result as Record<string, unknown> | null;
-    // A WeCom chat's pin, mute or fold is a contact mutation with the same action and targetId.
+    // A WeCom chat's pin or mute is a contact mutation with the same action and targetId.
     const allowedKinds = THREAD_PREFERENCE_ACTIONS.has(receipt.input.action) ? ["group_mutation", "contact_mutation"] : ["group_mutation"];
     const pinMatches =
       receipt.input.action !== "pin" ||
