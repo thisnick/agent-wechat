@@ -1,0 +1,22 @@
+[
+  {
+    "name": "read-article",
+    "description": "An Official Account article shared in a chat is read inside the app, scrolled to its end and closed.",
+    "viewport": "desktop",
+    "seconds": 29.7,
+    "chapters": [
+      {
+        "title": "An article link",
+        "at": 0.717
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "read-article.gif",
+      "mp4": "read-article.mp4",
+      "frames": "read-article-frames.png"
+    },
+    "commit": "3901085bc820ba932374ff6136d94ee5074bb679",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/48461161988"
+  }
+]
