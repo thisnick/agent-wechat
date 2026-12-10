@@ -297,7 +297,11 @@ export async function connect(
             : new BrowserCallTransport(client, account, {
                 webSocketFactory: options?.webSocketFactory,
               });
-        controller = new CallController({ transport: callTransport, disabled });
+        controller = new CallController({
+          transport: callTransport,
+          disabled,
+          getOwnUsername: () => session.snapshot().accounts.find((item) => item.id === account)?.ownUsername ?? null,
+        });
         callControllers.set(account, controller);
       }
       return controller;

@@ -21,6 +21,17 @@ import {
 } from "@agent-wechat/shared";
 import { BrowserCallMediaBackend } from "./browser-media.ts";
 import {
+  EMPTY_CAPABILITIES,
+  hasAnyCallCapability,
+  isCancellableCall,
+  isTerminalCallState,
+  levelsMeaningfullyChanged,
+  mergeTrackList,
+  normalizeCapabilities,
+  offerKey,
+} from "./call-helpers.ts";
+import { CallSoundSessionTracker, applySoundCue, resolveCallSoundCue } from "./call-sound-policy.ts";
+import {
   EMPTY_CALL_DEVICES,
   EMPTY_CALL_LEVELS,
   type CallAudioLevels,
@@ -33,7 +44,10 @@ import {
   type LocalPreviewSurface,
   type RemoteVideoFrame,
 } from "./media-backend.ts";
-import { CallRingtone } from "./ringtone.ts";
+import { CallSoundPlayer, type CallSoundController } from "./ringtone.ts";
+
+export { EMPTY_CAPABILITIES, canCallThread, formatCallDuration, hasAnyCallCapability, isCancellableCall } from "./call-helpers.ts";
+export { isSelfParticipant, isTerminalCallState, levelsMeaningfullyChanged, normalizeCapabilities, offerKey } from "./call-helpers.ts";
 
 /** Hard WeChat call cap is 20 minutes; warn at 18:30 (1110 seconds). */
 export const CALL_CAP_WARNING_SECONDS = 18 * 60 + 30;
@@ -92,110 +106,6 @@ export type CallControllerState = {
   /** Incremented whenever a remote track receives a new frame or clears. */
   remoteTrackFrames: Record<number, number>;
 };
-
-export const EMPTY_CAPABILITIES: CallCapabilities = {
-  directAudio: false,
-  directVideo: false,
-  conferenceCreate: false,
-  conferenceJoin: false,
-  conferenceInvite: false,
-  conferenceVideo: false,
-};
-
-export function normalizeCapabilities(raw: Record<string, boolean> | undefined): CallCapabilities {
-  return {
-    directAudio: raw?.directAudio === true,
-    directVideo: raw?.directVideo === true,
-    conferenceCreate: raw?.conferenceCreate === true,
-    conferenceJoin: raw?.conferenceJoin === true,
-    conferenceInvite: raw?.conferenceInvite === true,
-    conferenceVideo: raw?.conferenceVideo === true,
-  };
-}
-
-export function hasAnyCallCapability(caps: CallCapabilities): boolean {
-  return caps.directAudio || caps.directVideo || caps.conferenceCreate || caps.conferenceJoin || caps.conferenceInvite || caps.conferenceVideo;
-}
-
-export function offerKey(offer: { callId: string; revision: number } | null | undefined): string | null {
-  return offer ? `${offer.callId}:${offer.revision}` : null;
-}
-
-export function isTerminalCallState(state: CallView["state"] | undefined): boolean {
-  return state === "ended" || state === "uncertain";
-}
-
-/** Outgoing calls remain in admission Phase::Dialing across dialing/ringing/connecting (including conferences) and accept only `call.cancel`. */
-export function isCancellableCall(call: Pick<CallView, "direction" | "state">): boolean {
-  return call.direction === "outgoing" && (call.state === "dialing" || call.state === "ringing" || call.state === "connecting");
-}
-
-export function formatCallDuration(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
-export function canCallThread(
-  threadId: string | null,
-  ownUsername: string | null | undefined,
-  capabilities: CallCapabilities,
-): { voice: boolean; video: boolean; isGroup: boolean } {
-  if (!threadId || threadId === "filehelper" || (ownUsername && threadId === ownUsername)) {
-    return { voice: false, video: false, isGroup: false };
-  }
-  const isGroup = threadId.endsWith("@chatroom");
-  if (isGroup) {
-    return {
-      voice: capabilities.conferenceCreate,
-      video: capabilities.conferenceCreate && capabilities.conferenceVideo,
-      isGroup: true,
-    };
-  }
-  return {
-    voice: capabilities.directAudio,
-    video: capabilities.directVideo,
-    isGroup: false,
-  };
-}
-
-export function isSelfParticipant(participant: { contactId?: string | null }, ownUsername: string | null | undefined): boolean {
-  return Boolean(ownUsername && participant.contactId === ownUsername);
-}
-
-const LEVEL_CHANGE_EPSILON = 0.01;
-
-export function levelsMeaningfullyChanged(prev: CallAudioLevels, next: CallAudioLevels): boolean {
-  if (Math.abs(prev.micLevel - next.micLevel) >= LEVEL_CHANGE_EPSILON || Math.abs(prev.speakerLevel - next.speakerLevel) >= LEVEL_CHANGE_EPSILON) {
-    return true;
-  }
-  const prevKeys = Object.keys(prev.trackLevels);
-  const nextKeys = Object.keys(next.trackLevels);
-  if (prevKeys.length !== nextKeys.length) {
-    return true;
-  }
-  for (const key of nextKeys) {
-    const id = Number(key);
-    if (!(key in prev.trackLevels)) return true;
-    if (Math.abs((prev.trackLevels[id] ?? 0) - (next.trackLevels[id] ?? 0)) >= LEVEL_CHANGE_EPSILON) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function mergeTrackList(existing: CallTrack[], incoming: CallTrack[]): CallTrack[] {
-  const byId = new Map<number, CallTrack>();
-  for (const track of existing) byId.set(track.id, track);
-  for (const track of incoming) {
-    const prior = byId.get(track.id);
-    if (!prior || track.generation >= prior.generation) {
-      byId.set(track.id, track);
-    }
-  }
-  return [...byId.values()];
-}
 
 function readSkipPreview(): boolean {
   try {
@@ -638,17 +548,20 @@ export type CallControllerOptions = {
   transport?: CallSessionTransport | null;
   disabled?: boolean;
   now?: () => number;
-  ringtone?: CallRingtone;
+  ringtone?: CallSoundController;
+  getOwnUsername?: () => string | null | undefined;
 };
 
 /**
  * Per-account call store (`useSyncExternalStore` compatible) owning signaling
- * state, ringtone lifecycle, timers, device preferences, and remote frame routing.
+ * state, ringtone/dialing sound lifecycle, timers, device preferences, and remote frame routing.
  */
 export class CallController {
   private readonly transport: CallSessionTransport | null;
   private readonly now: () => number;
-  private readonly ringtone: CallRingtone;
+  private readonly ringtone: CallSoundController;
+  private readonly getOwnUsername: () => string | null | undefined;
+  private readonly soundSession = new CallSoundSessionTracker();
   private readonly listeners = new Set<() => void>();
   private readonly remoteFrames = new Map<number, RemoteVideoFrame>();
   private readonly frameListeners = new Map<number, Set<(frame: RemoteVideoFrame | null) => void>>();
@@ -668,9 +581,10 @@ export class CallController {
   constructor(options: CallControllerOptions) {
     this.transport = options.disabled ? null : (options.transport ?? null);
     this.now = options.now ?? Date.now;
+    this.getOwnUsername = options.getOwnUsername ?? (() => null);
     this.ringtone =
       options.ringtone ??
-      new CallRingtone((blocked) => {
+      new CallSoundPlayer((blocked) => {
         this.update({ ringtoneAutoplayBlocked: blocked });
       });
     this.state = {
@@ -752,8 +666,8 @@ export class CallController {
    */
   pause(): void {
     if (this.disposed || !this.started) return;
+    if (this.state.currentCall?.ownedByThisClient || this.soundSession.hasPendingDial()) return;
     this.ringtone.stop();
-    if (this.state.currentCall?.ownedByThisClient) return;
     this.started = false;
     this.osSoundingCallId = null;
     this.probeAbort?.abort();
@@ -774,6 +688,7 @@ export class CallController {
     this.disposed = true;
     this.started = false;
     this.osSoundingCallId = null;
+    this.soundSession.resetAll();
     this.probeAbort?.abort();
     this.probeAbort = null;
     if (this.reconnectTimer) {
@@ -822,14 +737,15 @@ export class CallController {
   }
 
   setRingtoneMuted(muted: boolean): void {
-    this.ringtone.setMuted(muted);
     this.update({ ringtoneMuted: muted });
+    if (typeof this.ringtone.setCue !== "function") this.ringtone.setMuted(muted);
+    this.syncRingtone();
   }
 
   dismissOfferLocally(): void {
     const key = offerKey(this.state.currentOffer) ?? offerKey(this.state.currentPendingOffer);
-    this.ringtone.stop();
     this.update({ dismissedOfferKey: key });
+    this.syncRingtone();
   }
 
   clearNotice(): void {
@@ -842,7 +758,7 @@ export class CallController {
     const initialCamera = callType === "video" && options.cameraEnabled !== false;
     const initialMuted = options.muted === true;
     this.preConnectCameraDirty = false;
-    this.ringtone.stop();
+    this.soundSession.beginDial("direct");
     this.update({
       actionPending: true,
       lastError: null,
@@ -853,15 +769,18 @@ export class CallController {
       localCamera: initialCamera,
       presentationMode: callType === "video" ? "theater" : "strip",
     });
+    this.syncRingtone();
     try {
-      await this.transport.dialDirect(
+      const res = await this.transport.dialDirect(
         crypto.randomUUID(),
         contactId,
         { callType, cameraEnabled: initialCamera, muted: initialMuted },
         this.state.selectedDevices,
         this.state.speakerMuted,
       );
+      if (!this.disposed) this.soundSession.onDialDirectResolved(res.callId);
       this.update({ actionPending: false });
+      this.syncRingtone();
     } catch (error) {
       this.handleActionFailure(error);
     }
@@ -873,7 +792,7 @@ export class CallController {
     const initialCamera = callType === "video" && options.cameraEnabled !== false;
     const initialMuted = options.muted === true;
     this.preConnectCameraDirty = false;
-    this.ringtone.stop();
+    this.soundSession.beginDial("conference");
     this.update({
       actionPending: true,
       lastError: null,
@@ -884,8 +803,9 @@ export class CallController {
       localCamera: initialCamera,
       presentationMode: "theater",
     });
+    this.syncRingtone();
     try {
-      await this.transport.startConference(
+      const res = await this.transport.startConference(
         crypto.randomUUID(),
         groupId,
         invitees,
@@ -893,7 +813,11 @@ export class CallController {
         this.state.selectedDevices,
         this.state.speakerMuted,
       );
+      if (!this.disposed && (this.soundSession.hasPendingDial() || this.state.currentCall?.callId === res.callId)) {
+        this.soundSession.onStartConferenceResolved(res.callId);
+      }
       this.update({ actionPending: false });
+      this.syncRingtone();
     } catch (error) {
       this.handleActionFailure(error);
     }
@@ -904,6 +828,7 @@ export class CallController {
     const initialCamera = options.cameraEnabled === true;
     const initialMuted = options.muted === true;
     this.preConnectCameraDirty = false;
+    this.soundSession.beginJoinConference();
     this.ringtone.stop();
     this.update({
       actionPending: true,
@@ -916,7 +841,7 @@ export class CallController {
       presentationMode: "theater",
     });
     try {
-      await this.transport.joinConference(
+      const res = await this.transport.joinConference(
         crypto.randomUUID(),
         invitation.invitationId,
         invitation.revision,
@@ -924,7 +849,11 @@ export class CallController {
         this.state.selectedDevices,
         this.state.speakerMuted,
       );
+      if (!this.disposed && (this.soundSession.joiningConference || this.state.currentCall?.callId === res.callId)) {
+        this.soundSession.onJoinConferenceResolved(res.callId);
+      }
       this.update({ actionPending: false });
+      this.syncRingtone();
     } catch (error) {
       this.handleActionFailure(error);
     }
@@ -1049,12 +978,15 @@ export class CallController {
     const next = !this.state.speakerMuted;
     this.transport?.setSpeakerMuted(next);
     this.update({ speakerMuted: next });
+    this.syncRingtone();
   }
 
   async hangupOrCancel(): Promise<void> {
     const call = this.state.currentCall;
     if (!this.transport || !call || !call.ownedByThisClient) return;
     const action: "call.cancel" | "call.hangup" = isCancellableCall(call) ? "call.cancel" : "call.hangup";
+    this.soundSession.onCancelRequested(call.callId);
+    this.syncRingtone();
     this.update({ actionPending: true, lastError: null });
     try {
       await this.transport.end(action, crypto.randomUUID(), call.callId, call.revision);
@@ -1168,6 +1100,7 @@ export class CallController {
         activePeerId: peerId,
         presentationMode: this.initialPresentationForCall(nextCall, this.state.presentationMode),
       });
+      this.soundSession.onHello(nextCall, this.getOwnUsername());
       this.syncDurationTimer(nextCall);
       this.syncRingtone();
     } catch (error) {
@@ -1196,6 +1129,9 @@ export class CallController {
           this.stopDurationTimer();
         }
         const clearActiveCall = !event.availability.busy || lostOwnership;
+        if (clearActiveCall) {
+          this.soundSession.onAvailabilityCleared(this.state.actionPending);
+        }
         this.update({
           availability: event.availability,
           ...(clearActiveCall
@@ -1233,7 +1169,7 @@ export class CallController {
           ...(resetDismiss ? { dismissedOfferKey: null, ringtoneMuted: false } : {}),
           ...(!this.state.currentCall ? { activePeerId: event.offer.callerId } : {}),
         });
-        if (resetDismiss) this.ringtone.setMuted(false);
+        if (resetDismiss && typeof this.ringtone.setCue !== "function") this.ringtone.setMuted(false);
         this.syncRingtone();
         break;
       }
@@ -1248,7 +1184,10 @@ export class CallController {
           break;
         }
         const terminal = isTerminalCallState(call.state);
-        if ((terminal || !call.ownedByThisClient) && ((current && current.callId !== call.callId) || (!current && this.state.actionPending))) {
+        if (
+          (terminal || !call.ownedByThisClient) &&
+          ((current && current.callId !== call.callId) || (!current && (this.state.actionPending || this.soundSession.shouldIgnoreStaleTerminal(call.callId))))
+        ) {
           // Ignore stale terminal or unowned state events for an earlier call once a newer call is active or dialing.
           break;
         }
@@ -1310,6 +1249,7 @@ export class CallController {
             void this.transport?.setCamera(crypto.randomUUID(), call.callId, desiredCamera).catch(() => {});
           }
         }
+        this.soundSession.onCallState(call, this.getOwnUsername(), terminal);
         this.syncDurationTimer(nextCall);
         this.syncRingtone();
         break;
@@ -1321,9 +1261,10 @@ export class CallController {
         const idx = participants.findIndex((item) => item.participantId === event.participant.participantId);
         if (idx >= 0) participants[idx] = event.participant;
         else participants.push(event.participant);
-        this.update({
-          currentCall: { ...current, revision: event.revision, participants },
-        });
+        const updatedCall = { ...current, revision: event.revision, participants };
+        this.update({ currentCall: updatedCall });
+        this.soundSession.onParticipantsUpdated(updatedCall, this.getOwnUsername());
+        this.syncRingtone();
         break;
       }
       case "call.control": {
@@ -1390,6 +1331,7 @@ export class CallController {
   private handleDisconnect(code: string): void {
     if (this.disposed || !this.started) return;
     this.osSoundingCallId = null;
+    this.soundSession.onDisconnected();
     this.ringtone.stop();
     this.stopDurationTimer();
     const hadOwnedCall = this.state.currentCall?.ownedByThisClient === true;
@@ -1424,6 +1366,7 @@ export class CallController {
   }
 
   private handleActionFailure(error: unknown): void {
+    this.soundSession.onActionFailure();
     const code = error instanceof NativeCallError ? error.code : error instanceof NativeApiError ? error.code : "request_failed";
     const unknown = error instanceof NativeCallError && error.outcomeUnknown;
     this.update({
@@ -1431,20 +1374,28 @@ export class CallController {
       lastError: code,
       ...(unknown ? { notice: { kind: "uncertain", message: "uncertain" } } : {}),
     });
+    this.syncRingtone();
   }
 
   private syncRingtone(): void {
     const offer = this.state.currentOffer;
-    const key = offerKey(offer);
-    // On Desktop, suppress the in-app Web Audio ringtone only when Rust confirms a
-    // sounding OS call notification is currently active for this offer's call ID.
-    const osAlertRinging = !!offer && this.osSoundingCallId === offer.callId;
-    const shouldRing = this.started && !!offer && !osAlertRinging && key !== this.state.dismissedOfferKey && !this.state.currentCall?.ownedByThisClient;
-    if (shouldRing) {
-      this.ringtone.start();
-    } else {
-      this.ringtone.stop();
-    }
+    const resolved = resolveCallSoundCue({
+      started: this.started,
+      disposed: this.disposed,
+      outgoingDialPending: this.soundSession.outgoingDialPending,
+      cancellingCallId: this.soundSession.cancellingCallId,
+      joinedConferenceCallIds: this.soundSession.joinedConferenceCallIds,
+      conferenceConnectedCallIds: this.soundSession.conferenceConnectedCallIds,
+      startedConferenceCallIds: this.soundSession.startedConferenceCallIds,
+      currentOfferKey: offerKey(offer),
+      dismissedOfferKey: this.state.dismissedOfferKey,
+      hostSuppressesIncoming: Boolean(offer && this.osSoundingCallId === offer.callId),
+      currentCall: this.state.currentCall,
+      ownUsername: this.getOwnUsername(),
+      ringtoneMuted: this.state.ringtoneMuted,
+      speakerMuted: this.state.speakerMuted,
+    });
+    applySoundCue(this.ringtone, resolved.cue, resolved.muted);
   }
 
   private syncDurationTimer(call: CallView | null): void {

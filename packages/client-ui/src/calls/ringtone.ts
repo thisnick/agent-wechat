@@ -1,11 +1,32 @@
+import { renderSoftRippleDialSamples } from "./dialing-tone.ts";
+
 /**
- * Synthesized looping in-app ringtone matching the bundled Desktop sound
- * (`AgentWechatSoftRing.wav` — MarimbaDouble motif: E5-A5, pause, E5-A5-C#6,
- * wooden marimba harmonics, 3.0 s seamless loop, peak -12.5 dBFS).
+ * Synthesized looping in-app call audio player:
+ * - `"incoming"`: matches `AgentWechatSoftRing.wav` (MarimbaDouble motif: E5-A5,
+ *   pause, E5-A5-C#6, wooden marimba harmonics, 3.0 s seamless loop, peak -12.5 dBFS).
+ * - `"dialing"`: matches `AgentWechatSoftDial.wav` (Soft Ripple motif: G4 lifting
+ *   into quiet D5 bell echo, 4.0 s seamless loop, -22.0 dBFS 300 ms RMS).
+ *
+ * Only one `AudioBufferSourceNode` is ever active at a time so incoming ringtone
+ * and outgoing dialing tone can never overlap.
  */
 
 export const RINGTONE_LOOP_SECONDS = 3.0;
 const TARGET_PEAK = Math.pow(10, -12.5 / 20); // ~0.2371 linear (-12.5 dBFS)
+
+export type CallSoundCue = "none" | "incoming" | "dialing";
+
+export interface CallSoundController {
+  getCue?(): CallSoundCue;
+  setCue?(cue: CallSoundCue, muted: boolean): void;
+  isPlaying(): boolean;
+  isMuted(): boolean;
+  isAutoplayBlocked(): boolean;
+  setMuted(muted: boolean): void;
+  start(): void;
+  stop(): void;
+  dispose(): void;
+}
 
 const NOTES: ReadonlyArray<{
   freq: number;
@@ -66,12 +87,12 @@ export function renderMarimbaDoubleSamples(sampleRate = 48000): Float32Array {
   return samples;
 }
 
-export class CallRingtone {
+export class CallSoundPlayer implements CallSoundController {
   private ctx: AudioContext | null = null;
-  private buffer: AudioBuffer | null = null;
+  private buffers: Partial<Record<"incoming" | "dialing", AudioBuffer>> = {};
   private source: AudioBufferSourceNode | null = null;
   private gain: GainNode | null = null;
-  private active = false;
+  private cue: CallSoundCue = "none";
   private muted = false;
   private blocked = false;
   private onBlockedChange?: (blocked: boolean) => void;
@@ -81,8 +102,12 @@ export class CallRingtone {
     this.onBlockedChange = onBlockedChange;
   }
 
+  getCue(): CallSoundCue {
+    return this.cue;
+  }
+
   isPlaying(): boolean {
-    return this.active;
+    return this.cue !== "none";
   }
 
   isMuted(): boolean {
@@ -100,25 +125,33 @@ export class CallRingtone {
     }
   }
 
+  setCue(nextCue: CallSoundCue, nextMuted: boolean): void {
+    if (nextCue === "none") {
+      this.muted = nextMuted;
+      this.stop();
+      return;
+    }
+    if (this.cue === nextCue) {
+      this.setMuted(nextMuted);
+      return;
+    }
+    this.stopSource();
+    this.clearUnlock();
+    this.setBlocked(false);
+    this.cue = nextCue;
+    this.muted = nextMuted;
+    this.startPlayback(nextCue);
+  }
+
   start(): void {
-    if (this.active) return;
-    this.active = true;
-    this.startPlayback();
+    this.setCue("incoming", this.muted);
   }
 
   stop(): void {
-    this.active = false;
+    this.cue = "none";
     this.clearUnlock();
     this.setBlocked(false);
-    if (this.source) {
-      try {
-        this.source.stop();
-        this.source.disconnect();
-      } catch {
-        // Source may already have stopped.
-      }
-      this.source = null;
-    }
+    this.stopSource();
   }
 
   dispose(): void {
@@ -133,13 +166,31 @@ export class CallRingtone {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }
-    this.buffer = null;
+    this.buffers = {};
+  }
+
+  private stopSource(): void {
+    if (!this.source) return;
+    const source = this.source;
+    this.source = null;
+    try {
+      source.stop();
+    } catch {
+      // Source may already have stopped.
+    } finally {
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore disconnect errors on already-disconnected nodes.
+      }
+    }
   }
 
   private setBlocked(value: boolean): void {
-    if (this.blocked !== value) {
-      this.blocked = value;
-      this.onBlockedChange?.(value);
+    const visible = value && this.cue === "incoming";
+    if (this.blocked !== visible) {
+      this.blocked = visible;
+      this.onBlockedChange?.(visible);
     }
   }
 
@@ -154,10 +205,13 @@ export class CallRingtone {
     if (this.unlockListener || typeof window === "undefined") return;
     const unlock = () => {
       this.clearUnlock();
-      if (!this.active || !this.ctx) return;
-      void this.ctx.resume().then(
+      const ctx = this.ctx;
+      if (this.cue === "none" || !ctx) return;
+      void ctx.resume().then(
         () => {
-          if (this.active) this.setBlocked(false);
+          if (this.ctx === ctx && ctx.state === "running" && this.cue !== "none") {
+            this.setBlocked(false);
+          }
         },
         () => {},
       );
@@ -167,7 +221,17 @@ export class CallRingtone {
     window.addEventListener("keydown", unlock, { capture: true, once: true });
   }
 
-  private startPlayback(): void {
+  private bufferFor(ctx: AudioContext, cue: "incoming" | "dialing"): AudioBuffer {
+    const cached = this.buffers[cue];
+    if (cached) return cached;
+    const samples = cue === "incoming" ? renderMarimbaDoubleSamples(ctx.sampleRate) : renderSoftRippleDialSamples(ctx.sampleRate);
+    const buf = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+    buf.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+    this.buffers[cue] = buf;
+    return buf;
+  }
+
+  private startPlayback(cue: "incoming" | "dialing"): void {
     const AudioCtx =
       typeof globalThis !== "undefined"
         ? (globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
@@ -175,23 +239,20 @@ export class CallRingtone {
     if (!AudioCtx) return;
 
     try {
-      if (!this.ctx) {
+      if (!this.ctx || this.ctx.state === "closed") {
         this.ctx = new AudioCtx();
+        this.gain = null;
+        this.buffers = {};
       }
       const ctx = this.ctx;
-      if (!this.buffer) {
-        const samples = renderMarimbaDoubleSamples(ctx.sampleRate);
-        const buf = ctx.createBuffer(1, samples.length, ctx.sampleRate);
-        buf.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
-        this.buffer = buf;
-      }
+      const buf = this.bufferFor(ctx, cue);
       if (!this.gain) {
         this.gain = ctx.createGain();
         this.gain.connect(ctx.destination);
       }
       this.gain.gain.setValueAtTime(this.muted ? 0 : 1, ctx.currentTime);
       const source = ctx.createBufferSource();
-      source.buffer = this.buffer;
+      source.buffer = buf;
       source.loop = true;
       source.connect(this.gain);
       source.start();
@@ -200,11 +261,13 @@ export class CallRingtone {
       if (ctx.state === "suspended") {
         void ctx.resume().then(
           () => {
-            this.clearUnlock();
-            if (this.active) this.setBlocked(false);
+            if (this.ctx === ctx && ctx.state === "running") {
+              this.clearUnlock();
+              if (this.cue === cue) this.setBlocked(false);
+            }
           },
           () => {
-            if (this.active) {
+            if (this.ctx === ctx && this.cue === cue) {
               this.setBlocked(true);
               this.installUnlock();
             }
@@ -221,3 +284,6 @@ export class CallRingtone {
     }
   }
 }
+
+/** Backward-compatible alias for `CallSoundPlayer`. */
+export class CallRingtone extends CallSoundPlayer {}
