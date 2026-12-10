@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { NativeApiError } from "@agent-wechat/shared";
 import { Plus, Tag, X } from "lucide-react";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
@@ -25,6 +26,7 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
   const [error, setError] = useState("");
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
+  const saveBlockedUncertain = kind === "note" && unconfirmed;
 
   useEffect(() => {
     editorRef.current?.focus();
@@ -65,7 +67,7 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
   }
 
   async function save() {
-    if (busy || validation !== null) return;
+    if (busy || validation !== null || saveBlockedUncertain) return;
     setBusy(true);
     setError("");
     setUnconfirmed(false);
@@ -87,7 +89,11 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
       }
       setError(t("favorites.saveRefused"));
     } catch (err) {
-      setError(readableError(err));
+      if (err instanceof NativeApiError && err.code === "favorite_change_uncertain") {
+        setUnconfirmed(true);
+      } else {
+        setError(readableError(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -132,7 +138,7 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
           </div>
         </div>
         <div className="fav-detail-actions">
-          <button type="button" className="fav-save-btn" disabled={busy || validation !== null} onClick={() => void save()}>
+          <button type="button" className="fav-save-btn" disabled={busy || validation !== null || saveBlockedUncertain} onClick={() => void save()}>
             {busy ? t("favorites.saving") : t("accountSettings.save")}
           </button>
         </div>
@@ -192,7 +198,6 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
                   ref={tagInputRef}
                   type="text"
                   value={tagDraft}
-                  maxLength={TAG_MAX_CHARS}
                   placeholder={t("favorites.tagInputPlaceholder")}
                   aria-label={t("favorites.tagNameLabel")}
                   onChange={(event) => setTagDraft(event.target.value)}
@@ -222,6 +227,7 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
             onChange={(event) => {
               setText(event.target.value);
               if (error) setError("");
+              if (unconfirmed) setUnconfirmed(false);
             }}
             onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {

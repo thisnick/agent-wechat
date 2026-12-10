@@ -27,6 +27,7 @@ export function InfoPopover({
   const open = pinned || hovered || focused;
   const wrapperRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const suppressFocusRef = useRef(false);
   const popoverId = useId();
   const titleId = useId();
 
@@ -35,7 +36,13 @@ export function InfoPopover({
     if (!wrapper) return;
     const onEnter = () => setHovered(true);
     const onLeave = () => setHovered(false);
-    const onFocusIn = () => setFocused(true);
+    const onFocusIn = () => {
+      if (suppressFocusRef.current) {
+        suppressFocusRef.current = false;
+        return;
+      }
+      setFocused(true);
+    };
     const onFocusOut = (event: FocusEvent) => {
       if (!wrapper.contains(event.relatedTarget as Node | null)) {
         setFocused(false);
@@ -65,10 +72,14 @@ export function InfoPopover({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
+      const hadFocusInside = Boolean(wrapperRef.current?.contains(document.activeElement));
       setPinned(false);
       setHovered(false);
       setFocused(false);
-      triggerRef.current?.focus();
+      if (hadFocusInside && document.activeElement !== triggerRef.current) {
+        suppressFocusRef.current = true;
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);

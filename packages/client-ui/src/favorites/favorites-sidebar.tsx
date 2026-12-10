@@ -346,12 +346,12 @@ export function FavoritesSidebar({
                   </button>
                 );
               })}
-              {favorites.nextCursor && (
-                <button type="button" className="fav-load-more" disabled={favorites.loadingMore} onClick={() => void favorites.loadMore()}>
-                  {favorites.loadingMore ? t("favorites.loadingMore") : t("favorites.loadMore")}
-                </button>
-              )}
             </div>
+          )}
+          {favorites.nextCursor && (
+            <button type="button" className="fav-load-more" disabled={favorites.loadingMore} onClick={() => void favorites.loadMore()}>
+              {favorites.loadingMore ? t("favorites.loadingMore") : t("favorites.loadMore")}
+            </button>
           )}
         </section>
       </div>
