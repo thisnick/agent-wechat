@@ -124,6 +124,8 @@ jobs:
           add-rust-environment-hash-key: false
           key: desktop-cli-${{ matrix.runner }}-${{ matrix.target }}-${{ steps.rust.outputs.cachekey }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ env.RUSTFLAGS }}
           cache-on-failure: true
+          # Keeps saving from standalone desktop-only PRs because no main run
+          # builds with native_artifact_prefix == ''; still skips release/ARM64.
           save-if: ${{ !inputs.release && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}
       - uses: ./.github/actions/rust-cache
         with:
