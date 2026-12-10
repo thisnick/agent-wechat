@@ -45,6 +45,8 @@ fn validate_download_content_path(path: &str) -> Result<(), &'static str> {
 /// Validate a hub media content path accepted by desktop media streaming and
 /// save-to-disk commands:
 /// - `/v1/accounts/{a}/media/{id}/content` (optional `?representation=original|preview`)
+/// - `/v1/accounts/{a}/favorites/{id}/channels/content` (positive `u32` `id`,
+///   optional `?variant=full|thumb`)
 /// - `/v1/accounts/{a}/moments/{id}/media/{index}/content` (`index` `0..=63`,
 ///   optional `?variant=full|thumb`)
 pub(crate) fn validate_media_content_path(path: &str) -> Result<(), &'static str> {
@@ -75,6 +77,26 @@ pub(crate) fn validate_media_content_path(path: &str) -> Result<(), &'static str
     if parts.len() == 7 && parts[4] == "media" && !parts[5].is_empty() && parts[6] == "content" {
         if let Some(q) = query {
             if !matches!(q, "representation=original" | "representation=preview") {
+                return Err("Invalid media path");
+            }
+        }
+        return Ok(());
+    }
+    if parts.len() == 8
+        && parts[4] == "favorites"
+        && parts[6] == "channels"
+        && parts[7] == "content"
+    {
+        let valid_id = !parts[5].is_empty()
+            && parts[5].len() <= 10
+            && parts[5].bytes().all(|b| b.is_ascii_digit())
+            && !parts[5].starts_with('0')
+            && parts[5].parse::<u32>().is_ok_and(|id| id > 0);
+        if !valid_id {
+            return Err("Invalid media path");
+        }
+        if let Some(q) = query {
+            if !matches!(q, "variant=full" | "variant=thumb") {
                 return Err("Invalid media path");
             }
         }
@@ -372,9 +394,20 @@ mod tests {
             "/v1/accounts/one/moments/123/media/x/content",
             "/v1/accounts/one/moments/123/media/0/content?variant=other",
             "/v1/accounts/one/moments/123/media/0/content?representation=preview",
+            "/v1/accounts/one/favorites/0/channels/content",
+            "/v1/accounts/one/favorites/016/channels/content",
+            "/v1/accounts/one/favorites/abc/channels/content",
+            "/v1/accounts/one/favorites/16/channels/content?variant=other",
             "/v1/accounts/one/threads",
         ] {
             assert!(validate_media_content_path(bad).is_err(), "{bad}");
+        }
+        for ok in [
+            "/v1/accounts/one/favorites/16/channels/content",
+            "/v1/accounts/one/favorites/16/channels/content?variant=thumb",
+            "/v1/accounts/one/favorites/16/channels/content?variant=full",
+        ] {
+            assert!(validate_media_content_path(ok).is_ok(), "{ok}");
         }
     }
 

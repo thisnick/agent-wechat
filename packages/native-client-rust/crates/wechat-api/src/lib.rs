@@ -408,6 +408,7 @@ async fn remove_account(
         ));
     }
     app.core.remove_account(&a).await?;
+    app.media_tickets.clear_account(&a);
     checked::<contracts::NativeAccountRemoval>(
         json!({"accountId": a, "removed": true, "filesRetained": true}),
     )
@@ -540,6 +541,7 @@ async fn disconnect(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "login")?;
     app.core.disconnect(&a)?;
+    app.media_tickets.clear_account(&a);
     Ok(Json(json!({"state":"disconnected","trustRetained":true})))
 }
 async fn local_logout(
@@ -549,6 +551,7 @@ async fn local_logout(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "login")?;
     app.core.logout_local(&a)?;
+    app.media_tickets.clear_account(&a);
     Ok(Json(
         json!({"state":"logged_out","serverRevocation":"not_requested"}),
     ))

@@ -771,3 +771,86 @@ test("requestVideoFullscreen uses standard requestFullscreen or WebKit fallback"
   assert.equal(webkitCalled, 1);
   requestVideoFullscreen(null);
 });
+
+function fireReactProp(node, propName, event = {}) {
+  const propsKey = Object.keys(node).find((key) => key.startsWith("__reactProps$"));
+  const handler = propsKey ? node[propsKey]?.[propName] : undefined;
+  assert.equal(typeof handler, "function", `expected React ${propName} handler on node`);
+  handler({ currentTarget: node, target: node, ...event });
+}
+
+test("StreamingVideo auto-recovers once on ticketed playback error restoring currentTime and play state, without looping", async () => {
+  const { StreamingVideo } = await import("../src/streaming-video.tsx");
+  let ticketNum = 0;
+  const conn = {
+    endpoint: "https://hub.example:6174",
+    session: {
+      client: {
+        baseUrl: new URL("https://hub.example:6174/"),
+        async createMediaTicket() {
+          ticketNum += 1;
+          return {
+            ticket: `tk_${ticketNum}`,
+            url: `/v1/accounts/acc1/media/vid_1/content?ticket=tk_${ticketNum}`,
+            expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+          };
+        },
+      },
+    },
+  };
+
+  const view = await renderTree(
+    createElement(StreamingVideo, {
+      connection: conn,
+      accountId: "acc1",
+      target: { kind: "asset", assetId: "vid_1", representation: "original" },
+      isDesktop: false,
+    }),
+  );
+  const firstVideo = findByTag(view.container, "video")[0];
+  assert.equal(firstVideo.getAttribute("src"), "https://hub.example:6174/v1/accounts/acc1/media/vid_1/content?ticket=tk_1");
+
+  // Simulate playing at 42.5s at 1.25x speed, then hitting an expired-ticket 401 playback error.
+  firstVideo.currentTime = 42.5;
+  firstVideo.playbackRate = 1.25;
+  await view.flush(async () => {
+    fireReactProp(firstVideo, "onPlay");
+    fireReactProp(firstVideo, "onTimeUpdate");
+    fireReactProp(firstVideo, "onRateChange");
+    fireReactProp(firstVideo, "onError");
+  });
+
+  // StreamingVideo automatically minted tk_2 instead of showing the error screen.
+  assert.equal(ticketNum, 2);
+  const recoveredVideo = findByTag(view.container, "video")[0];
+  assert.ok(recoveredVideo, "recovered video element should mount with fresh ticket");
+  assert.equal(recoveredVideo.getAttribute("src"), "https://hub.example:6174/v1/accounts/acc1/media/vid_1/content?ticket=tk_2");
+
+  let playCalls = 0;
+  recoveredVideo.duration = 120;
+  recoveredVideo.currentTime = 0;
+  recoveredVideo.playbackRate = 1;
+  recoveredVideo.play = async () => {
+    playCalls += 1;
+  };
+  await view.flush(async () => {
+    fireReactProp(recoveredVideo, "onLoadedMetadata");
+  });
+  assert.equal(recoveredVideo.currentTime, 42.5);
+  assert.equal(recoveredVideo.playbackRate, 1.25);
+  assert.equal(playCalls, 1);
+
+  // If recovery itself immediately errors (before loadedmetadata), it stops retrying and shows Retry.
+  await view.flush(async () => {
+    fireReactProp(recoveredVideo, "onError");
+  });
+  assert.equal(ticketNum, 3);
+  const thirdVideo = findByTag(view.container, "video")[0];
+  await view.flush(async () => {
+    fireReactProp(thirdVideo, "onError");
+  });
+  assert.equal(ticketNum, 3);
+  assert.equal(findByTag(view.container, "video").length, 0);
+  assert.equal(findByClass(view.container, "media-frame-retry").length, 1);
+  await view.unmount();
+});

@@ -580,3 +580,55 @@ async fn favorite_channels_tickets_enforce_validation_isolation_and_revocation()
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn media_tickets_cleared_on_account_disconnect_only_for_that_account() {
+    let (_tmp, core, app) = setup();
+    let tid = BIG + 504;
+    attach_video_moment(&core, tid, &sample_mp4());
+
+    let (status_one, _, body_one) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/media-tickets",
+        Some(OWNER),
+        &[],
+        Some(json!({"kind": "moment", "postId": tid.to_string(), "index": 0})),
+    )
+    .await;
+    assert_eq!(status_one, StatusCode::OK);
+    let ticket_one: NativeMediaTicket = serde_json::from_slice(&body_one).unwrap();
+
+    let (status_two, _, body_two) = send(
+        &app,
+        "POST",
+        "/v1/accounts/two/media-tickets",
+        Some(OWNER),
+        &[],
+        Some(json!({"kind": "favorite_channels", "favoriteId": 9})),
+    )
+    .await;
+    assert_eq!(status_two, StatusCode::OK);
+    let ticket_two: NativeMediaTicket = serde_json::from_slice(&body_two).unwrap();
+
+    assert_eq!(
+        send(&app, "GET", &ticket_one.url, None, &[], None).await.0,
+        StatusCode::OK
+    );
+
+    // Disconnecting account `one` immediately invalidates its tickets while leaving `two` untouched.
+    assert_eq!(
+        send(&app, "POST", "/v1/accounts/one/auth/disconnect", Some(OWNER), &[], None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, "GET", &ticket_one.url, None, &[], None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_ne!(
+        send(&app, "HEAD", &ticket_two.url, None, &[], None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}

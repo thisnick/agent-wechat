@@ -493,13 +493,18 @@ pub trait HttpTransport: MaybeSend + MaybeSync {
     /// bounded by `request.max_response_bytes` and `request.timeout`.
     ///
     /// The default implementation buffers the response with [`Self::send`]
-    /// and delivers the body in one piece; transports that can stream should
+    /// and delivers the body in one piece, capping an unbounded
+    /// `max_response_bytes == usize::MAX` request at
+    /// [`crate::MAX_VIDEO_DOWNLOAD_BYTES`]; transports that can stream should
     /// override it.
     fn send_streaming<'a>(
         &'a self,
-        request: HttpRequest,
+        mut request: HttpRequest,
         sink: &'a mut dyn HttpBodySink,
     ) -> TransportFuture<'a, Result<HttpResponseHead>> {
+        if request.max_response_bytes == usize::MAX {
+            request.max_response_bytes = crate::MAX_VIDEO_DOWNLOAD_BYTES;
+        }
         Box::pin(async move {
             let response = self.send(request).await?;
             let head = HttpResponseHead {
@@ -517,13 +522,18 @@ pub trait HttpTransport: MaybeSend + MaybeSync {
     /// each piece so a slow consumer applies backpressure to the network read.
     ///
     /// The default implementation buffers the response with [`Self::send`] and
-    /// delivers the body in one piece; transports that can stream asynchronously
-    /// should override it.
+    /// delivers the body in one piece, capping an unbounded
+    /// `max_response_bytes == usize::MAX` request at
+    /// [`crate::MAX_VIDEO_DOWNLOAD_BYTES`]; transports that can stream
+    /// asynchronously should override it.
     fn send_streaming_async<'a>(
         &'a self,
-        request: HttpRequest,
+        mut request: HttpRequest,
         sink: &'a mut dyn AsyncHttpBodySink,
     ) -> TransportFuture<'a, Result<HttpResponseHead>> {
+        if request.max_response_bytes == usize::MAX {
+            request.max_response_bytes = crate::MAX_VIDEO_DOWNLOAD_BYTES;
+        }
         Box::pin(async move {
             let response = self.send(request).await?;
             let head = HttpResponseHead {

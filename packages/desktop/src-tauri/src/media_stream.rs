@@ -163,20 +163,47 @@ async fn fetch_media_slice(
         Some(format!("bytes=0-{}", MAX_SLICE_BYTES - 1))
     };
 
-    let mut builder = http.request(req_method, url).bearer_auth(bearer);
-    if let Some(range) = &effective_range {
-        builder = builder.header("range", range);
-    }
-    if let Some(value) = if_range {
-        builder = builder.header("if-range", value);
-    }
-    if let Some(value) = if_none_match {
-        builder = builder.header("if-none-match", value);
-    }
-    let mut upstream = match builder.send().await {
+    let send_upstream = |forward_if_range: bool| {
+        let mut builder = http.request(req_method.clone(), url.clone()).bearer_auth(bearer);
+        if let Some(range) = &effective_range {
+            builder = builder.header("range", range);
+        }
+        if forward_if_range {
+            if let Some(value) = if_range {
+                builder = builder.header("if-range", value);
+            }
+        }
+        if let Some(value) = if_none_match {
+            builder = builder.header("if-none-match", value);
+        }
+        builder.send()
+    };
+
+    let mut upstream = match send_upstream(true).await {
         Ok(resp) => resp,
         Err(_) => return empty_response(StatusCode::BAD_GATEWAY),
     };
+
+    // If a forwarded `If-Range` validator no longer matches (for example when a
+    // Channels video updates its ETag after the CDN reports its exact length),
+    // the daemon answers 200 OK with the full body. When that body exceeds
+    // `MAX_SLICE_BYTES` (or has unknown length), retry once with the capped
+    // `Range` and no `If-Range` so playback receives a bounded 206 slice
+    // instead of hitting the per-IPC size limit.
+    if !is_head
+        && if_range.is_some()
+        && effective_range.is_some()
+        && upstream.status().as_u16() == 200
+        && upstream
+            .content_length()
+            .is_none_or(|len| len > MAX_SLICE_BYTES)
+    {
+        drop(upstream);
+        upstream = match send_upstream(false).await {
+            Ok(resp) => resp,
+            Err(_) => return empty_response(StatusCode::BAD_GATEWAY),
+        };
+    }
 
     let raw_status = upstream.status().as_u16();
     let content_range = upstream
@@ -450,6 +477,64 @@ mod tests {
         assert_eq!(promoted.status(), StatusCode::OK);
         assert!(promoted.headers().get("content-range").is_none());
         assert_eq!(promoted.body().as_slice(), b"hello");
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetch_media_slice_retries_without_if_range_when_mismatch_returns_large_200() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // Request 1 carries If-Range and gets a 200 OK larger than MAX_SLICE_BYTES.
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let mut buf1 = [0u8; 2048];
+            let n1 = s1.read(&mut buf1).await.unwrap();
+            let t1 = String::from_utf8_lossy(&buf1[..n1]).to_ascii_lowercase();
+            assert!(t1.contains("if-range: \"old-etag\""), "{t1}");
+            assert!(t1.contains("range: bytes=100-4194403"), "{t1}");
+            let big_len = MAX_SLICE_BYTES + 1024;
+            let resp1 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nETag: \"new-etag\"\r\nContent-Length: {big_len}\r\nConnection: close\r\n\r\n"
+            );
+            s1.write_all(resp1.as_bytes()).await.unwrap();
+            let _ = s1.shutdown().await;
+
+            // Request 2 retries without If-Range and returns the bounded 206 slice.
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let mut buf2 = [0u8; 2048];
+            let n2 = s2.read(&mut buf2).await.unwrap();
+            let t2 = String::from_utf8_lossy(&buf2[..n2]).to_ascii_lowercase();
+            assert!(!t2.contains("if-range:"), "{t2}");
+            assert!(t2.contains("range: bytes=100-4194403"), "{t2}");
+            let resp2 = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nETag: \"new-etag\"\r\nContent-Range: bytes 100-103/{big_len}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nwxyz"
+            );
+            s2.write_all(resp2.as_bytes()).await.unwrap();
+            let _ = s2.shutdown().await;
+        });
+
+        let client = reqwest::Client::new();
+        let url = reqwest::Url::parse(&format!(
+            "http://{addr}/v1/accounts/one/favorites/16/channels/content"
+        ))
+        .unwrap();
+        let resp = fetch_media_slice(
+            &client,
+            url,
+            "secret-hub-key",
+            &Method::GET,
+            Some("bytes=100-"),
+            Some("\"old-etag\""),
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            resp.headers().get("etag").and_then(|v| v.to_str().ok()),
+            Some("\"new-etag\"")
+        );
+        assert_eq!(resp.body().as_slice(), b"wxyz");
 
         server.await.unwrap();
     }

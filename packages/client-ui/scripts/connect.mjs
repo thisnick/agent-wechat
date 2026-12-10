@@ -261,6 +261,15 @@ try {
                   parts[4] === "media" &&
                   !!parts[5] &&
                   parts[6] === "content") ||
+                  (parts.length === 8 &&
+                    parts[1] === "v1" &&
+                    parts[2] === "accounts" &&
+                    !!parts[3] &&
+                    parts[4] === "favorites" &&
+                    /^[1-9]\d{0,9}$/.test(parts[5]) &&
+                    Number(parts[5]) <= 0xffff_ffff &&
+                    parts[6] === "channels" &&
+                    parts[7] === "content") ||
                   (parts.length === 9 &&
                     parts[1] === "v1" &&
                     parts[2] === "accounts" &&

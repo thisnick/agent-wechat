@@ -370,11 +370,13 @@ pub async fn fetch_channels_video_async(
     Ok(ChannelsVideo { bytes, facts })
 }
 
-/// Stream one Channels video (or a byte range of it) without buffering the full
-/// object in memory.
+/// Stream one Channels video (or a byte range of it) into `sink`.
 ///
-/// Unlike [`fetch_channels_video_async`], this function does not enforce
-/// [`MAX_CHANNELS_VIDEO_BYTES`]: only bytes `0..131_072` are XOR-decoded in
+/// Only transports that override [`HttpTransport::send_streaming_async`] (such
+/// as `NativeHttpTransport`) stream without buffering the full object and can
+/// exceed [`MAX_CHANNELS_VIDEO_BYTES`]; transports that fall back to the
+/// trait's buffered [`HttpTransport::send`] implementation cap each response at
+/// [`MAX_CHANNELS_VIDEO_BYTES`]. Only bytes `0..131_072` are XOR-decoded in
 /// flight, and later bytes pass through unchanged in bounded chunks.
 ///
 /// When `range` is `Some((start, end))`, an HTTP `Range` header is sent

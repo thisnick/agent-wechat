@@ -5,7 +5,8 @@ import { readableError } from "./session.ts";
 
 export type MediaTicketInput =
   | { kind: "asset"; assetId: string; representation?: "original" | "preview" }
-  | { kind: "moment"; postId: string; index: number; variant?: MomentMediaVariant };
+  | { kind: "moment"; postId: string; index: number; variant?: MomentMediaVariant }
+  | { kind: "favorite_channels"; favoriteId: number; variant?: MomentMediaVariant };
 
 export type MediaTicketResponse = {
   ticket: string;
@@ -25,6 +26,12 @@ export type MediaTicketCapableClient = {
   baseUrl?: URL;
   mediaContent?: NativeWeChatClient["mediaContent"];
   momentMediaContent?: NativeWeChatClient["momentMediaContent"];
+  favoriteChannelsMediaContent?: (
+    accountId: string,
+    favoriteId: number,
+    variant?: MomentMediaVariant,
+    signal?: AbortSignal,
+  ) => Promise<{ bytes: Uint8Array; contentType: string | null }>;
 };
 
 export type MediaStreamConnection = {
@@ -46,12 +53,19 @@ const DOMAIN_NOT_FOUND_CODES = new Set([
   "moment_not_found",
 ]);
 
-/** Build the hub-relative `/v1/accounts/{account}/.../content` path for an asset or Moment media item. */
+/** Build the hub-relative `/v1/accounts/{account}/.../content` path for an asset, Moment, or Favorites Channels media item. */
 export function mediaContentPath(accountId: string, target: MediaTicketInput): string {
   const account = encodeURIComponent(accountId);
   if (target.kind === "asset") {
     const base = `/v1/accounts/${account}/media/${encodeURIComponent(target.assetId)}/content`;
     return target.representation ? `${base}?representation=${encodeURIComponent(target.representation)}` : base;
+  }
+  if (target.kind === "favorite_channels") {
+    if (!Number.isInteger(target.favoriteId) || target.favoriteId <= 0) {
+      throw new Error("Invalid Favorites Channels ID");
+    }
+    const base = `/v1/accounts/${account}/favorites/${target.favoriteId}/channels/content`;
+    return target.variant ? `${base}?variant=${encodeURIComponent(target.variant)}` : base;
   }
   if (!Number.isInteger(target.index) || target.index < 0) {
     throw new Error("Invalid Moments media index");
@@ -122,16 +136,41 @@ export async function requestMediaTicket(
   throw new NativeApiError(404, "not_found");
 }
 
-function targetCacheKey(target: MediaTicketInput | null): string {
+export function targetCacheKey(target: MediaTicketInput | null): string {
   if (!target) return "";
   if (target.kind === "asset") {
     return `asset:${target.assetId}:${target.representation ?? ""}`;
   }
+  if (target.kind === "favorite_channels") {
+    return `favorite_channels:${target.favoriteId}:${target.variant ?? ""}`;
+  }
   return `moment:${target.postId}:${target.index}:${target.variant ?? ""}`;
+}
+
+export const DEFAULT_TICKET_RENEW_LEAD_MS = 120_000;
+const MIN_TICKET_RENEW_DELAY_MS = 1_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Compute how long to wait before proactively renewing a short-lived media ticket.
+ * Returns `null` when `expiresAt` is absent or unparseable.
+ */
+export function computeTicketRenewalDelayMs(
+  expiresAt: string | null | undefined,
+  nowMs = Date.now(),
+  leadMs = DEFAULT_TICKET_RENEW_LEAD_MS,
+): number | null {
+  if (!expiresAt) return null;
+  const expiryMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiryMs)) return null;
+  const delay = expiryMs - nowMs - Math.max(0, leadMs);
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TICKET_RENEW_DELAY_MS, delay));
 }
 
 export type ResolvedMediaStream = {
   url: string;
+  expiresAt?: string;
+  isTicketed?: boolean;
   revoke?: () => void;
 };
 
@@ -168,6 +207,8 @@ export async function resolveMediaStreamUrl(
     const ticket = await requestMediaTicket(client, accountId, target, options.signal);
     return {
       url: resolveBrowserMediaUrl(connection, ticket.url),
+      expiresAt: ticket.expiresAt,
+      isTicketed: true,
     };
   } catch (error) {
     if (!isTicketEndpointUnsupported(error)) {
@@ -182,11 +223,13 @@ export async function resolveMediaStreamUrl(
             maxBytes: NATIVE_MAX_SOURCE_BYTES,
             signal: options.signal,
           })
-        : await client.momentMediaContent?.(accountId, target.postId, target.index, {
-            variant: target.variant,
-            maxBytes: NATIVE_MAX_SOURCE_BYTES,
-            signal: options.signal,
-          });
+        : target.kind === "favorite_channels"
+          ? await client.favoriteChannelsMediaContent?.(accountId, target.favoriteId, target.variant, options.signal)
+          : await client.momentMediaContent?.(accountId, target.postId, target.index, {
+              variant: target.variant,
+              maxBytes: NATIVE_MAX_SOURCE_BYTES,
+              signal: options.signal,
+            });
     if (!content) {
       throw error;
     }
@@ -214,6 +257,8 @@ export type UseMediaStreamUrlOptions = {
 
 export type UseMediaStreamUrlResult = {
   url: string;
+  expiresAt: string | null;
+  isTicketed: boolean;
   loading: boolean;
   error: string;
   rawError: unknown;
@@ -262,6 +307,8 @@ export function useMediaStreamUrl(
   const [state, setState] = useState<{
     key: string;
     url: string;
+    expiresAt: string | null;
+    isTicketed: boolean;
     loading: boolean;
     error: string;
     rawError: unknown;
@@ -269,6 +316,8 @@ export function useMediaStreamUrl(
   }>(() => ({
     key: targetKey,
     url: syncDesktopUrl,
+    expiresAt: null,
+    isTicketed: false,
     loading: enabled && !syncDesktopUrl,
     error: "",
     rawError: null,
@@ -278,7 +327,7 @@ export function useMediaStreamUrl(
   useEffect(() => {
     const activeTarget = loadKey ? targetRef.current : null;
     if (!enabled || !activeTarget) {
-      setState({ key: "", url: "", loading: false, error: "", rawError: null, retryable: true });
+      setState({ key: "", url: "", expiresAt: null, isTicketed: false, loading: false, error: "", rawError: null, retryable: true });
       return;
     }
 
@@ -286,14 +335,14 @@ export function useMediaStreamUrl(
       const nextUrl = desktopMediaStreamUrl(connection.desktopId, mediaContentPath(accountId, activeTarget), {
         windows: isWindows,
       });
-      setState({ key: targetKey, url: nextUrl, loading: false, error: "", rawError: null, retryable: true });
+      setState({ key: targetKey, url: nextUrl, expiresAt: null, isTicketed: false, loading: false, error: "", rawError: null, retryable: true });
       return;
     }
 
     let active = true;
     let revoke: (() => void) | undefined;
     const controller = new AbortController();
-    setState({ key: targetKey, url: "", loading: true, error: "", rawError: null, retryable: true });
+    setState({ key: targetKey, url: "", expiresAt: null, isTicketed: false, loading: true, error: "", rawError: null, retryable: true });
 
     void resolveMediaStreamUrl(connection, accountId, activeTarget, {
       signal: controller.signal,
@@ -308,7 +357,16 @@ export function useMediaStreamUrl(
           return;
         }
         revoke = resolved.revoke;
-        setState({ key: targetKey, url: resolved.url, loading: false, error: "", rawError: null, retryable: true });
+        setState({
+          key: targetKey,
+          url: resolved.url,
+          expiresAt: resolved.expiresAt ?? null,
+          isTicketed: Boolean(resolved.isTicketed),
+          loading: false,
+          error: "",
+          rawError: null,
+          retryable: true,
+        });
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -316,6 +374,8 @@ export function useMediaStreamUrl(
         setState({
           key: targetKey,
           url: "",
+          expiresAt: null,
+          isTicketed: false,
           loading: false,
           error: formatErrorRef.current(error),
           rawError: error,
@@ -335,16 +395,18 @@ export function useMediaStreamUrl(
   }, []);
 
   if (!enabled) {
-    return { url: "", loading: false, error: "", rawError: null, retryable: true, attempt, retry };
+    return { url: "", expiresAt: null, isTicketed: false, loading: false, error: "", rawError: null, retryable: true, attempt, retry };
   }
   if (syncDesktopUrl) {
-    return { url: syncDesktopUrl, loading: false, error: "", rawError: null, retryable: true, attempt, retry };
+    return { url: syncDesktopUrl, expiresAt: null, isTicketed: false, loading: false, error: "", rawError: null, retryable: true, attempt, retry };
   }
   if (state.key !== targetKey) {
-    return { url: "", loading: true, error: "", rawError: null, retryable: true, attempt, retry };
+    return { url: "", expiresAt: null, isTicketed: false, loading: true, error: "", rawError: null, retryable: true, attempt, retry };
   }
   return {
     url: state.url,
+    expiresAt: state.expiresAt,
+    isTicketed: state.isTicketed,
     loading: state.loading,
     error: state.error,
     rawError: state.rawError,

@@ -236,6 +236,10 @@ test("two private preview hubs keep credentials separate and remain selectable w
     headers: { Cookie: "agentwechat-connect=secret-cookie" },
   });
   assert.equal(ticketMoment.status, 200);
+  const ticketFavChannels = await fetch(`${ready.origin}/__hubs/two/v1/accounts/a/favorites/16/channels/content?variant=full&ticket=${mediaTicket}`, {
+    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: ready.origin },
+  });
+  assert.equal(ticketFavChannels.status, 206);
   const beforeBlockedMedia = requests.length;
   for (const [badPath, options] of [
     [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=short`, {}],
@@ -243,6 +247,8 @@ test("two private preview hubs keep credentials separate and remain selectable w
     [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, { method: "POST" }],
     [`/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, { headers: { Origin: "https://untrusted.example" } }],
     [`/__hubs/one/v1/accounts/a/moments/12345/media/64/content?ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/a/favorites/0/channels/content?ticket=${mediaTicket}`, {}],
+    [`/__hubs/one/v1/accounts/a/favorites/abc/channels/content?ticket=${mediaTicket}`, {}],
     [`/__hubs/one/v1/accounts/a/threads?ticket=${mediaTicket}`, {}],
     [`/__hubs/one/v1/accounts/../a/media/asset_1/content?ticket=${mediaTicket}`, {}],
   ]) {

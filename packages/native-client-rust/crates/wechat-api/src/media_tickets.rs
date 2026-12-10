@@ -196,6 +196,13 @@ impl MediaStreamTickets {
         }
         Some(entry.claims.clone())
     }
+
+    /// Drop every active media ticket issued for `account` (on disconnect, logout, or removal).
+    pub(crate) fn clear_account(&self, account: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.retain(|_, item| item.account != account);
+        }
+    }
 }
 
 pub(super) fn routes() -> Router<App> {
@@ -211,17 +218,18 @@ async fn create_ticket(
     claims.require(Some(&account), "media")?;
     let store = app.core.store.clone();
     let check_claims = claims.clone();
-    let current = tokio::task::spawn_blocking(move || check_claims.valid(&store))
-        .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed"))?;
+    let check_account = account.clone();
+    let current = super::work(move || {
+        if !check_claims.valid(&store) {
+            return Ok(false);
+        }
+        store.account(&check_account)?;
+        Ok(true)
+    })
+    .await?;
     if !current {
         return Err(ApiError(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
-    let store = app.core.store.clone();
-    let check_account = account.clone();
-    tokio::task::spawn_blocking(move || store.account(&check_account))
-        .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed"))??;
     let ticket = app.media_tickets.issue(&account, claims, body)?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(ticket)))
 }

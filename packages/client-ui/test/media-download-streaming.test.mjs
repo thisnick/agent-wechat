@@ -15,6 +15,7 @@ import {
 import { previewMediaUrl } from "../src/preview-transport.ts";
 import {
   appendQueryParam,
+  computeTicketRenewalDelayMs,
   isTicketEndpointUnsupported,
   mediaContentPath,
   resolveBrowserMediaUrl,
@@ -45,6 +46,18 @@ test("desktopMediaStreamUrl uses wxmedia:// on macOS/Linux and http://wxmedia.lo
     desktopMediaStreamUrl("local", momentPath, { windows: false }),
     "wxmedia://localhost/v1/accounts/acc1/moments/post_9/media/0/content?variant=full&connectionId=local",
   );
+
+  const favChannelsPath = mediaContentPath("acc1", { kind: "favorite_channels", favoriteId: 16, variant: "full" });
+  assert.equal(favChannelsPath, "/v1/accounts/acc1/favorites/16/channels/content?variant=full");
+  assert.equal(
+    desktopMediaStreamUrl("local", favChannelsPath, { windows: false }),
+    "wxmedia://localhost/v1/accounts/acc1/favorites/16/channels/content?variant=full&connectionId=local",
+  );
+  assert.equal(
+    mediaContentPath("acc1", { kind: "favorite_channels", favoriteId: 16, variant: "thumb" }),
+    "/v1/accounts/acc1/favorites/16/channels/content?variant=thumb",
+  );
+  assert.throws(() => mediaContentPath("acc1", { kind: "favorite_channels", favoriteId: 0 }), /Invalid Favorites Channels ID/);
 
   assert.throws(() => desktopMediaStreamUrl("local", "https://evil.example/v1/accounts/a/media/1/content"), /Invalid desktop media content path/);
   assert.throws(() => desktopMediaStreamUrl("local", "/other/path"), /Invalid desktop media content path/);
@@ -104,6 +117,11 @@ test("suggestMediaFilename formats Chat, Favorites, and Moments filenames cleanl
     "moment-9981-4.png",
   );
   assert.equal(suggestMediaFilename({ kind: "moment", postId: "7700", mediaKind: "video", position: 0, total: 1 }), "moment-7700.mp4");
+
+  // Favorites Channels video filenames
+  assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16 }), "favorite-16.mp4");
+  assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16, fallbackName: "Coastal Fog", contentType: "video/mp4" }), "Coastal Fog.mp4");
+  assert.equal(suggestMediaFilename({ kind: "favorite_channels", favoriteId: 16, fallbackName: "clip.mov" }), "clip.mov");
 });
 
 test("saveMediaToDisk uses desktop_save_download on desktop, ticketed ?download=1 anchor on web, and bounded blob fallback on 404/405", async () => {
@@ -211,6 +229,50 @@ test("saveMediaToDisk uses desktop_save_download on desktop, ticketed ?download=
   assert.equal(isTicketEndpointUnsupported(new NativeApiError(405, "method_not_allowed")), true);
   assert.equal(isTicketEndpointUnsupported(new NativeApiError(404, "moment_not_found")), false);
   assert.equal(isTicketEndpointUnsupported(new NativeApiError(404, "media_asset_not_found")), false);
+  assert.equal(isTicketEndpointUnsupported(new NativeApiError(404, "favorite_not_found")), false);
+
+  // 5. Favorites Channels target uses createMediaTicket on web and desktop_save_download on desktop
+  const favTicketRequests = [];
+  const favAnchorDownloads = [];
+  const favWebConn = {
+    endpoint: "https://hub.example:6174",
+    session: {
+      client: {
+        baseUrl: new URL("https://hub.example:6174/"),
+        async createMediaTicket(accountId, input) {
+          favTicketRequests.push({ accountId, input });
+          return {
+            ticket: "t_fav16",
+            url: `/v1/accounts/${accountId}/favorites/${input.favoriteId}/channels/content?variant=${input.variant ?? "full"}&ticket=t_fav16`,
+            expiresAt: "2026-12-10T16:00:00Z",
+          };
+        },
+      },
+    },
+  };
+  await saveMediaToDisk({
+    connection: favWebConn,
+    accountId: "acc1",
+    target: { kind: "favorite_channels", favoriteId: 16, variant: "full" },
+    filename: "favorite-16.mp4",
+    isDesktop: false,
+    triggerWebDownload: (href, filename) => favAnchorDownloads.push({ href, filename }),
+  });
+  assert.deepEqual(favTicketRequests, [{ accountId: "acc1", input: { kind: "favorite_channels", favoriteId: 16, variant: "full" } }]);
+  assert.deepEqual(favAnchorDownloads, [
+    {
+      href: "https://hub.example:6174/v1/accounts/acc1/favorites/16/channels/content?variant=full&ticket=t_fav16&download=1&filename=favorite-16.mp4",
+      filename: "favorite-16.mp4",
+    },
+  ]);
+
+  const resolvedFavStream = await resolveMediaStreamUrl(
+    favWebConn,
+    "acc1",
+    { kind: "favorite_channels", favoriteId: 16, variant: "thumb" },
+    { isDesktop: false },
+  );
+  assert.equal(resolvedFavStream.url, "https://hub.example:6174/v1/accounts/acc1/favorites/16/channels/content?variant=thumb&ticket=t_fav16");
 });
 
 test("downloadAllMomentMedia downloads multi-photo posts sequentially, spaces browser clicks, stops on desktop cancel, and reports partial failures", async () => {
@@ -319,7 +381,14 @@ test("useMediaStreamUrl resolves desktop wxmedia synchronously, web ticket URLs 
   });
   assert.equal(webHook.current().error, "");
   assert.equal(webHook.current().url, "https://ui.example:8444/__hubs/lab/v1/accounts/acc1/moments/p9/media/0/content?ticket=tok_2");
+  assert.equal(webHook.current().isTicketed, true);
+  assert.equal(webHook.current().expiresAt, "2026-12-10T16:00:00Z");
   await webHook.unmount();
+
+  assert.equal(computeTicketRenewalDelayMs(null, 1_000_000), null);
+  assert.equal(computeTicketRenewalDelayMs("invalid", 1_000_000), null);
+  assert.equal(computeTicketRenewalDelayMs(new Date(1_000_000 + 30 * 60_000).toISOString(), 1_000_000, 120_000), 28 * 60_000);
+  assert.equal(computeTicketRenewalDelayMs(new Date(1_000_000 + 30_000).toISOString(), 1_000_000, 120_000), 1_000);
 
   // Legacy 404 fallback revokes blob URL cleanly on unmount
   const revoked = [];
