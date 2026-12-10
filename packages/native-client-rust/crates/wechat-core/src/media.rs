@@ -46,6 +46,7 @@ mod identity;
 mod listing;
 #[path = "media_plan_compaction.rs"]
 mod plan_compaction;
+pub(crate) use plan_compaction::plan_bytes;
 #[path = "media_send.rs"]
 mod send;
 #[path = "media_send_projection.rs"]

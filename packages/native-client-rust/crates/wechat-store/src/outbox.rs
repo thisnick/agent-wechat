@@ -80,10 +80,16 @@ impl Store {
         })
     }
     pub fn pending_read_intents(&self, account: &str) -> Result<Vec<(String, serde_json::Value)>> {
-        self.control(account,|db|{
-            let mut statement=db.prepare("SELECT substr(key,14),value FROM runtime WHERE key LIKE 'read-pending:%' ORDER BY key LIMIT 100")?;
-            let rows=statement.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().map(|(thread,bytes)|Ok((thread,serde_json::from_slice(&bytes)?))).collect()
+        self.control(account, |db| {
+            let mut statement = db.prepare(crate::prefix_sql::PENDING_READ_INTENTS)?;
+            let rows = statement
+                .query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows.into_iter()
+                .map(|(thread, bytes)| Ok((thread, serde_json::from_slice(&bytes)?)))
+                .collect()
         })
     }
     pub fn pending_text_projections(&self, account: &str) -> Result<Vec<String>> {

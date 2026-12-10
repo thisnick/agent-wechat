@@ -190,9 +190,12 @@ impl Store {
         except: &str,
     ) -> Result<Vec<String>> {
         self.control(account, |db| {
+            // CROSS JOIN forces SQLite to drive from the small `moment_comments`
+            // table and seek `operations` by primary key instead of scanning
+            // tens of thousands of unrelated `operations` rows.
             let mut query = db.prepare(
                 "SELECT json_extract(o.result_json,'$.commentId') FROM moment_comments c \
-                 JOIN operations o ON o.id=c.operation_id WHERE o.id!=?2 \
+                 CROSS JOIN operations o ON o.id=c.operation_id WHERE o.id!=?2 \
                  AND json_extract(o.result_json,'$.momentId')=?1 \
                  AND json_extract(o.result_json,'$.commentId') IS NOT NULL",
             )?;

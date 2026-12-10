@@ -353,6 +353,7 @@ impl Store {
         result
     }
     pub(crate) fn prepare_account(db: &mut Connection) -> Result<()> {
+        let _suppress = crate::store_counts::suppress_sql();
         db.busy_timeout(std::time::Duration::from_secs(2))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if !(1..=ACCOUNT_SCHEMA_VERSION).contains(&version) {
@@ -442,7 +443,11 @@ impl Store {
     }
     pub fn protected_state_exists(&self) -> Result<bool> {
         for account in self.accounts()? {
-            if self.control(&account.id,|db|Ok(db.query_row("SELECT (SELECT count(*) FROM runtime WHERE key NOT GLOB 'retention-day:*')+(SELECT count(*) FROM outbox)+(SELECT count(*) FROM apply_intents)+(SELECT count(*) FROM media_sources)+(SELECT count(*) FROM media_jobs)+(SELECT count(*) FROM media_assets)+(SELECT count(*) FROM pagination_views)+(SELECT count(*) FROM message_recalls)+(SELECT count(*) FROM outgoing_recalls)+(SELECT count(*) FROM group_mutations)+(SELECT count(*) FROM contact_mutations)+(SELECT count(*) FROM message_forwards)+(SELECT count(*) FROM moment_comments)+(SELECT count(*) FROM moment_posts)+(SELECT count(*) FROM call_sessions)+(SELECT count(*) FROM call_actions)",[],|r|r.get::<_,i64>(0))?>0))? {return Ok(true);}
+            if self.control(&account.id, |db| {
+                Ok(db.query_row(crate::prefix_sql::PROTECTED_STATE_EXISTS, [], |r| r.get(0))?)
+            })? {
+                return Ok(true);
+            }
         }
         Ok(false)
     }
@@ -509,17 +514,22 @@ impl Store {
             codes::INVALID_RUNTIME_QUERY
         );
         self.control(account, |db| {
-            let mut query = db.prepare("SELECT key,value FROM runtime WHERE substr(key,1,length(?1))=?1 ORDER BY key LIMIT ?2")?;
-            let rows = query.query_map(params![prefix, limit as i64], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+            let map_row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+            if let Some(end) = crate::prefix_upper_bound(prefix) {
+                let mut q = db.prepare(crate::prefix_sql::RUNTIME_PREFIX_BOUNDED)?;
+                let rows = q.query_map(params![prefix, end, limit as i64], map_row)?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            } else {
+                let mut q = db.prepare(crate::prefix_sql::RUNTIME_PREFIX_UNBOUNDED)?;
+                let rows = q.query_map(params![prefix, limit as i64], map_row)?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            }
         })
     }
     /// Queued BigXml expansion jobs, ordered oldest first, without starving behind backoff keys.
     pub fn big_xml_jobs(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.control(account, |db| {
-            let mut query = db.prepare(
-                "SELECT key,value FROM runtime WHERE substr(key,1,15)='big-xml-expand:' ORDER BY rowid LIMIT 1000",
-            )?;
+            let mut query = db.prepare(crate::prefix_sql::BIG_XML_JOBS)?;
             let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
@@ -782,6 +792,13 @@ impl Store {
             stream,
             origin,
         } = staged;
+        debug_assert!(
+            matches!(
+                stream,
+                "message" | "contact" | "openim" | "stickers" | "sticker_packs" | "moments"
+            ),
+            "unknown apply_intents stream `{stream}`; update APPLY_INTENT_STREAMS_SQL"
+        );
         let cursor_key = match stream {
             "contact" => "contact-received-cursor",
             "openim" => "openim-received-cursor",
@@ -802,20 +819,17 @@ impl Store {
     }
     pub fn pending_reads(&self, account: &str) -> Result<usize> {
         self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM runtime WHERE key LIKE 'read-pending:%'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )? as usize)
+            Ok(
+                db.query_row(crate::prefix_sql::PENDING_READS, [], |r| r.get::<_, i64>(0))?
+                    as usize,
+            )
         })
     }
     pub fn pending_sync_count(&self, account: &str) -> Result<usize> {
         self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM apply_intents WHERE state!='projected'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )? as usize)
+            Ok(db.query_row(crate::queries::PENDING_SYNC_COUNT, [], |r| {
+                r.get::<_, i64>(0)
+            })? as usize)
         })
     }
     pub fn block_sync(&self, account: &str, id: &str) -> Result<()> {
@@ -827,11 +841,9 @@ impl Store {
     /// Sync batches held back by a command that couldn't be applied.
     pub fn blocked_sync_count(&self, account: &str) -> Result<usize> {
         self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM apply_intents WHERE state='blocked'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )? as usize)
+            Ok(db.query_row(crate::queries::BLOCKED_SYNC_COUNT, [], |r| {
+                r.get::<_, i64>(0)
+            })? as usize)
         })
     }
     /// Make blocked batches pending again. Counted under the caller's line.
@@ -839,12 +851,8 @@ impl Store {
     #[track_caller]
     pub fn retry_blocked(&self, account: &str) -> Result<()> {
         self.control(account, |db| {
-            let sql = "SELECT EXISTS(SELECT 1 FROM apply_intents WHERE state='blocked')";
-            if db.query_row(sql, [], |r| r.get(0))? {
-                db.execute(
-                    "UPDATE apply_intents SET state='pending' WHERE state='blocked'",
-                    [],
-                )?;
+            if db.query_row(crate::queries::HAS_BLOCKED_SYNC, [], |r| r.get(0))? {
+                db.execute(crate::queries::RETRY_BLOCKED_SYNC, [])?;
             }
             Ok(())
         })

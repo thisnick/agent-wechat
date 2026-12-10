@@ -60,8 +60,24 @@
 //!   builds panic.
 use crate::{event_counts::EventCounts, Store};
 use std::{
-    cell::Cell, collections::BTreeMap, fmt, marker::PhantomData, panic::Location, sync::Arc,
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    marker::PhantomData,
+    panic::Location,
+    sync::{Arc, Mutex, PoisonError},
 };
+
+/// Upper bound on distinct `(label, sql)` entries kept in memory per store so
+/// long-running daemons never accumulate unbounded SQL strings.
+pub(crate) const MAX_EXECUTED_SQL: usize = 4_096;
+
+/// One distinct SQL statement executed on a counted database under a caller label.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExecutedSql {
+    pub label: Label,
+    pub sql: String,
+}
 
 /// The source location of the store call that caused an event.
 type Caller = &'static Location<'static>;
@@ -177,6 +193,13 @@ pub struct StoreCounts {
     /// Transactions still open when their connection closed, which SQLite
     /// rolls back. A read snapshot's transaction ends this way.
     pub abandoned: BTreeMap<Label, u64>,
+    /// Rows stepped in full-table scans (`SQLITE_STMTSTATUS_FULLSCAN_STEP`),
+    /// reset per statement finish and summed by caller label.
+    pub fullscan_steps: BTreeMap<Label, u64>,
+    /// Rows inserted into transient automatic indexes
+    /// (`SQLITE_STMTSTATUS_AUTOINDEX`), reset per statement finish and summed
+    /// by caller label.
+    pub autoindex_rows: BTreeMap<Label, u64>,
 }
 
 impl StoreCounts {
@@ -193,6 +216,8 @@ impl StoreCounts {
             empty_writes: since(&self.empty_writes, &before.empty_writes),
             rollbacks: since(&self.rollbacks, &before.rollbacks),
             abandoned: since(&self.abandoned, &before.abandoned),
+            fullscan_steps: since(&self.fullscan_steps, &before.fullscan_steps),
+            autoindex_rows: since(&self.autoindex_rows, &before.autoindex_rows),
         }
     }
 
@@ -241,6 +266,8 @@ impl StoreCounts {
             ("rollbacks", describe(&self.rollbacks)),
             ("abandoned transactions", describe(&self.abandoned)),
             ("statements", describe(&self.statements)),
+            ("fullscan steps", describe(&self.fullscan_steps)),
+            ("autoindex rows", describe(&self.autoindex_rows)),
         ];
         parts
             .into_iter()
@@ -263,6 +290,9 @@ pub(crate) struct Counters {
     empty_writes: EventCounts<Label>,
     rollbacks: EventCounts<Label>,
     abandoned: EventCounts<Label>,
+    fullscan_steps: EventCounts<Label>,
+    autoindex_rows: EventCounts<Label>,
+    executed_sql: Mutex<BTreeSet<ExecutedSql>>,
 }
 
 /// What one statement or transaction changed.
@@ -296,6 +326,16 @@ enum Outcome {
 }
 
 impl Counters {
+    pub(crate) fn record_sql(&self, label: Label, sql: String) {
+        let mut guard = self
+            .executed_sql
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard.len() < MAX_EXECUTED_SQL {
+            guard.insert(ExecutedSql { label, sql });
+        }
+    }
+
     fn snapshot(&self) -> StoreCounts {
         StoreCounts {
             opens: self.opens.snapshot(),
@@ -307,7 +347,16 @@ impl Counters {
             empty_writes: self.empty_writes.snapshot(),
             rollbacks: self.rollbacks.snapshot(),
             abandoned: self.abandoned.snapshot(),
+            fullscan_steps: self.fullscan_steps.snapshot(),
+            autoindex_rows: self.autoindex_rows.snapshot(),
         }
+    }
+
+    fn executed_sql_snapshot(&self) -> BTreeSet<ExecutedSql> {
+        self.executed_sql
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn ended(&self, label: Label, kind: TransactionKind, change: Change, outcome: Outcome) {
@@ -333,6 +382,12 @@ impl Store {
         self.counters.snapshot()
     }
 
+    /// Distinct query SQL texts seen on counted connections, paired with the
+    /// caller label that ran them, for `EXPLAIN QUERY PLAN` validation.
+    pub fn executed_sql(&self) -> BTreeSet<ExecutedSql> {
+        self.counters.executed_sql_snapshot()
+    }
+
     /// Counts a connection this store opens on `database`.
     pub(crate) fn counted(&self, database: Database) -> Counted {
         Counted::new(self.counters.clone(), database)
@@ -341,6 +396,33 @@ impl Store {
 
 thread_local! {
     static SCOPE: Cell<Option<Caller>> = const { Cell::new(None) };
+    static SUPPRESS_SQL: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Suppresses `executed_sql` capture on the current thread while one-time
+/// schema migrations run (historical migrations may reference dropped temporary
+/// tables that no longer exist in the final schema).
+pub(crate) struct SqlSuppression {
+    _thread: PhantomData<*const ()>,
+}
+
+pub(crate) fn suppress_sql() -> SqlSuppression {
+    let _ = SUPPRESS_SQL.try_with(|depth| depth.set(depth.get() + 1));
+    SqlSuppression {
+        _thread: PhantomData,
+    }
+}
+
+pub(crate) fn sql_suppressed() -> bool {
+    SUPPRESS_SQL
+        .try_with(|depth| depth.get() > 0)
+        .unwrap_or(false)
+}
+
+impl Drop for SqlSuppression {
+    fn drop(&mut self) {
+        let _ = SUPPRESS_SQL.try_with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
 }
 
 /// The store call running on this thread, for labels. Only the outermost call

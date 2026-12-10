@@ -418,7 +418,8 @@ fn new_job_plans_write_byte_fields_as_text_and_read_earlier_arrays() {
 #[test]
 fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
     let (dir, core, upstream) = counting_core();
-    // A shared link's thumbnail, and a voice note whose rows stay.
+    // A shared link's never-downloaded thumbnail and a profile-backed voice
+    // note; both recreate cleanly from the profile when their message is listed.
     let link = core
         .project_accepted_media(
             "one",
@@ -436,6 +437,7 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
     assert!(!thumbnails.is_empty());
     assert!(thumbnails.iter().all(|asset| asset.state == "pending"));
     let (_, voice) = storage_tests::profile_voice(&core);
+    let voice_message = voice[0].message_id.clone().unwrap();
     let old = (chrono::Utc::now() - chrono::Duration::days(8)).to_rfc3339();
     control(&dir)
         .execute(
@@ -444,15 +446,22 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
         )
         .unwrap();
     let retention = core.maintain_media_storage("one").unwrap()["retention"].clone();
-    assert_eq!(retention["idleAssets"], thumbnails.len(), "{retention}");
-    for asset in &thumbnails {
-        assert_eq!(
-            core.media_asset("one", &asset.id).unwrap_err().to_string(),
-            "operation_expired"
+    assert_eq!(
+        retention["idleAssets"],
+        thumbnails.len() + voice.len(),
+        "{retention}"
+    );
+    // Recreatable message assets are pruned without growing retired_keys.
+    for asset in thumbnails.iter().chain(voice.iter()) {
+        let err = core.media_asset("one", &asset.id).unwrap_err();
+        assert!(
+            !wechat_error::codes::OPERATION_EXPIRED.is(&err),
+            "pruned recreatable asset should not retire its key: {err}"
         );
-    }
-    for asset in &voice {
-        assert_eq!(core.media_asset("one", &asset.id).unwrap().id, asset.id);
+        assert_eq!(
+            err.downcast_ref::<rusqlite::Error>(),
+            Some(&rusqlite::Error::QueryReturnedNoRows)
+        );
     }
     let again = core.media_assets("one", &message).unwrap();
     assert_eq!(
@@ -462,6 +471,17 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
     for asset in &again {
         assert_eq!(core.media_asset("one", &asset.id).unwrap().state, "pending");
     }
+    let voice_again = core.media_assets("one", &voice_message).unwrap();
+    assert_eq!(
+        voice_again.iter().map(|a| a.id.clone()).collect::<Vec<_>>(),
+        voice.iter().map(|a| a.id.clone()).collect::<Vec<_>>()
+    );
+    for (asset, original) in voice_again.iter().zip(voice.iter()) {
+        assert_eq!(
+            core.media_asset("one", &asset.id).unwrap().state,
+            original.state
+        );
+    }
     // A listing restarts the idle clock: rows listed after aging stay.
     control(&dir)
         .execute(
@@ -470,9 +490,10 @@ fn a_removed_never_downloaded_row_comes_back_when_the_message_is_listed() {
         )
         .unwrap();
     core.media_assets("one", &message).unwrap();
+    core.media_assets("one", &voice_message).unwrap();
     let retention = core.maintain_media_storage("one").unwrap()["retention"].clone();
     assert_eq!(retention["idleAssets"], 0, "{retention}");
-    for asset in &again {
+    for asset in again.iter().chain(voice_again.iter()) {
         assert!(core.media_asset("one", &asset.id).is_ok());
     }
     assert_eq!(upstream.voice_transfers.load(Ordering::SeqCst), 0);

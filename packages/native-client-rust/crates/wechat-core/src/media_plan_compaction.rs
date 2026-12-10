@@ -28,10 +28,10 @@ pub(super) const PLAN_STEP: usize = 20;
 /// Upper bound on steps in one pass; the next pass continues.
 const PLAN_STEPS: usize = 10_000;
 
-/// Byte fields of sealed job plans. New plans write base64 text. Plans written
-/// by earlier versions hold JSON number arrays, about 3.6 times the size of
-/// the bytes, and still read.
-pub(super) mod plan_bytes {
+/// Byte fields of sealed job plans and wire receipts. New records write base64
+/// text. Records written by earlier versions hold JSON number arrays, about
+/// 3.6 times the size of the bytes, and still read.
+pub(crate) mod plan_bytes {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
@@ -65,6 +65,21 @@ pub(super) mod plan_bytes {
                 }
             }
             deserializer.deserialize_any(Visit)
+        }
+    }
+    /// `Vec<u8>`.
+    pub(crate) mod bytes {
+        use super::*;
+        pub(crate) fn serialize<S: Serializer>(
+            value: &[u8],
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            Text(value).serialize(serializer)
+        }
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Vec<u8>, D::Error> {
+            Ok(Bytes::deserialize(deserializer)?.0)
         }
     }
     /// `Option<Vec<u8>>`.

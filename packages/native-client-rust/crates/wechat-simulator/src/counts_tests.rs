@@ -167,7 +167,9 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         rows_changed: one.clone(),
         empty_writes: one.clone(),
         rollbacks: one.clone(),
-        abandoned: one,
+        abandoned: one.clone(),
+        fullscan_steps: one.clone(),
+        autoindex_rows: one,
     };
     let loops = BTreeMap::from([(LoopKind::EventStream, 1)]);
     let loops = LoopSnapshot {
@@ -200,6 +202,11 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         "opens": entry, "snapshotOpens": entry, "closes": entry, "statements": entry,
         "transactions": transaction, "rowsChanged": entry, "emptyWrites": entry,
         "rollbacks": entry, "abandoned": entry,
+        "queries": {
+            "fullscanSteps": entry,
+            "autoindexRows": entry,
+            "executedSql": [],
+        },
     });
     let lock = json!([{"label": "crates/wechat-core/src/push.rs:174:34", "count": 1}]);
     let stream = json!([{"label": "eventStream", "count": 1}]);

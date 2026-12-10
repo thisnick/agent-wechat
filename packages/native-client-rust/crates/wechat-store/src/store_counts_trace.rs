@@ -5,6 +5,7 @@
 use super::*;
 use rusqlite::{ffi, Connection};
 use std::{
+    collections::HashSet,
     ffi::{c_int, c_uint, c_void, CStr},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Mutex, PoisonError},
@@ -165,6 +166,9 @@ struct TraceState {
     /// reporting it, so it is settled when the next statement starts or the
     /// connection closes.
     pending: Option<Pending>,
+    /// Distinct `(caller, sql)` already published to `Counters::executed_sql`
+    /// from this connection, avoiding contention on repeated statements.
+    seen_sql: HashSet<(Option<Caller>, String)>,
 }
 
 impl TraceState {
@@ -175,6 +179,7 @@ impl TraceState {
             committed: false,
             rolled_back: false,
             pending: None,
+            seen_sql: HashSet::new(),
         }
     }
 }
@@ -233,10 +238,42 @@ impl ConnectionTrace {
 
     /// SQLite reported a statement as finished. `early` when it was reset
     /// or finalized before it ran to the end (see [`TraceState::pending`]).
-    fn finished(&self, sql: &[u8], now: Now, early: bool) {
+    fn finished(
+        &self,
+        sql: &[u8],
+        now: Now,
+        early: bool,
+        fullscan_steps: u64,
+        autoindex_rows: u64,
+    ) {
         let label = self.counted.label();
         self.counted.counters.statements.record(label);
+        if fullscan_steps > 0 {
+            self.counted
+                .counters
+                .fullscan_steps
+                .add(label, fullscan_steps);
+        }
+        if autoindex_rows > 0 {
+            self.counted
+                .counters
+                .autoindex_rows
+                .add(label, autoindex_rows);
+        }
         let mut state = self.state();
+        if !sql.is_empty()
+            && !is_non_query_sql(sql)
+            && !crate::store_counts::sql_suppressed()
+            && state.seen_sql.len() < MAX_EXECUTED_SQL
+        {
+            if let Ok(text) = std::str::from_utf8(sql) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() && state.seen_sql.insert((label.caller, trimmed.to_owned()))
+                {
+                    self.counted.counters.record_sql(label, trimmed.to_owned());
+                }
+            }
+        }
         // One left pending is normally settled as the next statement
         // starts; this one may have started before that statement was reset.
         if let Some(pending) = state.pending.take() {
@@ -341,6 +378,29 @@ pub(super) fn first_word_is(sql: &[u8], candidates: &[&str]) -> bool {
     })
 }
 
+/// Statements that are transaction control, DDL or pragmas rather than queries
+/// with an `EXPLAIN QUERY PLAN`.
+fn is_non_query_sql(sql: &[u8]) -> bool {
+    first_word_is(
+        sql,
+        &[
+            "BEGIN",
+            "COMMIT",
+            "END",
+            "ROLLBACK",
+            "SAVEPOINT",
+            "RELEASE",
+            "PRAGMA",
+            "VACUUM",
+            "CREATE",
+            "ALTER",
+            "DROP",
+            "ANALYZE",
+            "EXPLAIN",
+        ],
+    )
+}
+
 /// `BEGIN IMMEDIATE` or `BEGIN EXCLUSIVE`, in any case.
 pub(super) fn begins_immediately(sql: &[u8]) -> bool {
     let mut words = words(sql);
@@ -409,8 +469,24 @@ unsafe extern "C" fn traced(
             };
             // Still running: reset or finalized before it reached the end.
             let early = ffi::sqlite3_stmt_busy(statement) != 0;
+            // Read and reset per-statement scan/autoindex counters so reused
+            // prepared statements are never double-counted across executions.
+            let fullscan_steps = ffi::sqlite3_stmt_status(
+                statement,
+                rusqlite::StatementStatus::FullscanStep as c_int,
+                1,
+            )
+            .max(0) as u64;
+            let autoindex_rows = ffi::sqlite3_stmt_status(
+                statement,
+                rusqlite::StatementStatus::AutoIndex as c_int,
+                1,
+            )
+            .max(0) as u64;
             let now = now(handle);
-            let _ = catch_unwind(AssertUnwindSafe(|| trace.finished(sql, now, early)));
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                trace.finished(sql, now, early, fullscan_steps, autoindex_rows)
+            }));
         }
     }
     0

@@ -6,7 +6,9 @@
 //! and why it exists. A kind that grows with traffic and is never removed must
 //! say so: [`Growth::Archive`] when that is intended, or [`Growth::Leak`] with
 //! the issue that tracks removing it.
-use crate::retention::{RuntimeRetention, RAW_DAYS, READ_NOTIFICATION, RECEIPT_DAYS};
+use crate::retention::{
+    RuntimeRetention, PHASE_MARKER_DAYS, RAW_DAYS, READ_NOTIFICATION, RECEIPT_DAYS,
+};
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -113,6 +115,7 @@ impl RuntimeKind {
 const KEEP: RuntimeRetention = RuntimeRetention::Keep;
 const R30: RuntimeRetention = RuntimeRetention::Remove(RECEIPT_DAYS);
 const R7: RuntimeRetention = RuntimeRetention::Remove(RAW_DAYS);
+const R1: RuntimeRetention = RuntimeRetention::Remove(PHASE_MARKER_DAYS);
 /// A sync receipt, `projected:<batch>:<index>`, where a batch is a digest or
 /// `contact:<digest>`, plus room for a short suffix.
 const RECEIPT: usize = 192;
@@ -163,7 +166,7 @@ const fn event(prefix: &'static str, max_key: usize) -> RuntimeKind {
         prefix,
         Tail::Text,
         max_key,
-        R30,
+        R7,
         Growth::PerTraffic,
         "Once-only event receipt.",
     )
@@ -174,7 +177,7 @@ const fn retired_event(prefix: &'static str, max_key: usize) -> RuntimeKind {
         prefix,
         Tail::Text,
         max_key,
-        R30,
+        R1,
         Growth::PerTraffic,
         "Once-only event receipt from earlier releases; no longer written.",
     )
@@ -236,24 +239,25 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("sticker-refresh-job", "The sticker refresh in progress."),
     singleton("validated-generation", "Credential generation the server last validated."),
     // Sync command receipts and their phase markers.
-    kind("projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Receipt for one applied sync command."),
-    kind("apply-origin:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Live or catch-up label for a sync batch."),
-    kind("blocked-control:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Blocked-command marker from earlier releases; nothing writes it now."),
-    kind("contact-fields:projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a contact command applies."),
-    kind("contact-mute:projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a contact command applies."),
-    kind("contact-pin:projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a contact command applies."),
-    kind("partial-thread-entry-read:projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a read control applies."),
-    kind("partial-thread-exit-read:projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a read control applies."),
-    kind("friend-message-stage:projected:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a friend-request message applies."),
-    kind("friend-attention-stage:", Tail::Text, RECEIPT + 72, R30, Growth::PerTraffic, "Phase marker while a friend-request attention flag applies."),
-    kind("contact-notifications:", Tail::Text, RECEIPT_USER, R30, Growth::PerTraffic, "Phase marker while a contact record's notification setting applies."),
-    kind("contact-pinning:", Tail::Text, RECEIPT_USER, R30, Growth::PerTraffic, "Phase marker while a contact record's pin applies."),
-    kind("contact-pinning-time:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Phase marker while a record's pin time applies."),
-    kind("contact-privacy-observation:", Tail::Text, RECEIPT_USER, R30, Growth::PerTraffic, "Privacy setting observed in one contact record."),
-    kind("sync-control:", Tail::Text, RECEIPT, R7, Growth::PerTraffic, "Sealed raw bytes of a control command; kept forever when skipped (owner decision 2026-11-19) or referenced by recall-control:, otherwise removed after 7 days."),
-    kind("skipped-control:", Tail::Text, RECEIPT, KEEP, Growth::Archive, "Kind of a skipped command, kept as long as its raw bytes under sync-control: (owner decision 2026-11-19)."),
+    kind("projected:", Tail::Text, RECEIPT, R7, Growth::PerTraffic, "Receipt for one applied sync command."),
+    kind("apply-origin:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Live or catch-up label for a sync batch; consulted only while projecting that batch."),
+    kind("blocked-control:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Blocked-command marker from earlier releases; nothing writes it now."),
+    kind("contact-fields:projected:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a contact command applies."),
+    kind("contact-mute:projected:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a contact command applies."),
+    kind("contact-pin:projected:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a contact command applies."),
+    kind("partial-thread-entry-read:projected:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a read control applies."),
+    kind("partial-thread-exit-read:projected:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a read control applies."),
+    kind("friend-message-stage:projected:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a friend-request message applies."),
+    kind("friend-attention-stage:", Tail::Text, RECEIPT + 72, R1, Growth::PerTraffic, "Phase marker while a friend-request attention flag applies."),
+    kind("contact-notifications:", Tail::Text, RECEIPT_USER, R1, Growth::PerTraffic, "Phase marker while a contact record's notification setting applies."),
+    kind("contact-pinning:", Tail::Text, RECEIPT_USER, R1, Growth::PerTraffic, "Phase marker while a contact record's pin applies."),
+    kind("contact-pinning-time:", Tail::Text, RECEIPT, R1, Growth::PerTraffic, "Phase marker while a record's pin time applies."),
+    kind("contact-privacy-observation:", Tail::Text, RECEIPT_USER, R1, Growth::PerTraffic, "Privacy setting observed in one contact record."),
+    kind("openim-flag-change:", Tail::Text, 19 + RECEIPT, R1, Growth::PerTraffic, "Staged pin/mute flag delta while an OpenIM contact command projects; cleared when it finishes."),
+    kind("sync-control:", Tail::Text, RECEIPT, R7, Growth::PerTraffic, "Sealed raw bytes of a control command; kept while paired with a retained skipped-control: (bounded to 32/form, 512 total, 30 days; owner decision 2026-12-10) or referenced by recall-control:, otherwise removed after 7 days."),
+    kind("skipped-control:", Tail::Text, RECEIPT, R30, Growth::PerTraffic, "Kind of a skipped command, capped at 32 newest per form, 512 total, and 30 days (owner decision 2026-12-10); removed with its paired sync-control: bytes."),
     kind("recall-control:", Tail::Sha256, 15 + 64, KEEP, Growth::Archive, "Evidence of one incoming recall, kept with its raw command."),
-    kind("favorite-skipped:", Tail::Sha256, 17 + 64, KEEP, Growth::Archive, "Sealed raw bytes of a Favorites sync command this build skipped, once per distinct command; kept like skipped message commands (owner decision 2026-11-19)."),
+    kind("favorite-skipped:", Tail::Sha256, 17 + 64, R30, Growth::PerTraffic, "Sealed raw bytes of a Favorites sync command this build skipped, once per distinct command; capped at 512 newest and 30 days (owner decision 2026-12-10)."),
     // Per-contact, per-group and per-thread state.
     kind("contact-notifications-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's notification setting is still unknown."),
     kind("contact-pinning-unresolved:", Tail::Text, USER, KEEP, Growth::PerEntity, "A contact's pin is still unknown."),
@@ -280,8 +284,8 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("sticker-refresh:", Tail::Text, 16 + 64, KEEP, Growth::PerJob, "Queued sticker catalog refresh."),
     kind("streaming-voice:", Tail::Text, MESSAGE, KEEP, Growth::PerJob, "Voice note still streaming in (90 seconds or less)."),
     // Group refresh results.
-    kind("incoming-group-done:", Tail::Sha256, 20 + 64, R30, Growth::PerTraffic, "A group refresh for this receipt has finished."),
-    kind("incoming-group-held:", Tail::Sha256, 20 + 64, R30, Growth::PerTraffic, "A group refresh for this receipt failed three times and stopped retrying."),
+    kind("incoming-group-done:", Tail::Sha256, 20 + 64, R7, Growth::PerTraffic, "A group refresh for this receipt has finished."),
+    kind("incoming-group-held:", Tail::Sha256, 20 + 64, R7, Growth::PerTraffic, "A group refresh for this receipt failed three times and stopped retrying."),
     kind("incoming-group-pending:", Tail::Suffixed, MAX_RUNTIME_KEY, R7, Growth::PerTraffic, "Superseded refresh copy that earlier releases saved under the queue's names (#722)."),
     kind("incoming-group-held:", Tail::Suffixed, MAX_RUNTIME_KEY, R7, Growth::PerTraffic, "Failed superseded refresh copy from earlier releases (#722)."),
     kind("incoming-group-receipt:", Tail::Sha256, 23 + 64, R7, Growth::PerTraffic, "Sealed response bodies of a finished or held group refresh, kept for investigation."),
@@ -291,7 +295,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("metadata-receipt:", Tail::Text, ID, RuntimeRetention::RemoveFinishedMetadata, Growth::PerTraffic, "Sealed metadata reply until it has been applied."),
     kind("metadata-unavailable:", Tail::Text, ID, R7, Growth::PerTraffic, "Catalog receipt that returned nothing usable."),
     kind("metadata-wire:", Tail::Text, ID, R7, Growth::PerTraffic, "Raw metadata reply, kept for investigation."),
-    kind("job-event:", Tail::Text, ID, R30, Growth::PerTraffic, "Newest progress event of a media job."),
+    kind("job-event:", Tail::Text, ID, R7, Growth::PerTraffic, "Newest progress event of a media job; also removed when its download job is pruned."),
     kind("send-projected:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "A text send is projected; removed with its send after 90 days."),
     kind("send-projection:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted send; removed with its send after 90 days."),
     kind("pat-send-reply:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Sealed reply of an accepted pat send, from which its profile row is written; removed with its send after 90 days."),
@@ -342,6 +346,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     // Keyed by a digest of the notice's content, not its profile row ID.
     kind("event:moment-notice:", Tail::Sha256, 20 + 64, KEEP, Growth::Archive, "Once-only receipt of a Moments notice event, kept for the notice's life, one per notice like its profile row, so a notice the Moments sync names again is never announced twice."),
     kind("event:moment-notice-removed:", Tail::Sha256, 28 + 64, KEEP, Growth::Archive, "Once-only receipt of a removed Moments notice event, kept like the notice's own receipt."),
+    event("event:openim-contact:", 21 + RECEIPT),
     event("event:partial-thread-entry-read:", 32 + RECEIPT),
     event("event:partial-thread-exit-read:", 31 + RECEIPT),
     event("event:pat-recall:", 17 + RECEIPT),
@@ -350,6 +355,8 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:read-thread:", 18 + 64),
     retired_event("event:received:", 15 + RECEIPT),
     event("event:remote-thread-read:", 25 + RECEIPT),
+    event("event:thread-fold:", 18 + ID),
+    event("event:thread-openim:", 20 + RECEIPT),
     event("event:thread-pin:", 17 + ID),
     event("event:upload-completed:", 23 + MESSAGE),
     event("event:upload-removed:", 21 + MESSAGE),
@@ -357,7 +364,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:worker:", 128),
     singleton("event:profile-recovery-pending", "Once-only event receipt from earlier releases; no longer written."),
     kind("event:profile-wal-conversion:", Tail::Sha256, 29 + 64, KEEP, Growth::Singleton, "Once-only event receipt from earlier releases; no longer written."),
-    kind("event:profile-wal-conversion-skipped:", Tail::Sha256, 37 + 64, R30, Growth::PerTraffic, "Once-only event receipt from earlier releases; no longer written."),
+    kind("event:profile-wal-conversion-skipped:", Tail::Sha256, 37 + 64, R1, Growth::PerTraffic, "Once-only event receipt from earlier releases; no longer written."),
 ];
 
 /// Where a key belongs.
@@ -537,7 +544,7 @@ mod tests {
                 Growth::PerTraffic => assert!(
                     matches!(
                         kind.retention,
-                        RuntimeRetention::Remove(RAW_DAYS | RECEIPT_DAYS)
+                        RuntimeRetention::Remove(PHASE_MARKER_DAYS | RAW_DAYS | RECEIPT_DAYS)
                             | RuntimeRetention::Retire(_, RECEIPT_DAYS)
                             | RuntimeRetention::RemoveFinishedMetadata
                             | RuntimeRetention::RemoveFinishedLogin

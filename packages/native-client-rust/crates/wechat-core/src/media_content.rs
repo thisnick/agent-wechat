@@ -167,6 +167,9 @@ impl Core {
         let key = (account.to_string(), id.to_string());
         let body: Box<dyn Read + Send> = match self.store.media_asset_payload(account, id)? {
             Some(wechat_store::MediaAssetPayload::File { file, name }) => {
+                // Keep actively viewed sidecar-only attachments fresh in LRU
+                // eviction (at most one write a day; skipped on read snapshots).
+                let _ = self.store.touch_media_asset(account, id);
                 let purpose = format!("asset:{id}");
                 let identity = identity_of(format!("vault:{name}"), &file, &asset)?;
                 match range {

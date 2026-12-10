@@ -1,0 +1,253 @@
+use rusqlite::{params, Connection};
+use serde_json::json;
+use wechat_store::{
+    query_plan_guard::{check_executed_sql, check_query_plans, observed_query},
+    unix_seconds, Database, Store,
+};
+
+#[test]
+fn executed_sql_across_store_operations_has_no_disallowed_plans() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("hub")).unwrap();
+    store.create_account("a").unwrap();
+    let _ = store.accounts().unwrap();
+    let _ = store.account("a").unwrap();
+    let tok = store
+        .issue_token(
+            "guard",
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            &["a".into()],
+            &["read".into()],
+            None,
+        )
+        .unwrap();
+    let _ = store.access_tokens().unwrap();
+    let _ = store.revoke_token(&tok.id).unwrap();
+    let _ = store.account_settings("a").unwrap();
+
+    // Runtime & #1212 prefix queries
+    store.put_runtime("a", "desired", b"connected").unwrap();
+    let _ = store.runtime("a", "desired").unwrap();
+    let _ = store.runtime_prefix("a", "received-media:", 10).unwrap();
+    let _ = store.runtime_prefix("a", "received-voice:", 10).unwrap();
+    let _ = store.runtime_prefix("a", "\u{10FFFF}", 10).unwrap();
+    let _ = store.big_xml_jobs("a").unwrap();
+    let _ = store.pending_reads("a").unwrap();
+    let _ = store.pending_read_intents("a").unwrap();
+    let _ = store.pending_metadata("a").unwrap();
+    let _ = store.incoming_group_refreshes("a").unwrap();
+
+    // Sync staging, events, outbox, media, recalls, mutations, retention
+    store
+        .stage_sync("a", "batch-1", b"sealed", b"cur1")
+        .unwrap();
+    let _ = store.pending_sync("a").unwrap();
+    let _ = store.pending_sync_count("a").unwrap();
+    let _ = store.blocked_sync_count("a").unwrap();
+    store.finish_sync("a", "batch-1").unwrap();
+    let _ = store.events("a", 0, 50).unwrap();
+    let _ = store.pending_text_projections("a").unwrap();
+    let _ = store
+        .media_source_ids_with_prefix("a", "preview:", 50)
+        .unwrap();
+    let _ = store.queued_media_jobs("a").unwrap();
+    let _ = store.pending_media_projections("a").unwrap();
+    let _ = store.media_assets("a", "msg-1").unwrap();
+    let _ = store.pending_recall_projections("a").unwrap();
+    let _ = store.pending_recall_markers("a").unwrap();
+    let _ = store.projecting_group_mutations("a").unwrap();
+    let _ = store.retention_step("a", unix_seconds(), 200).unwrap();
+
+    // Logout path
+    store.put_runtime("a", "logout-fence", b"1").unwrap();
+    let _ = store.forget_authorization("a");
+
+    let executed = store.executed_sql();
+    assert!(
+        !executed.is_empty(),
+        "trace hook should capture executed SQL statements"
+    );
+    let findings = check_executed_sql(&executed).unwrap();
+    assert!(
+        findings.is_empty(),
+        "disallowed query plan(s) found:\n{}",
+        findings
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn plan_guard_catches_reverted_full_scan_and_names_table_and_function() {
+    let reverted = vec![
+        observed_query(
+            Database::Control,
+            "control.sqlite from crates/wechat-store/src/operations.rs:515:9",
+            "SELECT key,value FROM runtime WHERE substr(key,1,length(?1))=?1 ORDER BY key LIMIT ?2",
+        ),
+        observed_query(
+            Database::Control,
+            "control.sqlite from crates/wechat-store/src/outbox.rs:84:9",
+            "SELECT substr(key,14),value FROM runtime WHERE key LIKE 'read-pending:%' ORDER BY key LIMIT 100",
+        ),
+        observed_query(
+            Database::Control,
+            "control.sqlite from crates/wechat-store/src/media.rs:457:9",
+            "SELECT id FROM media_sources WHERE substr(id,1,length(?1))=?1 ORDER BY id LIMIT ?2",
+        ),
+        observed_query(
+            Database::Control,
+            "control.sqlite from crates/wechat-store/src/operations.rs:515:9",
+            "SELECT a.id FROM operations a JOIN operations b ON a.created_at=b.updated_at",
+        ),
+    ];
+    let findings = check_query_plans(&reverted).unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.issue == "SCAN" && f.table == "runtime" && f.sql.contains("substr(key")),
+        "missing substr(key) SCAN finding: {findings:#?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.issue == "SCAN"
+            && f.table == "runtime"
+            && f.sql.contains("LIKE 'read-pending:%'")),
+        "missing LIKE SCAN finding: {findings:#?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.issue == "SCAN" && f.table == "media_sources"),
+        "missing media_sources SCAN finding: {findings:#?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.issue == "AUTOMATIC_INDEX"),
+        "missing AUTOMATIC_INDEX finding: {findings:#?}"
+    );
+}
+
+#[test]
+fn large_store_hot_queries_do_zero_full_scans_and_zero_autoindex() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    {
+        let store = Store::open(&hub).unwrap();
+        store.create_account("a").unwrap();
+        store.put_runtime("a", "desired", b"connected").unwrap();
+        store.close().unwrap();
+    }
+    let db_path = hub.join("accounts/a/agent/control.sqlite");
+    let now = chrono::Utc::now().to_rfc3339();
+    {
+        let mut db = Connection::open(&db_path).unwrap();
+        let tx = db.transaction().unwrap();
+        {
+            let mut ins_rt = tx
+                .prepare("INSERT INTO runtime(key,value) VALUES(?1,?2)")
+                .unwrap();
+            for i in 0..50_000usize {
+                ins_rt
+                    .execute(params![format!("projected:b{i:06}:0"), b"x".as_slice()])
+                    .unwrap();
+            }
+            let mut ins_ms = tx
+                .prepare(
+                    "INSERT INTO media_sources(\
+                        id,name,media_type,byte_length,sha256,payload,created_at\
+                     ) VALUES(?1,'x.bin','application/octet-stream',0,'',x'',?2)",
+                )
+                .unwrap();
+            for i in 0..5_000usize {
+                ins_ms.execute(params![format!("src:{i:06}"), now]).unwrap();
+            }
+            let mut ins_ma = tx
+                .prepare(
+                    "INSERT INTO media_assets(\
+                        id,message_id,variant,kind,metadata_json,plan,payload,\
+                        updated_at,payload_file,profile_key\
+                     ) VALUES(?1,?2,'original','image',?3,x'01',NULL,?4,NULL,'pk')",
+                )
+                .unwrap();
+            for i in 0..5_000usize {
+                let id = format!("asset_{i:06}");
+                let msg = format!("msg_{i:06}");
+                let meta = json!({
+                    "id": id,
+                    "accountId": "a",
+                    "messageId": msg,
+                    "kind": "image",
+                    "variant": "original",
+                    "state": "available",
+                    "officialWriteback": "complete"
+                })
+                .to_string();
+                ins_ma.execute(params![id, msg, meta, now]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+
+    let store = Store::open_existing(&hub).unwrap();
+    // Warm the cached control connection before taking the baseline snapshot.
+    let _ = store.runtime("a", "desired").unwrap();
+    let before = store.counts();
+
+    let _ = store.runtime_prefix("a", "received-media:", 1).unwrap();
+    let _ = store.runtime_prefix("a", "received-voice:", 1).unwrap();
+    let _ = store.big_xml_jobs("a").unwrap();
+    let _ = store.pending_reads("a").unwrap();
+    let _ = store.pending_read_intents("a").unwrap();
+    let _ = store.pending_metadata("a").unwrap();
+    let _ = store
+        .media_source_ids_with_prefix("a", "preview:", 50)
+        .unwrap();
+    let _ = store.incoming_group_refreshes("a").unwrap();
+    let _ = store.pending_sync("a").unwrap();
+    let _ = store.pending_sync_count("a").unwrap();
+    let _ = store.queued_media_jobs("a").unwrap();
+    let _ = store.media_assets("a", "msg_000042").unwrap();
+    let _ = store.events("a", 0, 50).unwrap();
+
+    let delta = store.counts().since(&before);
+    assert!(
+        delta.autoindex_rows.is_empty(),
+        "unexpected SQLite autoindex rows: {}",
+        delta.describe()
+    );
+    let control_fullscans: Vec<_> = delta
+        .fullscan_steps
+        .iter()
+        .filter(|(label, _)| label.database == Database::Control)
+        .collect();
+    assert!(
+        control_fullscans.is_empty(),
+        "hot queries on 50k-row control.sqlite ran full-table scans: {control_fullscans:#?}"
+    );
+}
+
+#[test]
+fn prefix_queries_match_like_wildcards_literally() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("hub")).unwrap();
+    store.create_account("a").unwrap();
+    for key in [
+        "p_1%:hit",
+        "p_1%:hit2",
+        "pX1%:miss-wildcard-underscore",
+        "p_1ZZZ:miss-wildcard-percent",
+        "p_1&other",
+    ] {
+        store.put_runtime("a", key, b"v").unwrap();
+    }
+    let matched: Vec<String> = store
+        .runtime_prefix("a", "p_1%:", 10)
+        .unwrap()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(matched, vec!["p_1%:hit", "p_1%:hit2"]);
+}

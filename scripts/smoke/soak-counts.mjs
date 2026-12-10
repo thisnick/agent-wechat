@@ -16,12 +16,20 @@ import { isAbsolute, join } from "node:path";
 export const COUNTS_PATH = "/wx-dev/counts";
 
 const STORE_COUNTERS = ["opens", "snapshotOpens", "closes", "statements", "transactions", "rowsChanged", "emptyWrites", "rollbacks", "abandoned"];
+const QUERY_COUNTERS = ["fullscanSteps", "autoindexRows"];
 const LOOP_GAUGES = ["busy", "running"];
+
+function emptyQueries() {
+  return { fullscanSteps: [], autoindexRows: [], executedSql: [] };
+}
 
 /** A report with nothing counted. */
 export function empty() {
   return {
-    store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
+    store: {
+      ...Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
+      queries: emptyQueries(),
+    },
     accountLocks: [],
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: [], busy: [], running: [] },
@@ -31,6 +39,20 @@ export function empty() {
 // Transactions of different kinds can share a label.
 function key(entry) {
   return entry.kind === undefined ? entry.label : `${entry.kind}\u0000${entry.label}`;
+}
+
+function sqlKey(entry) {
+  return `${entry.database}\u0000${entry.label}\u0000${entry.sql}`;
+}
+
+function combineSql(left, right, sign) {
+  const byKey = new Map((left ?? []).map((entry) => [sqlKey(entry), entry]));
+  for (const entry of right ?? []) {
+    const k = sqlKey(entry);
+    if (sign > 0) byKey.set(k, entry);
+    else byKey.delete(k);
+  }
+  return [...byKey.values()];
 }
 
 function combine(left, right, sign) {
@@ -46,8 +68,16 @@ function combine(left, right, sign) {
 // Combines the counts that only go up. Loops under way and running are a
 // reading at one moment, so a combined report has none.
 function combineReports(left, right, sign) {
+  const leftQueries = left.store.queries ?? emptyQueries();
+  const rightQueries = right.store.queries ?? emptyQueries();
   return {
-    store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
+    store: {
+      ...Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
+      queries: {
+        ...Object.fromEntries(QUERY_COUNTERS.map((name) => [name, combine(leftQueries[name] ?? [], rightQueries[name] ?? [], sign)])),
+        executedSql: combineSql(leftQueries.executedSql, rightQueries.executedSql, sign),
+      },
+    },
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
@@ -60,7 +90,12 @@ function combineReports(left, right, sign) {
  */
 export function since(after, before) {
   const delta = combineReports(after, before, -1);
-  const fell = [...STORE_COUNTERS.flatMap((name) => delta.store[name]), ...delta.accountLocks, ...delta.loops.started].filter((entry) => entry.count < 0);
+  const fell = [
+    ...STORE_COUNTERS.flatMap((name) => delta.store[name]),
+    ...QUERY_COUNTERS.flatMap((name) => delta.store.queries[name]),
+    ...delta.accountLocks,
+    ...delta.loops.started,
+  ].filter((entry) => entry.count < 0);
   if (fell.length > 0) throw new Error(`hub counts went down, so the hub restarted in between: ${describe(fell)}`);
   return delta;
 }
@@ -120,6 +155,15 @@ export function validate(report) {
   };
   if (!report?.store) throw problem("store", report?.store);
   for (const name of STORE_COUNTERS) entries(`store.${name}`, report.store[name], name === "transactions");
+  if (report.store.queries !== undefined) {
+    for (const name of QUERY_COUNTERS) entries(`store.queries.${name}`, report.store.queries[name]);
+    if (!Array.isArray(report.store.queries.executedSql)) throw problem("store.queries.executedSql", report.store.queries.executedSql);
+    for (const item of report.store.queries.executedSql) {
+      if (typeof item?.database !== "string" || typeof item?.label !== "string" || typeof item?.sql !== "string") {
+        throw problem("an entry of store.queries.executedSql", item);
+      }
+    }
+  }
   entries("accountLocks", report.accountLocks);
   for (const loops of ["loopsBefore", "loops"]) for (const name of ["started", ...LOOP_GAUGES]) entries(`${loops}.${name}`, report[loops]?.[name]);
   return report;

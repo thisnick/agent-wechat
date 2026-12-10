@@ -147,9 +147,13 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
         write_found(
             tx,
             "UPDATE apply_intents SET payload=x'' WHERE id IN",
-            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)>0
-                AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1))
-                ORDER BY created_at,id LIMIT ?2",
+            &format!(
+                "SELECT id FROM apply_intents \
+                 WHERE stream IN ({}) AND state='projected' AND length(payload)>0 \
+                 AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1)) \
+                 ORDER BY created_at,id LIMIT ?2",
+                crate::APPLY_INTENT_STREAMS_SQL
+            ),
             params![RECENT_MESSAGE_BATCHES, (*budget).max(0)],
         )?,
     );
@@ -284,18 +288,31 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
         write_found(
             tx,
             "DELETE FROM apply_intents WHERE id IN",
-            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)=0 AND created_at<=?1 LIMIT ?2",
-            params![cutoff(now, RECEIPT_DAYS), (*budget).max(0)],
+            &format!(
+                "SELECT id FROM apply_intents \
+                 WHERE stream IN ({}) AND state='projected' AND created_at<=?1 AND length(payload)=0 \
+                 LIMIT ?2",
+                crate::APPLY_INTENT_STREAMS_SQL
+            ),
+            params![cutoff(now, RAW_DAYS), (*budget).max(0)],
         )?,
     );
+    retired += retire_send_receipts(tx, now, budget)?;
+    retired += remove_moment_comments(tx, now, budget)?;
+    retired += retire_mutation_receipts(tx, now, budget)?;
+    Ok(retired)
+}
+
+fn retire_send_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let mut retired = 0;
+    let old_sends = cutoff(now, SEND_RECEIPT_DAYS);
     let sends = {
         let mut query = tx.prepare(
             "SELECT id,idempotency_key FROM outbox WHERE length(payload)=0 AND created_at<=?1 LIMIT ?2",
         )?;
-        let rows = query.query_map(
-            params![cutoff(now, SEND_RECEIPT_DAYS), (*budget).max(0)],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )?;
+        let rows = query.query_map(params![old_sends, (*budget).max(0)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     for (id, key) in sends {
@@ -312,10 +329,9 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
         let mut query = tx.prepare(
             "SELECT id,idempotency_key FROM media_jobs WHERE kind='send' AND length(payload)=0 AND retryable=0 AND state IN ('accepted','failed','cancelled','needs_review') AND updated_at<=?1 LIMIT ?2",
         )?;
-        let rows = query.query_map(
-            params![cutoff(now, SEND_RECEIPT_DAYS), (*budget).max(0)],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )?;
+        let rows = query.query_map(params![old_sends, (*budget).max(0)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     for (id, key) in jobs {
@@ -325,18 +341,18 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
         }
         retire(tx, MEDIA_ID, &id, now)?;
         tx.execute(
-            "DELETE FROM runtime WHERE key IN ('media-projection:'||?1,'sticker-send:'||?1) OR substr(key,1,length('media-projection:'||?1||':'))='media-projection:'||?1||':'",
+            "DELETE FROM runtime WHERE key IN ('media-projection:'||?1,'sticker-send:'||?1,'job-event:'||?1) \
+             OR (key>='media-projection:'||?1||':' AND key<'media-projection:'||?1||';')",
             [&id],
         )?;
         tx.execute("DELETE FROM media_jobs WHERE id=?1", [&id])?;
         retired += take(budget, 1);
     }
-    let old_forwards = cutoff(now, SEND_RECEIPT_DAYS);
     let forwards = {
         let mut query = tx.prepare(
             "SELECT f.operation_id,f.key_hash FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE length(f.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
         )?;
-        let rows = query.query_map(params![old_forwards, (*budget).max(0)], |r| {
+        let rows = query.query_map(params![old_sends, (*budget).max(0)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -356,7 +372,7 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
         let mut query = tx.prepare(
             "SELECT m.operation_id,m.key_hash FROM moment_posts m JOIN operations o ON o.id=m.operation_id WHERE length(m.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
         )?;
-        let rows = query.query_map(params![old_forwards, (*budget).max(0)], |r| {
+        let rows = query.query_map(params![old_sends, (*budget).max(0)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -368,7 +384,11 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
         tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
         retired += take(budget, 1);
     }
-    retired += remove_moment_comments(tx, now, budget)?;
+    Ok(retired)
+}
+
+fn retire_mutation_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let mut retired = 0;
     let old = cutoff(now, MUTATION_RECEIPT_DAYS);
     for (table, family) in [
         ("group_mutations", GROUP_KEY),
@@ -411,8 +431,13 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
     }
     for id in ids(
         tx,
-        &format!("SELECT id FROM operations WHERE kind IN ({KEYLESS_OPERATIONS}) AND state IN ({FINAL_OPERATION_STATES}) AND updated_at<=?1 LIMIT ?2"),
-        params![cutoff(now, RECEIPT_DAYS), (*budget).max(0)],
+        &format!(
+            "SELECT id FROM operations \
+             WHERE kind IN ({KEYLESS_OPERATIONS}) \
+               AND state IN ({FINAL_OPERATION_STATES}) \
+               AND updated_at<=?1 LIMIT ?2"
+        ),
+        params![cutoff(now, RAW_DAYS), (*budget).max(0)],
     )? {
         retire(tx, OPERATION_ID, &id, now)?;
         tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
@@ -421,23 +446,302 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
     Ok(retired)
 }
 
-/// Remove message attachment rows that were never downloaded: no bytes here
-/// or in the profile, no job or queued automatic download naming them,
-/// unchanged for [`IDLE_ASSET_DAYS`]. Voice rows stay: their plan can hold the
-/// only owned copy of a note's audio, from a sync batch that has since aged
-/// out.
-/// Their IDs are retired, so reading one returns `operation_expired` until
-/// listing the message's media recreates it.
-pub(super) fn remove_idle_assets(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+/// Remove finished download jobs older than [`IDLE_ASSET_DAYS`], along with
+/// their `job-event:` runtime note. Neither the key nor the job ID is added to
+/// `retired_keys`, so the attachment can always be fetched again cleanly.
+pub(super) fn remove_download_jobs(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    if *budget <= 0 {
+        return Ok(0);
+    }
     let mut removed = 0;
     for id in ids(
         tx,
-        "SELECT id FROM media_assets a WHERE message_id IS NOT NULL AND kind!='voice' AND payload IS NULL AND payload_file IS NULL AND profile_key IS NULL AND json_extract(metadata_json,'$.state') IN ('pending','expired') AND updated_at<=?1 AND NOT EXISTS(SELECT 1 FROM media_jobs j WHERE json_extract(j.data_json,'$.assetId')=a.id) AND NOT EXISTS(SELECT 1 FROM runtime r WHERE r.key IN ('received-media:'||a.id,'received-voice:'||a.id)) LIMIT ?2",
+        "SELECT id FROM media_jobs \
+         WHERE state IN ('available','failed','cancelled','expired','unsupported') \
+           AND kind='download' AND retryable=0 AND updated_at<=?1 \
+         LIMIT ?2",
         params![cutoff(now, IDLE_ASSET_DAYS), (*budget).max(0)],
     )? {
-        retire(tx, MEDIA_ASSET_ID, &id, now)?;
+        tx.execute("DELETE FROM runtime WHERE key='job-event:'||?1", [&id])?;
+        tx.execute("DELETE FROM media_jobs WHERE id=?1", [&id])?;
+        removed += take(budget, 1);
+    }
+    Ok(removed)
+}
+
+/// Remove recreatable message attachment rows older than [`IDLE_ASSET_DAYS`]
+/// when no download job or queued automatic download names them:
+/// - profile-backed `available` rows (`profile_key IS NOT NULL`);
+/// - byte-less `pending`, `expired`, `failed`, `cancelled` or `unsupported`
+///   rows (keeping `voice` rows whose plan is at least 1,024 bytes, which may
+///   still carry the only owned copy of a note's inline audio).
+///
+/// Their IDs are not added to `retired_keys`: listing the message's media
+/// deterministically recreates the same ID from the official profile.
+pub(super) fn remove_idle_assets(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    if *budget <= 0 {
+        return Ok(0);
+    }
+    let mut removed = 0;
+    for id in ids(
+        tx,
+        "SELECT id FROM media_assets a \
+         WHERE message_id IS NOT NULL \
+           AND updated_at<=?1 \
+           AND ( \
+             (profile_key IS NOT NULL AND payload IS NULL AND payload_file IS NULL \
+              AND json_extract(metadata_json,'$.state')='available') \
+             OR (payload IS NULL AND payload_file IS NULL AND profile_key IS NULL \
+                 AND json_extract(metadata_json,'$.state') \
+                     IN ('pending','expired','failed','cancelled','unsupported') \
+                 AND (kind!='voice' OR length(plan)<1024)) \
+           ) \
+           AND NOT EXISTS( \
+             SELECT 1 FROM media_jobs j \
+             WHERE j.idempotency_key='download:'||a.id \
+                OR (j.idempotency_key>='download:'||a.id||':after:' \
+                    AND j.idempotency_key<'download:'||a.id||':after;') \
+           ) \
+           AND NOT EXISTS( \
+             SELECT 1 FROM media_jobs j \
+             WHERE j.state IN ('queued','running') \
+               AND json_extract(j.data_json,'$.assetId')=a.id \
+           ) \
+           AND NOT EXISTS( \
+             SELECT 1 FROM runtime r \
+             WHERE r.key IN ('received-media:'||a.id,'received-voice:'||a.id) \
+           ) \
+         LIMIT ?2",
+        params![cutoff(now, IDLE_ASSET_DAYS), (*budget).max(0)],
+    )? {
         tx.execute("DELETE FROM media_assets WHERE id=?1", [&id])?;
         removed += take(budget, 1);
+    }
+    Ok(removed)
+}
+
+/// Evict sidecar-only cached message attachments (`payload_file` with
+/// `officialWriteback='unsupported'`: received stickers, link thumbnails,
+/// quoted images, chat-history items) past [`SIDECAR_MEDIA_DAYS`],
+/// [`SIDECAR_MEDIA_MAX_COUNT`] or [`SIDECAR_MEDIA_MAX_BYTES`], oldest-accessed
+/// first. Deletes any finished download job for each evicted asset so a later
+/// listing shows `pending` and can fetch fresh bytes. Returns the removed row
+/// count and payload filenames to unlink after the transaction commits.
+pub(super) fn prune_sidecar_media_assets(
+    tx: &Transaction,
+    now: i64,
+    budget: &mut i64,
+) -> Result<(usize, Vec<String>)> {
+    if *budget <= 0 {
+        return Ok((0, Vec::new()));
+    }
+    let old = cutoff(now, SIDECAR_MEDIA_DAYS);
+    let (total_rows, total_bytes, oldest): (i64, i64, Option<String>) = tx.query_row(
+        "SELECT count(*), \
+                coalesce(sum(coalesce(json_extract(metadata_json,'$.byteLength'),0)),0), \
+                min(updated_at) \
+         FROM media_assets \
+         WHERE message_id IS NOT NULL AND payload_file IS NOT NULL AND profile_key IS NULL \
+           AND json_extract(metadata_json,'$.officialWriteback')='unsupported'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let over_age = oldest.as_deref().is_some_and(|ts| ts <= old.as_str());
+    if total_rows == 0
+        || (!over_age
+            && total_rows <= SIDECAR_MEDIA_MAX_COUNT
+            && total_bytes <= SIDECAR_MEDIA_MAX_BYTES)
+    {
+        return Ok((0, Vec::new()));
+    }
+    let candidates = {
+        let mut q = tx.prepare(
+            "SELECT a.id, a.payload_file, a.updated_at, \
+                    coalesce(json_extract(a.metadata_json,'$.byteLength'),0) \
+             FROM media_assets a \
+             WHERE a.message_id IS NOT NULL AND a.payload_file IS NOT NULL \
+               AND a.profile_key IS NULL \
+               AND json_extract(a.metadata_json,'$.officialWriteback')='unsupported' \
+               AND NOT EXISTS( \
+                 SELECT 1 FROM media_jobs j \
+                 WHERE j.state IN ('queued','running') \
+                   AND json_extract(j.data_json,'$.assetId')=a.id \
+               ) \
+               AND NOT EXISTS( \
+                 SELECT 1 FROM runtime r \
+                 WHERE r.key IN ('received-media:'||a.id,'received-voice:'||a.id) \
+               ) \
+             ORDER BY a.updated_at ASC, a.id ASC \
+             LIMIT ?1",
+        )?;
+        let rows = q.query_map([(*budget).max(0)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut remaining_rows = total_rows;
+    let mut remaining_bytes = total_bytes;
+    let mut removed = 0;
+    let mut files = Vec::new();
+    for (id, file, updated_at, byte_len) in candidates {
+        if *budget <= 0 {
+            break;
+        }
+        let evict = updated_at <= old
+            || remaining_rows > SIDECAR_MEDIA_MAX_COUNT
+            || remaining_bytes > SIDECAR_MEDIA_MAX_BYTES;
+        if !evict {
+            break;
+        }
+        delete_finished_download_jobs_for_asset(tx, &id)?;
+        tx.execute("DELETE FROM media_assets WHERE id=?1", [&id])?;
+        let still_referenced: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM media_assets WHERE payload_file=?1) \
+             OR EXISTS(SELECT 1 FROM media_sources WHERE payload_file=?1)",
+            [&file],
+            |r| r.get(0),
+        )?;
+        if !still_referenced {
+            files.push(file);
+        }
+        remaining_rows -= 1;
+        remaining_bytes = remaining_bytes.saturating_sub(byte_len.max(0));
+        removed += take(budget, 1);
+    }
+    Ok((removed, files))
+}
+
+fn delete_finished_download_jobs_for_asset(tx: &Transaction, asset_id: &str) -> Result<()> {
+    let job_ids = ids(
+        tx,
+        "SELECT id FROM media_jobs \
+         WHERE kind='download' AND state NOT IN ('queued','running') \
+           AND (idempotency_key='download:'||?1 \
+                OR (idempotency_key>='download:'||?1||':after:' \
+                    AND idempotency_key<'download:'||?1||':after;'))",
+        [asset_id],
+    )?;
+    for job_id in job_ids {
+        tx.execute("DELETE FROM runtime WHERE key='job-event:'||?1", [&job_id])?;
+        tx.execute("DELETE FROM media_jobs WHERE id=?1", [&job_id])?;
+    }
+    Ok(())
+}
+
+/// Cap `skipped-control:` (and paired `sync-control:`) to at most
+/// [`SKIPPED_CONTROL_PER_FORM`] newest samples per command form and
+/// [`SKIPPED_CONTROL_TOTAL`] total, and cap `favorite-skipped:` to
+/// [`SKIPPED_CONTROL_TOTAL`] newest entries (owner decision 2026-12-10).
+pub(super) fn prune_skipped_controls(tx: &Transaction, budget: &mut i64) -> Result<usize> {
+    if *budget <= 0 {
+        return Ok(0);
+    }
+    let mut removed = 0;
+    let skipped_count: i64 = tx.query_row(
+        "SELECT count(*) FROM runtime WHERE key>='skipped-control:' AND key<'skipped-control;'",
+        [],
+        |r| r.get(0),
+    )?;
+    if skipped_count > SKIPPED_CONTROL_PER_FORM {
+        let excess = {
+            let mut q = tx.prepare(
+                "SELECT rowid, key FROM ( \
+                   SELECT rowid, key, \
+                     ROW_NUMBER() OVER ( \
+                       PARTITION BY \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                              THEN json_extract(CAST(value AS TEXT),'$.commandId') END, \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                              THEN json_extract(CAST(value AS TEXT),'$.messageType') END, \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                              THEN json_extract(CAST(value AS TEXT),'$.classification') END, \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                               AND json_array_length(json_extract(CAST(value AS TEXT),'$.operationIds'))>0 \
+                              THEN json_extract(CAST(value AS TEXT),'$.operationIds') END, \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                              THEN json_extract(CAST(value AS TEXT),'$.systemKind') END, \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                              THEN json_extract(CAST(value AS TEXT),'$.peerKind') END, \
+                         CASE WHEN json_valid(CAST(value AS TEXT)) \
+                              THEN json_extract(CAST(value AS TEXT),'$.reason') END \
+                       ORDER BY rowid DESC \
+                     ) AS form_rank, \
+                     ROW_NUMBER() OVER (ORDER BY rowid DESC) AS total_rank \
+                   FROM runtime \
+                   WHERE key>='skipped-control:' AND key<'skipped-control;' \
+                 ) WHERE form_rank>?1 OR total_rank>?2 \
+                 ORDER BY rowid ASC LIMIT ?3",
+            )?;
+            let rows = q.query_map(
+                params![
+                    SKIPPED_CONTROL_PER_FORM,
+                    SKIPPED_CONTROL_TOTAL,
+                    (*budget).max(0)
+                ],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if !excess.is_empty() {
+            let unfinished = ids(
+                tx,
+                &format!(
+                    "SELECT id FROM apply_intents \
+                     WHERE stream IN ({}) AND state IN ('pending','blocked')",
+                    crate::APPLY_INTENT_STREAMS_SQL
+                ),
+                [],
+            )?;
+            let recalls: BTreeSet<Vec<u8>> = {
+                let mut q = tx.prepare(
+                    "SELECT value FROM runtime \
+                     WHERE key>='recall-control:' AND key<'recall-control;'",
+                )?;
+                let rows = q.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for (rowid, key) in excess {
+                removed += tx.execute("DELETE FROM runtime WHERE rowid=?1", [rowid])?;
+                if let Some(receipt) = key.strip_prefix("skipped-control:") {
+                    let keep = unfinished.iter().any(|id| receipt.contains(id.as_str()))
+                        || recalls.contains(receipt.as_bytes());
+                    if !keep {
+                        removed += tx.execute(
+                            "DELETE FROM runtime WHERE key=?1",
+                            [format!("sync-control:{receipt}")],
+                        )?;
+                    }
+                }
+                let _ = take(budget, 1);
+            }
+        }
+    }
+    if *budget > 0 {
+        let fav_count: i64 = tx.query_row(
+            "SELECT count(*) FROM runtime \
+             WHERE key>='favorite-skipped:' AND key<'favorite-skipped;'",
+            [],
+            |r| r.get(0),
+        )?;
+        let fav_excess = fav_count.saturating_sub(SKIPPED_CONTROL_TOTAL).min(*budget);
+        if fav_excess > 0 {
+            removed += take(
+                budget,
+                tx.execute(
+                    "DELETE FROM runtime WHERE rowid IN ( \
+                       SELECT rowid FROM runtime \
+                       WHERE key>='favorite-skipped:' AND key<'favorite-skipped;' \
+                       ORDER BY rowid ASC LIMIT ?1 \
+                     )",
+                    [fav_excess],
+                )?,
+            );
+        }
     }
     Ok(removed)
 }

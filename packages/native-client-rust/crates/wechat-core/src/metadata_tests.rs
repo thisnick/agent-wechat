@@ -1115,3 +1115,23 @@ fn two_unreadable_records_for_one_contact_count_one_pass() {
     let passes = core.catalog_unreadable("one", "page", &catalog).unwrap();
     assert_eq!(passes["peer"], 1);
 }
+
+#[test]
+fn contact_wire_receipt_writes_base64_and_reads_legacy_byte_arrays() {
+    let raw: Vec<u8> = (0..512).map(|i| (i % 251) as u8).collect();
+    let receipt = ContactWireReceipt {
+        requested: vec!["peer".into()],
+        raw: raw.clone(),
+    };
+    let encoded = serde_json::to_value(&receipt).unwrap();
+    assert!(encoded["raw"].is_string());
+    let decoded: ContactWireReceipt = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.raw, raw);
+    // Legacy 4.4.0 format stored raw bytes as a JSON number array.
+    let legacy = serde_json::json!({
+        "requested": ["peer"],
+        "raw": raw,
+    });
+    let from_legacy: ContactWireReceipt = serde_json::from_value(legacy).unwrap();
+    assert_eq!(from_legacy.raw, raw);
+}

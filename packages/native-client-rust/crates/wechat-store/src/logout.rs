@@ -54,12 +54,19 @@ impl Store {
     pub fn forget_authorization(&self, account: &str) -> Result<()> {
         self.control(account, |db| {
             let tx = db.transaction()?;
-            let fenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')", [], |r| r.get(0))?;
-            if !fenced { bail!("logout fence required before forgetting credentials"); }
+            let fenced: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",
+                [],
+                |r| r.get(0),
+            )?;
+            if !fenced {
+                bail!("logout fence required before forgetting credentials");
+            }
             // Device identity, history/cursors and SQLCipher/image references are
             // independent from native authorization and intentionally retained.
-            tx.execute("DELETE FROM runtime WHERE key IN ('account-state','validated-generation') OR key LIKE 'qr:%'", [])?;
-            tx.commit()?; Ok(())
+            tx.execute(crate::prefix_sql::FORGET_AUTHORIZATION, [])?;
+            tx.commit()?;
+            Ok(())
         })
     }
     pub fn finish_logout(&self, op: &Operation) -> Result<()> {

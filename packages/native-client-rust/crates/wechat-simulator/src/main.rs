@@ -1,3 +1,5 @@
+mod audit;
+
 use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -59,13 +61,44 @@ enum Commands {
         #[arg(long)]
         print_counts_on_exit: bool,
     },
-    /// Report, as JSON, what a stopped hub keeps in each account's runtime
-    /// table and any database copies left beside its stores. It never writes a
+    /// Report, as JSON, what a stopped hub keeps in each account's sidecar
+    /// store and any database copies left beside its stores. It never writes a
     /// database, but reading one that has a log to replay creates its WAL index.
     Audit {
         /// Data folder given to `hub`
         #[arg(long)]
         data_dir: PathBuf,
+    },
+    /// Run bounded retention passes across simulated future day offsets on a
+    /// stopped hub store and print the resulting per-pass storage audits as JSON.
+    Retain {
+        /// Data folder given to `hub`
+        #[arg(long)]
+        data_dir: PathBuf,
+        /// Comma-separated simulated day offsets from now (e.g. `0,9,35,95,370`)
+        #[arg(long, value_delimiter = ',', default_values_t = vec![0, 9, 35, 95, 370])]
+        advance_days: Vec<i64>,
+    },
+    /// Check observed SQL queries against the real schema with `EXPLAIN QUERY PLAN`.
+    CheckPlans {
+        /// JSON file containing observed queries from `/wx-dev/counts`
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Seed a stopped account store with synthetic `#1209`-scale rows for large-store soak checks.
+    SeedLarge {
+        /// Data folder given to `hub`
+        #[arg(long)]
+        data_dir: PathBuf,
+        /// Account ID to seed
+        #[arg(long)]
+        account: String,
+        /// Number of synthetic `runtime` rows to insert
+        #[arg(long, default_value_t = 200_000)]
+        runtime_rows: usize,
+        /// Number of synthetic `media_assets`, `media_jobs`, and `apply_intents` rows to insert
+        #[arg(long, default_value_t = 20_000)]
+        media_rows: usize,
     },
 }
 #[tokio::main]
@@ -84,94 +117,19 @@ async fn main() -> Result<()> {
             listen,
             print_counts_on_exit,
         } => hub(&data_dir, upstream, listen, print_counts_on_exit).await,
-        Commands::Audit { data_dir } => audit(&data_dir),
+        Commands::Audit { data_dir } => audit::audit(&data_dir),
+        Commands::Retain {
+            data_dir,
+            advance_days,
+        } => audit::retain(&data_dir, &advance_days),
+        Commands::CheckPlans { file } => audit::check_plans(&file),
+        Commands::SeedLarge {
+            data_dir,
+            account,
+            runtime_rows,
+            media_rows,
+        } => audit::seed_large(&data_dir, &account, runtime_rows, media_rows),
     }
-}
-/// Reads each account's `control.sqlite`. Run it only while the hub is stopped.
-fn audit(root: &Path) -> Result<()> {
-    fn leftovers(
-        directory: &Path,
-        admission: &mut Vec<String>,
-        recovery: &mut Vec<String>,
-    ) -> Result<()> {
-        for entry in std::fs::read_dir(directory)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path().display().to_string();
-            if name.starts_with(".sqlite-admission-") {
-                admission.push(path);
-            } else if name.starts_with(".sqlite-recovery-") {
-                recovery.push(path);
-            }
-        }
-        Ok(())
-    }
-    let hub = root.join("hub");
-    let (mut admission, mut recovery) = (vec![], vec![]);
-    let mut accounts = serde_json::Map::new();
-    if hub.is_dir() {
-        leftovers(&hub, &mut admission, &mut recovery)?;
-        let directory = hub.join("accounts");
-        if directory.is_dir() {
-            for entry in std::fs::read_dir(&directory)? {
-                let entry = entry?;
-                let agent = entry.path().join("agent");
-                let database = agent.join("control.sqlite");
-                if !database.is_file() {
-                    continue;
-                }
-                leftovers(&agent, &mut admission, &mut recovery)?;
-                let size = |suffix: &str| {
-                    std::fs::metadata(agent.join(format!("control.sqlite{suffix}")))
-                        .map_or(0, |m| m.len())
-                };
-                let (wal, journal) = (size("-wal"), size("-journal"));
-                // With nothing to replay, `immutable` opens without locks or a
-                // WAL index. Otherwise read normally so committed log frames count.
-                let mode = if wal == 0 && journal == 0 {
-                    "immutable=1"
-                } else {
-                    "mode=ro"
-                };
-                let uri = format!("file:{}?{mode}", uri_path(&database));
-                let db = rusqlite::Connection::open_with_flags(
-                    uri,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                        | rusqlite::OpenFlags::SQLITE_OPEN_URI
-                        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-                )?;
-                let mut report = serde_json::to_value(wechat_store::audit_runtime(&db)?)?;
-                report["fileBytes"] = json!(std::fs::metadata(&database)?.len());
-                report["walBytes"] = json!(wal);
-                report["journalBytes"] = json!(journal);
-                // Staged sync replies, of messages and of Moments, not yet applied.
-                report["pendingSync"] = json!(db.query_row(
-                    "SELECT count(*) FROM apply_intents WHERE state!='projected'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )?);
-                accounts.insert(entry.file_name().to_string_lossy().into_owned(), report);
-            }
-        }
-    }
-    admission.sort();
-    recovery.sort();
-    println!(
-        "{}",
-        json!({"accounts":accounts,"leftovers":{"admission":admission,"recovery":recovery}})
-    );
-    Ok(())
-}
-/// Percent-encodes the characters a SQLite URI path treats specially.
-fn uri_path(path: &Path) -> String {
-    let mut out = String::new();
-    for c in path.display().to_string().chars() {
-        match c {
-            '%' | '?' | '#' | ' ' => out.push_str(&format!("%{:02X}", c as u32)),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 fn loopback(address: SocketAddr) -> Result<()> {
     ensure!(address.ip().is_loopback(), "simulator_requires_loopback");
