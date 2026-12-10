@@ -3,20 +3,19 @@ import { ArrowUpRight, BookOpen, FileText, Layers, Link2, Music, Newspaper, Radi
 import { useState } from "react";
 import { isArticleUrl } from "../article-reader.ts";
 import { ArticleReaderDialog } from "../article-reader.tsx";
-import { ChannelsLiveCard, ChannelsVideoCard } from "../channels-card.tsx";
+import { ChannelsCard } from "../channels-card.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
-import { useVisible } from "../visible.tsx";
 import { safeMomentShareTarget } from "./moment-helpers.ts";
-import { MomentMediaTile, useMomentMedia } from "./moment-media.tsx";
+import { MomentMediaTile } from "./moment-media.tsx";
 
 type ShareCardKind = Exclude<MomentKind, "text" | "images" | "video">;
 
 /**
  * Renders every non-photo/non-video `MomentKind` without badge clutter:
  * - `article`: editorial cover card
- * - `channels`, `channels_live`: shared chat Channels cards (`ChannelsVideoCard` / `ChannelsLiveCard`)
+ * - `channels`, `channels_live`: unified `ChannelsCard` backed by `useChannelsMedia`
  * - `link`, `lite_app`, `mini_program`, `note`, `music`, `ting_listen`, `ting_category`: compact horizontal card
  * - `other`: quiet unsupported row
  */
@@ -46,9 +45,18 @@ export function MomentShareCard({
     case "article":
       return <EditorialArticleCard connection={connection} account={account} post={post} share={post.share} />;
     case "channels":
-      return <MomentChannelsVideoCard connection={connection} account={account} post={post} share={post.share} onOpenLightbox={onOpenLightbox} />;
     case "channels_live":
-      return <ChannelsLiveCard title={post.share.title} hostName={post.share.source} liveStatus={post.share.liveStatus} />;
+      return (
+        <ChannelsCard
+          source={{
+            kind: "moment",
+            connection,
+            account,
+            post,
+            onOpen: onOpenLightbox ? () => onOpenLightbox(0) : undefined,
+          }}
+        />
+      );
     case "link":
     case "lite_app":
     case "mini_program":
@@ -62,40 +70,6 @@ export function MomentShareCard({
       return exhaustive;
     }
   }
-}
-
-function MomentChannelsVideoCard({
-  connection,
-  account,
-  post,
-  share,
-  onOpenLightbox,
-}: {
-  connection: Connection;
-  account: string;
-  post: Moment;
-  share: MomentShare;
-  onOpenLightbox?: (index: number) => void;
-}) {
-  const { element, visible } = useVisible<HTMLSpanElement>();
-  const coverMedia = post.media[0];
-  const thumb = useMomentMedia(connection, account, post.id, coverMedia?.index ?? 0, "thumb", visible && Boolean(coverMedia));
-  const [brokenUrl, setBrokenUrl] = useState("");
-  const coverUrl = thumb.url && thumb.url !== brokenUrl ? thumb.url : "";
-  const playable = Boolean(coverMedia && coverMedia.kind === "video" && coverMedia.full && onOpenLightbox);
-
-  return (
-    <ChannelsVideoCard
-      title={share.title}
-      sourceName={share.source}
-      durationSeconds={coverMedia?.durationSeconds}
-      thumbnail={coverUrl ? <img src={coverUrl} alt="" onError={() => setBrokenUrl(coverUrl)} /> : undefined}
-      loading={Boolean(coverMedia) && thumb.loading && !coverUrl}
-      artRef={element}
-      playable={playable}
-      onPlay={playable ? () => onOpenLightbox?.(0) : undefined}
-    />
-  );
 }
 
 function EditorialArticleCard({ connection, account, post, share }: { connection: Connection; account: string; post: Moment; share: MomentShare }) {

@@ -15,6 +15,7 @@ import {
   canRetrieve,
   downloadAsset,
   imagePreview,
+  isChannelsCard,
   isVideoMessage,
   standardImage,
   videoAsset,
@@ -398,6 +399,8 @@ export function MediaCard({
         : (state.assets.find((item) => item.variant === (voice ? "normal" : "standard")) ?? state.assets[0]);
   const working = !!asset && model.working(asset);
 
+  const channelsCard = isChannelsCard(message);
+
   useEffect(() => {
     if (visible || viewer) void model.load();
   }, [model, visible, viewer]);
@@ -405,10 +408,13 @@ export function MediaCard({
   useEffect(() => {
     if ((visual || voice) && !opening && (visible || viewer) && asset && (!video || asset.variant !== "original")) {
       model.ensure(asset);
+      if (viewer && channelsCard && asset.kind === "video" && asset.state === "pending" && canRetrieve(asset) && !working) {
+        void model.retrieve(asset);
+      }
       if (image && standard && standard.id !== asset.id) model.ensure(standard);
       if (stickerOriginal && stickerOriginal.id !== asset.id) model.ensure(stickerOriginal);
     }
-  }, [model, asset, standard, stickerOriginal, image, opening, visible, viewer, visual, voice, video]);
+  }, [model, asset, standard, stickerOriginal, image, opening, visible, viewer, visual, voice, video, channelsCard, working]);
 
   const available = Boolean(asset && cachedVariant(asset));
   const outbox = connection.mediaOutbox(message.accountId);
@@ -463,8 +469,19 @@ export function MediaCard({
         />
       ) : visual || voice ? (
         video && viewer ? (
-          !state.loaded || working ? (
-            <MediaFrame loading dark ariaLabel={t("media.loadingVideo")} />
+          !state.loaded || working || (channelsCard && asset && asset.state === "pending" && canRetrieve(asset)) ? (
+            <div className="streaming-video-wrap is-resolving is-fill-stage" role="status" aria-label={t("media.loadingVideo")}>
+              {videoPosterPreview.url ? (
+                <img className="streaming-video-poster" src={videoPosterPreview.url} alt="" />
+              ) : (
+                <MediaFrame loading dark ariaLabel={t("media.loadingVideo")} />
+              )}
+              <span className="media-frame-spinner-overlay" aria-hidden="true">
+                <span className="media-frame-spinner-pill">
+                  <span className="media-frame-spinner" />
+                </span>
+              </span>
+            </div>
           ) : !previewOnly && asset && canRetrieve(asset) && asset.state === "pending" ? (
             <div className="media-placeholder" role="status" aria-label={t("media.loadingVideo")}>
               <Icon name="play" />

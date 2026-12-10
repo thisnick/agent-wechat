@@ -3,11 +3,11 @@ import { WECHAT_APP_SUBTYPE, type MediaAsset, type NativeMessage } from "@agent-
 import { Link2, ArrowUpRight, BookOpen } from "lucide-react";
 import { isArticleLink } from "./article-reader.ts";
 import { ArticleReaderDialog } from "./article-reader.tsx";
-import { ChannelsVideoCard } from "./channels-card.tsx";
+import { ChannelsCard } from "./channels-card.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
-import { cachedVariant, canAutoRetrieve, isChannelsCard } from "./media-variants.ts";
+import { cachedVariant, canAutoRetrieve } from "./media-variants.ts";
 import { MediaFrame } from "./media-frame.tsx";
 import { useMediaViewer } from "./media-viewer-context.ts";
 import { mediaPreviewIdentity } from "./media-preview-cache.ts";
@@ -16,6 +16,24 @@ import "./shared-link.css";
 import { emojiText } from "./emoji-text.ts";
 
 export function SharedLink({ message, connection, compact = false }: { message: NativeMessage; connection: Connection; compact?: boolean }) {
+  const gallery = useMediaViewer();
+  if (message.appMessageType === WECHAT_APP_SUBTYPE.CHANNELS_VIDEO) {
+    return (
+      <ChannelsCard
+        source={{
+          kind: "message",
+          connection,
+          message,
+          onOpen: gallery ? () => gallery.open(message) : undefined,
+        }}
+        compact={compact}
+      />
+    );
+  }
+  return <SharedLinkStandard message={message} connection={connection} compact={compact} />;
+}
+
+function SharedLinkStandard({ message, connection, compact = false }: { message: NativeMessage; connection: Connection; compact?: boolean }) {
   const link = message.link!;
   const { element, visible } = useVisible<HTMLSpanElement>();
   const opening = useSyncExternalStore(connection.session.subscribe, connection.session.snapshot).opening;
@@ -28,29 +46,11 @@ export function SharedLink({ message, connection, compact = false }: { message: 
   useEffect(() => {
     if (visible && !opening && thumbnail) model.ensure(thumbnail);
   }, [model, visible, opening, thumbnail]);
-  const gallery = useMediaViewer();
   const [reading, setReading] = useState(false);
-  const channels = message.appMessageType === WECHAT_APP_SUBTYPE.CHANNELS_VIDEO;
   const thumbState = useLinkThumbnail(thumbnail, connection);
   const thumbFetching =
     visible &&
     (!media.loaded || Boolean(thumbnail && (model.working(thumbnail) || (thumbnail.state === "pending" && canAutoRetrieve(thumbnail)))) || thumbState.loading);
-  if (channels) {
-    const video = isChannelsCard(message) && media.assets.some((asset) => asset.kind === "video");
-    return (
-      <ChannelsVideoCard
-        title={link.description}
-        sourceName={link.sourceName}
-        durationSeconds={link.durationSeconds}
-        thumbnail={thumbState.url ? <img src={thumbState.url} alt="" onError={thumbState.clear} /> : undefined}
-        loading={thumbFetching && !thumbState.url}
-        artRef={element}
-        playable={video}
-        onPlay={gallery ? () => gallery.open(message) : undefined}
-        compact={compact}
-      />
-    );
-  }
   const target = sharedLinkTarget(link.url);
   const title = link.title?.trim() || target?.host || t("sharedLink.sharedLink");
   const content = (

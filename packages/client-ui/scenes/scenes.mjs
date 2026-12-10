@@ -23,6 +23,7 @@ import { articleScenes } from "./article-scenes.mjs";
 import { CRASHED_HUB_SETTINGS, LEFTOVER_HUB_SETTINGS, OFFICIAL_CONFLICT_HUB_SETTINGS, STOPPED_HUB_SETTINGS, desktopBridge } from "./desktop.mjs";
 import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
+import { channelsScenes } from "./channels-scenes.mjs";
 import { chatHistoryScenes } from "./chat-history-scenes.mjs";
 import { contactCardScenes } from "./contact-card-scenes.mjs";
 import { contactDetailsScenes } from "./contact-details-scenes.mjs";
@@ -704,6 +705,7 @@ export const scenes = [
     },
   },
   ...contactCardScenes,
+  ...channelsScenes,
   ...contactScenes,
   ...groupExtrasScenes,
   ...foldScenes,
