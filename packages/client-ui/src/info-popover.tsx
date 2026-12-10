@@ -232,7 +232,7 @@ export function InfoPopover({ label, triggerText, title, children, description, 
   const portalContainer = open && typeof document !== "undefined" ? (triggerRef.current?.closest("dialog") ?? document.body) : null;
 
   return (
-    <span ref={rootRef} className={className ? `info-popover ${className}` : "info-popover"} onBlur={handleBlur}>
+    <span ref={rootRef} className={className ? `info-popover ${className}` : "info-popover"}>
       <button
         ref={triggerRef}
         type="button"
@@ -240,6 +240,7 @@ export function InfoPopover({ label, triggerText, title, children, description, 
         aria-label={triggerText ? undefined : label}
         aria-expanded={open}
         aria-describedby={open ? id : undefined}
+        onBlur={handleBlur}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
           clearHoverTimer();
