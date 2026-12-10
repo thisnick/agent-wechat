@@ -185,11 +185,44 @@ async fn json_monitor_uses_header_auth_pongs_and_never_registers_or_claims() {
             .unwrap();
         assert!(matches!(close, Message::Close(_)));
     });
-    observe_until(&remote(address), async {
-        stop.await.unwrap();
+    observe_with_stop(&remote(address), || {
+        crate::ctrl_c::CtrlC::from_future(async move {
+            stop.await.unwrap();
+            Ok(())
+        })
     })
     .await
     .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn observe_closes_control_and_returns_error_when_ctrl_c_registration_fails() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        assert_client_hello(&mut socket).await;
+        socket
+            .send(Message::Text(
+                serde_json::to_string(&hello()).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+        let close = timeout(Duration::from_secs(2), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(close, Message::Close(_)));
+    });
+    let err = observe_with_stop(&remote(address), || {
+        Err(std::io::Error::other("ctrl-c unavailable"))
+    })
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("ctrl-c unavailable"));
     server.await.unwrap();
 }
 

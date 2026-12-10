@@ -277,6 +277,10 @@ pub async fn login(r: &Remote, settings: &settings::File, options: Options) -> R
         .as_str()
         .context("invalid login operation identity")?
         .to_string();
+    if terminal(operation["state"].as_str().unwrap_or("")) {
+        return Ok(operation);
+    }
+    let mut ctrl_c = crate::ctrl_c::CtrlC::register()?;
     let deadline = std::time::Instant::now() + Duration::from_secs(options.timeout + 35);
     let mut shown = 0;
     let mut lan_notice_shown = false;
@@ -284,6 +288,9 @@ pub async fn login(r: &Remote, settings: &settings::File, options: Options) -> R
     loop {
         if terminal(operation["state"].as_str().unwrap_or("")) {
             return Ok(operation);
+        }
+        if ctrl_c.check()? {
+            return cancel_login_operation(r, &id, operation, &receipt_path).await;
         }
         if std::time::Instant::now() >= deadline {
             operation["clientWaitExpired"] = json!(true);
@@ -298,7 +305,14 @@ pub async fn login(r: &Remote, settings: &settings::File, options: Options) -> R
         }
         let generation = operation["result"]["qrGeneration"].as_u64().unwrap_or(0);
         if operation["result"]["qrAvailable"] == true && generation > shown {
-            let path = present(r, settings, &id, generation, &options).await?;
+            let path = tokio::select! {
+                biased;
+                result = &mut ctrl_c => {
+                    result?;
+                    return cancel_login_operation(r, &id, operation, &receipt_path).await;
+                }
+                path = present(r, settings, &id, generation, &options) => path?,
+            };
             operation["qrPath"] = json!(path);
             shown = generation;
         }
@@ -316,8 +330,16 @@ pub async fn login(r: &Remote, settings: &settings::File, options: Options) -> R
         }
         awaiting_approval = needs_approval;
         let next = tokio::select! {
-            _=tokio::signal::ctrl_c()=>{let cancellation=tokio::time::timeout(Duration::from_secs(3),r.request(reqwest::Method::DELETE,&r.path(&format!("account-operations/{}",encode(&id)))?,None,None)).await;match cancellation{Ok(Ok(value))=>{operation=value;operation["cancellationConfirmed"]=json!(true);},_=>{operation["cancellationConfirmed"]=json!(false);}}operation["clientInterrupted"]=json!(true);operation["receiptPath"]=json!(receipt_path);set_exit(130);return Ok(operation);},
-            result=async{tokio::time::sleep(Duration::from_millis(500)).await;r.get(&r.path(&format!("account-operations/{}",encode(&id)))?).await}=>result
+            biased;
+            result = &mut ctrl_c => {
+                result?;
+                return cancel_login_operation(r, &id, operation, &receipt_path).await;
+            }
+            result = async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                r.get(&r.path(&format!("account-operations/{}", encode(&id)))?)
+                    .await
+            } => result,
         };
         let qr_path = operation.get("qrPath").cloned();
         operation = next?;
@@ -326,6 +348,37 @@ pub async fn login(r: &Remote, settings: &settings::File, options: Options) -> R
             operation["qrPath"] = path;
         }
     }
+}
+
+async fn cancel_login_operation(
+    r: &Remote,
+    id: &str,
+    mut operation: Value,
+    receipt_path: &Path,
+) -> Result<Value> {
+    let cancellation = tokio::time::timeout(
+        Duration::from_secs(3),
+        r.request(
+            reqwest::Method::DELETE,
+            &r.path(&format!("account-operations/{}", encode(id)))?,
+            None,
+            None,
+        ),
+    )
+    .await;
+    match cancellation {
+        Ok(Ok(value)) => {
+            operation = value;
+            operation["cancellationConfirmed"] = json!(true);
+        }
+        _ => {
+            operation["cancellationConfirmed"] = json!(false);
+        }
+    }
+    operation["clientInterrupted"] = json!(true);
+    operation["receiptPath"] = json!(receipt_path);
+    set_exit(130);
+    Ok(operation)
 }
 #[cfg(test)]
 mod tests {

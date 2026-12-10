@@ -269,21 +269,37 @@ test("DesktopCallTransport scopes preview stop by generation so a stale start ca
 
 test("CallController suppresses Web Audio ringtone on Desktop only while Rust confirms a sounding OS alert", async () => {
   let playing = false;
+  let cue = "none";
+  let muted = false;
   let ringStarts = 0;
   let ringStops = 0;
   let callbacks = null;
 
   const fakeRingtone = {
+    getCue: () => cue,
+    isPlaying: () => playing,
+    isMuted: () => muted,
+    isAutoplayBlocked: () => false,
+    setCue(nextCue, nextMuted) {
+      if (nextCue !== cue) {
+        if (nextCue === "none") ringStops += 1;
+        else ringStarts += 1;
+      }
+      cue = nextCue;
+      playing = nextCue !== "none";
+      muted = nextMuted;
+    },
     start() {
-      if (!playing) ringStarts += 1;
-      playing = true;
+      this.setCue("incoming", muted);
     },
     stop() {
-      if (playing) ringStops += 1;
-      playing = false;
+      this.setCue("none", muted);
     },
-    setMuted() {},
+    setMuted(v) {
+      muted = v;
+    },
     dispose() {
+      cue = "none";
       playing = false;
     },
   };
@@ -422,6 +438,30 @@ test("CallController suppresses Web Audio ringtone on Desktop only while Rust co
   callbacks.onOsCallAlert(null, "app");
   assert.equal(playing, true);
   assert.equal(ringStarts, startsBeforePending + 2);
+
+  // Case 7: Background "silent" OS alert policy only suppresses incoming ringtones,
+  // never an outgoing dialing tone started by the user.
+  callbacks.onEvent({ type: "calls.availability", availability: { busy: false, ownedByThisClient: false } });
+  callbacks.onOsCallAlert(null, "silent");
+  assert.equal(playing, false);
+  const dialPromise = controller.dialDirect("alice", { callType: "voice" });
+  assert.equal(cue, "dialing");
+  assert.equal(playing, true);
+  await dialPromise;
+  callbacks.onEvent({
+    type: "call.state",
+    call: {
+      callId: "c1",
+      kind: "direct",
+      callType: "voice",
+      direction: "outgoing",
+      state: "dialing",
+      ownedByThisClient: true,
+      participants: [],
+    },
+  });
+  assert.equal(cue, "dialing");
+  assert.equal(playing, true);
 
   controller.close();
 });

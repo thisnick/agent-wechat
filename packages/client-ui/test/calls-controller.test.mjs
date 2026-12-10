@@ -13,28 +13,31 @@ import { EMPTY_CALL_DEVICES, localVideoFrameLayout } from "../src/calls/media-ba
 import { RINGTONE_LOOP_SECONDS, renderMarimbaDoubleSamples } from "../src/calls/ringtone.ts";
 
 function makeRingtoneSpy() {
-  let playing = false;
+  let cue = "none";
   let muted = false;
   return {
     starts: 0,
     stops: 0,
-    isPlaying: () => playing,
+    getCue: () => cue,
+    isPlaying: () => cue !== "none",
     isMuted: () => muted,
     isAutoplayBlocked: () => false,
     setMuted(v) {
       muted = v;
     },
-    start() {
-      if (!playing) {
-        playing = true;
-        this.starts++;
+    setCue(nextCue, nextMuted) {
+      if (nextCue !== cue) {
+        if (nextCue === "none") this.stops++;
+        else this.starts++;
       }
+      cue = nextCue;
+      muted = nextMuted;
+    },
+    start() {
+      this.setCue("incoming", muted);
     },
     stop() {
-      if (playing) {
-        playing = false;
-        this.stops++;
-      }
+      this.setCue("none", muted);
     },
     dispose() {
       this.stop();
