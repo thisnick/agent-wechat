@@ -1018,3 +1018,37 @@ async fn post_upload_refresh_rebuilds_for_keep_body_tag_change_and_body_reupload
         "1 initial upload + 3 bounded rebuild passes"
     );
 }
+
+#[test]
+fn message_media_dedup_key_names_the_message_not_the_cached_copy() {
+    use crate::runtime::favorites::note_media::push_new_media_key;
+    use wechat_protocol::favorites::FavoriteNoteMediaKind;
+    let key = |source: Option<&str>, md5: &str, title: &str| {
+        let mut material = Vec::new();
+        push_new_media_key(
+            &mut material,
+            FavoriteNoteMediaKind::Image,
+            source,
+            md5,
+            "jpg",
+            title,
+            0,
+        )
+        .unwrap();
+        material
+    };
+    let standard = "11111111111111111111111111111111";
+    let original = "22222222222222222222222222222222";
+    // The same chat message gives the same key whichever cached copy is used.
+    assert_eq!(
+        key(Some("msg-1"), standard, "standard.jpg"),
+        key(Some("msg-1"), original, "original.jpg")
+    );
+    assert_ne!(
+        key(Some("msg-1"), standard, "a.jpg"),
+        key(Some("msg-2"), standard, "a.jpg")
+    );
+    // Staged media is still keyed by its bytes.
+    assert_ne!(key(None, standard, "a.jpg"), key(None, original, "a.jpg"));
+    assert_ne!(key(Some("msg-1"), standard, "a.jpg"), key(None, standard, "a.jpg"));
+}

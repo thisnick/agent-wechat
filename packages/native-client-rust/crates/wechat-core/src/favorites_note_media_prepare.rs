@@ -260,7 +260,8 @@ impl Core {
                     prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
                 }
                 FavoriteNoteBlock::Message { message_id } => {
-                    let media = self.prepare_chat_note_media(account, message_id).await?;
+                    let mut media = self.prepare_chat_note_media(account, message_id).await?;
+                    media.source_message = Some(message_id.clone());
                     prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
                 }
                 FavoriteNoteBlock::Existing { data_id } => {
@@ -317,6 +318,7 @@ impl Core {
                     data: Arc::new(file),
                     digest,
                     thumb: Some(thumb),
+                    source_message: None,
                 })
             }
             FavoriteNoteMediaKind::Video => {
@@ -359,6 +361,7 @@ impl Core {
                     data: Arc::new(file),
                     digest,
                     thumb: Some(thumb),
+                    source_message: None,
                 })
             }
             FavoriteNoteMediaKind::File => {
@@ -372,6 +375,7 @@ impl Core {
                     data: Arc::new(file),
                     digest,
                     thumb: None,
+                    source_message: None,
                 })
             }
             _ => bail!(codes::INVALID_FAVORITE_NOTE),
@@ -607,6 +611,7 @@ impl Core {
                     data: Arc::new(file),
                     digest,
                     thumb,
+                    source_message: None,
                 })
             }
             FavoriteNoteMediaKind::Video => {
@@ -639,6 +644,7 @@ impl Core {
                     data: Arc::new(file),
                     digest,
                     thumb,
+                    source_message: None,
                 })
             }
             FavoriteNoteMediaKind::File => {
@@ -658,6 +664,7 @@ impl Core {
                     data: Arc::new(file),
                     digest,
                     thumb: None,
+                    source_message: None,
                 })
             }
             _ => bail!(codes::INVALID_FAVORITE_NOTE),

@@ -66,7 +66,6 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("favorite_not_a_note", StatusCode::BAD_REQUEST),
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_note_conflict_unsaved", StatusCode::CONFLICT),
-    // An `existing` block names a data item that does not belong to the note.
     // The stored note kept changing while the account lock was released for
     // body re-uploads after a media change; re-read and retry the edit.
     ("favorite_note_changed", StatusCode::CONFLICT),

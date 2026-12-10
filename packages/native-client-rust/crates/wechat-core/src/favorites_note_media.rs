@@ -99,6 +99,11 @@ pub(super) struct PreparedNoteMedia {
     pub(super) data: Arc<crate::media::plain::PlainFile>,
     pub(super) digest: FavoriteFileDigest,
     pub(super) thumb: Option<Vec<u8>>,
+    /// The chat message this media came from (a `message` block), if any. A
+    /// conflict-copy dedup key names the message instead of the bytes, so a
+    /// retry still matches when a different cached copy of the same message
+    /// (for example the original instead of the standard size) is picked.
+    pub(super) source_message: Option<String>,
 }
 
 /// One ordered block after resolving every staged upload and chat message.
@@ -551,16 +556,15 @@ pub(super) fn edit_dedup_key(plan: &PreparedNoteEdit) -> Result<String> {
                         material.push(b'E');
                         push(&mut material, data_id.as_bytes());
                     }
-                    PreparedNoteBlock::NewMedia(media) => {
-                        material.push(b'M');
-                        material.extend_from_slice(&media.kind.data_type().to_le_bytes());
-                        let raw_md5 = decode_md5_hex(&media.digest.full_md5)
-                            .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-                        material.extend_from_slice(&raw_md5);
-                        push(&mut material, media.format.as_bytes());
-                        push(&mut material, media.title.as_bytes());
-                        material.extend_from_slice(&media.duration.to_le_bytes());
-                    }
+                    PreparedNoteBlock::NewMedia(media) => push_new_media_key(
+                        &mut material,
+                        media.kind,
+                        media.source_message.as_deref(),
+                        &media.digest.full_md5,
+                        &media.format,
+                        &media.title,
+                        media.duration,
+                    )?,
                 }
             }
             Ok(crate::media::hex_string(&wechat_protocol::crypto::md5(
@@ -568,6 +572,38 @@ pub(super) fn edit_dedup_key(plan: &PreparedNoteEdit) -> Result<String> {
             )))
         }
     }
+}
+
+/// Dedup-key material for one new media block. Media from a chat message is
+/// named by its message ID and kind; staged media by its content digest and
+/// metadata.
+pub(super) fn push_new_media_key(
+    material: &mut Vec<u8>,
+    kind: FavoriteNoteMediaKind,
+    source_message: Option<&str>,
+    full_md5: &str,
+    format: &str,
+    title: &str,
+    duration: u32,
+) -> Result<()> {
+    let push = |out: &mut Vec<u8>, bytes: &[u8]| {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
+    };
+    if let Some(message_id) = source_message {
+        material.push(b'G');
+        material.extend_from_slice(&kind.data_type().to_le_bytes());
+        push(material, message_id.as_bytes());
+        return Ok(());
+    }
+    material.push(b'M');
+    material.extend_from_slice(&kind.data_type().to_le_bytes());
+    let raw_md5 = decode_md5_hex(full_md5).context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+    material.extend_from_slice(&raw_md5);
+    push(material, format.as_bytes());
+    push(material, title.as_bytes());
+    material.extend_from_slice(&duration.to_le_bytes());
+    Ok(())
 }
 
 fn decode_md5_hex(hex: &str) -> Result<[u8; 16]> {

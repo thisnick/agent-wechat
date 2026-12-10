@@ -22,10 +22,12 @@ pub(crate) const CHECK_PATH: &str = "/cgi-bin/micromsg-bin/batchcheckfastupload"
 /// Most files one fast-upload check names; the official client checks in
 /// batches of this size.
 pub const CHECK_LIMIT: usize = 10;
-/// Legacy in-memory Favorites upload bound (25 MiB minus 17 bytes). Larger
-/// files stream through [`PreparedFavoriteSource`]; files up to
-/// [`FAVORITE_V4_THRESHOLD`] (25 MiB) use `/uploadstorage`, and files above it
-/// up to [`super::NOTE_FILE_SIZE_LIMIT`] (200 MiB) use `/uploadstoragev4`.
+/// Former in-memory Favorites upload bound (25 MiB minus 17 bytes), kept for
+/// compatibility. It no longer limits any upload in this crate: files up to
+/// [`FAVORITE_V4_THRESHOLD`] (25 MiB) use `/uploadstorage`, and larger files up
+/// to [`super::NOTE_FILE_SIZE_LIMIT`] (200 MiB) stream through
+/// [`PreparedFavoriteSource`] to `/uploadstoragev4`. Check sizes against those
+/// two constants instead.
 pub const FAVORITE_UPLOAD_LIMIT: usize = crate::media::MAX_NATIVE_UPLOAD_BYTES;
 /// Plaintext size threshold (25 MiB) above which Favorites CDN uploads switch
 /// from `/uploadstorage` (128 KiB chunks) to `/uploadstoragev4` (`filetype = 10007`,

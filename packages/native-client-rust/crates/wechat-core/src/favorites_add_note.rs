@@ -172,18 +172,6 @@ impl Core {
         }
     }
 
-    /// Make a note of plain text in Favorites, as the official client's note
-    /// editor does. Each call makes a new note, even for the same text.
-    pub async fn add_favorite_note(
-        self: &Arc<Self>,
-        account: &str,
-        text: &str,
-    ) -> Result<FavoriteAdd> {
-        check_note_text(text)?;
-        self.add_favorite_from(account, AddSource::Note(text.to_owned()))
-            .await
-    }
-
     /// Put a note's body file on the Favorites CDN and name it in the note,
     /// within the add's step: look it up first, then upload it when it is not
     /// found.

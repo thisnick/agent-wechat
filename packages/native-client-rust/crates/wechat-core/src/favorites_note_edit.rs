@@ -212,25 +212,6 @@ impl Core {
             .map_err(|error| anyhow::anyhow!("Favorites note edit stopped: {error}"))?
     }
 
-    /// Replace the text of one stored note, keeping any rebuildable media
-    /// attachments after the text, as the official note editor saves an edit.
-    pub async fn edit_favorite_note(
-        self: &Arc<Self>,
-        account: &str,
-        id: u32,
-        text: &str,
-    ) -> Result<FavoriteNoteChange> {
-        self.edit_favorite_note_input(
-            account,
-            id,
-            &FavoriteNoteInput {
-                text: Some(text.to_owned()),
-                blocks: None,
-            },
-        )
-        .await
-    }
-
     async fn run_note_edit(
         self: &Arc<Self>,
         account: &str,

@@ -7,6 +7,22 @@ use wechat_protocol::favorites::{
     favorite_file_key, favorite_note_body_digest, favorite_note_html,
 };
 
+/// Makes a note of plain text through the entry point the API uses, so tests
+/// exercise the same path as `POST /favorites` with `{"note": {"text": ...}}`.
+trait AddNoteText {
+    async fn add_favorite_note(&self, account: &str, text: &str) -> Result<FavoriteAdd>;
+}
+
+impl AddNoteText for Arc<Core> {
+    async fn add_favorite_note(&self, account: &str, text: &str) -> Result<FavoriteAdd> {
+        let input = crate::FavoriteNoteInput {
+            text: Some(text.to_owned()),
+            blocks: None,
+        };
+        self.add_favorite_note_input(account, &input).await
+    }
+}
+
 /// The value of `attribute` on the first element that has it.
 fn attribute(xml: &str, attribute: &str) -> String {
     let start = xml.find(&format!("{attribute}=\"")).unwrap() + attribute.len() + 2;

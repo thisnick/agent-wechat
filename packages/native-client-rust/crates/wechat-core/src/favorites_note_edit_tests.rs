@@ -18,6 +18,33 @@ use wechat_protocol::{
 };
 
 const NOTE_ID: u32 = 7;
+
+/// Edits a note's plain text through the entry point the API uses, so tests
+/// exercise the same path as `PUT /favorites/{id}/note` with `{"text": ...}`.
+trait EditNoteText {
+    async fn edit_favorite_note(
+        &self,
+        account: &str,
+        id: u32,
+        text: &str,
+    ) -> Result<FavoriteNoteChange>;
+}
+
+impl EditNoteText for Arc<Core> {
+    async fn edit_favorite_note(
+        &self,
+        account: &str,
+        id: u32,
+        text: &str,
+    ) -> Result<FavoriteNoteChange> {
+        let input = crate::FavoriteNoteInput {
+            text: Some(text.to_owned()),
+            blocks: None,
+        };
+        self.edit_favorite_note_input(account, id, &input).await
+    }
+}
+
 const SOURCE: &str = "65a89896fc06f30051299549562a4c70";
 const OTHER_DEVICE: &str = "b3RoZXItZGV2aWNlLWlkLTE=";
 
