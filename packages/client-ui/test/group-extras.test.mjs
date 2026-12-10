@@ -95,7 +95,7 @@ test("group QR expiry, filename sanitization, and error mapping handle edge case
   assert.equal(groupQrFilename("../bad:name*?", "image/jpeg"), "..-bad-name-qr.jpg");
   assert.equal(groupQrFilename("   ///   ", "image/png"), "group-qr.png");
 
-  assert.match(readableGroupQrError(new NativeApiError(502, "group_qr_code_unavailable")), /200 members|unavailable/i);
+  assert.match(readableGroupQrError(new NativeApiError(502, "group_qr_code_unavailable")), /didn’t return a QR code/i);
   assert.match(readableGroupQrError(new NativeApiError(409, "ordinary_group_required")), /member|Refresh/i);
   assert.match(readableGroupQrError(new NativeApiError(403, "forbidden")), /access key/i);
 });

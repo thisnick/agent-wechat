@@ -32,6 +32,7 @@ export function GroupQrDialog({
   close: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,6 +90,7 @@ export function GroupQrDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     dialog.showModal();
+    closeRef.current?.focus();
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
@@ -153,7 +155,7 @@ export function GroupQrDialog({
           <InfoPopover label={t("groupSettings.qrExpiryInfoLabel")} title={t("groupSettings.qrExpiryInfoTitle")} align="end" side="top">
             {t("groupSettings.qrExpiryInfoBody")}
           </InfoPopover>
-          <button type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupQr")} onClick={close}>
+          <button ref={closeRef} type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupQr")} onClick={close}>
             <Icon name="close" />
           </button>
         </div>

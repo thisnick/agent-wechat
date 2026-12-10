@@ -7,6 +7,7 @@ import {
   groupSettingOutcomeError,
   MAX_GROUP_ANNOUNCEMENT_CHARS,
   MAX_GROUP_REMARK_BYTES,
+  normalizeGroupAnnouncement,
   normalizeGroupRemark,
   validateGroupAnnouncement,
   validateGroupRemark,
@@ -335,11 +336,12 @@ export function GroupAnnouncementDialog({
   }, []);
 
   const validation = validateGroupAnnouncement(draft);
+  const unchanged = validation.normalized === normalizeGroupAnnouncement(initialText);
   const formatter = new Intl.NumberFormat(formatLocale());
   const showReceipt = !!operation.receipt && !["pin", "mute"].includes(operation.receipt.input.action);
 
   async function publish() {
-    if (!validation.valid || !canPublish || operation.busy) return;
+    if (!validation.valid || unchanged || !canPublish || operation.busy) return;
     await model.run({ action: "set_announcement", groupId, text: validation.normalized });
   }
 
@@ -407,7 +409,7 @@ export function GroupAnnouncementDialog({
             <button type="button" className="secondary" disabled={operation.busy} onClick={close}>
               {t("groupSettings.cancel")}
             </button>
-            <button type="submit" className="primary" disabled={!validation.valid || !canPublish || operation.busy}>
+            <button type="submit" className="primary" disabled={!validation.valid || unchanged || !canPublish || operation.busy}>
               {operation.busy ? t("groupSettings.publishing") : t("groupSettings.publish")}
             </button>
           </div>

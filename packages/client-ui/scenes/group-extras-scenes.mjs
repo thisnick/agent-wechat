@@ -47,6 +47,7 @@ export const groupExtrasScenes = [
       await page.getByRole("button", { name: "Group QR code" }).click();
       const dialog = page.getByRole("dialog", { name: "Group QR code" });
       await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("tooltip")).toBeHidden();
       await expect(dialog.getByRole("img", { name: "Invite QR code for Bay Area Hikes" })).toBeVisible();
       await expect(dialog.getByText("Valid until Nov 21, 2023")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Save PNG" })).toBeVisible();
@@ -72,6 +73,10 @@ export const groupExtrasScenes = [
       await expect(dialog).toBeVisible();
       await expect(dialog.getByText("Notifies @All members on publish")).toBeVisible();
       await expect(dialog.getByText(`${ANNOUNCEMENT_TEXT.length} / 2,000`)).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+      const edited = `${ANNOUNCEMENT_TEXT} Bring water.`;
+      await dialog.getByRole("textbox", { name: "Announcement" }).fill(edited);
+      await expect(dialog.getByText(`${edited.length} / 2,000`)).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
     },
   },
@@ -120,7 +125,7 @@ export const groupExtrasScenes = [
       await page.route("**/v1/accounts/*/groups/*/qr-code", (route) => route.fulfill({ status: 502, json: { error: { code: "group_qr_code_unavailable" } } }));
       await panel.getByRole("button", { name: "Group QR code" }).click();
       const qrDialog = page.getByRole("dialog", { name: "Group QR code" });
-      await expect(qrDialog.getByRole("alert")).toContainText("200 members");
+      await expect(qrDialog.getByRole("alert")).toContainText("WeChat didn’t return a QR code");
       await qrDialog.getByRole("button", { name: "Close group QR code" }).click();
       await expect(qrDialog).toBeHidden();
     },

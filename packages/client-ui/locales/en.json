@@ -342,7 +342,7 @@
     "qrExpiryInfoLabel": "About group QR code expiry",
     "qrExpiryInfoTitle": "7-day automatic expiry",
     "qrMembershipRequired": "Refresh the group to check that you are still a member before loading its QR code.",
-    "qrUnavailable": "Group QR code is unavailable. Groups over 200 members or restricted groups can’t generate one.",
+    "qrUnavailable": "WeChat didn’t return a QR code for this group.",
     "qrValidUntil": "Valid until {{date}}",
     "refreshGroup": "Refresh group",
     "refreshGroupInspectCurrentState": "Refresh the group to inspect its current state.",
