@@ -5,7 +5,6 @@ import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
-import { InfoPopover } from "../info-popover.tsx";
 import type { Account } from "../session.ts";
 import { useVisible } from "../visible.tsx";
 import { useMomentComposer } from "./moment-composer-context.tsx";
@@ -159,12 +158,6 @@ export function MomentsNotices({
                     : t("moments.noticesUnreadCount", { count: notices.unreadCount })}
                 </span>
               )}
-              <InfoPopover
-                label={t("moments.noticesSyncInfoLabel")}
-                title={t("moments.noticesSyncInfoTitle")}
-                description={t("moments.noticesSyncInfoBody")}
-                align="start"
-              />
             </div>
 
             <div className="moments-notices-actions">

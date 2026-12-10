@@ -243,14 +243,6 @@ export function ContactMarksSection({
           )}
         </section>
       )}
-
-      {isWeCom && !removal && (
-        <div className="contact-wecom-footer">
-          <InfoPopover triggerText={t("contactsUi.wecomContact")} label={t("contactsUi.aboutWecomContact")}>
-            {t("contactsUi.wecomContactPopover")}
-          </InfoPopover>
-        </div>
-      )}
     </>
   );
 }

@@ -14,7 +14,6 @@ import {
   waitGroupSettingOperation,
 } from "./group-extras-helpers.ts";
 import { formatLocale, richText, t } from "./i18n.ts";
-import { InfoPopover } from "./info-popover.tsx";
 import { readableError } from "./session.ts";
 import { Icon } from "./ui.tsx";
 import "./contact-requests.css";
@@ -238,12 +237,7 @@ export function GroupRemarkDialog({
       onClose={close}
     >
       <div className="contact-request-heading">
-        <div className="group-dialog-title-row">
-          <h2>{t("groupSettings.groupRemark")}</h2>
-          <InfoPopover label={t("groupSettings.remarkInfoLabel")} title={t("groupSettings.remarkInfoTitle")} align="start" side="top">
-            {t("groupSettings.remarkInfoBody")}
-          </InfoPopover>
-        </div>
+        <h2>{t("groupSettings.groupRemark")}</h2>
         <button type="button" className="icon-btn" disabled={busy} aria-label={t("groupSettings.closeGroupSettings")} onClick={close}>
           <Icon name="close" />
         </button>

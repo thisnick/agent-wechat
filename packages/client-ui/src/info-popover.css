@@ -24,15 +24,6 @@
     background-color 0.14s ease;
 }
 
-.info-popover > button.info-popover-trigger.info-popover-trigger-labeled {
-  width: auto;
-  height: auto;
-  gap: 5px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-
 .info-popover > button.info-popover-trigger:hover,
 .info-popover > button.info-popover-trigger.is-open {
   color: var(--accent-ink);
@@ -52,7 +43,7 @@
 }
 
 @media (pointer: coarse), (hover: none) {
-  .info-popover > button.info-popover-trigger:not(.info-popover-trigger-labeled) {
+  .info-popover > button.info-popover-trigger {
     width: 36px;
     height: 36px;
   }

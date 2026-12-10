@@ -22,7 +22,6 @@ import {
   X,
 } from "lucide-react";
 import type { FavoriteTag, FavoriteType } from "@agent-wechat/shared";
-import { InfoPopover } from "../info-popover.tsx";
 import type { LocalHubStatus } from "../desktop.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
@@ -365,9 +364,6 @@ export function FavoritesSidebar({
                 total: formatQuotaBytes(favorites.usage.totalBytes),
               })}
             </span>
-            <InfoPopover label={t("favorites.quotaInfoLabel")} title={t("favorites.quotaInfoTitle")} placement="top" align="end">
-              <p>{t("favorites.quotaInfoBody")}</p>
-            </InfoPopover>
           </div>
           <div
             className="fav-quota-bar"

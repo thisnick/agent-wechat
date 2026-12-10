@@ -16,8 +16,6 @@ import "./info-popover.css";
 export type InfoPopoverProps = {
   /** Accessible name for the info trigger button. */
   label: string;
-  /** Optional inline text shown beside the `ⓘ` icon inside the trigger button. */
-  triggerText?: string;
   /** Optional short bold heading shown above the body copy. */
   title?: string;
   /** Concise explanation shown inside the popover. */
@@ -144,7 +142,7 @@ function useOpenPopoverListeners(
  * or click/tap; portals to the enclosing `<dialog>` or `document.body` and promotes to the
  * browser top layer (`popover="manual"`) so scrollable sidebars and dialogs never clip it.
  */
-export function InfoPopover({ label, triggerText, title, children, description, align = "end", side, placement, className }: InfoPopoverProps) {
+export function InfoPopover({ label, title, children, description, align = "end", side, placement, className }: InfoPopoverProps) {
   const id = useId();
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -236,8 +234,8 @@ export function InfoPopover({ label, triggerText, title, children, description, 
       <button
         ref={triggerRef}
         type="button"
-        className={`info-popover-trigger${triggerText ? " info-popover-trigger-labeled" : ""}${open ? " is-open" : ""}`}
-        aria-label={triggerText ? undefined : label}
+        className={`info-popover-trigger${open ? " is-open" : ""}`}
+        aria-label={label}
         aria-expanded={open}
         aria-describedby={open ? id : undefined}
         onBlur={handleBlur}
@@ -284,7 +282,6 @@ export function InfoPopover({ label, triggerText, title, children, description, 
           setState((current) => reduceInfoPopoverState(current, "toggleClick"));
         }}
       >
-        {triggerText && <span>{triggerText}</span>}
         <Icon name="info" />
       </button>
       {portalContainer &&

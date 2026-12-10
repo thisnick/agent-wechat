@@ -48,9 +48,7 @@ export const favoritesScenes = [
     },
     actions: async ({ page, expect }) => {
       const editor = page.locator(".fav-editor");
-      await editor.fill(
-        "Design review checklist\n- Verify quota info popover in light and dark themes\n- Confirm unconfirmed-save banner preserves note draft",
-      );
+      await editor.fill("Design review checklist\n- Verify cloud quota bar in light and dark themes\n- Confirm unconfirmed-save banner preserves note draft");
       await expect(page.locator(".fav-save-btn")).toBeEnabled();
     },
   },

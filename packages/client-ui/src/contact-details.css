@@ -352,14 +352,6 @@
   color: #f89c94;
 }
 
-.contact-wecom-footer {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-}
-
 /* Option C1: 1:1 side panel compact clickable identity header card */
 .detail-identity-card {
   display: flex;

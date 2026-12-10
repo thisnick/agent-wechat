@@ -3,13 +3,12 @@ import { ArrowUpRight, Check, Copy, MapPin, Paperclip } from "lucide-react";
 import type { Favorite, FavoriteDataItem } from "@agent-wechat/shared";
 import { fileSize } from "../file-size.ts";
 import { t } from "../i18n.ts";
-import { InfoPopover } from "../info-popover.tsx";
 import { googleMapsCoordinateTarget, googleMapsLocationTarget } from "../location-target.ts";
 import { sharedLinkTarget } from "../shared-link-target.ts";
 import { favoriteTypeLabel, groupChatHistoryMessages, noteBodyText, noteVisibleAttachments } from "./favorites-helpers.ts";
 import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
 
-function AttachmentMetadataRows({ items, title, body }: { items: readonly FavoriteDataItem[]; title: string; body: string }) {
+function AttachmentMetadataRows({ items }: { items: readonly FavoriteDataItem[] }) {
   if (items.length === 0) return null;
   const counts = new Map<string, number>();
   const rows = items.map((item) => {
@@ -34,9 +33,6 @@ function AttachmentMetadataRows({ items, title, body }: { items: readonly Favori
               <strong className="fav-meta-name">{label}</strong>
               {meta && <span className="fav-meta-sub">{meta}</span>}
             </span>
-            <InfoPopover label={title} title={title} placement="bottom" align="end">
-              <p>{body}</p>
-            </InfoPopover>
           </div>
         );
       })}
@@ -124,7 +120,7 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
     return (
       <div className="fav-prose-section">
         {body && <div className="fav-prose">{body}</div>}
-        <AttachmentMetadataRows items={attachments} title={t("favorites.metadataOnlyTitle")} body={t("favorites.metadataOnlyBody")} />
+        <AttachmentMetadataRows items={attachments} />
       </div>
     );
   }
@@ -208,9 +204,6 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
                   <span className="fav-meta-copy">
                     <span className="fav-meta-name">{summary}</span>
                   </span>
-                  <InfoPopover label={t("favorites.nestedAttachmentsInfoLabel")} title={t("favorites.nestedAttachmentsTitle")} placement="bottom" align="end">
-                    <p>{t("favorites.nestedAttachmentsBody")}</p>
-                  </InfoPopover>
                 </div>
               </div>
             );
@@ -238,7 +231,7 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
   return (
     <div className="fav-prose-section">
       {favorite.description && favorite.description !== favorite.title && <p className="fav-prose">{favorite.description}</p>}
-      <AttachmentMetadataRows items={items} title={t("favorites.metadataOnlyTitle")} body={t("favorites.metadataOnlyBody")} />
+      <AttachmentMetadataRows items={items} />
     </div>
   );
 }

@@ -73,7 +73,7 @@
 }
 
 .group-extras-dialog .contact-request-heading > .icon-btn,
-.group-qr-heading-actions > .icon-btn {
+.group-qr-dialog .contact-request-heading > .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -87,20 +87,9 @@
 }
 
 .group-extras-dialog .contact-request-heading > .icon-btn:hover,
-.group-qr-heading-actions > .icon-btn:hover {
+.group-qr-dialog .contact-request-heading > .icon-btn:hover {
   background: var(--canvas);
   color: var(--ink);
-}
-
-.group-dialog-title-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.group-dialog-title-row h2 {
-  margin: 0;
 }
 
 .group-field-block {
@@ -184,13 +173,6 @@
 
 .group-qr-heading {
   margin-bottom: 18px;
-}
-
-.group-qr-heading-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
 }
 
 .group-qr-content {

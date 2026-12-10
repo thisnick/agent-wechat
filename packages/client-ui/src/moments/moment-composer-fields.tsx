@@ -1,7 +1,6 @@
 import { AlertCircle, ChevronDown, ChevronRight, Film, ImagePlus, Plus, Trash2, Upload, X } from "lucide-react";
 import { useRef } from "react";
 import { t } from "../i18n.ts";
-import { InfoPopover } from "../info-popover.tsx";
 import {
   MAX_MOMENT_PHOTOS,
   parseAdvancedMomentPayload,
@@ -285,7 +284,7 @@ export function MomentShareFields({
   );
 }
 
-/** Collapsed `Advanced payload` disclosure with canonical `InfoPopover` for raw `MomentPostRequest` JSON. */
+/** Collapsed `Advanced payload` disclosure for raw `MomentPostRequest` JSON. */
 export function MomentAdvancedDisclosure({
   open,
   value,
@@ -311,7 +310,6 @@ export function MomentAdvancedDisclosure({
           {open ? <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" /> : <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />}
           <span>{t("moments.composerAdvancedTitle")}</span>
         </button>
-        <InfoPopover label={t("moments.composerAdvancedInfoLabel")} description={t("moments.composerAdvancedInfoBody")} side="top" align="start" />
         {hasJson && (
           <button type="button" className="moments-text-btn moments-advanced-clear" disabled={disabled} onClick={onClear}>
             {t("moments.composerAdvancedClear")}

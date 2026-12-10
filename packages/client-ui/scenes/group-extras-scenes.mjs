@@ -32,7 +32,7 @@ export const groupExtrasScenes = [
   {
     name: "group-qr-dialog",
     route: "info",
-    description: "Group QR code dialog showing the invite QR image, 7-day expiry date and open rotation popover.",
+    description: "Group QR code dialog showing the invite QR image and 7-day expiry date.",
     viewports: ["desktop", "narrow"],
     setup: seedGroupExtras,
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
@@ -47,12 +47,9 @@ export const groupExtrasScenes = [
       await page.getByRole("button", { name: "Group QR code" }).click();
       const dialog = page.getByRole("dialog", { name: "Group QR code" });
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByRole("tooltip")).toBeHidden();
       await expect(dialog.getByRole("img", { name: "Invite QR code for Bay Area Hikes" })).toBeVisible();
       await expect(dialog.getByText("Valid until Nov 21, 2023")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Save PNG" })).toBeVisible();
-      await dialog.getByRole("button", { name: "About group QR code expiry" }).click();
-      await expect(dialog.getByRole("tooltip")).toContainText("7-day automatic expiry");
     },
   },
   {

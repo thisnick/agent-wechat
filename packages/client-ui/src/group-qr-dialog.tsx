@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "./connection.ts";
 import { formatGroupQrExpiry, groupQrFilename, readableGroupQrError } from "./group-extras-helpers.ts";
 import { t } from "./i18n.ts";
-import { InfoPopover } from "./info-popover.tsx";
 import { Icon } from "./ui.tsx";
 import "./contact-requests.css";
 import "./group-settings.css";
@@ -151,14 +150,9 @@ export function GroupQrDialog({
     >
       <div className="contact-request-heading group-qr-heading">
         <h2>{t("groupSettings.groupQrCode")}</h2>
-        <div className="group-qr-heading-actions">
-          <InfoPopover label={t("groupSettings.qrExpiryInfoLabel")} title={t("groupSettings.qrExpiryInfoTitle")} align="end" side="top">
-            {t("groupSettings.qrExpiryInfoBody")}
-          </InfoPopover>
-          <button ref={closeRef} type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupQr")} onClick={close}>
-            <Icon name="close" />
-          </button>
-        </div>
+        <button ref={closeRef} type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupQr")} onClick={close}>
+          <Icon name="close" />
+        </button>
       </div>
 
       <div className="group-qr-content" aria-busy={loading}>

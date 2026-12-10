@@ -53,7 +53,7 @@ export const contactDetailsScenes = [
   {
     name: "contact-details-wecom",
     route: "contacts",
-    description: "WeCom contact card displaying company wording, custom profile fields, remark, block switch, and quiet WeCom info popover.",
+    description: "WeCom contact card displaying company wording, custom profile fields, remark, and block switch.",
     viewports: ["desktop"],
     setup: contactDetailsWorld,
     target: () => ({ account: ACCOUNT.id }),
@@ -74,7 +74,6 @@ export const contactDetailsScenes = [
       await expect(dialog.getByRole("switch", { name: "Block", exact: true })).toBeVisible();
       await expect(dialog.getByRole("switch", { name: "Chats only", exact: true })).toHaveCount(0);
       await expect(dialog.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
-      await expect(dialog.getByRole("button", { name: "WeCom contact", exact: true })).toBeVisible();
     },
   },
   {
