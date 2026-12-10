@@ -15,6 +15,15 @@
 use super::object::{Message, SnsObject};
 use crate::{protobuf as p, AccountState};
 use anyhow::{ensure, Context, Result};
+use cards::Card;
+pub use cards::{
+    PostChannelsLive, PostChannelsMedia, PostChannelsVideo, PostLink, PostLiteApp, PostNote,
+    PostNoteItem, PostPhotoArticle, CHANNELS_POST_TITLE, CHANNELS_POST_URL, MAX_NOTE_ITEMS,
+    NOTE_ITEM_FIELDS, PUBLIC_PHOTO_ACCOUNT_BRAND,
+};
+
+#[path = "moments_post_cards.rs"]
+mod cards;
 
 /// CGI number of the post request (`mmsnspost`).
 pub const POST_CGI: u16 = 209;
@@ -51,6 +60,19 @@ pub enum PostContent {
     Photos(Vec<PostMedia>),
     /// One video (`contentStyle` 15, `<media>` type 6).
     Video(PostMedia),
+    /// A shared web page or Official Account article (`contentStyle` 3).
+    Link(PostLink),
+    /// An Official Account photo-set article (`contentStyle` 3 with
+    /// `<mmreadershare>`).
+    PhotoArticle(PostPhotoArticle),
+    /// A shared Channels post (`contentStyle` 28).
+    ChannelsVideo(PostChannelsVideo),
+    /// A shared Channels live stream (`contentStyle` 34).
+    ChannelsLive(PostChannelsLive),
+    /// A shared LiteApp page (`contentStyle` 41).
+    LiteApp(PostLiteApp),
+    /// A note shared from Favorites (`contentStyle` 26).
+    Note(PostNote),
 }
 
 impl PostContent {
@@ -60,23 +82,52 @@ impl PostContent {
             Self::Text => 2,
             Self::Photos(_) => 1,
             Self::Video(_) => 15,
+            Self::Link(_) | Self::PhotoArticle(_) => 3,
+            Self::ChannelsVideo(_) => 28,
+            Self::ChannelsLive(_) => 34,
+            Self::LiteApp(_) => 41,
+            Self::Note(_) => 26,
         }
     }
 
-    /// The official composer's type: 1 for the text composer, 0 for the photo
-    /// and video composer. It is part of the client ID.
+    /// The official composer's type, part of the client ID: 1 for the text
+    /// composer, 0 for the photo and video composer, 2 for a shared link,
+    /// article, LiteApp page or note, 3 for a Channels post, 4 for a Channels
+    /// live stream and 5 for a photo-set article.
     pub fn ui_type(&self) -> u32 {
         match self {
             Self::Text => 1,
-            _ => 0,
+            Self::Photos(_) | Self::Video(_) => 0,
+            Self::Link(_) | Self::LiteApp(_) | Self::Note(_) => 2,
+            Self::ChannelsVideo(_) => 3,
+            Self::ChannelsLive(_) => 4,
+            Self::PhotoArticle(_) => 5,
         }
     }
 
-    fn media(&self) -> (u32, &[PostMedia]) {
+    fn card(&self) -> Option<Card<'_>> {
+        Some(match self {
+            Self::Text | Self::Photos(_) | Self::Video(_) => return None,
+            Self::Link(link) => Card::Link(link),
+            Self::PhotoArticle(article) => Card::PhotoArticle(article),
+            Self::ChannelsVideo(feed) => Card::ChannelsVideo(feed),
+            Self::ChannelsLive(live) => Card::ChannelsLive(live),
+            Self::LiteApp(lite) => Card::LiteApp(lite),
+            Self::Note(note) => Card::Note(note),
+        })
+    }
+
+    /// The `<media>` type and items: photos, the video, or a card's
+    /// uploaded covers (photos).
+    fn media(&self) -> (u32, Vec<&PostMedia>) {
         match self {
-            Self::Text => (0, &[]),
-            Self::Photos(media) => (POST_MEDIA_PHOTO, media),
-            Self::Video(media) => (POST_MEDIA_VIDEO, std::slice::from_ref(media)),
+            Self::Text => (0, vec![]),
+            Self::Photos(media) => (POST_MEDIA_PHOTO, media.iter().collect()),
+            Self::Video(media) => (POST_MEDIA_VIDEO, vec![media]),
+            _ => (
+                POST_MEDIA_PHOTO,
+                self.card().map(Card::covers).unwrap_or_default(),
+            ),
         }
     }
 }
@@ -287,6 +338,14 @@ impl RawXml {
         self.close(name);
     }
 
+    /// An element written only when its value is not empty, as the official
+    /// serializer writes its optional strings.
+    fn element_if(&mut self, name: &str, value: &str) {
+        if !value.is_empty() {
+            self.element(name, &[], value);
+        }
+    }
+
     /// An element with no child: `<tag a="1"/>`.
     fn empty(&mut self, name: &str, attributes: &[(&str, String)]) {
         self.out.push('<');
@@ -352,7 +411,9 @@ fn write_media(x: &mut RawXml, kind: u32, media: &PostMedia) {
 /// The post XML the official Linux client sends as `ObjectDesc` for this
 /// post: elements in its serializer's order, `<private>` 1 only for
 /// [`PostVisibility::OnlyMe`]. Width and height are written as pugixml writes
-/// a float, which for whole pixel counts is the integer.
+/// a float, which for whole pixel counts is the integer. A shared kind is
+/// written with `<contentDescScene>` 3, its attribution, its subtrees and its
+/// uploaded covers as `<media>` photos.
 pub fn post_timeline_object(object: &PostObject, visibility: &PostVisibility) -> Result<String> {
     ensure!(
         !object.username.is_empty() && object.username.len() <= MAX_IDENTITY_BYTES,
@@ -362,6 +423,7 @@ pub fn post_timeline_object(object: &PostObject, visibility: &PostVisibility) ->
         object.text.len() <= MAX_POST_TEXT_BYTES,
         "Moments post text too long"
     );
+    let card = object.content.card();
     let (kind, media) = object.content.media();
     match &object.content {
         PostContent::Text => ensure!(!object.text.is_empty(), "Moments post is empty"),
@@ -369,9 +431,12 @@ pub fn post_timeline_object(object: &PostObject, visibility: &PostVisibility) ->
             (1..=MAX_POST_PHOTOS).contains(&photos.len()),
             "Moments post photo count invalid"
         ),
-        PostContent::Video(_) => {}
+        _ => {}
     }
-    media.iter().try_for_each(check_media)?;
+    if let Some(card) = card {
+        card.check()?;
+    }
+    media.iter().copied().try_for_each(check_media)?;
     let mut x = RawXml::default();
     x.out.push_str("<TimelineObject>");
     x.element("id", &[], "0");
@@ -379,27 +444,44 @@ pub fn post_timeline_object(object: &PostObject, visibility: &PostVisibility) ->
     x.element("createTime", &[], &object.create_time.to_string());
     x.element("contentDesc", &[], &object.text);
     x.element("contentDescShowType", &[], "0");
-    x.element("contentDescScene", &[], "0");
+    let scene = if card.is_some() {
+        cards::SHARED_SCENE
+    } else {
+        "0"
+    };
+    x.element("contentDescScene", &[], scene);
     let private = if visibility.private() { "1" } else { "0" };
     x.element("private", &[], private);
-    for name in [
+    let (names, brand) = card.map_or(([""; 4], 0), Card::attribution);
+    for (name, value) in [
         "sourceUserName",
         "sourceNickName",
         "publicPhotoAccountUserName",
         "publicPhotoAccountNickName",
-    ] {
-        x.element(name, &[], "");
+    ]
+    .into_iter()
+    .zip(names)
+    {
+        x.element(name, &[], value);
     }
     x.element("sightFolded", &[], "0");
     x.element("showFlag", &[], "0");
+    if brand != 0 {
+        x.element("publicBrandContactType", &[], &brand.to_string());
+    }
     x.out.push_str("<ContentObject>");
+    if let Some(card) = card {
+        card.write_before_style(&mut x);
+    }
     x.element(
         "contentStyle",
         &[],
         &object.content.content_style().to_string(),
     );
-    x.element("title", &[], "");
+    let (title, url) = card.map_or(("", ""), Card::title_and_url);
+    x.element("title", &[], title);
     x.element("description", &[], "");
+    x.element_if("contentUrl", url);
     if media.is_empty() {
         x.empty("mediaList", &[]);
     } else {
@@ -409,7 +491,18 @@ pub fn post_timeline_object(object: &PostObject, visibility: &PostVisibility) ->
         }
         x.out.push_str("</mediaList>");
     }
-    x.out.push_str("</ContentObject></TimelineObject>");
+    if let Some(card) = card {
+        card.write_after_media(&mut x);
+    }
+    x.out.push_str("</ContentObject>");
+    if let Some(card) = card {
+        card.write_after_object(&mut x);
+    }
+    x.out.push_str("</TimelineObject>");
+    ensure!(
+        x.out.len() <= super::MAX_OBJECT_DESC_BYTES,
+        "Moments post XML too long"
+    );
     Ok(x.out)
 }
 

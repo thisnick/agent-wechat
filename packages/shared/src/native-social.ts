@@ -75,7 +75,8 @@ export class NativeSocialMethods extends NativeImageMethods {
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
   }
   /**
-   * Publish a post. It runs as a job: poll it with `operation()`. The daemon sends a post once, and a post whose
+   * Publish a post: text, photos, a video, or a shared link, article, Channels post or live stream, LiteApp page or
+   * Favorites note. It runs as a job: poll it with `operation()`. The daemon sends a post once, and a post whose
    * outcome is unknown ends as `needs_review`. `idempotencyKey` is optional: retrying with the same key and request
    * returns the same job; without a key, each call starts a separate post job.
    */

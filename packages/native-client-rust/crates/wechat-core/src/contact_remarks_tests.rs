@@ -3,7 +3,7 @@ use wechat_protocol::{protobuf as p, wire::SyncCommand};
 
 /// A pushed or looked-up `ModContact` for "peer" carrying only names, with
 /// field 89 controlling the remark fields (scope 1, the given version).
-fn record(remark: &str, version: u64, controls: &[u64]) -> Vec<u8> {
+pub(crate) fn record(remark: &str, version: u64, controls: &[u64]) -> Vec<u8> {
     let mut fields = vec![
         p::bytes(1, &p::bytes(1, b"peer")),
         p::bytes(2, &p::bytes(1, b"Peer nickname")),

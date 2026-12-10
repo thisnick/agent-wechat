@@ -159,7 +159,7 @@ impl Core {
         match self.refresh_contact_snapshot(account, batch) {
             Ok(answer) => {
                 pass.reached = true;
-                pass.settled = answer.saved_or_refused();
+                pass.settled = answer.settled;
             }
             Err(error) if batch.len() == 1 => pass.error = Some(reason(error)),
             Err(_) => {
@@ -167,7 +167,7 @@ impl Core {
                     match self.refresh_contact_snapshot(account, std::slice::from_ref(name)) {
                         Ok(answer) => {
                             pass.reached = true;
-                            pass.settled.extend(answer.saved_or_refused());
+                            pass.settled.extend(answer.settled);
                         }
                         Err(error) => pass.error = Some(reason(error)),
                     }

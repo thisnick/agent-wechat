@@ -225,6 +225,32 @@ pub fn apply_favorite_upload_result(
     Ok(Some(local_id))
 }
 
+/// Remove the row of a favorite not on the server yet, after its add surely
+/// did not reach the server and no later add would find the row again (a
+/// note, whose source ID is random). Returns false when no such row exists.
+pub fn apply_favorite_unsent_removed(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    local_id: i64,
+    options: &WriteOptions,
+) -> Result<bool> {
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let pending = tx
+        .query_row(
+            "SELECT 1 FROM fav_db_item WHERE local_id=?1 AND COALESCE(server_id,0)=0",
+            [local_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if pending {
+        remove_rows(&tx, &[local_id])?;
+    }
+    tx.commit()?;
+    Ok(pending)
+}
+
 /// Replace the XML of a row not on the server yet, before it is sent again:
 /// after a refusal named files the server did not find, and once they are
 /// uploaded again. Returns false when no such row exists.

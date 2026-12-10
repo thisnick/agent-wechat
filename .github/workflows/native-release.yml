@@ -137,17 +137,33 @@ jobs:
           name: native-release-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
-  portable:
+  portable-macos:
     needs: [plan, reserve-tag]
+    permissions:
+      contents: read
+      actions: read
     if: needs.plan.outputs.publish == 'true'
     uses: ./.github/workflows/native-portable.yml
     with:
       artifact_prefix: native-release
+      platforms: macos
       simulator_checks: false
-  # Starts with the CLI builds: each desktop platform compiles and tests while
-  # its CLI builds, then waits for that one artifact. Signing in desktop.yml
-  # starts per platform, so it can run while another platform's CLI checks
-  # are still going; prepare still requires every job before publishing.
+  portable-windows:
+    needs: [plan, reserve-tag]
+    permissions:
+      contents: read
+      actions: read
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/native-portable.yml
+    with:
+      artifact_prefix: native-release
+      platforms: windows
+      simulator_checks: false
+  # Linux and Windows desktop builds start alongside the CLI builds: each
+  # platform compiles and tests while its CLI builds, then waits for that one
+  # artifact. Signing in desktop.yml starts per platform, so it can run while
+  # another platform's CLI checks are still going; prepare still requires every
+  # job before publishing.
   desktop:
     needs: [plan, reserve-tag]
     if: needs.plan.outputs.publish == 'true'
@@ -158,21 +174,44 @@ jobs:
     uses: ./.github/workflows/desktop.yml
     with:
       release: true
+      platforms: non-macos
+      run_format: true
       native_artifact_prefix: native-release
-      # The jobs above that upload those artifacts: Linux, then macOS/Windows.
-      native_artifact_jobs: build, portable / build
+      # The jobs above that upload those artifacts: Linux, then Windows.
+      native_artifact_jobs: build, portable-windows / build
+    secrets: inherit
+  # Starts only after portable-macos finishes and frees its macOS runner slot so
+  # the release cannot deadlock under macOS runner concurrency limits without
+  # waiting on Windows ARM64/x64 portable legs.
+  desktop-macos:
+    needs: [plan, reserve-tag, portable-macos]
+    if: needs.plan.outputs.publish == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release: true
+      platforms: macos-arm64
+      run_format: false
+      native_artifact_prefix: native-release
+      native_artifact_jobs: portable-macos / build
     secrets: inherit
   # Runs Linux ARM64 workspace tests alongside the release (PRs cover x64 lint
   # and tests). No publishing job waits for it.
   checks:
     needs: plan
+    permissions:
+      contents: read
+      pull-requests: read
     if: needs.plan.outputs.publish == 'true' || needs.plan.outputs.crate_publish == 'true'
     uses: ./.github/workflows/native-client.yml
     with:
       simulator_checks: false
       arm64_only: true
   prepare:
-    needs: [plan, build, portable, desktop]
+    needs: [plan, build, portable-macos, portable-windows, desktop, desktop-macos]
     environment: native-release
     permissions:
       contents: write

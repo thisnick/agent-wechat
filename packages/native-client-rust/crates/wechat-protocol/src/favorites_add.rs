@@ -1,7 +1,8 @@
 //! Adding a chat message (a text, link, location, picture or video) to
 //! Favorites, as the official client does: the
 //! `<favitem>` XML it builds for a message (see [`FavoriteChatItem`]) or for
-//! a piece of text added on its own (see [`FavoriteTextItem`]), the
+//! a piece of text added on its own (see [`FavoriteTextItem`]) or for a
+//! note of plain text (see [`FavoriteNoteItem`]), the
 //! add request (CGI 401 `addfavitem`) and, for a message that is already a
 //! favorite, the request that only moves the favorite's time (CGI 426
 //! `modfavitem` with the update-time index).
@@ -19,6 +20,10 @@ use serde::{Deserialize, Serialize};
 #[path = "favorites_add_text.rs"]
 mod text;
 pub use text::*;
+
+#[path = "favorites_note.rs"]
+mod note;
+pub use note::*;
 
 pub(crate) const ADD_CGI: u16 = 401;
 pub(crate) const ADD_PATH: &str = "/cgi-bin/micromsg-bin/addfavitem";
