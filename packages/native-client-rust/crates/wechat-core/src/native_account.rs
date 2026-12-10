@@ -637,17 +637,15 @@ impl crate::upstream::Upstream for BoundUpstream {
         configuration.auth_key.fill(0);
         Ok(Box::new(transport))
     }
-    fn fetch_channels_video(
+    fn resolve_channels_media(
         &self,
         state: &mut AccountState,
         post: &wechat_protocol::ChannelsPost,
-        max_bytes: usize,
         checkpoint: &mut dyn FnMut() -> Result<()>,
-        progress: crate::upstream::media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
-        // A fresh page address and ticket per retrieval: retrievals are user-requested and rare,
-        // and nothing credential-bearing outlives the transfer. The page address comes first and
-        // the ticket after it, as in the accepted native sequence.
+    ) -> Result<wechat_protocol::ChannelsMedia> {
+        // A fresh page address and ticket per resolution: nothing credential-bearing
+        // is persisted, and the page address comes first with the ticket after it,
+        // matching the accepted native sequence.
         let mut renewed = false;
         let page = loop {
             match mirror(&self.client, state, async |request| {
@@ -681,6 +679,17 @@ impl crate::upstream::Upstream for BoundUpstream {
         .map_err(|error| channels_stage(error, "channels_detail_failed"))?;
         drop((ticket, page));
         checkpoint()?;
+        Ok(media)
+    }
+    fn fetch_channels_video(
+        &self,
+        state: &mut AccountState,
+        post: &wechat_protocol::ChannelsPost,
+        max_bytes: usize,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+        progress: crate::upstream::media::Progress<'_>,
+    ) -> Result<wechat_protocol::media::ChannelsVideo> {
+        let media = self.resolve_channels_media(state, post, checkpoint)?;
         block_on(wechat_protocol::media::fetch_channels_video_async(
             &media,
             max_bytes,

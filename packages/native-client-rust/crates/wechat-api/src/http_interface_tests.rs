@@ -129,6 +129,8 @@ payloads! {
     "NativeMediaBatchRequest" => crate::contracts::NativeMediaBatchRequest,
     "NativeMediaAssets" => crate::contracts::NativeMediaAssets,
     "NativeMediaBatch" => crate::contracts::NativeMediaBatch,
+    "NativeMediaTicketRequest" => crate::media_tickets::NativeMediaTicketRequest,
+    "NativeMediaTicket" => crate::media_tickets::NativeMediaTicket,
     "NativeMediaJobRetryRequest" => crate::contracts::NativeMediaJobRetryRequest,
     "NativeMediaWritebackRequest" => crate::contracts::NativeMediaWritebackRequest,
     "ContactMutationKeyQuery" => crate::contact_requests::ContactMutationKeyQuery,
@@ -786,6 +788,7 @@ fn http_interface_routes_are_registered_through_the_recording_helper() {
     let sources = [
         ("lib.rs", include_str!("lib.rs")),
         ("media.rs", include_str!("media.rs")),
+        ("media_tickets.rs", include_str!("media_tickets.rs")),
         ("groups.rs", include_str!("groups.rs")),
         ("actions.rs", include_str!("actions.rs")),
         ("calls.rs", include_str!("calls.rs")),

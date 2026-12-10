@@ -2,7 +2,14 @@
 //! Moments cache, or downloaded from the Moments CDN, decrypted and cached
 //! first. Never starts an upload.
 #[path = "moments_channels_media.rs"]
-mod channels;
+pub(crate) mod channels;
+#[path = "moments_media_stream.rs"]
+mod stream;
+pub(crate) use stream::parse_open_byte_range_u64;
+pub use stream::{
+    etag_matches, parse_byte_range_u64, MomentMediaRangeRequest, MomentMediaStream,
+    MomentStreamBody,
+};
 
 use crate::moments::{coded, parse_id, INTENT};
 use crate::runtime::SessionFence;
@@ -78,18 +85,29 @@ impl Core {
         {
             return self.moment_channels_media(account, id, thumb).await;
         }
-        let media = post
-            .media
-            .get(index)
-            .cloned()
-            .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let variant = variant_of(&media, thumb);
         if let Some(cached) = self
             .cached_moment_media(account, post.clone(), index, thumb)
             .await?
         {
             return Ok(cached);
         }
+        self.download_regular_moment_media(account, post, index, thumb)
+            .await
+    }
+
+    async fn download_regular_moment_media(
+        self: &Arc<Self>,
+        account: &str,
+        post: MomentPost,
+        index: usize,
+        thumb: bool,
+    ) -> Result<wechat_profile::CachedBytes> {
+        let media = post
+            .media
+            .get(index)
+            .cloned()
+            .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
+        let variant = variant_of(&media, thumb);
         // Not in the cache: the network decides. A share card's full file is
         // not asked for.
         if !thumb {
@@ -484,3 +502,7 @@ fn trace_download(
         notes.retries, notes.private_redirects
     );
 }
+
+#[cfg(test)]
+#[path = "moments_stream_tests.rs"]
+mod stream_tests;

@@ -9,6 +9,7 @@ mod hub;
 mod i18n;
 #[cfg(target_os = "macos")]
 mod macos_notifications;
+mod media_stream;
 mod notification_sound;
 mod notifications;
 mod transport;
@@ -17,7 +18,7 @@ mod updates;
 mod windows_notifications;
 
 use anyhow::{bail, Context, Result};
-use config::{Config, Connection};
+use config::{local_wanted, Config, Connection};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -227,12 +228,6 @@ impl Deref for Desktop {
 /// How long an ending app waits for its hub to stop.
 #[cfg(unix)]
 const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-/// Whether this device's hub should run: while "This device" is selected, or
-/// while another hub is selected if the user chose to keep it running.
-fn local_wanted(config: &Config) -> bool {
-    config.connections.iter().any(|connection| connection.local)
-        && (config.active.as_deref() == Some("local") || config.keep_local_hub_running)
-}
 fn stderr_indicates_profile_conflict(stderr_tail: &str) -> bool {
     let lower = stderr_tail.to_ascii_lowercase();
     [
@@ -1535,6 +1530,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 fn main() {
     let _ = wechat_platform::use_current_user_default_owner();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("wxmedia", media_stream::protocol)
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main_window(app);
         }))

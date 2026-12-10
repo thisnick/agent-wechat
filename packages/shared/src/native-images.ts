@@ -1,4 +1,4 @@
-import type { NativeOperation } from "./native.generated.js";
+import type { NativeMediaTicket, NativeMediaTicketRequest, NativeOperation } from "./native.generated.js";
 import { NativeGroupMethods } from "./native-groups.ts";
 import { id } from "./native-transport.ts";
 
@@ -7,8 +7,41 @@ export type NativeImageQuality = "best" | "original" | "standard" | "thumbnail";
 /** Bytes of an image or video the daemon returned, with their media type. */
 export type NativeBinaryContent = { bytes: Uint8Array; contentType: string };
 
-/** Avatars and saved message images. */
+/** Avatars, saved message images and media stream tickets. */
 export class NativeImageMethods extends NativeGroupMethods {
+  /**
+   * Issue a short-lived, multi-use stream ticket bound to one media asset or Moments media item
+   * on this account, so `<video>`/`<audio>` elements or browser downloads can stream without
+   * putting persistent bearer tokens in URLs.
+   */
+  createMediaTicket(accountId: string, input: NativeMediaTicketRequest, signal?: AbortSignal): Promise<NativeMediaTicket> {
+    return this.request(`v1/accounts/${id(accountId)}/media-tickets`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /**
+   * Resolve a relative `ticket.url` returned by `createMediaTicket()` against this client's
+   * `baseUrl` (preserving any proxy path prefix), optionally appending `&download=1` and a
+   * safe attachment `filename`.
+   */
+  mediaTicketUrl(ticketUrl: string, options?: { download?: boolean; filename?: string }): string {
+    if (typeof ticketUrl !== "string" || !ticketUrl.startsWith("/v1/accounts/") || ticketUrl.startsWith("//") || /[\r\n\\]/.test(ticketUrl)) {
+      throw new Error("Invalid media ticket URL");
+    }
+    const rawPath = ticketUrl.split("?")[0] ?? "";
+    if (rawPath.split("/").some((segment) => segment === "." || segment === ".." || /%2e|%2f|%5c/i.test(segment))) {
+      throw new Error("Invalid media ticket URL");
+    }
+    const resolved = new URL(ticketUrl.slice(1), this.baseUrl);
+    if (resolved.origin !== this.baseUrl.origin || !resolved.pathname.startsWith(`${this.baseUrl.pathname}v1/accounts/`)) {
+      throw new Error("Media ticket URL escaped client base URL");
+    }
+    if (options?.download) resolved.searchParams.set("download", "1");
+    if (options?.filename !== undefined) resolved.searchParams.set("filename", options.filename);
+    return resolved.toString();
+  }
   refreshAvatar(accountId: string, username: string, options: { roomId?: string } = {}): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/avatars/${id(username)}/refresh`, { method: "POST", body: JSON.stringify(options) });
   }
@@ -43,9 +76,15 @@ export class NativeImageMethods extends NativeGroupMethods {
     return this.binaryContent(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/image${query}`, ["image/"], maxBytes, signal);
   }
   /** Read a bounded binary response whose media type starts with one of `types`. */
-  protected async binaryContent(path: string, types: string[], maxBytes: number, signal?: AbortSignal): Promise<NativeBinaryContent> {
+  protected async binaryContent(
+    path: string,
+    types: string[],
+    maxBytes: number,
+    signal?: AbortSignal,
+    headers?: Record<string, string>,
+  ): Promise<NativeBinaryContent> {
     if (!Number.isInteger(maxBytes) || maxBytes < 1) throw new Error("Invalid content bound");
-    const response = await this.response(path, { signal }, false, this.mediaTimeoutMs);
+    const response = await this.response(path, { signal, headers }, false, this.mediaTimeoutMs);
     const contentType = response.headers.get("content-type") ?? "";
     if (!types.some((type) => contentType.startsWith(type))) {
       await response.body?.cancel();

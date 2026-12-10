@@ -16,6 +16,7 @@ import type {
   NativeContactLabelList,
   NativeOperation,
 } from "./native.generated.js";
+import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -67,13 +68,14 @@ export class NativeSocialMethods extends NativeImageMethods {
     accountId: string,
     postId: string,
     index: number,
-    options: MomentMediaQuery & { maxBytes?: number; signal?: AbortSignal } = {},
+    options: MomentMediaQuery & { maxBytes?: number; range?: string; signal?: AbortSignal } = {},
   ): Promise<NativeBinaryContent> {
-    const { variant, maxBytes = 128 * 1024 * 1024, signal } = options;
+    const { variant, maxBytes = NATIVE_MAX_SOURCE_BYTES, range, signal } = options;
     if (!Number.isInteger(index) || index < 0) throw new Error("Invalid Moments media index");
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
+    if (range !== undefined && /[\r\n]/.test(range)) throw new Error("Invalid Range header");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
-    return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+    return this.binaryContent(path, ["image/", "video/"], maxBytes, signal, range ? { Range: range } : undefined);
   }
   /**
    * Publish a post: text, photos, a video, or a shared link, article, Channels post or live stream, LiteApp page or

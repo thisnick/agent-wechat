@@ -29,6 +29,7 @@ const HELPERS = new Set([
   "groupMutation",
   "stickerSubmission",
   "binaryContent",
+  "mediaTicketUrl",
 ]);
 
 /** One entry per SDK method: the calls that exercise it. */
@@ -177,6 +178,7 @@ const CALLS = {
   repairMediaWriteback: (c) => c.repairMediaWriteback(A),
   mediaContentStream: (c) => c.mediaContentStream(A, "x"),
   mediaContent: (c) => c.mediaContent(A, "x"),
+  createMediaTicket: (c) => c.createMediaTicket(A, { kind: "asset", assetId: "x" }),
   markRead: (c) => c.markRead(A, "t", "v1"),
   events: (c) => c.events(A),
   ack: (c) => c.ack(A, "consumer", "5"),

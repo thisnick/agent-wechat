@@ -100,7 +100,15 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::CALL_NOT_FOUND, 500, "operation_failed"),
     (codes::CANCELLED, 500, "operation_failed"),
     (codes::CDN_404_ORIGINAL_UNAVAILABLE, 500, "operation_failed"),
+    (codes::CHANNELS_DOWNLOAD_FAILED, 500, "operation_failed"),
     (codes::CHANNELS_MEDIA_TOO_LARGE, 500, "operation_failed"),
+    (codes::CHANNELS_POST_UNAVAILABLE, 500, "operation_failed"),
+    (
+        codes::CHANNELS_RANGE_NOT_SATISFIABLE,
+        500,
+        "operation_failed",
+    ),
+    (codes::CHANNELS_UNSUPPORTED_MEDIA, 409, "unsupported_media"),
     (
         codes::CHAT_HISTORY_ITEM_NOT_FOUND,
         404,

@@ -1529,9 +1529,34 @@
         "additionalProperties": false,
         "description": "Options for fetching media bytes.",
         "properties": {
+          "download": {
+            "default": null,
+            "description": "When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "filename": {
+            "default": null,
+            "description": "Optional safe attachment basename used when `download` is enabled.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "representation": {
             "$ref": "#/components/schemas/ContentRepresentation",
+            "default": "original",
             "description": "The file itself or its preview. Defaults to the original."
+          },
+          "ticket": {
+            "default": null,
+            "description": "Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets`\nfor callers that cannot send an `Authorization` header.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -6559,6 +6584,30 @@
         "additionalProperties": false,
         "description": "Which file of a post's photo or video.",
         "properties": {
+          "download": {
+            "default": null,
+            "description": "When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "filename": {
+            "default": null,
+            "description": "Optional safe attachment basename used when `download` is enabled.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket": {
+            "default": null,
+            "description": "Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets`\nfor callers that cannot send an `Authorization` header.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "variant": {
             "anyOf": [
               {
@@ -8903,6 +8952,103 @@
           }
         },
         "type": "object"
+      },
+      "NativeMediaTicket": {
+        "description": "Short-lived, multi-use stream ticket bound to one media asset or Moments item.",
+        "properties": {
+          "expiresAt": {
+            "description": "RFC 3339 UTC timestamp when this ticket expires.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "64-character lowercase hexadecimal ticket passed in `?ticket=`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Relative content URL path including `?ticket=<ticket>` and variant or representation.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "url",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "NativeMediaTicketRequest": {
+        "description": "Request to issue a short-lived, multi-use media stream ticket bound to one\nmedia asset or Moments media item on this account.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Authorize `GET`/`HEAD /v1/accounts/{a}/media/{assetId}/content`.",
+            "properties": {
+              "assetId": {
+                "description": "Media asset identifier from `/media` or `/media/lookup`.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "asset",
+                "type": "string"
+              },
+              "representation": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ContentRepresentation"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Which representation to serve (`original` or `preview`). Defaults to `original`."
+              }
+            },
+            "required": [
+              "kind",
+              "assetId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Authorize `GET`/`HEAD /v1/accounts/{a}/moments/{postId}/media/{index}/content`.",
+            "properties": {
+              "index": {
+                "description": "Zero-based media item index (`0..64`).",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "moment",
+                "type": "string"
+              },
+              "postId": {
+                "description": "Decimal Moments post identifier.",
+                "type": "string"
+              },
+              "variant": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MomentMediaVariant"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Which variant to serve (`full` or `thumb`). Defaults to `full`."
+              }
+            },
+            "required": [
+              "kind",
+              "postId",
+              "index"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "NativeMediaWritebackRequest": {
         "additionalProperties": false,
@@ -17537,6 +17683,71 @@
         ]
       }
     },
+    "/v1/accounts/{a}/media-tickets": {
+      "post": {
+        "operationId": "createMediaTicket",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeMediaTicketRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMediaTicket"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Issue a short-lived, multi-use stream ticket bound to one media asset or Moments media item on this account for GET/HEAD playback or download without placing persistent bearer tokens in URLs.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/NativeMediaTicketRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeMediaTicket"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/media-writeback/repair": {
       "post": {
         "operationId": "repairMediaWriteback",
@@ -17772,7 +17983,7 @@
             ]
           }
         ],
-        "summary": "Get the cached bytes of a media asset. It supports Range and If-None-Match, and never starts a download.",
+        "summary": "Get the cached bytes of a media asset. Supports Range, If-None-Match, optional ?download=1 attachment headers, and a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets. Never starts a download.",
         "tags": [
           "media"
         ]
@@ -19258,7 +19469,7 @@
             ]
           }
         ],
-        "summary": "Read a post's photo, video or thumbnail, downloading and caching it in the profile when it is not cached.",
+        "summary": "Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
         "tags": [
           "moments"
         ]

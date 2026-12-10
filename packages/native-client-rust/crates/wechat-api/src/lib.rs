@@ -23,6 +23,7 @@ mod http_route_table;
 #[cfg(test)]
 mod http_route_types;
 mod media;
+mod media_tickets;
 mod moments;
 mod read_state;
 mod routing;
@@ -113,6 +114,7 @@ struct App {
     core: Arc<Core>,
     token_hash: [u8; 32],
     call_tickets: calls::CallSocketTickets,
+    media_tickets: media_tickets::MediaStreamTickets,
 }
 #[derive(Clone)]
 struct Claims {
@@ -244,15 +246,23 @@ async fn authorize(State(app): State<App>, mut request: Request, next: Next) -> 
                 .map(|grant| Claims { grant: Some(grant) })
         }
     } else if request.headers().get("authorization").is_none() {
-        parse_call_socket_ticket_route(request.method(), request.uri()).and_then(
-            |(account, socket, call_id, ticket)| {
+        parse_call_socket_ticket_route(request.method(), request.uri())
+            .and_then(|(account, socket, call_id, ticket)| {
                 let canonical = app.core.store.resolve_account(&account).unwrap_or(account);
                 let claims =
                     app.call_tickets
                         .consume(&ticket, &canonical, socket, call_id.as_deref())?;
                 claims.valid(&app.core.store).then_some(claims)
-            },
-        )
+            })
+            .or_else(|| {
+                media_tickets::parse_media_ticket_route(request.method(), request.uri()).and_then(
+                    |(account, target, ticket)| {
+                        let canonical = app.core.store.resolve_account(&account).unwrap_or(account);
+                        let claims = app.media_tickets.verify(&ticket, &canonical, &target)?;
+                        claims.valid(&app.core.store).then_some(claims)
+                    },
+                )
+            })
     } else {
         None
     };
@@ -917,6 +927,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         core,
         token_hash: Sha256::digest(token.as_bytes()).into(),
         call_tickets: calls::CallSocketTickets::default(),
+        media_tickets: media_tickets::MediaStreamTickets::default(),
     };
     let routes = Router::new()
         .api_route("/health", get(|| async { Json(json!({"status":"ok"})) }))
@@ -968,6 +979,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/consumers/{consumer}/ack", post(ack))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .merge(media::routes())
+        .merge(media_tickets::routes())
         .merge(stickers::routes())
         .merge(favorites::routes())
         .merge(actions::routes())

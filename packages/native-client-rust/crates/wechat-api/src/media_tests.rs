@@ -63,7 +63,7 @@ async fn range_body_reuses_the_verified_allocation() {
     };
     let mut headers = HeaderMap::new();
     headers.insert("range", "bytes=1-3".parse().unwrap());
-    let response = content_response(media, &headers).unwrap();
+    let response = content_response(media, &headers, None).unwrap();
     assert_eq!(response.headers()["content-length"], "3");
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(bytes.as_ref(), &[2, 3, 4]);
@@ -97,7 +97,7 @@ async fn preview_response_binds_source_hash_and_ranges_to_preview_bytes() {
     };
     let mut headers = HeaderMap::new();
     headers.insert("range", "bytes=1-2".parse().unwrap());
-    let response = content_response(make(), &headers).unwrap();
+    let response = content_response(make(), &headers, None).unwrap();
     assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(response.headers()["content-range"], "bytes 1-2/4");
     assert_eq!(response.headers()["x-source-sha256"], source);
@@ -116,16 +116,28 @@ async fn preview_response_binds_source_hash_and_ranges_to_preview_bytes() {
         "if-none-match",
         format!("\"{preview_hash}\"").parse().unwrap(),
     );
-    let response = content_response(make(), &headers).unwrap();
+    let response = content_response(make(), &headers, None).unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
     assert_eq!(response.headers()["x-source-sha256"], source);
 }
 #[test]
 fn ranges_are_single_bounded_and_support_suffixes() {
-    assert_eq!(byte_range("bytes=2-5", 10), Some((2, 5)));
-    assert_eq!(byte_range("bytes=2-50", 10), Some((2, 9)));
-    assert_eq!(byte_range("bytes=7-", 10), Some((7, 9)));
-    assert_eq!(byte_range("bytes=-3", 10), Some((7, 9)));
+    assert_eq!(
+        wechat_core::parse_byte_range_u64("bytes=2-5", 10),
+        Some((2, 5))
+    );
+    assert_eq!(
+        wechat_core::parse_byte_range_u64("bytes=2-50", 10),
+        Some((2, 9))
+    );
+    assert_eq!(
+        wechat_core::parse_byte_range_u64("bytes=7-", 10),
+        Some((7, 9))
+    );
+    assert_eq!(
+        wechat_core::parse_byte_range_u64("bytes=-3", 10),
+        Some((7, 9))
+    );
     for bad in [
         "bytes=10-",
         "bytes=3-1",
@@ -134,9 +146,9 @@ fn ranges_are_single_bounded_and_support_suffixes() {
         "bytes=184467440737095516160-",
         "invalid",
     ] {
-        assert_eq!(byte_range(bad, 10), None);
+        assert_eq!(wechat_core::parse_byte_range_u64(bad, 10), None);
     }
-    assert_eq!(byte_range("bytes=0-", 0), None);
+    assert_eq!(wechat_core::parse_byte_range_u64("bytes=0-", 0), None);
 }
 
 const OWNER: &str = "0123456789abcdef0123456789abcdef";

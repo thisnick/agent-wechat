@@ -53,6 +53,12 @@ pub struct Config {
 fn enabled() -> bool {
     true
 }
+/// Whether this device's hub should run: while "This device" is selected, or
+/// while another hub is selected if the user chose to keep it running.
+pub(crate) fn local_wanted(config: &Config) -> bool {
+    config.connections.iter().any(|connection| connection.local)
+        && (config.active.as_deref() == Some("local") || config.keep_local_hub_running)
+}
 impl Default for Config {
     fn default() -> Self {
         Self {

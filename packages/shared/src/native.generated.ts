@@ -3292,8 +3292,56 @@ export type MomentMediaQuery = {
 /**
  * `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
  */
-variant?: MomentMediaVariant, };
+variant?: MomentMediaVariant,
+/**
+ * Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets`
+ * for callers that cannot send an `Authorization` header.
+ */
+ticket?: string,
+/**
+ * When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
+ */
+download?: boolean,
+/**
+ * Optional safe attachment basename used when `download` is enabled.
+ */
+filename?: string, };
 export type MomentMediaVariant = "thumb" | "full";
+export type ContentRepresentation = "original" | "preview";
+export type NativeMediaTicketRequest = { "kind": "asset",
+/**
+ * Media asset identifier from `/media` or `/media/lookup`.
+ */
+assetId: string,
+/**
+ * Which representation to serve (`original` or `preview`). Defaults to `original`.
+ */
+representation?: ContentRepresentation, } | { "kind": "moment",
+/**
+ * Decimal Moments post identifier.
+ */
+postId: string,
+/**
+ * Zero-based media item index (`0..64`).
+ */
+index: number,
+/**
+ * Which variant to serve (`full` or `thumb`). Defaults to `full`.
+ */
+variant?: MomentMediaVariant, };
+export type NativeMediaTicket = {
+/**
+ * 64-character lowercase hexadecimal ticket passed in `?ticket=`.
+ */
+ticket: string,
+/**
+ * Relative content URL path including `?ticket=<ticket>` and variant or representation.
+ */
+url: string,
+/**
+ * RFC 3339 UTC timestamp when this ticket expires.
+ */
+expiresAt: string, };
 export type StorageCount = {
 /**
  * Table name or runtime key family prefix.

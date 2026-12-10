@@ -46,7 +46,7 @@ pub(crate) struct MomentsMemory {
 }
 
 #[derive(Default, Clone)]
-struct AccountMoments {
+pub(crate) struct AccountMoments {
     feed_md5: String,
     session: Vec<u8>,
     albums: BTreeMap<String, String>,
@@ -58,6 +58,10 @@ struct AccountMoments {
     /// The Moments CDN routes video downloads use, for the session they
     /// were read in.
     download_routes: Option<DownloadRoutes>,
+    /// Resolved Channels video playback sources kept briefly in memory for
+    /// Range streaming; cleared when the account signs out, stops or resets.
+    pub(crate) channels_sources:
+        BTreeMap<u64, crate::moments_media::channels::CachedChannelsSource>,
 }
 
 /// `getcdndns` routes kept for downloads: reused for [`ROUTES_FOR`] within
@@ -274,6 +278,17 @@ impl Core {
                 entry.ends.clear();
             }
         }
+    }
+
+    pub(crate) fn with_moments_account<R>(
+        &self,
+        account: &str,
+        f: impl FnOnce(&mut AccountMoments) -> R,
+    ) -> Option<R> {
+        self.moments
+            .lock()
+            .ok()
+            .map(|mut memory| f(memory.accounts.entry(account.to_owned()).or_default()))
     }
 
     /// Forget the account's Moments hashes, session and list ends.

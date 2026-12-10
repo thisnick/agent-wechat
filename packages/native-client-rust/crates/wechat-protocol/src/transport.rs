@@ -458,6 +458,19 @@ pub trait HttpBodySink: MaybeSend {
     fn chunk(&mut self, bytes: &[u8]) -> Result<()>;
 }
 
+/// Asynchronously receives an HTTP response streamed by
+/// [`HttpTransport::send_streaming_async`], applying backpressure between pieces.
+pub trait AsyncHttpBodySink: MaybeSend {
+    /// Inspect the status and headers before any body bytes arrive. An error
+    /// stops the transfer and is returned to the caller unchanged.
+    fn head<'a>(&'a mut self, head: &'a HttpResponseHead) -> TransportFuture<'a, Result<()>>;
+
+    /// Accept the next piece of the body, in order. Never called with an
+    /// empty slice. An error stops the transfer and is returned to the caller
+    /// unchanged.
+    fn chunk<'a>(&'a mut self, bytes: &'a [u8]) -> TransportFuture<'a, Result<()>>;
+}
+
 /// Asynchronous HTTP request/response transport.
 ///
 /// Implementations must disable automatic redirects and honor
@@ -500,6 +513,30 @@ pub trait HttpTransport: MaybeSend + MaybeSync {
             Ok(head)
         })
     }
+    /// Execute a request like [`Self::send_streaming`], awaiting `sink` after
+    /// each piece so a slow consumer applies backpressure to the network read.
+    ///
+    /// The default implementation buffers the response with [`Self::send`] and
+    /// delivers the body in one piece; transports that can stream asynchronously
+    /// should override it.
+    fn send_streaming_async<'a>(
+        &'a self,
+        request: HttpRequest,
+        sink: &'a mut dyn AsyncHttpBodySink,
+    ) -> TransportFuture<'a, Result<HttpResponseHead>> {
+        Box::pin(async move {
+            let response = self.send(request).await?;
+            let head = HttpResponseHead {
+                status: response.status,
+                headers: response.headers,
+            };
+            sink.head(&head).await?;
+            if !response.body.is_empty() {
+                sink.chunk(&response.body).await?;
+            }
+            Ok(head)
+        })
+    }
 }
 
 impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
@@ -513,6 +550,14 @@ impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
         sink: &'a mut dyn HttpBodySink,
     ) -> TransportFuture<'a, Result<HttpResponseHead>> {
         (**self).send_streaming(request, sink)
+    }
+
+    fn send_streaming_async<'a>(
+        &'a self,
+        request: HttpRequest,
+        sink: &'a mut dyn AsyncHttpBodySink,
+    ) -> TransportFuture<'a, Result<HttpResponseHead>> {
+        (**self).send_streaming_async(request, sink)
     }
 }
 

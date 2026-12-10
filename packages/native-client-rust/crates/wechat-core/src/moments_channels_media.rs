@@ -1,6 +1,10 @@
 //! On-demand cover and video serving for Moments Channels posts (`ContentObject`
 //! types 28 and 36). Neither path writes unknown files into the official
 //! `cache/Sns/` directory.
+#[path = "moments_channels_stream.rs"]
+pub(crate) mod stream;
+pub(crate) use stream::CachedChannelsSource;
+
 use crate::account_network::AccountNetworkPermit;
 use crate::Core;
 use anyhow::{bail, ensure, Context, Result};
@@ -8,6 +12,7 @@ use std::sync::Arc;
 use wechat_error::codes;
 use wechat_profile::{MomentChannelsVideo, MomentMediaVariant};
 use wechat_protocol::moments::{SnsMediaKind, SnsMediaSource};
+use wechat_protocol::CdnHttpStatus;
 
 fn https_cover_url(raw: &str) -> Result<String> {
     let mut url = wechat_protocol::media::validate_link_thumbnail_url(raw)
@@ -40,6 +45,21 @@ fn map_cover_error(error: anyhow::Error) -> anyhow::Error {
 fn map_channels_video_error(error: anyhow::Error) -> anyhow::Error {
     if codes::CHANNELS_MEDIA_TOO_LARGE.is_in(&error) {
         return error.context(codes::MOMENTS_MEDIA_TOO_LARGE);
+    }
+    map_channels_common_error(error)
+}
+
+pub(super) fn map_channels_common_error(error: anyhow::Error) -> anyhow::Error {
+    if codes::CHANNELS_POST_UNAVAILABLE.is_in(&error)
+        || codes::CHANNELS_UNSUPPORTED_MEDIA.is_in(&error)
+        || CdnHttpStatus::find(&error).is_some_and(|s| matches!(s.status, 404 | 410))
+    {
+        return error.context(codes::MOMENT_MEDIA_UNAVAILABLE);
+    }
+    if codes::CHANNELS_DOWNLOAD_FAILED.is_in(&error)
+        || codes::CHANNELS_RANGE_NOT_SATISFIABLE.is_in(&error)
+    {
+        return error.context(codes::MOMENTS_MEDIA_DOWNLOAD_FAILED);
     }
     if crate::authentication_required(&error) || wechat_error::ErrorCode::of(&error).is_some() {
         return error;
@@ -92,7 +112,7 @@ fn inspect_channels_video(
 }
 
 impl Core {
-    fn check_moments_upstream(&self) -> Result<()> {
+    pub(super) fn check_moments_upstream(&self) -> Result<()> {
         if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
             ensure!(
                 self.upstream.answers_moments(),
@@ -104,15 +124,11 @@ impl Core {
         Ok(())
     }
 
-    /// Serve index 0 of a Channels Moments post (`ContentObject` types 28 and 36)
-    /// when `post.media` is empty: its verified cover image for `thumb`, or its
-    /// decoded MP4 video for full when the post describes one retrievable video.
-    pub(super) async fn moment_channels_media(
+    pub(super) async fn read_moment_channels_post(
         self: &Arc<Self>,
         account: &str,
         id: u64,
-        thumb: bool,
-    ) -> Result<wechat_profile::CachedBytes> {
+    ) -> Result<wechat_profile::MomentChannelsPost> {
         let a = account.to_owned();
         let channels = self
             .read(account, move |core| {
@@ -124,9 +140,19 @@ impl Core {
                     .map(|(_, post)| post))
             })
             .await?;
-        let Some(channels) = channels else {
-            bail!(codes::MOMENT_MEDIA_UNAVAILABLE);
-        };
+        channels.context(codes::MOMENT_MEDIA_UNAVAILABLE)
+    }
+
+    /// Serve index 0 of a Channels Moments post (`ContentObject` types 28 and 36)
+    /// when `post.media` is empty: its verified cover image for `thumb`, or its
+    /// decoded MP4 video for full when the post describes one retrievable video.
+    pub(super) async fn moment_channels_media(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+        thumb: bool,
+    ) -> Result<wechat_profile::CachedBytes> {
+        let channels = self.read_moment_channels_post(account, id).await?;
         if thumb {
             self.moment_channels_cover(account, &channels.cover_url)
                 .await
@@ -138,7 +164,7 @@ impl Core {
         }
     }
 
-    async fn moment_channels_cover(
+    pub(super) async fn moment_channels_cover(
         self: &Arc<Self>,
         account: &str,
         raw_url: &str,
@@ -182,7 +208,7 @@ impl Core {
         .await
     }
 
-    async fn moment_channels_video(
+    pub(super) async fn moment_channels_video(
         self: &Arc<Self>,
         account: &str,
         video: MomentChannelsVideo,

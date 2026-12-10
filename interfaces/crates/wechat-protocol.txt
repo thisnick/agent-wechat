@@ -1203,6 +1203,12 @@ field wechat_protocol::media::ChannelsDownloadFacts::encoded_box | core::option:
 field wechat_protocol::media::ChannelsDownloadFacts::received_bytes | u64 | Bytes actually received.
 field wechat_protocol::media::ChannelsDownloadFailure::check | &'static str | `empty`, `length` (fewer or more bytes than `Content-Length`) or `container`.
 field wechat_protocol::media::ChannelsDownloadFailure::facts | wechat_protocol::media::channels_video::ChannelsDownloadFacts | What the CDN delivered.
+field wechat_protocol::media::ChannelsRangeHead::content_length | core::option::Option<u64> | Declared byte length of this response body, when reported by the CDN.
+field wechat_protocol::media::ChannelsRangeHead::content_type | alloc::string::String | Canonical media type of the response (for example `video/mp4`).
+field wechat_protocol::media::ChannelsRangeHead::end | core::option::Option<u64> | Inclusive last absolute byte offset delivered by this stream, when known.
+field wechat_protocol::media::ChannelsRangeHead::start | u64 | First absolute byte offset delivered by this stream.
+field wechat_protocol::media::ChannelsRangeHead::status | u16 | HTTP status returned by the Channels CDN (`200` or `206`).
+field wechat_protocol::media::ChannelsRangeHead::total_bytes | core::option::Option<u64> | Total length of the complete video object, when reported by the CDN.
 field wechat_protocol::media::ChannelsVideo::bytes | alloc::vec::Vec<u8> | Decoded MP4 bytes.
 field wechat_protocol::media::ChannelsVideo::facts | wechat_protocol::media::channels_video::ChannelsDownloadFacts | Sizes, media type and box types observed during the download.
 field wechat_protocol::media::DownloadReceipt::advertised_size_matches | core::option::Option<bool> | Whether the plaintext length matched the advertised size, when one was advertised.
@@ -2557,6 +2563,8 @@ fn wechat_protocol::media::CdnClient::upload_video_original_with_progress_async 
 fn wechat_protocol::media::CdnClient::upload_video_with_progress_async | async fn(&self, p: &wechat_protocol::media::PreparedVideoUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedVideo> | Asynchronously upload a video's prepared copies while reporting cumulative encrypted bytes sent.
 fn wechat_protocol::media::CdnClient::upload_with_progress_async | async fn(&self, prepared: &wechat_protocol::media::PreparedUpload, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::UploadedMedia> | Asynchronously upload one prepared in-memory media object while reporting cumulative encrypted bytes sent before each chunk.
 fn wechat_protocol::media::CdnConfig::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
+fn wechat_protocol::media::ChannelsRangeSink::chunk | required fn<'a>(&'a mut self, bytes: alloc::vec::Vec<u8>) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Receive the next decoded chunk of video bytes in stream order.
+fn wechat_protocol::media::ChannelsRangeSink::head | required fn<'a>(&'a mut self, head: wechat_protocol::media::channels_video::ChannelsRangeHead) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Receive verified response metadata before any decoded body chunks arrive.
 fn wechat_protocol::media::DownloadedMedia::into_parts | fn(self) -> (alloc::vec::Vec<u8>, wechat_protocol::media::DownloadReceipt) | The bytes and the receipt describing them.
 fn wechat_protocol::media::FileUploadSource::new | fn(file: std::fs::File, length: u64) -> anyhow::Result<Self> | Read from `file`, which must currently be `length` bytes long. A read past `length`, or one that finds the file shorter, fails with `Upload source changed`.
 fn wechat_protocol::media::LargeFileDownloadControl::field_name | const fn(self) -> &'static str | MISSING DOC
@@ -2588,6 +2596,7 @@ fn wechat_protocol::media::fetch_sticker_original_async | async fn(url: &str, ex
 fn wechat_protocol::media::fetch_tp_media_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<wechat_protocol::media::DownloadedMedia> | Asynchronously download and decrypt an Enterprise WeChat media object into memory using a pluggable [`HttpTransport`] and [`Clock`].
 fn wechat_protocol::media::fetch_tp_media_to_async | async fn(descriptor: &wechat_protocol::media::tp_media::TpMediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Asynchronously download and decrypt an Enterprise WeChat media object directly into `sink`, verifying range framing, PKCS#7 padding, size limits, and any advertised length or MD5 digest. Until this returns `Ok`, bytes written to `sink` are unverified and must be discarded on error.
 fn wechat_protocol::media::pack_cdn | fn(fields: &wechat_protocol::media::CdnFields) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::media::stream_channels_video_range_async | async fn(media: &wechat_protocol::client::channels::ChannelsMedia, range: core::option::Option<(u64, core::option::Option<u64>)>, http: &dyn wechat_protocol::transport::HttpTransport, sink: &mut impl wechat_protocol::media::channels_video::ChannelsRangeSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::channels_video::ChannelsDownloadFacts> | Stream one Channels video (or a byte range of it) without buffering the full object in memory.
 fn wechat_protocol::media::unpack_cdn | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::media::CdnFields> | MISSING DOC
 fn wechat_protocol::media::validate_avatar_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_link_thumbnail_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
@@ -2784,6 +2793,8 @@ fn wechat_protocol::sticker_upload::sticker_upload_request | fn(source: &[u8], o
 fn wechat_protocol::transport::AsyncByteStream::close | required fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Best-effort prompt teardown of the underlying stream.
 fn wechat_protocol::transport::AsyncByteStream::read | required fn<'a>(&'a mut self, buf: &'a mut [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::ReadOutcome>> | Read at least one byte (up to `buf.len()`) before `timeout` elapses.
 fn wechat_protocol::transport::AsyncByteStream::write_all | required fn<'a>(&'a mut self, buf: &'a [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Write every byte in `buf` before `timeout` elapses.
+fn wechat_protocol::transport::AsyncHttpBodySink::chunk | required fn<'a>(&'a mut self, bytes: &'a [u8]) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Accept the next piece of the body, in order. Never called with an empty slice. An error stops the transfer and is returned to the caller unchanged.
+fn wechat_protocol::transport::AsyncHttpBodySink::head | required fn<'a>(&'a mut self, head: &'a wechat_protocol::transport::HttpResponseHead) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Inspect the status and headers before any body bytes arrive. An error stops the transfer and is returned to the caller unchanged.
 fn wechat_protocol::transport::Clock::monotonic_ms | required fn(&self) -> u64 | Monotonic elapsed milliseconds from an arbitrary fixed epoch. Return values must never decrease.
 fn wechat_protocol::transport::Clock::sleep | provided fn<'a>(&'a self, _duration: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, ()> | Asynchronously wait for `duration`.
 fn wechat_protocol::transport::Clock::unix_time_ms | required fn(&self) -> anyhow::Result<u64> | Current Unix timestamp in milliseconds since `1970-01-01T00:00:00Z`.
@@ -2797,6 +2808,7 @@ fn wechat_protocol::transport::HttpResponseHead::header | fn(&self, name: &str) 
 fn wechat_protocol::transport::HttpResponseHead::header_values | fn(&self, name: &str) -> alloc::vec::Vec<&str> | Return all header values matching `name` (ASCII case-insensitive), in wire order.
 fn wechat_protocol::transport::HttpTransport::send | required fn<'a>(&'a self, request: wechat_protocol::transport::HttpRequest) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::HttpResponse>> | Execute a single bounded HTTP request without automatic redirects.
 fn wechat_protocol::transport::HttpTransport::send_streaming | provided fn<'a>(&'a self, request: wechat_protocol::transport::HttpRequest, sink: &'a mut dyn wechat_protocol::transport::HttpBodySink) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::HttpResponseHead>> | Execute a request like [`Self::send`], delivering the head and then the body in pieces to `sink` as they arrive, so a caller can report progress or stop a long download early. The whole body is still bounded by `request.max_response_bytes` and `request.timeout`.
+fn wechat_protocol::transport::HttpTransport::send_streaming_async | provided fn<'a>(&'a self, request: wechat_protocol::transport::HttpRequest, sink: &'a mut dyn wechat_protocol::transport::AsyncHttpBodySink) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::HttpResponseHead>> | Execute a request like [`Self::send_streaming`], awaiting `sink` after each piece so a slow consumer applies backpressure to the network read.
 fn wechat_protocol::transport::NativeHttpTransport::new | fn(policy: wechat_protocol::transport::native::DestinationPolicy) -> anyhow::Result<Self> | Construct a transport that connects according to `policy`.
 fn wechat_protocol::transport::NativeHttpTransport::policy | fn(&self) -> wechat_protocol::transport::native::DestinationPolicy | The destination policy this transport enforces.
 fn wechat_protocol::transport::ProtocolTransport::from_streams | fn(streams: alloc::sync::Arc<dyn wechat_protocol::transport::StreamTransport>, clock: alloc::sync::Arc<dyn wechat_protocol::transport::Clock>) -> Self | Construct a transport bundle backed solely by a [`StreamTransport`] and [`Clock`], routing short-link HTTP exchanges through [`HttpOverStream`].
@@ -3038,6 +3050,7 @@ impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFailure | impl | -
+impl core::clone::Clone for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::clone::Clone for wechat_protocol::media::DownloadReceipt | impl | -
 impl core::clone::Clone for wechat_protocol::media::FileUploadSource | impl | -
 impl core::clone::Clone for wechat_protocol::media::LargeCdnRoute | impl | -
@@ -3303,6 +3316,7 @@ impl core::cmp::Eq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::Eq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::cmp::Eq for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeFileDownloadControl | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeFileDownloadError | impl | -
@@ -3520,6 +3534,7 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | imp
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::cmp::PartialEq for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeFileDownloadError | impl | -
@@ -3837,6 +3852,7 @@ impl core::fmt::Debug for wechat_protocol::location::StaticLocation | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFailure | impl | -
+impl core::fmt::Debug for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsVideo | impl | -
 impl core::fmt::Debug for wechat_protocol::media::DownloadReceipt | impl | -
 impl core::fmt::Debug for wechat_protocol::media::FileUploadSource | impl | -
@@ -4174,6 +4190,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordRefer
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::location::StaticLocation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsRangeHead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeFileDownloadError | impl | -
@@ -4853,6 +4870,7 @@ struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DO
 struct wechat_protocol::media::CdnLocation | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::ChannelsDownloadFacts | struct { public fields } | What the CDN delivered, kept for checks and failure diagnostics. Holds no address, token or key.
 struct wechat_protocol::media::ChannelsDownloadFailure | struct { public fields } | A downloaded video failed a check. Its message is the stable code `channels_integrity_failed`; `check` names which check and `facts` say what arrived.
+struct wechat_protocol::media::ChannelsRangeHead | struct { public fields } | Metadata parsed from a streaming Channels video response before decoded body bytes are delivered.
 struct wechat_protocol::media::ChannelsVideo | struct { public fields } | A downloaded Channels video: the decoded bytes and what the CDN delivered.
 struct wechat_protocol::media::DownloadReceipt | struct { public fields } | What a download into a writer verified: everything [`DownloadedMedia`] reports except the bytes, which went to the writer.
 struct wechat_protocol::media::DownloadedMedia | struct { public fields } | MISSING DOC
@@ -4980,7 +4998,9 @@ struct wechat_protocol::wire::VoiceChunk | struct { public fields } | MISSING DO
 trait wechat_protocol::AccountPersistence | #[cfg(not(target_arch = \"wasm32\"))] trait: core::marker::Send + core::marker::Sync | Persist an accepted account update before it becomes visible to other client operations. Implementations store data only: they must not call back into the client, perform network operations, or implement authentication/retry policy. A failed write leaves in-memory state unchanged and never retries a request.
 trait wechat_protocol::media::AsyncDownloadSink | trait: wechat_protocol::transport::MaybeSend | Asynchronous byte sink for streaming decrypted CDN and Enterprise WeChat media downloads (for example a browser `FileSystemWritableFileStream`, OPFS writable handle, or `tokio::fs::File`) without buffering the whole object in memory.
 trait wechat_protocol::media::AsyncUploadSource | trait: wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync | Random-access asynchronous byte source for streaming encrypted CDN uploads (for example a browser File System Access `File` slice, OPFS handle, or custom object reader) without buffering the whole file in memory.
+trait wechat_protocol::media::ChannelsRangeSink | trait: wechat_protocol::transport::MaybeSend | Streaming consumer for [`stream_channels_video_range_async`].
 trait wechat_protocol::transport::AsyncByteStream | trait: wechat_protocol::transport::MaybeSend | Bidirectional ordered byte stream for MMTLS long-link sessions and plaintext HTTP/1.1-over-TCP exchanges.
+trait wechat_protocol::transport::AsyncHttpBodySink | trait: wechat_protocol::transport::MaybeSend | Asynchronously receives an HTTP response streamed by [`HttpTransport::send_streaming_async`], applying backpressure between pieces.
 trait wechat_protocol::transport::Clock | trait: wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync | Monotonic and wall-clock time source for deadlines, short-link ticket lifetimes, and wire timestamps.
 trait wechat_protocol::transport::HttpBodySink | trait: wechat_protocol::transport::MaybeSend | Receives an HTTP response streamed by [`HttpTransport::send_streaming`].
 trait wechat_protocol::transport::HttpTransport | trait: wechat_protocol::transport::MaybeSend + wechat_protocol::transport::MaybeSync | Asynchronous HTTP request/response transport.

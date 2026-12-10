@@ -120,10 +120,28 @@ pub(crate) struct MomentMediaQuery {
     /// `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
     #[ts(optional)]
     variant: Option<MomentMediaVariant>,
+    /// Short-lived multi-use stream ticket from `POST /v1/accounts/{a}/media-tickets`
+    /// for callers that cannot send an `Authorization` header.
+    #[serde(default)]
+    #[ts(optional)]
+    ticket: Option<String>,
+    /// When true or `1`, respond with `Content-Disposition: attachment` for saving to disk.
+    #[serde(
+        default,
+        deserialize_with = "crate::media_tickets::deserialize_optional_query_bool"
+    )]
+    #[ts(optional)]
+    download: Option<bool>,
+    /// Optional safe attachment basename used when `download` is enabled.
+    #[serde(default)]
+    #[ts(optional)]
+    filename: Option<String>,
 }
 
 /// A post media file.
-#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema, PartialEq, Eq,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MomentMediaVariant {
     /// The thumbnail.
@@ -210,30 +228,197 @@ async fn remove(
 async fn content(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
+    method: axum::http::Method,
+    headers: HeaderMap,
     Path((a, id, index)): Path<(String, String, String)>,
     Query(q): Query<MomentMediaQuery>,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "media")?;
+    let _ = &q.ticket;
+    if let Some(filename) = q.filename.as_deref() {
+        crate::media_tickets::validate_download_filename(filename)?;
+    }
     let index: usize = index
         .parse()
         .ok()
         .filter(|i| *i < 64)
         .ok_or_else(|| anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST))?;
     let thumb = q.variant == Some(MomentMediaVariant::Thumb);
-    let media = app
+    let header_str = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let range_request = wechat_core::MomentMediaRangeRequest {
+        range: header_str("range"),
+        if_range: header_str("if-range"),
+        if_none_match: header_str("if-none-match"),
+        head_only: method == axum::http::Method::HEAD,
+    };
+    let stream = app
         .core
-        .moment_media(&a, &id, index, thumb)
+        .moment_media_stream(&a, &id, index, thumb, range_request)
         .await
         .map_err(logged("media"))?;
-    Ok((
-        [
-            ("content-type", media.media_type),
-            ("cache-control", "private, no-store".into()),
-            ("etag", format!("\"{}\"", media.sha256)),
-        ],
-        media.bytes,
-    )
-        .into_response())
+    let prefix = format!("moment-{id}-{index}");
+    match stream {
+        wechat_core::MomentMediaStream::Bytes(media) => {
+            let disposition = crate::media_tickets::download_disposition(
+                q.download,
+                q.filename.as_deref(),
+                &prefix,
+                &media.media_type,
+            )?;
+            moment_bytes_response(
+                media,
+                &headers,
+                method == axum::http::Method::HEAD,
+                disposition.as_deref(),
+            )
+        }
+        wechat_core::MomentMediaStream::Stream(body) => {
+            let disposition = crate::media_tickets::download_disposition(
+                q.download,
+                q.filename.as_deref(),
+                &prefix,
+                &body.content_type,
+            )?;
+            moment_stream_response(body, disposition.as_deref())
+        }
+        wechat_core::MomentMediaStream::NotModified { etag } => Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header("cache-control", "private, no-store")
+            .header("accept-ranges", "bytes")
+            .header("etag", etag)
+            .body(axum::body::Body::empty())
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")),
+        wechat_core::MomentMediaStream::RangeNotSatisfiable { total_bytes, etag } => {
+            Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header("cache-control", "private, no-store")
+                .header("accept-ranges", "bytes")
+                .header("etag", etag)
+                .header("content-range", format!("bytes */{total_bytes}"))
+                .body(axum::body::Body::empty())
+                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+        }
+    }
+}
+
+fn moment_bytes_response(
+    media: wechat_profile::CachedBytes,
+    headers: &HeaderMap,
+    head_only: bool,
+    disposition: Option<&str>,
+) -> ApiResult<Response> {
+    let bytes = axum::body::Bytes::from(media.bytes);
+    let total = bytes.len();
+    let etag = format!("\"{}\"", media.sha256);
+    let mut response = Response::builder()
+        .header("cache-control", "private, no-store")
+        .header("accept-ranges", "bytes")
+        .header("etag", &etag);
+    if headers
+        .get("if-none-match")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| wechat_core::etag_matches(v, &etag))
+    {
+        return response
+            .status(StatusCode::NOT_MODIFIED)
+            .body(axum::body::Body::empty())
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"));
+    }
+    let range = headers.get("range").filter(|_| {
+        headers
+            .get("if-range")
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|v| v.trim() == etag)
+    });
+    let (status, len, body) = if let Some(value) = range {
+        let selected = value
+            .to_str()
+            .ok()
+            .and_then(|r| wechat_core::parse_byte_range_u64(r, total as u64));
+        let Some((start, end)) = selected else {
+            return response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header("content-range", format!("bytes */{total}"))
+                .body(axum::body::Body::empty())
+                .map_err(|_| {
+                    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response")
+                });
+        };
+        response = response.header("content-range", format!("bytes {start}-{end}/{total}"));
+        let slice_len = (end - start + 1) as usize;
+        let payload = if head_only {
+            axum::body::Body::empty()
+        } else {
+            axum::body::Body::from(bytes.slice(start as usize..=end as usize))
+        };
+        (StatusCode::PARTIAL_CONTENT, slice_len, payload)
+    } else {
+        let payload = if head_only {
+            axum::body::Body::empty()
+        } else {
+            axum::body::Body::from(bytes)
+        };
+        (StatusCode::OK, total, payload)
+    };
+    if let Some(disposition) = disposition {
+        response = response
+            .header("x-content-type-options", "nosniff")
+            .header("content-disposition", disposition);
+    }
+    response
+        .header("content-type", media.media_type)
+        .header("content-length", len)
+        .status(status)
+        .body(body)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
+}
+
+fn moment_stream_response(
+    stream: wechat_core::MomentStreamBody,
+    disposition: Option<&str>,
+) -> ApiResult<Response> {
+    let mut response = Response::builder()
+        .header("cache-control", "private, no-store")
+        .header("accept-ranges", "bytes")
+        .header("etag", stream.etag)
+        .header("content-type", stream.content_type);
+    let status = match stream.range {
+        Some((start, end)) => {
+            let total = stream
+                .byte_length
+                .map_or_else(|| "*".to_owned(), |n| n.to_string());
+            response = response
+                .header("content-range", format!("bytes {start}-{end}/{total}"))
+                .header("content-length", end - start + 1);
+            StatusCode::PARTIAL_CONTENT
+        }
+        None => {
+            if let Some(total) = stream.byte_length {
+                response = response.header("content-length", total);
+            }
+            StatusCode::OK
+        }
+    };
+    if let Some(disposition) = disposition {
+        response = response
+            .header("x-content-type-options", "nosniff")
+            .header("content-disposition", disposition);
+    }
+    let mut rx = stream.rx;
+    let body = axum::body::Body::from_stream(async_stream::stream! {
+        while let Some(piece) = rx.recv().await {
+            yield piece.map(axum::body::Bytes::from);
+        }
+    });
+    response
+        .status(status)
+        .body(body)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
 }
 
 /// Which page of Moments notices to list.
