@@ -130,16 +130,13 @@ impl Core {
     ) -> Result<bool> {
         let options = self.write_options(account, receipt)?;
         let (location, keys) = self.profile_location_keys(account)?;
-        let applied = match wechat_profile::apply_moment_notices_read(
-            &location,
-            &keys,
-            read.up_to,
-            &options,
-        ) {
-            Ok(applied) => applied,
-            Err(error) if sns_read_control_refused(&error) => return Ok(false),
-            Err(error) => return Err(error.into()),
-        };
+        let applied =
+            match wechat_profile::apply_moment_notices_read(&location, &keys, read.up_to, &options)
+            {
+                Ok(applied) => applied,
+                Err(error) if sns_read_control_refused(&error) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
         self.store.append_event_once_and_put(
             account,
             &format!("remote-moment-notices-read:{receipt}"),
