@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
         "nextCursor": "fixture-next-message",
     }
     # A full MediaAsset contract object, as the daemon returns it (wechat-core media_types.rs).
-    def asset(name):return {"id":name,"accountId":"a","messageId":"m","kind":"image","state":"available","variant":name,"actualVariant":name,"contentType":"image/jpeg","sha256":hashlib.sha256(content[name]).hexdigest(),"byteLength":len(content[name]),"filename":None,"expiresAt":None,"reason":None,"retryable":False,"jobId":None}
+    def asset(name):return {"id":name,"accountId":"a","messageId":"m","kind":"image","state":"available","variant":name,"actualVariant":name,"contentType":"image/jpeg","sha256":hashlib.sha256(content[name]).hexdigest(),"byteLength":len(content[name]),"filename":None,"expiresAt":None,"reason":None,"retryable":False,"jobId":None,"contentUrl":None,"animationFrames":None,"officialWriteback":"unsupported"}
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def reply(self,value,status=200,kind="application/json"):
