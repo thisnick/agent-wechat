@@ -14,6 +14,7 @@ import {
   type FavoriteUsage,
 } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
+import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { readableError } from "../session.ts";
 import { apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
 import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, removeFavoriteDetail } from "./favorites-state.ts";
@@ -55,6 +56,7 @@ export type FavoritesState = {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  loadMoreError: string | null;
   securityCheckRequired: boolean;
   filter: FavoriteFilterId;
   selectedTagId: number | null;
@@ -99,6 +101,7 @@ export function useFavorites({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [securityCheckRequired, setSecurityCheckRequired] = useState(false);
   const [filter, setFilter] = useState<FavoriteFilterId>("all");
   const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
@@ -110,6 +113,7 @@ export function useFavorites({
 
   const generationRef = useRef(0);
   const listRequestRef = useRef(0);
+  const loadingMoreRef = useRef(false);
   const loadedPagesRef = useRef(1);
   const tagsRequestRef = useRef(0);
   const detailRequestsRef = useRef(new DetailRequestTracker());
@@ -141,6 +145,7 @@ export function useFavorites({
   const resetAll = useCallback(() => {
     generationRef.current += 1;
     listRequestRef.current += 1;
+    loadingMoreRef.current = false;
     loadedPagesRef.current = 1;
     tagsRequestRef.current += 1;
     detailRequestsRef.current.reset();
@@ -153,6 +158,7 @@ export function useFavorites({
     setLoading(false);
     setLoadingMore(false);
     setError(null);
+    setLoadMoreError(null);
     setSecurityCheckRequired(false);
     setFilter("all");
     setSelectedTagId(null);
@@ -191,11 +197,14 @@ export function useFavorites({
   const fetchList = useCallback(
     async (targetAccount: string, generation: number, targetFilter: FavoriteFilterId, targetTagId: number | null, silent = false) => {
       const request = ++listRequestRef.current;
+      loadingMoreRef.current = false;
       const pagesToFetch = silent ? loadedPagesRef.current : 1;
       if (!silent) {
         loadedPagesRef.current = 1;
         setLoading(true);
+        setLoadingMore(false);
         setError(null);
+        setLoadMoreError(null);
       }
       try {
         const result = await fetchFavoritePages(session.client, targetAccount, {
@@ -322,15 +331,18 @@ export function useFavorites({
   }, [account, active, session, fetchList, fetchTags, fetchDetail, resetAll]);
 
   const loadMore = useCallback(async () => {
-    if (!account || !nextCursor || loadingMore || loading) return;
+    if (!account || !nextCursor || loadingMore || loading || loadingMoreRef.current) return;
     const generation = generationRef.current;
     const request = listRequestRef.current;
+    const cursor = nextCursor;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
+    setLoadMoreError(null);
     try {
       const page = await session.client.favorites(account, {
         type: apiTypeForFilter(filter),
         tag: selectedTagId ?? undefined,
-        cursor: nextCursor,
+        cursor,
         limit: FAVORITES_PAGE_LIMIT,
       });
       if (generation !== generationRef.current || request !== listRequestRef.current) return;
@@ -340,7 +352,7 @@ export function useFavorites({
         const appended = page.items.filter((item) => !seen.has(item.id));
         return [...current, ...appended];
       });
-      setNextCursor(page.nextCursor);
+      setNextCursor(nextCursorGuard(cursor, page.nextCursor));
       if (page.usage) setUsage(page.usage);
       void prefetchUntitledNotes(
         session.client,
@@ -351,10 +363,13 @@ export function useFavorites({
         mergePrefetchedDetails,
       );
     } catch (err) {
-      if (generation !== generationRef.current) return;
-      setError(readableError(err));
+      if (generation !== generationRef.current || request !== listRequestRef.current) return;
+      setLoadMoreError(readableError(err));
     } finally {
-      if (generation === generationRef.current) setLoadingMore(false);
+      if (generation === generationRef.current && request === listRequestRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
   }, [account, nextCursor, loadingMore, loading, filter, selectedTagId, session.client, mergePrefetchedDetails]);
 
@@ -363,6 +378,7 @@ export function useFavorites({
     usageRetriedRef.current = false;
     setSecurityCheckRequired(false);
     setError(null);
+    setLoadMoreError(null);
     setDetailError(null);
     setNotice(null);
     const generation = generationRef.current;
@@ -559,6 +575,7 @@ export function useFavorites({
     loading,
     loadingMore,
     error,
+    loadMoreError,
     securityCheckRequired,
     filter,
     selectedTagId,

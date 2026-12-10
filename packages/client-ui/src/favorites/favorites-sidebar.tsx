@@ -25,6 +25,7 @@ import type { FavoriteTag, FavoriteType } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import type { LocalHubStatus } from "../desktop.ts";
 import { t } from "../i18n.ts";
+import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import { router } from "../router.ts";
 import type { Account, SessionState } from "../session.ts";
 import { Icon } from "../ui.tsx";
@@ -349,11 +350,16 @@ export function FavoritesSidebar({
               })}
             </div>
           )}
-          {favorites.nextCursor && (
-            <button type="button" className="fav-load-more" disabled={favorites.loadingMore} onClick={() => void favorites.loadMore()}>
-              {favorites.loadingMore ? t("favorites.loadingMore") : t("favorites.loadMore")}
-            </button>
-          )}
+          <InfiniteScrollSentinel
+            hasMore={Boolean(favorites.nextCursor)}
+            cursor={favorites.nextCursor}
+            loading={favorites.loadingMore}
+            error={favorites.loadMoreError}
+            onLoadMore={favorites.loadMore}
+            loadingLabel={t("favorites.loadingMore")}
+            retryLabel={t("favorites.retry")}
+            compact
+          />
         </section>
       </div>
 

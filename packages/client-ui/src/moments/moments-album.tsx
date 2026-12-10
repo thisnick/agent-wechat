@@ -5,6 +5,7 @@ import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import type { Account } from "../session.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
 import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
@@ -211,13 +212,15 @@ export function MomentsAlbum({
             </div>
           )}
 
-          {list.next && (
-            <div className="moments-load-more-wrap">
-              <button type="button" className="moments-load-more" disabled={list.loadingMore} onClick={list.loadMore}>
-                {list.loadingMore ? t("moments.loadingOlder") : t("moments.loadOlder")}
-              </button>
-            </div>
-          )}
+          <InfiniteScrollSentinel
+            hasMore={Boolean(list.next)}
+            cursor={list.next}
+            loading={list.loadingMore}
+            error={list.loadMoreError}
+            onLoadMore={list.loadMore}
+            loadingLabel={t("moments.loadingOlder")}
+            retryLabel={t("moments.retry")}
+          />
 
           {list.notice && (
             <footer className="moments-album-notice" role="note">

@@ -446,29 +446,7 @@
   color: var(--moments-muted);
 }
 
-/* Pagination, banners, empty, error & skeleton states */
-.moments-load-more-wrap {
-  display: flex;
-  justify-content: center;
-  margin-top: 22px;
-}
-
-.moments-load-more {
-  min-height: 38px;
-  padding: 0 20px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--ink);
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.moments-load-more:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
+/* Banners, empty, error & skeleton states */
 .moments-banner-error {
   display: flex;
   align-items: center;

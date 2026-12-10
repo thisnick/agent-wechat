@@ -2,6 +2,7 @@ import { AlertCircle, Camera } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
+import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import { router } from "../router.ts";
 import type { ViewRoute } from "../routes.ts";
 import type { Account, SessionState } from "../session.ts";
@@ -284,13 +285,15 @@ function MomentsFeed({
               </div>
             )}
 
-            {feed.next && (
-              <div className="moments-load-more-wrap">
-                <button type="button" className="moments-load-more" disabled={feed.loadingMore} onClick={feed.loadMore}>
-                  {feed.loadingMore ? t("moments.loadingOlder") : t("moments.loadOlder")}
-                </button>
-              </div>
-            )}
+            <InfiniteScrollSentinel
+              hasMore={Boolean(feed.next)}
+              cursor={feed.next}
+              loading={feed.loadingMore}
+              error={feed.loadMoreError}
+              onLoadMore={feed.loadMore}
+              loadingLabel={t("moments.loadingOlder")}
+              retryLabel={t("moments.retry")}
+            />
           </section>
 
           {wide && (

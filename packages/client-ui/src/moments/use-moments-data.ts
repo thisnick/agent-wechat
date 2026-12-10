@@ -1,6 +1,7 @@
 import { isEventKind, type Moment } from "@agent-wechat/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
+import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { isMomentNotFoundError, momentErrorMessage } from "./moment-errors.ts";
 
 export type MomentsListState = {
@@ -11,6 +12,7 @@ export type MomentsListState = {
   refreshing: boolean;
   loadingMore: boolean;
   error: string;
+  loadMoreError: string;
 };
 
 const EMPTY_LIST: MomentsListState = {
@@ -21,6 +23,7 @@ const EMPTY_LIST: MomentsListState = {
   refreshing: false,
   loadingMore: false,
   error: "",
+  loadMoreError: "",
 };
 
 function mergePosts(existing: readonly Moment[], incoming: readonly Moment[]): Moment[] {
@@ -39,6 +42,8 @@ export function useMomentsList(connection: Connection, account: string, author?:
   const [state, setState] = useState<MomentsListState>(EMPTY_LIST);
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
+  const moreController = useRef<AbortController | null>(null);
+  const loadingMoreRef = useRef(false);
   const itemsRef = useRef<Moment[]>([]);
   itemsRef.current = state.items;
 
@@ -46,13 +51,17 @@ export function useMomentsList(connection: Connection, account: string, author?:
     async (refresh: boolean) => {
       const gen = ++generation.current;
       controller.current?.abort();
+      moreController.current?.abort();
+      loadingMoreRef.current = false;
       const abort = new AbortController();
       controller.current = abort;
       setState((prev) => ({
         ...prev,
         loading: prev.items.length === 0 && !refresh,
         refreshing: refresh || prev.items.length > 0,
+        loadingMore: false,
         error: "",
+        loadMoreError: "",
       }));
       try {
         const page = await connection.session.client.moments(
@@ -72,6 +81,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
           refreshing: false,
           loadingMore: false,
           error: "",
+          loadMoreError: "",
         });
       } catch (error) {
         if (gen !== generation.current || abort.signal.aborted) return;
@@ -92,34 +102,47 @@ export function useMomentsList(connection: Connection, account: string, author?:
     return () => {
       generation.current += 1;
       controller.current?.abort();
+      moreController.current?.abort();
+      loadingMoreRef.current = false;
     };
   }, [loadFirst]);
 
   const loadMore = useCallback(async () => {
-    if (!state.next || state.loadingMore || state.loading) return;
+    if (!state.next || state.loadingMore || state.loading || loadingMoreRef.current) return;
     const gen = generation.current;
     const cursor = state.next;
-    setState((prev) => ({ ...prev, loadingMore: true, error: "" }));
+    loadingMoreRef.current = true;
+    moreController.current?.abort();
+    const abort = new AbortController();
+    moreController.current = abort;
+    setState((prev) => ({ ...prev, loadingMore: true, loadMoreError: "" }));
     try {
-      const page = await connection.session.client.moments(account, {
-        ...(author ? { author } : {}),
-        before: cursor,
-      });
-      if (gen !== generation.current) return;
+      const page = await connection.session.client.moments(
+        account,
+        {
+          ...(author ? { author } : {}),
+          before: cursor,
+        },
+        abort.signal,
+      );
+      if (gen !== generation.current || abort.signal.aborted) return;
       setState((prev) => ({
         ...prev,
         items: mergePosts(prev.items, page.items),
-        next: page.next,
+        next: nextCursorGuard(cursor, page.next),
         notice: page.notice ?? prev.notice,
         loadingMore: false,
+        loadMoreError: "",
       }));
     } catch (error) {
-      if (gen !== generation.current) return;
+      if (gen !== generation.current || abort.signal.aborted) return;
       setState((prev) => ({
         ...prev,
         loadingMore: false,
-        error: momentErrorMessage(error),
+        loadMoreError: momentErrorMessage(error),
       }));
+    } finally {
+      if (gen === generation.current) loadingMoreRef.current = false;
     }
   }, [connection, account, author, state.next, state.loadingMore, state.loading]);
 
@@ -187,7 +210,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
   return {
     ...state,
     refresh: () => void loadFirst(true),
-    loadMore: () => void loadMore(),
+    loadMore,
     updatePost,
     removePost,
     refreshPost,

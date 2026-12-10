@@ -8,6 +8,7 @@ import {
   type NativeWeChatClient,
 } from "@agent-wechat/shared";
 import { t } from "../i18n.ts";
+import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { momentErrorMessage } from "./moment-errors.ts";
 import { momentUnixSeconds } from "./moment-helpers.ts";
 
@@ -35,6 +36,7 @@ export type MomentNoticesState = {
   refreshing: boolean;
   loadingMore: boolean;
   error: string;
+  loadMoreError: string;
   markingRead: boolean;
   markReadError: string;
   remoteSyncWarning: string;
@@ -58,6 +60,7 @@ export const EMPTY_MOMENT_NOTICES_STATE: MomentNoticesState = {
   refreshing: false,
   loadingMore: false,
   error: "",
+  loadMoreError: "",
   markingRead: false,
   markReadError: "",
   remoteSyncWarning: "",
@@ -319,6 +322,7 @@ export class MomentNoticesController {
         refreshing: false,
         loadingMore: false,
         error: "",
+        loadMoreError: "",
       });
     } catch (error) {
       if (this.closed || gen !== this.listGeneration || abort.signal.aborted) return;
@@ -330,6 +334,7 @@ export class MomentNoticesController {
         refreshing: false,
         loadingMore: false,
         error: momentErrorMessage(error),
+        loadMoreError: "",
       });
     }
   }
@@ -355,7 +360,7 @@ export class MomentNoticesController {
     this.moreAbort?.abort();
     const abort = new AbortController();
     this.moreAbort = abort;
-    this.setState({ ...this.state, loadingMore: true, error: "" });
+    this.setState({ ...this.state, loadingMore: true, loadMoreError: "" });
     try {
       const page = await this.client.momentNotices(
         this.account,
@@ -370,15 +375,16 @@ export class MomentNoticesController {
       this.setState({
         ...this.state,
         items: mergeNoticePages(this.state.items, page.items),
-        next: page.next,
+        next: nextCursorGuard(cursor, page.next),
         loadingMore: false,
+        loadMoreError: "",
       });
     } catch (error) {
       if (this.closed || gen !== this.listGeneration || abort.signal.aborted) return;
       this.setState({
         ...this.state,
         loadingMore: false,
-        error: momentErrorMessage(error),
+        loadMoreError: momentErrorMessage(error),
       });
     }
   }

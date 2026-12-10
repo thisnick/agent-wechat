@@ -5,6 +5,7 @@ import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import type { Account } from "../session.ts";
 import { useVisible } from "../visible.tsx";
 import { useMomentComposer } from "./moment-composer-context.tsx";
@@ -268,13 +269,15 @@ export function MomentsNotices({
             </div>
           )}
 
-          {notices.next && (
-            <div className="moments-load-more-wrap">
-              <button type="button" className="moments-load-more" disabled={notices.loadingMore} onClick={() => void notices.loadMore()}>
-                {notices.loadingMore ? t("moments.loadingOlder") : t("moments.noticesLoadOlder")}
-              </button>
-            </div>
-          )}
+          <InfiniteScrollSentinel
+            hasMore={Boolean(notices.next)}
+            cursor={notices.next}
+            loading={notices.loadingMore}
+            error={notices.loadMoreError}
+            onLoadMore={notices.loadMore}
+            loadingLabel={t("moments.loadingOlder")}
+            retryLabel={t("moments.retry")}
+          />
         </div>
       </div>
     </div>

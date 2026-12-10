@@ -432,6 +432,7 @@ export const momentsScenes = [
       await expect(liveCard.getByText("Studio Acoustic")).toBeVisible();
       await expect(liveCard.getByText("Late-night studio session & Q&A")).toBeVisible();
       await expect(liveCard.getByText("Channels Live")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Load older posts" })).toHaveCount(0);
     },
     actions: async ({ page, expect, world }) => {
       const videoPost = page.locator(`[data-moment-id="${world.channelsVideoPost}"]`);
@@ -529,6 +530,112 @@ export const momentsScenes = [
       await expect(img).toBeVisible();
       await expect(img).toHaveJSProperty("complete", true);
       await assertCenteredBelowHeader(lightbox, img, expect);
+    },
+  },
+  {
+    name: "moments-infinite-scroll",
+    route: "moments",
+    coveredBy: "moments-feed",
+    description:
+      "Infinite scroll replaces manual load-more: sentinel auto-loads page 2 with loading row, shows inline retry on failure, appends cleanly keeping scroll stable, and stops when next is null.",
+    viewports: ["desktop"],
+    setup: momentsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    prepare: async ({ page }) => {
+      let page2Attempts = 0;
+      let releaseFirstAttempt = null;
+      const firstAttemptStarted = new Promise((resolve) => {
+        page._infiniteScrollFirstStarted = resolve;
+      });
+      page._infiniteScrollFirstAttemptStarted = firstAttemptStarted;
+      page._releaseInfiniteScrollFirstAttempt = () => releaseFirstAttempt?.();
+      page._getPage2Attempts = () => page2Attempts;
+
+      await page.route("**/v1/accounts/*/moments*", async (route) => {
+        const url = new URL(route.request().url());
+        if (!url.pathname.endsWith("/moments") || url.searchParams.has("author")) {
+          await route.continue();
+          return;
+        }
+        const before = url.searchParams.get("before");
+        if (!before) {
+          const response = await route.fetch();
+          const json = await response.json();
+          await route.fulfill({
+            response,
+            contentType: "application/json",
+            body: JSON.stringify({ ...json, next: "sim-page-2-cursor" }),
+          });
+          return;
+        }
+        page2Attempts += 1;
+        if (page2Attempts === 1) {
+          page._infiniteScrollFirstStarted?.();
+          await new Promise((resolve) => {
+            releaseFirstAttempt = resolve;
+          });
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ error: { code: "service_unavailable", message: "Feed temporarily unavailable" } }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [
+              {
+                id: "sim-older-page-2-post",
+                accountId: ACCOUNT.id,
+                author: "sim_mei",
+                authorName: "Mei Chen",
+                createdAt: "1699900000",
+                kind: "text",
+                text: "Older ridge hike loaded automatically via infinite scroll.",
+                media: [],
+                likes: [],
+                comments: [],
+                likedBySelf: false,
+                deleted: false,
+                location: null,
+                share: null,
+              },
+            ],
+            next: null,
+            notice: null,
+          }),
+        });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      await expect(page.getByText("Golden hour over the ridge before the fog rolled back in.", { exact: false })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Load older posts" })).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const scroller = page.locator(".moments-scroll");
+      await scroller.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await page._infiniteScrollFirstAttemptStarted;
+      await expect(page.locator(".infinite-scroll-row.is-loading")).toBeVisible();
+      expect(page._getPage2Attempts()).toBe(1);
+
+      page._releaseInfiniteScrollFirstAttempt();
+      const errorRow = page.locator(".infinite-scroll-row.is-error");
+      await expect(errorRow).toBeVisible();
+      await expect(errorRow.getByRole("button", { name: "Retry" })).toBeVisible();
+      expect(page._getPage2Attempts()).toBe(1);
+
+      const scrollBeforeAppend = await scroller.evaluate((el) => el.scrollTop);
+      await errorRow.getByRole("button", { name: "Retry" }).click();
+      await expect(page.getByText("Older ridge hike loaded automatically via infinite scroll.")).toBeVisible();
+      await expect(page.locator(".infinite-scroll-sentinel")).toHaveCount(0);
+      expect(page._getPage2Attempts()).toBe(2);
+      const scrollAfterAppend = await scroller.evaluate((el) => el.scrollTop);
+      expect(Math.abs(scrollAfterAppend - scrollBeforeAppend)).toBeLessThanOrEqual(4);
     },
   },
 ];
