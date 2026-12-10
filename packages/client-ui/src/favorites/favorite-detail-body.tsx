@@ -225,6 +225,7 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
       ? favorite.dataItems
       : [
           {
+            dataId: null,
             type: favorite.type,
             typeCode: favorite.typeCode,
             title: favorite.title,

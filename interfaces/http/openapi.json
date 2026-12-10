@@ -2218,6 +2218,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "description": "A note to make, as WeChat's note editor makes one. Each add makes a new\nnote, even with the same text."
           },
           "text": {
@@ -2338,6 +2339,13 @@
       "FavoriteDataItem": {
         "description": "One attachment or entry inside a favorite. Its content is not downloaded.",
         "properties": {
+          "dataId": {
+            "description": "WeChat's identifier for this entry (`dataid`). Pass it in an `existing`\nblock when editing a note to keep the attachment. Null when the entry\nhas none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "description": "Description or text. Null when there is none.",
             "type": [
@@ -2382,6 +2390,7 @@
           }
         },
         "required": [
+          "dataId",
           "type",
           "typeCode",
           "title",
@@ -2576,6 +2585,125 @@
         ],
         "type": "object"
       },
+      "FavoriteNoteBlock": {
+        "description": "One ordered block in a Favorites note's `blocks` list.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Text paragraphs. Each line becomes a paragraph and empty lines are kept.",
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "description": "The text to insert. Across all text blocks in the note, at most\n100,000 characters total and 10,000 characters per line.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture staged through `POST /v1/accounts/{account}/uploads`.",
+            "properties": {
+              "kind": {
+                "const": "image",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID returned by `POST /v1/accounts/{account}/uploads`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A video staged through `POST /v1/accounts/{account}/uploads`.",
+            "properties": {
+              "kind": {
+                "const": "video",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID returned by `POST /v1/accounts/{account}/uploads`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A file staged through `POST /v1/accounts/{account}/uploads`.",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID returned by `POST /v1/accounts/{account}/uploads`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture, video or file copied from an existing chat message.",
+            "properties": {
+              "kind": {
+                "const": "message",
+                "type": "string"
+              },
+              "messageId": {
+                "description": "Message ID from the message list (picture, video or file message).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An existing picture, video or file kept from the note being edited.\nValid only on `PUT /v1/accounts/{account}/favorites/{id}/note`.",
+            "properties": {
+              "dataId": {
+                "description": "Stored attachment `dataId`, from `GET /v1/accounts/{account}/favorites/{id}`.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "existing",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "dataId"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "FavoriteNoteChange": {
         "description": "The outcome of editing a favorite note's text.",
         "properties": {
@@ -2650,16 +2778,26 @@
       },
       "FavoriteNoteInput": {
         "additionalProperties": false,
-        "description": "A note's text, to make a note in Favorites or to replace a note's text.",
+        "description": "Content for creating a Favorites note (`POST /v1/accounts/{account}/favorites`)\nor replacing one (`PUT /v1/accounts/{account}/favorites/{id}/note`).\nGive either `text` or `blocks`, not both.",
         "properties": {
+          "blocks": {
+            "description": "Ordered text and media blocks for the note (at most 30 media attachments).",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteNoteBlock"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "text": {
-            "description": "The note's text. Each line becomes a paragraph; empty lines are kept.\nAt most 100,000 characters, and 10,000 in one line.",
-            "type": "string"
+            "description": "Plain text for the note. When creating a note, produces a text-only note.\nWhen editing a note, replaces its text while keeping every stored media\nattachment after the text. Each line becomes a paragraph; empty lines\nare kept. At most 100,000 characters, and 10,000 in one line.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
-        "required": [
-          "text"
-        ],
         "type": "object"
       },
       "FavoriteQuery": {
@@ -15018,7 +15156,7 @@
             ]
           }
         ],
-        "summary": "Add a chat message (a text, link, location, picture or video) or a piece of text to Favorites on WeChat, or make a note. Adding the same message or text again moves its favorite to the top; each note is new.",
+        "summary": "Add a chat message (a text, link, location, picture or video) or a piece of text to Favorites on WeChat, or make a note (plain text or ordered blocks with pictures, videos and files). Adding the same message or text again moves its favorite to the top; each note is new.",
         "tags": [
           "favorites"
         ],
@@ -15270,7 +15408,7 @@
             ]
           }
         ],
-        "summary": "Replace the text of a note of plain text on WeChat, as WeChat's note editor saves an edit. If the note changed elsewhere (-435), saves the edit as a conflict-copy note and leaves the original untouched.",
+        "summary": "Replace a note's text (keeping any stored pictures, videos and files) or its ordered blocks on WeChat, as WeChat's note editor saves an edit. If the note changed elsewhere (-435), saves the edit as a conflict-copy note and leaves the original untouched.",
         "tags": [
           "favorites"
         ],

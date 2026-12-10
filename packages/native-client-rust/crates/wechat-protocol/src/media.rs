@@ -38,6 +38,8 @@ pub const MAX_VIDEO_DOWNLOAD_BYTES: usize = wechat_media::MAX_FILE_BYTES;
 const MAX_SMALL_VIDEO_REPLY_BYTES: usize = 50 * 1024 * 1024;
 #[path = "download_routes.rs"]
 mod download_routes;
+#[path = "favorites_upload.rs"]
+mod favorites_upload;
 #[path = "large_cdn_config.rs"]
 mod large_cdn_config;
 #[path = "large_file.rs"]

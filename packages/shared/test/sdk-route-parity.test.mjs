@@ -73,10 +73,30 @@ const CALLS = {
   favorites: (c) => c.favorites(A),
   favorite: (c) => c.favorite(A, 1),
   favoriteTags: (c) => c.favoriteTags(A),
-  addFavorite: (c) => [c.addFavorite(A, { messageId: "m" }), c.addFavorite(A, { text: "t" }), c.addFavorite(A, { note: { text: "n" } })],
+  addFavorite: (c) => [
+    c.addFavorite(A, { messageId: "m" }),
+    c.addFavorite(A, { text: "t" }),
+    c.addFavorite(A, { note: { text: "n" } }),
+    c.addFavorite(A, {
+      note: {
+        blocks: [
+          { kind: "text", text: "n" },
+          { kind: "image", sourceId: "u" },
+        ],
+      },
+    }),
+  ],
   deleteFavorite: (c) => c.deleteFavorite(A, 1),
   updateFavoriteTags: (c) => c.updateFavoriteTags(A, 1, { addTags: [] }),
-  editFavoriteNote: (c) => c.editFavoriteNote(A, 1, "n"),
+  editFavoriteNote: (c) => [
+    c.editFavoriteNote(A, 1, "n"),
+    c.editFavoriteNote(A, 1, {
+      blocks: [
+        { kind: "text", text: "n" },
+        { kind: "existing", dataId: "d1" },
+      ],
+    }),
+  ],
   renameFavoriteTag: (c) => c.renameFavoriteTag(A, 1, "n"),
   deleteFavoriteTag: (c) => c.deleteFavoriteTag(A, 1),
   contactRequest: (c) => c.contactRequest(A, "r"),

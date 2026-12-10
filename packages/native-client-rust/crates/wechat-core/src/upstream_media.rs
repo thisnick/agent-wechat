@@ -105,10 +105,11 @@ pub trait MediaTransport {
     ) -> Result<UploadedMedia> {
         self.upload_video_original(&block_on(prepared.to_memory())?, task_id, progress)
     }
-    /// Upload one file to the Favorites CDN storage.
+    /// Upload one file to the Favorites CDN storage (`/uploadstorage` up to 25
+    /// MiB, `/uploadstoragev4` above 25 MiB up to 200 MiB).
     fn upload_favorite(
         &self,
-        _prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+        _prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
@@ -123,7 +124,7 @@ pub struct NativeMediaTransport {
 }
 
 /// Per-request CDN deadline for daemon media transfers.
-const CDN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+pub(crate) const CDN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
 impl NativeMediaTransport {
     /// The account's CDN from its `config`, on `transport`'s HTTP client and
@@ -297,11 +298,11 @@ impl MediaTransport for NativeMediaTransport {
     }
     fn upload_favorite(
         &self,
-        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteSource,
     ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
         block_on(
             self.cdn
-                .upload_favorite_async(prepared, &*self.http, &*self.clock),
+                .upload_favorite_source_async(prepared, &*self.http, &*self.clock),
         )
     }
     fn upload_video_original_file(

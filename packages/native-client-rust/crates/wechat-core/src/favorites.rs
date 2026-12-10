@@ -41,6 +41,10 @@ pub use writes::*;
 mod add;
 pub use add::*;
 
+#[path = "favorites_note_media.rs"]
+mod note_media;
+pub use note_media::{FavoriteNoteBlock, FavoriteNoteInput};
+
 #[path = "favorites_note_edit.rs"]
 mod note_edit;
 pub use note_edit::*;

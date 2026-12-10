@@ -365,3 +365,126 @@ fn a_conflict_copy_writes_title_fresh_source_rolled_back_version_and_tags() {
     assert!(edit.conflict_copy(SOURCE, &title).is_err());
     assert!(edit.conflict_copy(COPY_SOURCE, "").is_err());
 }
+
+#[test]
+fn server_402_note_with_empty_recommendtaglist_and_blank_picture_metadata_is_editable() {
+    // Shape observed in a live CGI 402 detail reply for a note containing a
+    // picture (not produced by our encoder; all values below are synthetic):
+    // server adds `<recommendtaglist></recommendtaglist>` after `</datalist>`
+    // and blanks `<datatitle>`/`<datadesc>` on the `datatype="2"` picture item.
+    let server_402_xml = format!(
+        "<favitem type=\"18\"><ctrlflag>127</ctrlflag><version>1</version>\
+         <deviceid>{DEVICE}</deviceid>\
+         <source sourcetype=\"6\" sourceid=\"{SOURCE}\">\
+         <fromusr>synthetic_self</fromusr><createtime>1800000000</createtime></source>\
+         <datalist>\
+         <dataitem datatype=\"8\" dataid=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" \
+         datasourceid=\"{SOURCE}\" htmlid=\"WeNoteHtmlFile\"><datafmt>.htm</datafmt>\
+         <datatitle>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.htm</datatitle><datadesc>172B</datadesc>\
+         <cdn_dataurl>synthetic-body-id</cdn_dataurl>\
+         <cdn_datakey>00112233445566778899aabbccddeeff</cdn_datakey>\
+         <head256md5>11111111111111111111111111111111</head256md5>\
+         <fullmd5>11111111111111111111111111111111</fullmd5><fullsize>172</fullsize></dataitem>\
+         <dataitem datatype=\"1\" dataid=\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\" htmlid=\"-1\">\
+         <datadesc>line one&#x0A;line two&#x0A;</datadesc></dataitem>\
+         <dataitem datatype=\"2\" dataid=\"cccccccccccccccccccccccccccccccc\" \
+         datasourceid=\"{SOURCE}\" htmlid=\"WeNote_1\"><datafmt>png</datafmt>\
+         <datatitle></datatitle><datadesc></datadesc><thumbfullsize>6458</thumbfullsize>\
+         <cdn_dataurl>synthetic-pic-id</cdn_dataurl>\
+         <cdn_datakey>11223344556677889900aabbccddeeff</cdn_datakey>\
+         <cdn_thumburl>synthetic-thumb-id</cdn_thumburl>\
+         <cdn_thumbkey>ffeeddccbbaa00998877665544332211</cdn_thumbkey>\
+         <head256md5>22222222222222222222222222222222</head256md5>\
+         <fullmd5>33333333333333333333333333333333</fullmd5>\
+         <thumbhead256md5>44444444444444444444444444444444</thumbhead256md5>\
+         <thumbfullmd5>55555555555555555555555555555555</thumbfullmd5>\
+         <fullsize>94789</fullsize></dataitem>\
+         </datalist><recommendtaglist></recommendtaglist><taglist></taglist>\
+         <tagidlist></tagidlist><startype>0</startype><starbizkey></starbizkey></favitem>"
+    );
+
+    let note = parse_favorite_note(&server_402_xml).unwrap();
+    assert!(note.is_editable(), "{note:?}");
+    assert!(note.other_fields.is_empty());
+    assert_eq!(note.media.len(), 1);
+    let pic = &note.media[0];
+    assert_eq!(pic.data_id, "cccccccccccccccccccccccccccccccc");
+    assert_eq!(pic.html_id, "WeNote_1");
+    assert_eq!(pic.format, "png");
+    assert!(pic.title.is_empty());
+    assert!(pic.desc.is_empty());
+    assert!(pic.carried_over);
+
+    // Self-closing and whitespace-only `<recommendtaglist>` are also editable.
+    let self_closing = server_402_xml.replace(
+        "<recommendtaglist></recommendtaglist>",
+        "<recommendtaglist/>",
+    );
+    assert!(parse_favorite_note(&self_closing).unwrap().is_editable());
+    let whitespace_only = server_402_xml.replace(
+        "<recommendtaglist></recommendtaglist>",
+        "<recommendtaglist> \n\t </recommendtaglist>",
+    );
+    assert!(parse_favorite_note(&whitespace_only).unwrap().is_editable());
+
+    // Rebuilding an edit keeps the picture with `<dataitemsource/>`, omits
+    // empty `<datatitle>`/`<datadesc>`, and does not emit `<recommendtaglist>`.
+    let parts = vec![
+        FavoriteNotePart::Text("before".into()),
+        FavoriteNotePart::Media(Box::new(pic.clone())),
+        FavoriteNotePart::Text("after".into()),
+    ];
+    let mut edit = note
+        .edit_parts(
+            parts,
+            DEVICE,
+            "dddddddddddddddddddddddddddddddd",
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        )
+        .unwrap();
+    let html = edit.item.html().unwrap();
+    edit.item.body = Some(FavoriteCdnFile {
+        url: "synthetic-new-body-id".into(),
+        key: "00112233445566778899aabbccddeeff".into(),
+        digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
+    });
+    let rebuilt = edit.xml().unwrap();
+    assert!(!rebuilt.contains("recommendtaglist"), "{rebuilt}");
+    assert!(rebuilt.contains("dataid=\"cccccccccccccccccccccccccccccccc\""));
+    assert!(rebuilt.contains("<datafmt>png</datafmt><thumbfullsize>6458</thumbfullsize>"));
+    assert!(rebuilt.contains("<dataitemsource/>"));
+
+    // A non-empty `<recommendtaglist>` is also skipped (the official client
+    // ignores and drops it on rebuild without copying entries into `<taglist>`).
+    for non_empty in [
+        "<recommendtaglist><tag>Work</tag></recommendtaglist>",
+        "<recommendtaglist>Work</recommendtaglist>",
+    ] {
+        let with_rec = server_402_xml.replace("<recommendtaglist></recommendtaglist>", non_empty);
+        let parsed = parse_favorite_note(&with_rec).unwrap();
+        assert!(parsed.is_editable(), "expected editable for {non_empty}");
+        assert!(parsed.other_fields.is_empty());
+        assert!(parsed.tags.is_empty());
+        let mut rebuilt_edit = parsed
+            .edit_parts(
+                vec![
+                    FavoriteNotePart::Text("x".into()),
+                    FavoriteNotePart::Media(Box::new(parsed.media[0].clone())),
+                ],
+                DEVICE,
+                "dddddddddddddddddddddddddddddddd",
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            )
+            .unwrap();
+        let rebuilt_html = rebuilt_edit.item.html().unwrap();
+        rebuilt_edit.item.body = Some(FavoriteCdnFile {
+            url: "synthetic-new-body-id".into(),
+            key: "00112233445566778899aabbccddeeff".into(),
+            digest: favorite_note_body_digest(rebuilt_html.as_bytes()).unwrap(),
+        });
+        let rebuilt_xml = rebuilt_edit.xml().unwrap();
+        assert!(!rebuilt_xml.contains("recommendtaglist"), "{rebuilt_xml}");
+        assert!(!rebuilt_xml.contains("<taglist>"), "{rebuilt_xml}");
+        assert!(rebuilt_xml.contains("<datafmt>png</datafmt><thumbfullsize>6458</thumbfullsize>"));
+    }
+}

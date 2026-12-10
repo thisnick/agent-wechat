@@ -1,6 +1,0 @@
----
-"@agent-wechat/cli": minor
-"@agent-wechat/shared": minor
----
-
-Keep more diagnostic events out of the account event log. `GET /v1/accounts/{account}/events` and `/events/stream` no longer carry `account.control_observed`, `media.auto-download`, `contacts.sync`, `contacts.openim_sync`, `contacts.openim_job`, `contacts.lookup`, `credentials.projected`, `media.writeback_examined`, `profile.recovery-pending`, `profile.wal-conversion` or `profile.wal-conversion-skipped`, and these kinds are removed from `EventKind` and `NATIVE_DIAGNOSTIC_EVENT_KINDS`. A `metadata` operation (a contact, avatar, label or group refresh or sync started through `POST .../refresh`, `.../avatar/refresh`, `.../labels/refresh` or the contact and group sync routes) now announces only its final state in `operation.updated` (`succeeded`, `failed` and the other final states); its `queued` and `running` steps are no longer appended. A caller waiting for such an event still hears when it finishes, and `GET /v1/accounts/{account}/account-operations/{id}` still returns every step. `metadata.changed` still announces saved changes. `account.push` (`connected` and `reconnecting`), `projection.blocked` and `group.refresh_blocked` stay in the event log. Operators can read the counts for the removed diagnostic work from the development hub's `/wx-dev/counts` (`sync` list).

@@ -364,7 +364,7 @@ impl Upstream for SimulatorUpstream {
     fn favorites_upload(
         &self,
         state: &mut AccountState,
-        prepared: &favorites::PreparedFavoriteUpload,
+        prepared: &favorites::PreparedFavoriteSource,
     ) -> Result<favorites::FavoriteCdnFile> {
         self.rpc(&Request::Favorites {
             session: self.session(state)?,
