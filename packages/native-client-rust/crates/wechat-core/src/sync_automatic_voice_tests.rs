@@ -387,7 +387,9 @@ fn streaming_voice_updates_in_place_from_endflag_zero_to_one_and_queues_on_compl
     assert_eq!(asset.advertised_byte_length, Some(18432));
     let events = store.events("one", 0, 200).unwrap();
     assert!(events.iter().any(|e| e.kind == "message.committed"));
-    assert!(events.iter().any(|e| e.kind == "message.updated"));
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "message.updated" && e.data["change"] == "voice_note_finished"));
 
     // Crash-recovery replay of the finalized receipt after message_0.db was updated
     // (with receipt missing but voice-updated marker present) must still succeed

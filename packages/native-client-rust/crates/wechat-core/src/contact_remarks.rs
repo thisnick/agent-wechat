@@ -267,10 +267,9 @@ impl Core {
     fn announce_released(&self, account: &str, contact: &str) -> Result<()> {
         self.store.append_event(
             account,
-            &crate::ContactsUpdatedEvent {
-                contact_id: contact.to_owned(),
-                operation_id: None,
-                origin: "lookup".into(),
+            &crate::ContactUpdatedEvent {
+                origin: Some("lookup".into()),
+                ..crate::ContactUpdatedEvent::of(contact)
             },
         )?;
         Ok(())

@@ -1,7 +1,7 @@
 ---
 title: HTTP API
 description: 发出第一个请求，然后了解 Daemon 的 /v1 API 如何组织、如何接收事件，以及如何安全地发送消息。
-sourceHash: "be33628ba904"
+sourceHash: "3153f0bef193"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -93,7 +93,7 @@ curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?n
 | `message.committed`、`message.updated`、`message.recalled` | 消息已保存、已修改或已撤回 | 有 `messageId` 时，按它获取该消息。`change` 为 `file_upload_removed` 表示该消息已不存在 |
 | `thread.updated`、`thread.read-state` | 聊天的列表项或已读状态发生变化 | 按 `threadId` 重新读取该聊天 |
 | `group.updated` | 群聊的详情或成员发生变化 | 按 `groupId` 重新读取该群聊 |
-| `contact.updated`、`contacts.updated`、`contacts.labels.updated` | 联系人或标签列表发生变化 | 设置了 `contactId` 时，按它重新读取该联系人；否则重新读取标签 |
+| `contact.updated`、`contacts.labels.updated` | 联系人或标签列表发生变化 | 设置了 `contactId` 时，按它重新读取该联系人；否则重新读取标签 |
 | `friend_request.updated` | 收到了好友申请或好友申请发生变化 | 重新读取好友申请 |
 | `account.updated`、`account.connection`、`account.settings_updated` | 登录、连接或 Daemon 设置发生变化 | 重新读取该账号 |
 | `operation.updated`、`send.updated`、`job.updated`、`media.ready` | 操作、发送或媒体任务有了进展，或附件可以读取了 | 按 `id` 或 `assetId` 读取 |

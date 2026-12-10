@@ -21,24 +21,20 @@ event account.updated.accountId | string, required | ID of the account.
 event account.updated.authentication | string | The account's new sign-in state, such as `logged_out` or `saved_unvalidated`, when it changed. Omitted otherwise.
 event account.updated.autoLoginSuppressed | boolean | True when signing out also stopped the saved sign-in from being used again. Omitted otherwise.
 event account.updated.connection | string | The account's new connection state, `disconnected`, when it changed. Omitted otherwise.
-event contact.updated | consumer, data ContactUpdatedEvent | A contact changed: an edit made here, a deletion, or a change from WeChat Work contacts.
-event contact.updated.action | string | The change an operation made, such as `update_remark`, when an operation made it. Omitted otherwise.
+event contact.updated | consumer, data ContactUpdatedEvent | A contact changed: in a sync from WeChat (`source` is `remote_sync`), by an edit made here (`operationId` is set), by a deletion, or in WeChat Work contacts (`source` is `openim`).
+event contact.updated.action | string | The change an operation made, such as `update_remark` or `mute`, when an operation made it. Omitted otherwise.
 event contact.updated.contactId | string, required, nullable | ID of the contact. Null only when an operation did not record it.
 event contact.updated.operationId | string | ID of the operation that changed the contact, when one did. Omitted otherwise.
-event contact.updated.origin | string | How the change arrived, such as `live` or `catchup`, when it came from WeChat. Omitted otherwise.
+event contact.updated.origin | string | How the change arrived: `live`, `catchup` or `contact_sync` when it came from WeChat, `native_mutation` for a mute set here, `lookup` when a lookup that gave up released the contact's saved settings. Omitted for other edits made here.
 event contact.updated.relationship | string | The contact's new relationship to this account, such as `removed`, when that changed. Omitted otherwise.
-event contact.updated.requestId | string, nullable | ID of a friend request the operation recorded, for an operation. Null when it recorded none; omitted for other changes.
-event contact.updated.source | string | `openim` for a WeChat Work contact change. Omitted otherwise.
+event contact.updated.requestId | string, nullable | ID of a friend request the operation recorded, for an edit operation such as `update_remark`. Null when it recorded none; omitted for other changes.
+event contact.updated.source | string, values remote_sync|openim | Where the change came from, for a change WeChat sent. Omitted otherwise.
 event contacts.labels.updated | consumer, data ContactLabelsUpdatedEvent | The account's contact labels were fetched and saved again.
 event contacts.labels.updated.labelCount | integer, required, min 0, format uint | How many labels the account has now.
 event contacts.lookup | diagnostic, data untyped | A contact lookup that keeps a remark current is retrying or was given up.
 event contacts.openim_job | diagnostic, data untyped | A WeChat Work contact detail job changed state.
 event contacts.openim_sync | diagnostic, data untyped | Progress of a WeChat Work contact sync.
 event contacts.sync | diagnostic, data untyped | Progress of a contact sync.
-event contacts.updated | consumer, data ContactsUpdatedEvent | A contact's record changed in a sync from WeChat.
-event contacts.updated.contactId | string, required | ID of the contact.
-event contacts.updated.operationId | string | ID of the operation that changed the contact, when one did. Omitted otherwise.
-event contacts.updated.origin | string, required | How the change arrived, such as `live`, `catchup`, `contact_sync` or `native_mutation`, or `lookup` when a lookup that gave up released the contact's saved settings.
 event credentials.projected | diagnostic, data untyped | The saved sign-in was written to the profile.
 event favorites.sync | consumer, data FavoritesSyncEvent | A Favorites sync run finished.
 event favorites.sync.errorCode | string, required, nullable, when state failed | Error code of the failure, when it has one. Null otherwise.
@@ -117,7 +113,7 @@ event message.recalled.removed | boolean | True when the message's row was delet
 event message.recalled.serverId | string, required | WeChat's ID of the recalled message, as a string.
 event message.recalled.threadId | string, required | ID of the chat.
 event message.updated | consumer, data MessageUpdatedEvent | A saved message changed after it was announced. `change` says why when the daemon knows.
-event message.updated.change | string, values file_upload_completed|file_upload_removed | Why the message changed, when the daemon reports it. Omitted otherwise; read the message again to see what changed.
+event message.updated.change | string, values file_upload_completed|file_upload_removed|payment_status_changed|voice_note_finished|chat_history_expanded | Why the message changed, when the daemon reports it. Omitted otherwise; read the message again to see what changed.
 event message.updated.direction | string, required, values incoming|outgoing | Whether the message was received or sent.
 event message.updated.messageId | string, required | ID of the message.
 event message.updated.origin | string, required | How the change arrived, such as `live` or `catchup`.

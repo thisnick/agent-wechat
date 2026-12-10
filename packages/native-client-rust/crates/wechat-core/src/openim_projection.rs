@@ -170,7 +170,7 @@ impl Core {
             &crate::ContactUpdatedEvent {
                 origin: Some(origin.to_owned()),
                 relationship: Some(event.to_owned()),
-                source: Some("openim".into()),
+                source: Some(crate::ContactChangeSource::Openim),
                 ..crate::ContactUpdatedEvent::of(&contact)
             },
         )?;

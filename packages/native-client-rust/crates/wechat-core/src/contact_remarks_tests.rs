@@ -158,9 +158,9 @@ fn events_of(core: &Core, kind: &str) -> Vec<Value> {
 fn lookup_events(core: &Core) -> Vec<Value> {
     events_of(core, "contacts.lookup")
 }
-/// The `contacts.updated` events a lookup that gave up emitted.
+/// The `contact.updated` events a lookup that gave up emitted.
 fn released_events(core: &Core) -> usize {
-    events_of(core, "contacts.updated")
+    events_of(core, "contact.updated")
         .iter()
         .filter(|data| data["origin"] == "lookup")
         .count()
@@ -255,7 +255,7 @@ fn an_unreadable_lookup_reply_is_retried_then_the_queuing_updates_marks_clear() 
     }
     // Clients are told to refetch the contact once its marks clear.
     assert_eq!(
-        events_of(&core, "contacts.updated"),
+        events_of(&core, "contact.updated"),
         [json!({"contactId":"peer","origin":"lookup"})]
     );
 }

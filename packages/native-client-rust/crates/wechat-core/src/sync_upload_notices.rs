@@ -273,7 +273,7 @@ impl Core {
             return Ok(());
         };
         let id = crate::message_id(&removed)?;
-        let change = crate::MessageChange::FileUploadRemoved;
+        let change = message_commit::UploadChange::Removed;
         self.announce_change_once(step, message, &id, change)
     }
 
@@ -322,12 +322,7 @@ impl Core {
         if file.download_media && step.origin != "profile_import" {
             self.queue_received_media(step.account, &id)?;
         }
-        self.announce_change(
-            step,
-            message,
-            &id,
-            crate::MessageChange::FileUploadCompleted,
-        )
+        self.announce_change(step, message, &id, message_commit::UploadChange::Completed)
     }
 
     /// A recall aimed at a notice the file replaced in the last 300 seconds
