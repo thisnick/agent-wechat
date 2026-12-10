@@ -138,8 +138,11 @@ impl Core {
                         self.store.append_event_once(
                             account,
                             &format!("contact-mutation-event:{id}"),
-                            "contact.updated",
-                            &json!({"operationId":id,"action":"update_privacy","contactId":username}),
+                            &crate::ContactUpdatedEvent {
+                                action: Some("update_privacy".into()),
+                                operation_id: Some(id.to_owned()),
+                                ..crate::ContactUpdatedEvent::of(username)
+                            },
                         )?;
                     }
                 }
@@ -357,23 +360,38 @@ impl Core {
                 self.settle_saved_wecom_edits(account, username)?;
             }
         }
-        let event = match attempt.action {
+        let key = format!("contact-mutation-event:{id}");
+        let text = |field: &str| op.result[field].as_str().map(str::to_owned);
+        let (action, operation_id) = (Some(attempt.action.name().to_owned()), Some(id.to_owned()));
+        match attempt.action {
             ContactMutation::UpdatePrivacy { .. }
             | ContactMutation::UpdateRemark { .. }
             | ContactMutation::SetContactFlag { .. }
-            | ContactMutation::SetLabels { .. } => "contact.updated",
+            | ContactMutation::SetLabels { .. } => {
+                let event = crate::ContactUpdatedEvent {
+                    action,
+                    contact_id: text("peerId"),
+                    operation_id,
+                    request_id: Some(text("requestId")),
+                    ..crate::ContactUpdatedEvent::of("")
+                };
+                self.store.append_event_once(account, &key, &event)?;
+            }
             // Saving the fetched label list announces `contacts.labels.updated`.
             ContactMutation::CreateLabel { .. }
             | ContactMutation::RenameLabel { .. }
-            | ContactMutation::DeleteLabel { .. } => return Ok(()),
-            _ => "friend_request.updated",
-        };
-        self.store.append_event_once(
-            account,
-            &format!("contact-mutation-event:{id}"),
-            event,
-            &json!({"operationId":id,"action":attempt.action.name(),"requestId":op.result["requestId"],"contactId":op.result["peerId"]}),
-        )?;
+            | ContactMutation::DeleteLabel { .. } => {}
+            _ => {
+                let event = crate::FriendRequestUpdatedEvent {
+                    action,
+                    contact_id: Some(text("peerId")),
+                    operation_id,
+                    request_id: text("requestId"),
+                    source: None,
+                };
+                self.store.append_event_once(account, &key, &event)?;
+            }
+        }
         Ok(())
     }
     pub(in crate::runtime) fn settle_contact_relationship(
@@ -437,8 +455,13 @@ impl Core {
                                 "friend-attention:{receipt}:{}",
                                 digest(row.username.as_bytes())
                             ),
-                            "friend_request.updated",
-                            &json!({"requestId":request_id(&row.username),"source":"contact_sync"}),
+                            &crate::FriendRequestUpdatedEvent {
+                                action: None,
+                                contact_id: None,
+                                operation_id: None,
+                                request_id: Some(request_id(&row.username)),
+                                source: Some("contact_sync".into()),
+                            },
                         )?;
                     }
                 }

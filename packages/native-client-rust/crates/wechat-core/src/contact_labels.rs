@@ -220,8 +220,9 @@ impl Core {
         if wechat_profile::replace_contact_labels(location, keys, &rows, options)? {
             self.store.append_event(
                 account,
-                "contacts.labels.updated",
-                &json!({"labelCount":fetched.len()}),
+                &crate::ContactLabelsUpdatedEvent {
+                    label_count: fetched.len(),
+                },
             )?;
         }
         Ok(fetched)

@@ -24,6 +24,8 @@ pub use downloads::{
 };
 mod chat_history;
 pub use chat_history::{ChatHistory, ChatHistoryItem, ChatHistoryItemKind, ChatHistoryUnavailable};
+mod event_payloads;
+pub use event_payloads::*;
 mod format;
 mod forward_handle;
 pub use forward_handle::ForwardAccount;

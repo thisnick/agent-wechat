@@ -113,25 +113,9 @@ pub(crate) fn read_asset(db: &Connection, id: &str) -> Result<MediaAssetRecord> 
         payload: None,
     })
 }
-fn media_event(tx: &Connection, kind: &str, data: &Value) -> Result<i64> {
-    let seq = insert_event(tx, kind, data)?;
+fn media_event(tx: &Connection, data: &impl EventData) -> Result<i64> {
+    let seq = crate::insert_event_now(tx, data)?;
     crate::trim_events(tx)?;
-    Ok(seq)
-}
-/// Append one event without trimming the log; returns its sequence number.
-fn insert_event(tx: &Connection, kind: &str, data: &Value) -> Result<i64> {
-    let seq: i64 = tx.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |r| {
-        r.get(0)
-    })?;
-    tx.execute(
-        "INSERT INTO events VALUES(?1,?2,?3,?4)",
-        params![
-            seq,
-            kind,
-            serde_json::to_string(data)?,
-            chrono::Utc::now().to_rfc3339()
-        ],
-    )?;
     Ok(seq)
 }
 /// Fields of a `job.updated` event that only report transfer progress.
@@ -142,7 +126,9 @@ const PROGRESS_FIELDS: [&str; 3] = ["completedBytes", "totalBytes", "updatedAt"]
 /// chunk. Sequence numbers are never reused, state changes are never
 /// merged, and the oldest event is never deleted (that would make a cursor
 /// just before it look expired).
-fn job_updated_event(tx: &Connection, job: &str, data: &Value) -> Result<()> {
+fn job_updated_event(tx: &Connection, event: &JobUpdatedEvent) -> Result<()> {
+    let job = &event.id;
+    let data = &serde_json::to_value(event)?;
     let key = format!("job-event:{job}");
     let previous: Option<i64> = tx
         .query_row(
@@ -151,7 +137,7 @@ fn job_updated_event(tx: &Connection, job: &str, data: &Value) -> Result<()> {
             |r| r.get(0),
         )
         .optional()?;
-    let seq = insert_event(tx, "job.updated", data)?;
+    let seq = crate::insert_event_now(tx, event)?;
     if let Some(previous) = previous {
         let row: Option<(String, String)> = tx
             .query_row(
@@ -173,7 +159,7 @@ fn job_updated_event(tx: &Connection, job: &str, data: &Value) -> Result<()> {
             strip(old) == strip(data)
         };
         if let Some((kind, raw)) = row {
-            if kind == "job.updated"
+            if kind == EventKind::JobUpdated.as_str()
                 && serde_json::from_str::<Value>(&raw).is_ok_and(|old| progress_only(&old))
             {
                 tx.execute("DELETE FROM events WHERE sequence=?1", [previous])?;
@@ -239,15 +225,15 @@ pub(crate) fn job_event(tx: &Connection, account: &str, row: &MediaJobRecord) ->
             }
         }
     }
-    let data = json!({"id":row.id,"jobId":row.id,"accountId":account,"kind":row.kind,"state":row.state,"phase":row.phase,"attempts":row.attempts,"cancelRequested":row.cancel_requested,"retryable":row.retryable,"reason":row.error_code,"assetId":row.data["assetId"],"sourceId":row.data["sourceId"],"threadId":row.data["threadId"],"serverMessageId":row.data["serverMessageId"],"completedBytes":row.data["completedBytes"],"totalBytes":row.data["totalBytes"],"result":row.data["result"],"createdAt":row.created_at,"updatedAt":row.updated_at});
-    job_updated_event(tx, &row.id, &data)?;
+    let event = JobUpdatedEvent::of(account, row);
+    job_updated_event(tx, &event)?;
     if row.kind == "send"
         && matches!(
             row.state.as_str(),
             "accepted" | "failed" | "cancelled" | "needs_review" | "unsupported"
         )
     {
-        media_event(tx, "send.updated", &data)?;
+        media_event(tx, &SendUpdatedEvent::Media(event))?;
     }
     Ok(())
 }
@@ -643,7 +629,8 @@ impl Store {
         self.control(account,|db|{
             let tx=db.transaction()?;
             tx.execute("INSERT INTO runtime(key,value)VALUES('media-writeback-cursor',?1)ON CONFLICT(key)DO UPDATE SET value=excluded.value",[bytes])?;
-            media_event(&tx,"media.writeback_examined",&json!({"accountId":account,"family":family,"id":id,"repaired":repaired}))?;
+            let data = json!({"accountId":account,"family":family,"id":id,"repaired":repaired});
+            media_event(&tx, &Diagnostic::new(EventKind::MediaWritebackExamined, data))?;
             tx.commit()?;
             Ok(())
         })
@@ -934,11 +921,7 @@ impl Store {
             )?;
             let row = read_asset(&tx, id)?;
             if old.metadata["state"] != "available" && metadata["state"] == "available" {
-                media_event(
-                    &tx,
-                    "media.ready",
-                    &json!({"assetId":id,"jobId":metadata["jobId"],"accountId":account}),
-                )?;
+                media_event(&tx, &MediaReadyEvent::of(account, id, metadata))?;
             }
             tx.commit()?;
             if let Some(file) = file {
@@ -1033,11 +1016,7 @@ impl Store {
                 }
                 let row = read_asset(&tx, id)?;
                 if old.metadata["state"] != "available" && metadata["state"] == "available" {
-                    media_event(
-                        &tx,
-                        "media.ready",
-                        &json!({"assetId":id,"jobId":metadata["jobId"],"accountId":account}),
-                    )?;
+                    media_event(&tx, &MediaReadyEvent::of(account, id, metadata))?;
                 }
                 Ok(row)
             })();
@@ -1247,8 +1226,12 @@ mod tests {
     fn progress_updates_replace_the_previous_progress_event_without_reusing_sequences() {
         let (_dir, s) = setup();
         // An unrelated first event, so the job's events are never the oldest.
-        s.append_event_once("test", "first", "account.push", &json!({}))
-            .unwrap();
+        s.append_event_once(
+            "test",
+            "first",
+            &Diagnostic::new(EventKind::AccountPush, json!({})),
+        )
+        .unwrap();
         let (mut row, _) = s
             .create_media_job(
                 "test",
@@ -1332,10 +1315,8 @@ mod tests {
             s.control("test", |db| {
                 let tx = db.transaction()?;
                 for n in 0..count {
-                    tx.execute(
-                        "INSERT INTO events VALUES((SELECT MAX(sequence)+1 FROM events),'account.push',?1,'2026-01-01T00:00:00+00:00')",
-                        [format!("{{\"n\":{n}}}")],
-                    )?;
+                    let data = Diagnostic::new(EventKind::AccountPush, json!({"n":n}));
+                    crate::insert_event(&tx, &data, "2026-01-01T00:00:00+00:00")?;
                 }
                 tx.commit()?;
                 Ok(())

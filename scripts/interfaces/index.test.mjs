@@ -6,7 +6,7 @@ const selected = (files) => steps.filter((step) => affects(step, files)).map((st
 
 test("only the listings whose sources changed are selected", () => {
   assert.deepEqual(selected(["packages/client-ui/src/main.tsx"]), ["ui"]);
-  assert.deepEqual(selected(["packages/native-client-rust/crates/wechat-api/src/lib.rs"]), ["websocket", "http"]);
+  assert.deepEqual(selected(["packages/native-client-rust/crates/wechat-api/src/lib.rs"]), ["websocket", "http", "events"]);
   assert.deepEqual(selected(["packages/native-client-rust/crates/wechat-call-contracts/src/call_types.rs"]), ["websocket", "http"]);
   assert.deepEqual(selected(["packages/native-client-rust/crates/wx/src/main.rs"]), ["cli"]);
   assert.deepEqual(selected(["packages/native-client-rust/crates/wechat-calls/src/mixer.rs"]), ["crates"]);
@@ -15,7 +15,7 @@ test("only the listings whose sources changed are selected", () => {
 });
 
 test("shared inputs and hand-edited listings select their listings", () => {
-  assert.deepEqual(selected(["packages/native-client-rust/Cargo.lock"]), ["cli", "storage", "websocket", "http", "crates"]);
+  assert.deepEqual(selected(["packages/native-client-rust/Cargo.lock"]), ["cli", "storage", "websocket", "http", "events", "crates"]);
   assert.deepEqual(selected(["interfaces/http/openapi.json"]), ["http"]);
   assert.deepEqual(selected(["docs/src/content/docs/openclaw/tools.mdx"]), ["openclaw"]);
   assert.deepEqual(
@@ -38,6 +38,6 @@ test("select runs named listings, every listing without a merge base, or the aff
     names(["--check"], null),
     steps.map((step) => step.name),
   );
-  assert.deepEqual(names(["--affected"], ["packages/native-client-rust/Cargo.lock"]), ["cli", "storage", "websocket", "http", "crates"]);
+  assert.deepEqual(names(["--affected"], ["packages/native-client-rust/Cargo.lock"]), ["cli", "storage", "websocket", "http", "events", "crates"]);
   assert.deepEqual(names(["--affected"], ["docs/src/content/docs/use/media.mdx"]), []);
 });

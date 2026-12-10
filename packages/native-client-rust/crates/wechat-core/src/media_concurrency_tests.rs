@@ -359,7 +359,8 @@ async fn two_image_downloads_overlap_without_blocking_history_or_outgoing_admiss
         .await
         .unwrap()
         .unwrap();
-    core.store.append_event("one", "test", &json!({})).unwrap();
+    let push = wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({}));
+    core.store.append_event("one", &push).unwrap();
     drop(writer);
     drop(outgoing);
     release(&upstream);

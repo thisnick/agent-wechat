@@ -103,7 +103,10 @@ mod tests {
         let b = store.read_snapshot("one").unwrap();
         store.put_runtime("one", "value", b"new").unwrap();
         store
-            .append_event("one", "test", &serde_json::json!({}))
+            .append_event(
+                "one",
+                &Diagnostic::new(EventKind::AccountPush, serde_json::json!({})),
+            )
             .unwrap();
         assert_eq!(
             a.runtime("one", "value").unwrap().as_deref(),

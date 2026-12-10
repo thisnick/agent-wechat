@@ -8,24 +8,7 @@ pub(crate) struct SessionFence {
     pub(crate) logout_epoch: Option<Vec<u8>>,
 }
 
-/// How the one renewal attempt after a rejected session ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-enum RenewalOutcome {
-    /// WeChat issued a new session.
-    Accepted,
-    /// WeChat answered the renewal with a service code, such as `-100` after
-    /// another device took the account over.
-    Rejected,
-    /// The renewal was sent but did not complete, its result could not be
-    /// saved, or it changed nothing.
-    Failed,
-    /// The renewal was never sent, so the next rejection may try again.
-    NotSent,
-    /// The rejected session came from a renewal after this kind of request
-    /// was rejected, and that kind has not been accepted since.
-    AlreadyRenewed,
-}
+use crate::{AccountConnectionEvent, ConnectionState, RenewalOutcome, RenewalReport};
 
 /// A session a renewal produced, kept until it is shown to work.
 pub(crate) struct RenewedSession {
@@ -239,8 +222,13 @@ impl Core {
                 }
                 let _ = self.store.append_event(
                     account,
-                    "account.connection",
-                    &json!({"state":"renewed","source":source,"serviceCode":-13}),
+                    &AccountConnectionEvent {
+                        authentication: None,
+                        renewal: None,
+                        service_code: Some(Some(-13)),
+                        source: Some(source.to_owned()),
+                        state: ConnectionState::Renewed,
+                    },
                 );
                 Renewal::ended(RenewalOutcome::Accepted)
             }
@@ -320,15 +308,17 @@ impl Core {
             None
         };
         self.logout_local(account)?;
-        let mut event = json!({"state":"auth_required","source":source,
-            "serviceCode":if auth_rejected(error) { Some(-13) } else { None },
-            "authentication":"logged_out"});
-        if let Some(renewal) = renewal {
-            event["renewal"] =
-                json!({"outcome":renewal.outcome,"serviceCode":renewal.service_code});
-        }
-        self.store
-            .append_event(account, "account.connection", &event)?;
+        let event = AccountConnectionEvent {
+            authentication: Some("logged_out".into()),
+            renewal: renewal.map(|renewal| RenewalReport {
+                outcome: renewal.outcome,
+                service_code: renewal.service_code,
+            }),
+            service_code: Some(auth_rejected(error).then_some(-13)),
+            source: Some(source.to_owned()),
+            state: ConnectionState::AuthRequired,
+        };
+        self.store.append_event(account, &event)?;
         Ok(true)
     }
 }

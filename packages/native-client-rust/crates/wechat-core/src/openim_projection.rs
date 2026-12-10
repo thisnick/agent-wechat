@@ -97,8 +97,10 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("blocked:{id}"),
-            "projection.blocked",
-            &json!({"batchId":id,"stream":"openim","commands":blockers}),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::ProjectionBlocked,
+                json!({"batchId":id,"stream":"openim","commands":blockers}),
+            ),
         )?;
         Ok(Some(
             json!({"batchId":id,"stream":"openim","commands":blockers}),
@@ -165,8 +167,12 @@ impl Core {
         self.store.append_event_once(
             account,
             &format!("openim-contact:{receipt}"),
-            "contact.updated",
-            &json!({"contactId":contact,"relationship":event,"source":"openim","origin":origin}),
+            &crate::ContactUpdatedEvent {
+                origin: Some(origin.to_owned()),
+                relationship: Some(event.to_owned()),
+                source: Some("openim".into()),
+                ..crate::ContactUpdatedEvent::of(&contact)
+            },
         )?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
@@ -209,8 +215,11 @@ impl Core {
             self.store.append_event_once(
                 account,
                 &key,
-                "thread.updated",
-                &json!({"threadId":record.username,"origin":"contact_sync","refetchRequired":true}),
+                &crate::ThreadUpdatedEvent {
+                    origin: Some("contact_sync".into()),
+                    refetch_required: Some(true),
+                    ..crate::ThreadUpdatedEvent::of(&record.username)
+                },
             )?;
             if let Some(receipt) = receipt {
                 self.store
@@ -404,8 +413,10 @@ impl Core {
                 self.store.clear_runtime(account, &key)?;
                 self.store.append_event(
                     account,
-                    "contacts.openim_job",
-                    &json!({"state":"unreadable"}),
+                    &wechat_store::Diagnostic::new(
+                        wechat_store::EventKind::ContactsOpenimJob,
+                        json!({"state":"unreadable"}),
+                    ),
                 )?;
                 continue;
             };
@@ -471,8 +482,16 @@ impl Core {
         };
         self.store.append_event(
             account,
-            "contacts.openim_job",
-            &json!({"work":kind,"state":state,"attempts":job.attempts,"serviceCode":code,"error":wechat_error::ErrorCode::of(error).map(|code| code.to_string())}),
+            &wechat_store::Diagnostic::new(
+                wechat_store::EventKind::ContactsOpenimJob,
+                json!({
+                    "work": kind,
+                    "state": state,
+                    "attempts": job.attempts,
+                    "serviceCode": code,
+                    "error": wechat_error::ErrorCode::of(error).map(|code| code.to_string()),
+                }),
+            ),
         )?;
         Ok(())
     }

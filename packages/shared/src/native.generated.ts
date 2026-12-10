@@ -3063,12 +3063,13 @@ export type NativeEvent = {
 cursor: string,
 /**
  * Kind of event, such as `message.committed`, `message.updated`, `thread.updated`,
- * `group.updated`, `operation.updated` or `send.updated`.
+ * `group.updated`, `operation.updated` or `send.updated`. `interfaces/http/events.txt` lists
+ * every kind; a kind not listed there may appear in a newer daemon.
  */
 kind: string,
 /**
- * Details of the event. The fields depend on `kind`; for example `message.committed` carries
- * `messageId` and `threadId`.
+ * Details of the event. The fields depend on `kind`: `interfaces/http/events.txt` lists them
+ * for each consumer kind, and `NativeEventOf` types them in TypeScript.
  */
 data: Record<string, unknown>,
 /**
@@ -5194,3 +5195,593 @@ publishedAt?: string,
  * players are left out.
  */
 markdown: string, };
+export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "contacts.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "account.push" | "account.control_observed" | "projection.blocked" | "group.refresh_blocked" | "contacts.sync" | "contacts.openim_sync" | "contacts.openim_job" | "contacts.lookup" | "media.writeback_examined" | "media.auto-download" | "credentials.projected" | "profile.recovery-pending" | "profile.wal-conversion" | "profile.wal-conversion-skipped";
+export type MessageDirection = "incoming" | "outgoing";
+export type MessageChange = "file_upload_completed" | "file_upload_removed";
+export type ThreadReadEffect = {
+/**
+ * When the chat was last marked read, as Unix seconds.
+ */
+lastClearUnreadTimestamp: number,
+/**
+ * How many unread markers were removed.
+ */
+removedUnreadRows: number,
+/**
+ * True when the chat is in the chat list.
+ */
+sessionPresent: boolean,
+/**
+ * Unread count after the change.
+ */
+unreadCountAfter: number,
+/**
+ * Unread count before the change.
+ */
+unreadCountBefore: number,
+/**
+ * True when the whole chat was marked read.
+ */
+wholeThread: boolean, };
+export type ProfileProjection = "complete" | "partial";
+export type ConnectionState = "renewed" | "auth_required" | "connection_unavailable";
+export type RenewalOutcome = "accepted" | "rejected" | "failed" | "not_sent" | "already_renewed";
+export type RenewalReport = {
+/**
+ * How the renewal ended.
+ */
+outcome: RenewalOutcome,
+/**
+ * The code WeChat answered the renewal with, when it rejected it. Null otherwise.
+ */
+serviceCode: number | null, };
+export type FavoritesReport = {
+/**
+ * Tags saved.
+ */
+tagsSaved: number,
+/**
+ * Tags deleted.
+ */
+tagsDeleted: number,
+/**
+ * Favorites added.
+ */
+itemsAdded: number,
+/**
+ * Favorites changed.
+ */
+itemsUpdated: number,
+/**
+ * Favorites deleted.
+ */
+itemsDeleted: number,
+/**
+ * Sync commands this build does not apply; their bytes are kept.
+ */
+skippedCommands: number,
+/**
+ * Sync pages saved.
+ */
+pagesStored: number,
+/**
+ * Favorites whose full details were saved.
+ */
+detailsApplied: number,
+/**
+ * Favorites still waiting for their details.
+ */
+detailsPending: number,
+/**
+ * True when the run stopped at its page limit; another run continues.
+ */
+pageLimitReached: boolean,
+/**
+ * True when the run stopped at its detail limit; another run continues.
+ */
+detailLimitReached: boolean,
+/**
+ * How the Favorites search index was rebuilt, when it was. Null otherwise.
+ */
+searchReindex: string | null,
+/**
+ * Error code from reading the Favorites storage usage, when that failed. Null otherwise.
+ */
+usageError: string | null,
+/**
+ * Error code from fetching details, when that failed. Null otherwise.
+ */
+detailsError: string | null, };
+export type StickerCollectionId = "saved" | "packs";
+export type MetadataKind = "contacts" | "group_catalog" | "contact_catalog" | "members" | "group_detail" | "avatar";
+export type MessageCommittedEvent = {
+/**
+ * Whether the message was received or sent.
+ */
+direction: MessageDirection,
+/**
+ * ID of the saved message.
+ */
+messageId: string,
+/**
+ * How the message arrived, such as `live`, `catchup`, `local_send` or `contact_sync`.
+ */
+origin: string,
+/**
+ * ID of the chat the message is in.
+ */
+threadId: string, };
+export type MessageUpdatedEvent = {
+/**
+ * Why the message changed, when the daemon reports it. Omitted otherwise; read the message
+ * again to see what changed.
+ */
+change?: MessageChange,
+/**
+ * Whether the message was received or sent.
+ */
+direction: MessageDirection,
+/**
+ * ID of the message.
+ */
+messageId: string,
+/**
+ * How the change arrived, such as `live` or `catchup`.
+ */
+origin: string,
+/**
+ * ID of the chat the message is in.
+ */
+threadId: string, };
+export type MessageRecalledEvent = {
+/**
+ * ID of the recalled message, when it is saved here. Omitted otherwise.
+ */
+messageId?: string,
+/**
+ * When the daemon saw the recall, as an RFC 3339 time.
+ */
+observedAt: string,
+/**
+ * How the recall arrived, such as `live`, `catchup` or `local_recall`.
+ */
+origin: string,
+/**
+ * When the message was recalled, as an RFC 3339 time, when WeChat said. Omitted otherwise.
+ */
+recalledAt?: string,
+/**
+ * True when the message's row was deleted rather than replaced by a recall notice, as for a
+ * pat. Omitted otherwise.
+ */
+removed?: boolean,
+/**
+ * WeChat's ID of the recalled message, as a string.
+ */
+serverId: string,
+/**
+ * ID of the chat.
+ */
+threadId: string, };
+export type ThreadUpdatedEvent = {
+/**
+ * ID of the operation that changed the chat, when one did. Omitted otherwise.
+ */
+operationId?: string,
+/**
+ * How the change arrived, such as `native_mutation`, `contact_sync`, `live` or `catchup`.
+ * Omitted when `source` says it.
+ */
+origin?: string,
+/**
+ * The chat's new pin setting, when that changed. Omitted otherwise.
+ */
+pinned?: boolean,
+/**
+ * True when the chat must be read again to see the change. Omitted otherwise.
+ */
+refetchRequired?: boolean,
+/**
+ * What changed the chat, such as `remote_sync`, `metadata_refresh` or `pat_recall`.
+ * Omitted for changes made here.
+ */
+source?: string,
+/**
+ * ID of the chat.
+ */
+threadId: string, };
+export type ThreadReadStateEvent = {
+/**
+ * False when a sync command marked only part of the chat read. Omitted otherwise.
+ */
+completeControl?: boolean,
+/**
+ * IDs of the messages marked read, when particular messages were. Omitted otherwise.
+ */
+messageIds?: Array<string>,
+/**
+ * Where the read came from, such as `remote_read`, when another device marked the chat read.
+ * Omitted for reads made here.
+ */
+origin?: string,
+/**
+ * What the change did in the profile, when another device marked the chat read. Null when
+ * nothing was recorded.
+ */
+projection?: ThreadReadEffect | null,
+/**
+ * `thread` when the whole chat up to `throughTime` was marked read. Omitted otherwise.
+ */
+readScope?: string,
+/**
+ * Messages up to this time, in Unix seconds, were marked read. Omitted when particular
+ * messages were.
+ */
+throughTime?: number,
+/**
+ * ID of the chat.
+ */
+threadId: string,
+/**
+ * The chat's new `readStateVersion`, when the read was made here. Omitted otherwise.
+ */
+version?: string, };
+export type GroupUpdatedEvent = {
+/**
+ * The change an operation made, such as `rename` or `add_members`, when an operation made
+ * it. Omitted otherwise.
+ */
+action?: string,
+/**
+ * Whether the group's announcement was fetched again, after a sync. Omitted otherwise.
+ */
+announcementRefreshed?: boolean,
+/**
+ * ID of the group. Null only when an operation finished before WeChat named the group.
+ */
+groupId: string | null,
+/**
+ * Whether the group's members were fetched again. Omitted when that was not attempted.
+ */
+membersRefreshed?: boolean,
+/**
+ * ID of the operation that changed the group, when one did. Omitted otherwise.
+ */
+operationId?: string,
+/**
+ * How the change arrived, such as `live`, `catchup` or `contact_sync`. Omitted when
+ * `source` says it.
+ */
+origin?: string,
+/**
+ * Whether the whole change reached the profile.
+ */
+profileProjection: ProfileProjection,
+/**
+ * How many of the operation's steps WeChat answered, for an operation. Omitted otherwise.
+ */
+receiptCount?: number,
+/**
+ * `accepted_steps` when WeChat accepted an operation's steps. Omitted otherwise.
+ */
+remoteOutcome?: string,
+/**
+ * What changed the group: `native_mutation`, `remote_sync`, `remote_sync_refresh` or
+ * `metadata_refresh`.
+ */
+source: string, };
+export type ContactUpdatedEvent = {
+/**
+ * The change an operation made, such as `update_remark`, when an operation made it.
+ * Omitted otherwise.
+ */
+action?: string,
+/**
+ * ID of the contact. Null only when an operation did not record it.
+ */
+contactId: string | null,
+/**
+ * ID of the operation that changed the contact, when one did. Omitted otherwise.
+ */
+operationId?: string,
+/**
+ * How the change arrived, such as `live` or `catchup`, when it came from WeChat. Omitted
+ * otherwise.
+ */
+origin?: string,
+/**
+ * The contact's new relationship to this account, such as `removed`, when that changed.
+ * Omitted otherwise.
+ */
+relationship?: string,
+/**
+ * ID of a friend request the operation recorded, for an operation. Null when it recorded
+ * none; omitted for other changes.
+ */
+requestId?: string | null,
+/**
+ * `openim` for a WeChat Work contact change. Omitted otherwise.
+ */
+source?: string, };
+export type ContactsUpdatedEvent = {
+/**
+ * ID of the contact.
+ */
+contactId: string,
+/**
+ * ID of the operation that changed the contact, when one did. Omitted otherwise.
+ */
+operationId?: string,
+/**
+ * How the change arrived, such as `live`, `catchup`, `contact_sync` or `native_mutation`,
+ * or `lookup` when a lookup that gave up released the contact's saved settings.
+ */
+origin: string, };
+export type FriendRequestUpdatedEvent = {
+/**
+ * The change an operation made, such as `accept_friend`, when an operation made it.
+ * Omitted otherwise.
+ */
+action?: string,
+/**
+ * ID of the contact the operation recorded, for an operation. Null when it recorded none;
+ * omitted otherwise.
+ */
+contactId?: string | null,
+/**
+ * ID of the operation that changed the request, when one did. Omitted otherwise.
+ */
+operationId?: string,
+/**
+ * ID of the friend request. Null only when an operation did not record it.
+ */
+requestId: string | null,
+/**
+ * What changed the request: `contact_sync` or `remote_sync`. Omitted for operations.
+ */
+source?: string, };
+export type ContactLabelsUpdatedEvent = {
+/**
+ * How many labels the account has now.
+ */
+labelCount: number, };
+export type AccountUpdatedEvent = {
+/**
+ * ID of the account.
+ */
+accountId: string,
+/**
+ * The account's new sign-in state, such as `logged_out` or `saved_unvalidated`, when it
+ * changed. Omitted otherwise.
+ */
+authentication?: string,
+/**
+ * True when signing out also stopped the saved sign-in from being used again. Omitted
+ * otherwise.
+ */
+autoLoginSuppressed?: boolean,
+/**
+ * The account's new connection state, `disconnected`, when it changed. Omitted otherwise.
+ */
+connection?: string, };
+export type AccountConnectionEvent = {
+/**
+ * `logged_out` when the account was signed out. Omitted otherwise.
+ */
+authentication?: string,
+/**
+ * The renewal tried before signing out, when one was. Omitted otherwise.
+ */
+renewal?: RenewalReport,
+/**
+ * WeChat's service code, `-13` when it rejected the session. Null when the session was
+ * missing rather than rejected; omitted when unrelated to a rejection.
+ */
+serviceCode?: number | null,
+/**
+ * The kind of request WeChat rejected. Omitted when unrelated to a rejection.
+ */
+source?: string,
+/**
+ * What happened.
+ */
+state: ConnectionState, };
+export type AccountSettingsUpdatedEvent = {
+/**
+ * ID of the account.
+ */
+accountId: string,
+/**
+ * The settings as they were saved.
+ */
+settings: AccountSettings, };
+export type OperationUpdatedEvent = {
+/**
+ * ID of the operation. Read it with the operations route for its result.
+ */
+id: string,
+/**
+ * Kind of operation, such as `login`, `logout`, `recall`, `group_mutation` or `moment_post`.
+ */
+kind: string,
+/**
+ * The operation's new state, such as `running`, `succeeded`, `failed` or `needs_review`.
+ */
+state: string, };
+export type SendUpdatedEvent = NativeSendIntent | JobUpdatedEvent;
+export type JobUpdatedEvent = {
+/**
+ * ID of the account the job belongs to.
+ */
+accountId: string,
+/**
+ * ID of the attachment being downloaded. Null for sends.
+ */
+assetId: string | null,
+/**
+ * How many times the job has been started.
+ */
+attempts: number,
+/**
+ * True when a cancel has been requested for the job.
+ */
+cancelRequested: boolean,
+/**
+ * Bytes transferred so far, when the job reports progress.
+ */
+completedBytes: number | null,
+/**
+ * When the job was created, as an RFC 3339 time.
+ */
+createdAt: string,
+/**
+ * Job ID.
+ */
+id: string,
+/**
+ * Job ID again, under the name other events use.
+ */
+jobId: string,
+/**
+ * Kind of job, such as `send`, `download` or `sticker_prepare`.
+ */
+kind: string,
+/**
+ * Current step, such as `queued`, `uploading`, `submitting` or `completed`.
+ */
+phase: string,
+/**
+ * Error code of the last failure. Null when there has been none.
+ */
+reason: string | null,
+/**
+ * Details of the outcome. Its fields depend on the job; null until there is something to
+ * report.
+ */
+result: unknown,
+/**
+ * True when the job can be retried.
+ */
+retryable: boolean,
+/**
+ * WeChat's ID of the sent message once WeChat accepted it.
+ */
+serverMessageId: string | null,
+/**
+ * ID of the uploaded source being sent. Null for downloads.
+ */
+sourceId: string | null,
+/**
+ * Where the job stands, such as `queued`, `running`, `available`, `accepted`, `failed` or
+ * `needs_review`.
+ */
+state: string,
+/**
+ * ID of the chat a send goes to. Null for downloads.
+ */
+threadId: string | null,
+/**
+ * Total bytes to transfer, when known.
+ */
+totalBytes: number | null,
+/**
+ * When the job last changed, as an RFC 3339 time.
+ */
+updatedAt: string, };
+export type MediaReadyEvent = {
+/**
+ * ID of the account.
+ */
+accountId: string,
+/**
+ * ID of the attachment whose bytes can now be read.
+ */
+assetId: string,
+/**
+ * ID of the job that fetched it. Null when no job did, such as bytes found in the profile.
+ */
+jobId: string | null, };
+export type FavoritesSyncEvent = { "state": "complete",
+/**
+ * What the run saved.
+ */
+report: FavoritesReport,
+/**
+ * Why the run started.
+ */
+scene: "opened" | "notified" | "login", } | { "state": "failed",
+/**
+ * Error code of the failure, when it has one. Null otherwise.
+ */
+errorCode: string | null,
+/**
+ * Why the run started.
+ */
+scene: "opened" | "notified" | "login", };
+export type StickerCollectionsChangedEvent = {
+/**
+ * Which collection changed.
+ */
+collectionId: StickerCollectionId,
+/**
+ * The collection's new revision.
+ */
+revision: string, };
+export type MetadataChangedEvent = {
+/**
+ * How many fetched items could not be saved.
+ */
+failedItems: number,
+/**
+ * What was fetched.
+ */
+kind: MetadataKind,
+/**
+ * Whether everything fetched was saved.
+ */
+profileProjection: ProfileProjection,
+/**
+ * ID of the fetch.
+ */
+receiptId: string,
+/**
+ * How many records were saved.
+ */
+recordCount: number, };
+/** The data of each documented event kind. */
+export type NativeEventDataMap = {
+  "message.committed": MessageCommittedEvent;
+  "message.updated": MessageUpdatedEvent;
+  "message.recalled": MessageRecalledEvent;
+  "thread.updated": ThreadUpdatedEvent;
+  "thread.read-state": ThreadReadStateEvent;
+  "group.updated": GroupUpdatedEvent;
+  "contact.updated": ContactUpdatedEvent;
+  "contacts.updated": ContactsUpdatedEvent;
+  "friend_request.updated": FriendRequestUpdatedEvent;
+  "contacts.labels.updated": ContactLabelsUpdatedEvent;
+  "account.updated": AccountUpdatedEvent;
+  "account.connection": AccountConnectionEvent;
+  "account.settings_updated": AccountSettingsUpdatedEvent;
+  "operation.updated": OperationUpdatedEvent;
+  "send.updated": SendUpdatedEvent;
+  "job.updated": JobUpdatedEvent;
+  "media.ready": MediaReadyEvent;
+  "favorites.sync": FavoritesSyncEvent;
+  "sticker-collections.changed": StickerCollectionsChangedEvent;
+  "metadata.changed": MetadataChangedEvent;
+  "moment_notice.committed": MomentNotice;
+  "moment_notice.removed": MomentNoticeRemoved;
+};
+/** An event kind documented for consumers, with a typed payload. */
+export type NativeConsumerEventKind = keyof NativeEventDataMap;
+/** An event kind kept for diagnosis. Its data is untyped and may change or disappear without notice. */
+export type NativeDiagnosticEventKind = Exclude<EventKind, NativeConsumerEventKind>;
+/** A `NativeEvent` of consumer kind `K`, with its typed data. */
+export type NativeEventOf<K extends NativeConsumerEventKind> = Omit<NativeEvent, "kind" | "data"> & { kind: K; data: NativeEventDataMap[K] };
+/** A `NativeEvent` of a kind this SDK knows, which narrows on `kind`. */
+export type NativeKnownEvent = { [K in NativeConsumerEventKind]: NativeEventOf<K> }[NativeConsumerEventKind] | (Omit<NativeEvent, "kind"> & { kind: NativeDiagnosticEventKind });
+/** Every consumer event kind. */
+export const NATIVE_CONSUMER_EVENT_KINDS = ["message.committed", "message.updated", "message.recalled", "thread.updated", "thread.read-state", "group.updated", "contact.updated", "contacts.updated", "friend_request.updated", "contacts.labels.updated", "account.updated", "account.connection", "account.settings_updated", "operation.updated", "send.updated", "job.updated", "media.ready", "favorites.sync", "sticker-collections.changed", "metadata.changed", "moment_notice.committed", "moment_notice.removed"] as const;
+/** Every diagnostic event kind. */
+export const NATIVE_DIAGNOSTIC_EVENT_KINDS = ["account.push", "account.control_observed", "projection.blocked", "group.refresh_blocked", "contacts.sync", "contacts.openim_sync", "contacts.openim_job", "contacts.lookup", "media.writeback_examined", "media.auto-download", "credentials.projected", "profile.recovery-pending", "profile.wal-conversion", "profile.wal-conversion-skipped"] as const;

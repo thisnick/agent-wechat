@@ -3,13 +3,7 @@ use super::*;
 use rusqlite::OptionalExtension;
 use wechat_error::codes;
 pub(super) fn event(tx: &rusqlite::Transaction<'_>, intent: &SendIntent) -> Result<()> {
-    tx.execute(
-        "INSERT INTO events(kind,data_json,created_at)VALUES('send.updated',?1,?2)",
-        params![
-            serde_json::to_string(intent)?,
-            chrono::Utc::now().to_rfc3339()
-        ],
-    )?;
+    crate::insert_event_now(tx, &SendUpdatedEvent::Text(intent.clone()))?;
     crate::trim_events(tx)?;
     Ok(())
 }
@@ -63,7 +57,7 @@ impl Store {
         thread: &str,
         next: &str,
         intent: &str,
-        data: &serde_json::Value,
+        data: &ThreadReadStateEvent,
     ) -> Result<()> {
         self.control(account, |db| {
             let tx = db.transaction()?;
@@ -77,8 +71,7 @@ impl Store {
             let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key=?1)",[&pending_key],|r|r.get(0))?;
             if !pending || old.parse::<u64>()?.checked_add(1).map(|v|v.to_string()).as_deref()!=Some(next) {bail!(codes::READ_STATE_CONFLICT);}
             tx.execute("INSERT INTO runtime VALUES(?1,?2)ON CONFLICT(key)DO UPDATE SET value=excluded.value",params![version_key,next.as_bytes()])?;
-            tx.execute("INSERT INTO events(kind,data_json,created_at)VALUES('thread.read-state',?1,?2)",params![serde_json::to_string(data)?,chrono::Utc::now().to_rfc3339()])?;
-            let seq=tx.last_insert_rowid();
+            let seq = crate::insert_event_now(&tx, data)?;
             tx.execute("INSERT INTO runtime VALUES(?1,?2)",params![receipt,seq.to_string().as_bytes()])?;
             tx.execute("DELETE FROM runtime WHERE key=?1",[pending_key])?;
             crate::trim_events(&tx)?;
@@ -209,15 +202,19 @@ mod tests {
         let intent =
             serde_json::json!({"messageIds":["message"],"expectedVersion":"source-version"});
         let next = store.begin_read("a", "peer", "0", &intent).unwrap();
+        let event = ThreadReadStateEvent {
+            complete_control: None,
+            message_ids: Some(vec!["message".into()]),
+            origin: None,
+            projection: None,
+            read_scope: None,
+            through_time: None,
+            thread_id: "peer".into(),
+            version: None,
+        };
         store.control("a",|db|{db.execute_batch("CREATE TRIGGER reject_read_event BEFORE INSERT ON events WHEN NEW.kind='thread.read-state' BEGIN SELECT RAISE(ABORT,'event unavailable');END;")?;Ok(())}).unwrap();
         assert!(store
-            .finish_read_projection(
-                "a",
-                "peer",
-                &next,
-                "read:test",
-                &serde_json::json!({"messageIds":["message"]})
-            )
+            .finish_read_projection("a", "peer", &next, "read:test", &event)
             .is_err());
         assert_eq!(store.read_version("a", "peer").unwrap(), "0");
         assert_eq!(store.pending_read_intents("a").unwrap()[0].0, "peer");
@@ -228,10 +225,10 @@ mod tests {
             })
             .unwrap();
         store
-            .finish_read_projection("a", "peer", &next, "read:test", &intent)
+            .finish_read_projection("a", "peer", &next, "read:test", &event)
             .unwrap();
         store
-            .finish_read_projection("a", "peer", &next, "read:test", &intent)
+            .finish_read_projection("a", "peer", &next, "read:test", &event)
             .unwrap();
         assert_eq!(store.read_version("a", "peer").unwrap(), "1");
         assert!(store.pending_read_intents("a").unwrap().is_empty());

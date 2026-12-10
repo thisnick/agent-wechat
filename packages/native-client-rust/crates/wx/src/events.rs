@@ -315,6 +315,15 @@ async fn watch_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A `message.committed` event for message `id`.
+    fn committed(id: &str) -> wechat_core::MessageCommittedEvent {
+        wechat_core::MessageCommittedEvent {
+            direction: wechat_core::MessageDirection::Incoming,
+            message_id: id.to_owned(),
+            origin: "live".into(),
+            thread_id: "peer".into(),
+        }
+    }
     #[test]
     fn event_parser_handles_chunked_unicode_and_emits_json_not_sse_framing() {
         let bytes="id: 9007199254740999\nevent: message\ndata: {\"kind\":\"message.committed\",\"data\":{\"body\":\"测试\"}}\n\n".as_bytes();
@@ -335,11 +344,7 @@ mod tests {
         store.create_account("busy").unwrap();
         for n in 0..=wechat_store::EVENT_LIMIT {
             store
-                .append_event(
-                    "busy",
-                    "message.committed",
-                    &json!({"messageId":format!("old-{n}")}),
-                )
+                .append_event("busy", &committed(&format!("old-{n}")))
                 .unwrap();
         }
         assert!(store.events("busy", 0, 1).is_err());
@@ -392,9 +397,7 @@ mod tests {
                 start >= head.parse().unwrap(),
                 "watch started at the newest event"
             );
-            store
-                .append_event("busy", "message.committed", &json!({"messageId":"new"}))
-                .unwrap();
+            store.append_event("busy", &committed("new")).unwrap();
         };
         let (result, ()) =
             tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(watch, feed) })

@@ -1,20 +1,8 @@
 use super::*;
 use wechat_error::codes;
 
-fn event(tx: &rusqlite::Transaction<'_>, kind: &str, value: &Value) -> Result<()> {
-    let sequence: i64 =
-        tx.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |r| {
-            r.get(0)
-        })?;
-    tx.execute(
-        "INSERT INTO events VALUES(?1,?2,?3,?4)",
-        params![
-            sequence,
-            kind,
-            serde_json::to_string(value)?,
-            chrono::Utc::now().to_rfc3339()
-        ],
-    )?;
+fn event(tx: &rusqlite::Transaction<'_>, data: &impl EventData) -> Result<()> {
+    crate::insert_event_now(tx, data)?;
     crate::trim_events(tx)?;
     Ok(())
 }
@@ -51,8 +39,14 @@ impl Store {
             for id in queued {crate::outbox::event(&tx,&super::read_send(&tx,&op.account_id,&id)?)?;}
             crate::media::cancel_queued_media_for_logout(&tx,&op.account_id)?;
             tx.execute("INSERT INTO operations VALUES(?1,?2,?3,?4,?5,?6)", params![op.id,op.kind,op.state,serde_json::to_string(&op.result)?,op.created_at,op.updated_at])?;
-            event(&tx,"account.updated",&serde_json::json!({"accountId":op.account_id,"authentication":"logged_out","autoLoginSuppressed":true}))?;
-            event(&tx,"operation.updated",&serde_json::json!({"id":op.id,"kind":op.kind,"state":op.state}))?;
+            let signed_out = AccountUpdatedEvent {
+                account_id: op.account_id.clone(),
+                authentication: Some("logged_out".into()),
+                auto_login_suppressed: Some(true),
+                connection: None,
+            };
+            event(&tx, &signed_out)?;
+            event(&tx, &OperationUpdatedEvent::of(op))?;
             tx.commit()?;
             Ok((op.clone(),true))
         })
@@ -92,11 +86,7 @@ impl Store {
                     [op.id.as_bytes()],
                 )?;
             }
-            event(
-                &tx,
-                "operation.updated",
-                &serde_json::json!({"id":op.id,"kind":op.kind,"state":op.state}),
-            )?;
+            event(&tx, &OperationUpdatedEvent::of(op))?;
             tx.commit()?;
             Ok(())
         })

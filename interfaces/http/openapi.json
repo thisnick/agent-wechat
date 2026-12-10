@@ -7987,10 +7987,10 @@
             "type": "string"
           },
           "data": {
-            "description": "Details of the event. The fields depend on `kind`; for example `message.committed` carries\n`messageId` and `threadId`."
+            "description": "Details of the event. The fields depend on `kind`: `interfaces/http/events.txt` lists them\nfor each consumer kind, and `NativeEventOf` types them in TypeScript."
           },
           "kind": {
-            "description": "Kind of event, such as `message.committed`, `message.updated`, `thread.updated`,\n`group.updated`, `operation.updated` or `send.updated`.",
+            "description": "Kind of event, such as `message.committed`, `message.updated`, `thread.updated`,\n`group.updated`, `operation.updated` or `send.updated`. `interfaces/http/events.txt` lists\nevery kind; a kind not listed there may appear in a newer daemon.",
             "type": "string"
           }
         },

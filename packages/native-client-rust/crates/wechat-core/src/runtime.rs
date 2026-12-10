@@ -30,7 +30,7 @@ pub use favorites::{
     FavoriteDataItem, FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList,
     FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary, FavoriteTag,
     FavoriteTagAction, FavoriteTagEdit, FavoriteTagName, FavoriteTagRef, FavoriteTags,
-    FavoriteTagsChange, FavoriteType, FavoriteUsage,
+    FavoriteTagsChange, FavoriteType, FavoriteUsage, FavoritesReport,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;
@@ -809,8 +809,12 @@ impl Core {
             .put_runtime(account, "desired", b"disconnected")?;
         self.store.append_event(
             account,
-            "account.updated",
-            &json!({"accountId":account,"authentication":"saved_unvalidated"}),
+            &wechat_store::AccountUpdatedEvent {
+                account_id: account.to_owned(),
+                authentication: Some("saved_unvalidated".into()),
+                auto_login_suppressed: None,
+                connection: None,
+            },
         )?;
         Ok(())
     }
@@ -864,8 +868,12 @@ impl Core {
             .put_runtime(account, "desired", b"disconnected")?;
         self.store.append_event(
             account,
-            "account.updated",
-            &json!({"accountId":account,"connection":"disconnected"}),
+            &wechat_store::AccountUpdatedEvent {
+                account_id: account.to_owned(),
+                authentication: None,
+                auto_login_suppressed: None,
+                connection: Some("disconnected".into()),
+            },
         )?;
         Ok(())
     }
@@ -2300,7 +2308,18 @@ impl Core {
                 self.store.finish_sync(account, &batch_id)?;
             } else {
                 self.store.block_sync(account, &batch_id)?;
-                self.store.append_event_once(account,&format!("blocked-v2:{batch_id}"),"projection.blocked",&json!({"batchId":batch_id,"reason":"unsupported_or_unavailable_profile","retryableAfterRepair":true,"commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}))?;
+                let data = json!({
+                    "batchId": batch_id,
+                    "reason": "unsupported_or_unavailable_profile",
+                    "retryableAfterRepair": true,
+                    "commands": blockers,
+                    "blockedCommandCount": blocked_count,
+                    "truncated": blocked_count > 50,
+                });
+                let event =
+                    wechat_store::Diagnostic::new(wechat_store::EventKind::ProjectionBlocked, data);
+                self.store
+                    .append_event_once(account, &format!("blocked-v2:{batch_id}"), &event)?;
                 if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
                     held.push(json!({"batchId":batch_id,"stream":"message","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
                 }
@@ -2502,7 +2521,17 @@ impl Core {
             let projection=json!({"removedUnreadRows":removed,"unreadCountBefore":before,"unreadCountAfter":after,"exactIdsOnly":true});
             let reader=core.profile_reader_owned(&account)?;
             let version=format!("{:x}",Sha256::digest(serde_json::to_vec(&(reader.generation(),&thread,&next))?));
-            core.store.finish_read_projection(&account,&thread,&next,&durable,&json!({"threadId":thread,"version":version,"messageIds":ids}))?;
+            let event = wechat_store::ThreadReadStateEvent {
+                complete_control: None,
+                message_ids: Some(ids.clone()),
+                origin: None,
+                projection: None,
+                read_scope: None,
+                through_time: None,
+                thread_id: thread.clone(),
+                version: Some(version.clone()),
+            };
+            core.store.finish_read_projection(&account, &thread, &next, &durable, &event)?;
             let next=version;
             Ok(json!({"threadId":thread,"version":next,"projection":projection,"phoneReceiptSent":false}))
         }).await

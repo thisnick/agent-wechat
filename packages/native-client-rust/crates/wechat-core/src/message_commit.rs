@@ -4,35 +4,39 @@
 //! so a receipt never exists without its event.
 use super::*;
 
-/// The data of a saved message's `message.committed` and `message.updated`
-/// events.
-fn event_data(id: &str, message: &AddMessage, origin: &str) -> Value {
-    let direction = if message.outgoing {
-        "outgoing"
-    } else {
-        "incoming"
-    };
-    json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":direction})
+use crate::{MessageChange, MessageCommittedEvent, MessageDirection, MessageUpdatedEvent};
+
+/// The data of a saved message's `message.committed` event.
+fn committed(id: &str, message: &AddMessage, origin: &str) -> MessageCommittedEvent {
+    MessageCommittedEvent {
+        direction: MessageDirection::of(message.outgoing),
+        message_id: id.to_owned(),
+        origin: origin.to_owned(),
+        thread_id: message.peer.clone(),
+    }
 }
 
-/// Why a saved message changed, sent as `change` in its `message.updated` event.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum MessageChange {
-    /// An upload notice became the file it announced; the message ID stays.
-    FileUploadCompleted,
-    /// An upload notice was deleted because its file was already saved or was
-    /// recalled first. The message no longer exists.
-    FileUploadRemoved,
+/// The data of a saved message's `message.updated` event.
+fn updated(
+    id: &str,
+    message: &AddMessage,
+    origin: &str,
+    change: Option<MessageChange>,
+) -> MessageUpdatedEvent {
+    MessageUpdatedEvent {
+        change,
+        direction: MessageDirection::of(message.outgoing),
+        message_id: id.to_owned(),
+        origin: origin.to_owned(),
+        thread_id: message.peer.clone(),
+    }
 }
 
-impl MessageChange {
-    /// The event's once-only key for this change of one message.
-    fn event_key(self, id: &str) -> String {
-        match self {
-            Self::FileUploadCompleted => format!("upload-completed:{id}"),
-            Self::FileUploadRemoved => format!("upload-removed:{id}"),
-        }
+/// The event's once-only key for `change` of message `id`.
+fn change_key(change: MessageChange, id: &str) -> String {
+    match change {
+        MessageChange::FileUploadCompleted => format!("upload-completed:{id}"),
+        MessageChange::FileUploadRemoved => format!("upload-removed:{id}"),
     }
 }
 
@@ -56,11 +60,10 @@ impl Core {
         id: &str,
     ) -> Result<()> {
         let key = format!("message:{id}");
-        let data = event_data(id, message, step.origin);
-        let kind = "message.committed";
+        let data = committed(id, message, step.origin);
         let (account, receipt) = (step.account, step.receipt);
         let store = &self.store;
-        store.append_event_once_and_put(account, &key, kind, &data, receipt, b"1")?;
+        store.append_event_once_and_put(account, &key, &data, receipt, b"1")?;
         Ok(())
     }
 
@@ -73,18 +76,11 @@ impl Core {
         id: &str,
         change: MessageChange,
     ) -> Result<()> {
-        let mut data = event_data(id, message, step.origin);
-        data["change"] = serde_json::to_value(change)?;
-        let key = change.event_key(id);
+        let data = updated(id, message, step.origin, Some(change));
+        let key = change_key(change, id);
         let (account, receipt) = (step.account, step.receipt);
-        self.store.append_event_once_and_put(
-            account,
-            &key,
-            "message.updated",
-            &data,
-            receipt,
-            b"1",
-        )?;
+        self.store
+            .append_event_once_and_put(account, &key, &data, receipt, b"1")?;
         Ok(())
     }
 
@@ -97,11 +93,9 @@ impl Core {
         id: &str,
         change: MessageChange,
     ) -> Result<()> {
-        let mut data = event_data(id, message, step.origin);
-        data["change"] = serde_json::to_value(change)?;
-        let key = change.event_key(id);
-        self.store
-            .append_event_once(step.account, &key, "message.updated", &data)?;
+        let data = updated(id, message, step.origin, Some(change));
+        let key = change_key(change, id);
+        self.store.append_event_once(step.account, &key, &data)?;
         Ok(())
     }
 
@@ -138,15 +132,14 @@ impl Core {
         // Otherwise each write keeps its own transaction, in this order: the
         // events, the payment record with its own events, then the receipt.
         if !deferred {
-            let data = event_data(id, message, origin);
             let key = format!("message:{id}");
-            self.store
-                .append_event_once(account, &key, "message.committed", &data)?;
+            let data = committed(id, message, origin);
+            self.store.append_event_once(account, &key, &data)?;
             if voice_updated {
                 let version = crate::media::digest(&message.content);
                 let key = format!("voice-updated:{id}:{version}");
-                self.store
-                    .append_event_once(account, &key, "message.updated", &data)?;
+                let data = updated(id, message, origin, None);
+                self.store.append_event_once(account, &key, &data)?;
             }
         }
         if let Some(payment) = payment {

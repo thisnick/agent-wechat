@@ -11,6 +11,7 @@ use wechat_profile::{ContactProjection, RawFields, SqlValue};
 use wechat_protocol::{
     ContactLookup, ContactRecord, GroupMetadataPage, InitContactPage, MetadataReply, RoomRoster,
 };
+use wechat_store::{MetadataChangedEvent, MetadataKind, ProfileProjection};
 #[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(
     tag = "kind",
@@ -329,8 +330,7 @@ impl Core {
                     self.store.append_event_once(
                         account,
                         &format!("contact-record-unreadable:{id}:{}", record.username),
-                        "account.control_observed",
-                        &json!({"classification":"contact_record_unreadable","contactId":record.username}),
+                        &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountControlObserved, json!({"classification":"contact_record_unreadable","contactId":record.username})),
                     )?;
                     unreadable.push(record.username.clone());
                     return Ok(());
@@ -369,8 +369,11 @@ impl Core {
                 self.store.append_event_once(
                     account,
                     &format!("contact-pin:{id}:{}", record.username),
-                    "thread.updated",
-                    &json!({"threadId":record.username,"pinned":pin,"source":"metadata_refresh"}),
+                    &crate::ThreadUpdatedEvent {
+                        pinned: pin,
+                        source: Some("metadata_refresh".into()),
+                        ..crate::ThreadUpdatedEvent::of(&record.username)
+                    },
                 )?;
             }
             if record.username.ends_with("@chatroom") {
@@ -407,7 +410,7 @@ impl Core {
                         apply(record, RecordPath::Contacts)?;
                     }
                 }
-                "contacts"
+                MetadataKind::Contacts
             }
             ReceiptBody::GroupCatalog(page) => {
                 for record in &page.contacts {
@@ -419,7 +422,7 @@ impl Core {
                         self.vault.seal(account, "metadata-groups-cursor", &next)?,
                     ));
                 }
-                "group_catalog"
+                MetadataKind::GroupCatalog
             }
             ReceiptBody::ContactCatalog(reply) => {
                 let hydration_key = format!("metadata-hydrated:{id}");
@@ -451,7 +454,7 @@ impl Core {
                         ))?,
                     )?,
                 ));
-                "contact_catalog"
+                MetadataKind::ContactCatalog
             }
             ReceiptBody::Roster {
                 reply,
@@ -465,9 +468,20 @@ impl Core {
                 }
                 self.project_metadata_roster(&location, &keys, &reply, &options, complete)?;
                 self.mark_group_revision(account, &reply.value.room_id, id)?;
-                self.store.append_event_once(account,&format!("group-members:{id}"),"group.updated",&json!({"groupId":reply.value.room_id,"source":"metadata_refresh","membersRefreshed":true,"profileProjection":"partial"}))?;
+                self.store.append_event_once(
+                    account,
+                    &format!("group-members:{id}"),
+                    &crate::GroupUpdatedEvent {
+                        members_refreshed: Some(true),
+                        ..crate::GroupUpdatedEvent::of(
+                            &reply.value.room_id,
+                            "metadata_refresh",
+                            wechat_store::ProfileProjection::Partial,
+                        )
+                    },
+                )?;
                 count = reply.value.members.len();
-                "members"
+                MetadataKind::Members
             }
             ReceiptBody::GroupDetail {
                 group_id,
@@ -481,9 +495,17 @@ impl Core {
                 }
                 self.project_group_detail(account, &group_id, &raw, 0, id)?;
                 self.mark_group_revision(account, &group_id, id)?;
-                self.store.append_event_once(account,&format!("group-detail:{id}"),"group.updated",&json!({"groupId":group_id,"source":"metadata_refresh","profileProjection":"partial"}))?;
+                self.store.append_event_once(
+                    account,
+                    &format!("group-detail:{id}"),
+                    &crate::GroupUpdatedEvent::of(
+                        &group_id,
+                        "metadata_refresh",
+                        wechat_store::ProfileProjection::Partial,
+                    ),
+                )?;
                 count = 1;
-                "group_detail"
+                MetadataKind::GroupDetail
             }
             ReceiptBody::Avatar {
                 username,
@@ -506,14 +528,24 @@ impl Core {
                     &options,
                 )?;
                 count = 1;
-                "avatar"
+                MetadataKind::Avatar
             }
         };
         self.store.finish_metadata(
             account,
             id,
             cursor.as_ref().map(|(k, v)| (*k, v.as_slice())),
-            &json!({"receiptId":id,"kind":kind,"recordCount":count,"failedItems":rejected_slots,"profileProjection":if rejected_slots==0{"complete"}else{"partial"}}),
+            &MetadataChangedEvent {
+                failed_items: rejected_slots,
+                kind,
+                profile_projection: if rejected_slots == 0 {
+                    ProfileProjection::Complete
+                } else {
+                    ProfileProjection::Partial
+                },
+                receipt_id: id.to_owned(),
+                record_count: count,
+            },
         )?;
         Ok(AppliedReceipt { count, unreadable })
     }

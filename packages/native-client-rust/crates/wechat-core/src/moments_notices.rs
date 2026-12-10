@@ -24,11 +24,6 @@ use wechat_profile::{
     MOMENT_ACTION_MENTION,
 };
 
-/// Event kind of a notice the Moments sync stored.
-pub(crate) const MOMENT_NOTICE_COMMITTED: &str = "moment_notice.committed";
-/// Event kind of a notice a deleted comment took off the list.
-pub(crate) const MOMENT_NOTICE_REMOVED: &str = "moment_notice.removed";
-
 /// Whether a Moments sync write names notices: a notice row, or a deleted
 /// comment's notices.
 fn names_notices(write: &MomentSyncWrite) -> bool {
@@ -163,9 +158,7 @@ impl Core {
         for record in &found.listed {
             let notice = notice(record);
             let key = format!("moment-notice:{}", notice_identity(record));
-            let data = serde_json::to_value(&notice)?;
-            self.store
-                .append_event_once(account, &key, MOMENT_NOTICE_COMMITTED, &data)?;
+            self.store.append_event_once(account, &key, &notice)?;
         }
         for record in &found.removed {
             let removed = MomentNoticeRemoved {
@@ -174,9 +167,7 @@ impl Core {
                 comment_id: notice(record).comment_id,
             };
             let key = format!("moment-notice-removed:{}", notice_identity(record));
-            let data = serde_json::to_value(&removed)?;
-            self.store
-                .append_event_once(account, &key, MOMENT_NOTICE_REMOVED, &data)?;
+            self.store.append_event_once(account, &key, &removed)?;
         }
         Ok(())
     }
