@@ -227,22 +227,24 @@ async fn watch_with(
     let saved_in = |saved: bool| cursor_file.as_deref().filter(|_| saved);
     // One Ctrl-C listener for the whole stream loop, registered here rather
     // than before the start-up requests above, which a Ctrl-C still ends at
-    // once. Once Tokio's handler is installed, SIGINT no longer ends the
-    // process; it only wakes listeners that exist when it arrives. A fresh
-    // `ctrl_c()` per `select!` therefore missed a SIGINT that arrived while
-    // an event was being emitted or checkpointed, and the watch kept waiting
-    // for the next event.
-    let interrupted = tokio::signal::ctrl_c();
-    tokio::pin!(interrupted);
-    if let Some(result) = futures_util::FutureExt::now_or_never(&mut interrupted) {
-        result?;
+    // once.
+    let mut interrupted = crate::ctrl_c::CtrlC::register()?;
+    if interrupted.check()? {
         super::set_exit(130);
         return Ok(());
     }
     let mut backoff = 250;
     loop {
         let path = query(r.path("events/stream")?, &[("after", Some(after.clone()))]);
-        let response = tokio::select! {result=&mut interrupted=>{result?;super::set_exit(130);return Ok(())},response=r.response(reqwest::Method::GET,&path,None,None)=>response};
+        let response = tokio::select! {
+            biased;
+            result = &mut interrupted => {
+                result?;
+                super::set_exit(130);
+                return Ok(());
+            }
+            response = r.response(reqwest::Method::GET, &path, None, None) => response,
+        };
         let response = match response {
             Ok(value) => value,
             Err(error) => {
@@ -257,7 +259,15 @@ async fn watch_with(
                     return Err(error);
                 }
                 eprintln!("Event connection unavailable; retained cursor will resume");
-                tokio::select! {result=&mut interrupted=>{result?;super::set_exit(130);return Ok(())},_=tokio::time::sleep(Duration::from_millis(backoff))=>{}}
+                tokio::select! {
+                    biased;
+                    result = &mut interrupted => {
+                        result?;
+                        super::set_exit(130);
+                        return Ok(());
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(backoff)) => {}
+                }
                 backoff = (backoff * 2).min(30000);
                 continue;
             }
@@ -277,7 +287,15 @@ async fn watch_with(
         let mut stream = response.bytes_stream();
         let mut parser = Frames::default();
         loop {
-            let next = tokio::select! {result=&mut interrupted=>{result?;super::set_exit(130);return Ok(())},next=stream.next()=>next};
+            let next = tokio::select! {
+                biased;
+                result = &mut interrupted => {
+                    result?;
+                    super::set_exit(130);
+                    return Ok(());
+                }
+                next = stream.next() => next,
+            };
             let Some(chunk) = next else {
                 break;
             };
@@ -322,7 +340,15 @@ async fn watch_with(
                 checkpoint(&after)?;
             }
         }
-        tokio::select! {result=&mut interrupted=>{result?;super::set_exit(130);return Ok(())},_=tokio::time::sleep(Duration::from_millis(backoff))=>{}}
+        tokio::select! {
+            biased;
+            result = &mut interrupted => {
+                result?;
+                super::set_exit(130);
+                return Ok(());
+            }
+            _ = tokio::time::sleep(Duration::from_millis(backoff)) => {}
+        }
         backoff = (backoff * 2).min(30000);
     }
 }
