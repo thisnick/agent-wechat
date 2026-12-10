@@ -20,13 +20,14 @@
 //! again finds nothing more to do.
 use super::*;
 use wechat_error::codes;
+use wechat_store::Store;
 
 /// Sealed voice plans smaller than this hold no audio.
 const VOICE_PLAN_MIN: usize = 1024;
 /// Plans examined per guarded step.
 pub(super) const PLAN_STEP: usize = 20;
 /// Upper bound on steps in one pass; the next pass continues.
-const PLAN_STEPS: usize = 10_000;
+pub(super) const PLAN_STEPS: usize = 10_000;
 
 /// Byte fields of sealed job plans and wire receipts. New records write base64
 /// text. Records written by earlier versions hold JSON number arrays, about
@@ -266,20 +267,14 @@ impl Core {
         after: &str,
         limit: usize,
     ) -> Result<PlanStep> {
-        let rows = self.store.reusable_sticker_acquisitions_after(
+        compact_sticker_plans_with(
+            &self.store,
+            &self.vault,
             account,
             chrono::Utc::now().timestamp(),
             after,
             limit,
-        )?;
-        let examined = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
-        let mut rewritten = 0;
-        for row in &rows {
-            if self.compact_acquisition(account, row).unwrap_or(false) {
-                rewritten += 1;
-            }
-        }
-        Ok(step(rewritten, &examined, limit))
+        )
     }
     /// Keep only the unapplied commands, and every contact record, of up to
     /// `limit` blocked message batches after `after` that are outside the
@@ -290,60 +285,10 @@ impl Core {
         after: &str,
         limit: usize,
     ) -> Result<PlanStep> {
-        let rows = self
-            .store
-            .old_blocked_batches_after(account, after, limit)?;
-        let examined = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
-        let mut rewritten = 0;
-        for (id, sealed) in &rows {
-            if self
-                .slim_blocked_batch(account, id, sealed)
-                .unwrap_or(false)
-            {
-                rewritten += 1;
-            }
-        }
-        Ok(step(rewritten, &examined, limit))
-    }
-    fn slim_blocked_batch(&self, account: &str, id: &str, sealed: &[u8]) -> Result<bool> {
-        let purpose = format!("apply:{id}");
-        // Read the journal entry with its WeCom (CGI 810) marker, so the
-        // rewrite keeps it and a retry still applies WeCom commands.
-        let mut journal: crate::runtime::openim_sync::JournalBatch =
-            serde_json::from_slice(&self.vault.open_record(account, &purpose, sealed)?)?;
-        let batch = &mut journal.batch;
-        let mut changed = false;
-        for start in (0..batch.commands.len()).step_by(500) {
-            let end = batch.commands.len().min(start + 500);
-            let receipts = (start..end)
-                .map(|index| format!("projected:{id}:{index}"))
-                .collect::<Vec<_>>();
-            let applied = self.store.runtime_keys(account, &receipts)?;
-            for (index, command) in batch.commands[start..end].iter_mut().enumerate() {
-                if command.id != 2
-                    && !command.payload.is_empty()
-                    && applied.contains(&receipts[index])
-                {
-                    command.payload.clear();
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            return Ok(false);
-        }
-        let resealed = self
-            .vault
-            .seal(account, &purpose, &serde_json::to_vec(&journal)?)?;
-        self.store
-            .replace_blocked_batch_payload(account, id, sealed, &resealed)
+        slim_blocked_batches_with(&self.store, &self.vault, account, after, limit)
     }
     /// Prune up to `limit` aged message attachment rows whose safety requires
-    /// opening their sealed plan:
-    /// - profile-backed `file`/`video` rows whose XML carries `expected_md5 == profile_key`
-    ///   (leaving MD5-less sent/WeCom video thumbnails intact);
-    /// - byte-less `voice` rows whose plan holds `inline: None` (never dropping
-    ///   even a short inline voice clip that isn't yet in `media_0.db`).
+    /// opening their sealed plan.
     pub(super) fn prune_recreatable_assets(
         &self,
         account: &str,
@@ -351,58 +296,13 @@ impl Core {
         after: &str,
         limit: usize,
     ) -> Result<PlanStep> {
-        let rows = self
-            .store
-            .recreatable_plan_candidates_after(account, now, after, limit)?;
-        let examined = rows
-            .iter()
-            .map(|row| row.record.id.clone())
-            .collect::<Vec<_>>();
-        let mut pruned = 0;
-        for row in &rows {
-            let Ok(authorized) = self.asset_plan(account, &row.record) else {
-                continue;
-            };
-            let can_prune = match (row.record.kind.as_str(), row.profile_key.as_deref()) {
-                ("voice", None) => {
-                    matches!(authorized.plan, DownloadPlan::Voice { inline: None, .. })
-                }
-                ("file" | "video", Some(profile_key)) => {
-                    let expected_md5 = match &authorized.plan {
-                        DownloadPlan::Cdn { descriptor } => descriptor.expected_md5.as_deref(),
-                        DownloadPlan::TpHttp { descriptor } => descriptor.expected_md5.as_deref(),
-                        _ => None,
-                    };
-                    expected_md5 == Some(profile_key)
-                }
-                _ => false,
-            };
-            if can_prune
-                && self.store.delete_recreatable_media_asset(
-                    account,
-                    &row.record.id,
-                    &row.updated_at,
-                    &row.record.plan,
-                )?
-            {
-                pruned += 1;
-            }
-        }
-        Ok(step(pruned, &examined, limit))
+        prune_recreatable_assets_with(&self.store, &self.vault, account, now, after, limit)
     }
 
     /// Run [`Self::prune_recreatable_assets`] across all aged candidates for
     /// one account, returning how many rows were removed.
     pub(super) fn run_recreatable_plan_pruning(&self, account: &str, now: i64) -> Result<usize> {
-        let mut removed = 0;
-        let mut after = String::new();
-        for _ in 0..PLAN_STEPS {
-            let step = self.prune_recreatable_assets(account, now, &after, PLAN_STEP)?;
-            removed += step.rewritten;
-            let Some(next) = step.next else { break };
-            after = next;
-        }
-        Ok(removed)
+        run_recreatable_plan_pruning_with(&self.store, &self.vault, account, now)
     }
 
     /// [`Self::run_recreatable_plan_pruning`] one small step at a time under
@@ -484,4 +384,153 @@ impl Core {
             }
         }
     }
+}
+
+/// Sidecar-only sticker acquisition compaction shared between live daemon
+/// maintenance and offline `wx daemon doctor --fix`.
+pub(super) fn compact_sticker_plans_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    now: i64,
+    after: &str,
+    limit: usize,
+) -> Result<PlanStep> {
+    let rows = store.reusable_sticker_acquisitions_after(account, now, after, limit)?;
+    let examined = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+    let mut rewritten = 0;
+    for row in &rows {
+        if sticker_pack_download::compact_acquisition_with(store, vault, account, row)
+            .unwrap_or(false)
+        {
+            rewritten += 1;
+        }
+    }
+    Ok(step(rewritten, &examined, limit))
+}
+
+/// Sidecar-only blocked batch slimming shared between live daemon maintenance
+/// and offline `wx daemon doctor --fix`.
+pub(super) fn slim_blocked_batches_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    after: &str,
+    limit: usize,
+) -> Result<PlanStep> {
+    let rows = store.old_blocked_batches_after(account, after, limit)?;
+    let examined = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    let mut rewritten = 0;
+    for (id, sealed) in &rows {
+        if slim_blocked_batch_with(store, vault, account, id, sealed).unwrap_or(false) {
+            rewritten += 1;
+        }
+    }
+    Ok(step(rewritten, &examined, limit))
+}
+
+fn slim_blocked_batch_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    id: &str,
+    sealed: &[u8],
+) -> Result<bool> {
+    let purpose = format!("apply:{id}");
+    // Read the journal entry with its WeCom (CGI 810) marker, so the
+    // rewrite keeps it and a retry still applies WeCom commands.
+    let mut journal: crate::runtime::openim_sync::JournalBatch =
+        serde_json::from_slice(&vault.open_record(account, &purpose, sealed)?)?;
+    let batch = &mut journal.batch;
+    let mut changed = false;
+    for start in (0..batch.commands.len()).step_by(500) {
+        let end = batch.commands.len().min(start + 500);
+        let receipts = (start..end)
+            .map(|index| format!("projected:{id}:{index}"))
+            .collect::<Vec<_>>();
+        let applied = store.runtime_keys(account, &receipts)?;
+        for (index, command) in batch.commands[start..end].iter_mut().enumerate() {
+            if command.id != 2 && !command.payload.is_empty() && applied.contains(&receipts[index])
+            {
+                command.payload.clear();
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let resealed = vault.seal(account, &purpose, &serde_json::to_vec(&journal)?)?;
+    store.replace_blocked_batch_payload(account, id, sealed, &resealed)
+}
+
+/// Sidecar-only recreatable media-asset pruning shared between live daemon
+/// maintenance and offline `wx daemon doctor --fix`.
+/// - profile-backed `file`/`video` rows whose XML carries `expected_md5 == profile_key`
+///   (leaving MD5-less sent/WeCom video thumbnails intact);
+/// - byte-less `voice` rows whose plan holds `inline: None` (never dropping
+///   even a short inline voice clip that isn't yet in `media_0.db`).
+pub(super) fn prune_recreatable_assets_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    now: i64,
+    after: &str,
+    limit: usize,
+) -> Result<PlanStep> {
+    let rows = store.recreatable_plan_candidates_after(account, now, after, limit)?;
+    let examined = rows
+        .iter()
+        .map(|row| row.record.id.clone())
+        .collect::<Vec<_>>();
+    let mut pruned = 0;
+    for row in &rows {
+        let Ok(authorized) = identity::open_asset_plan(vault, account, &row.record) else {
+            continue;
+        };
+        let can_prune = match (row.record.kind.as_str(), row.profile_key.as_deref()) {
+            ("voice", None) => {
+                matches!(authorized.plan, DownloadPlan::Voice { inline: None, .. })
+            }
+            ("file" | "video", Some(profile_key)) => {
+                let expected_md5 = match &authorized.plan {
+                    DownloadPlan::Cdn { descriptor } => descriptor.expected_md5.as_deref(),
+                    DownloadPlan::TpHttp { descriptor } => descriptor.expected_md5.as_deref(),
+                    _ => None,
+                };
+                expected_md5 == Some(profile_key)
+            }
+            _ => false,
+        };
+        if can_prune
+            && store.delete_recreatable_media_asset(
+                account,
+                &row.record.id,
+                &row.updated_at,
+                &row.record.plan,
+            )?
+        {
+            pruned += 1;
+        }
+    }
+    Ok(step(pruned, &examined, limit))
+}
+
+/// Run [`prune_recreatable_assets_with`] across all aged candidates for one
+/// account, returning how many rows were removed.
+pub(super) fn run_recreatable_plan_pruning_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    now: i64,
+) -> Result<usize> {
+    let mut removed = 0;
+    let mut after = String::new();
+    for _ in 0..PLAN_STEPS {
+        let step = prune_recreatable_assets_with(store, vault, account, now, &after, PLAN_STEP)?;
+        removed += step.rewritten;
+        let Some(next) = step.next else { break };
+        after = next;
+    }
+    Ok(removed)
 }

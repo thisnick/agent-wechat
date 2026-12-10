@@ -73,6 +73,7 @@ mod sticker_send;
 mod sticker_sync;
 #[path = "media_storage.rs"]
 mod storage;
+pub use storage::trim_account_store_offline;
 #[path = "media_video.rs"]
 pub(crate) mod video;
 #[path = "media_voice.rs"]

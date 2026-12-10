@@ -1320,7 +1320,9 @@ pub fn read_accounts_immutable(registry_path: &Path) -> Result<Vec<crate::Accoun
 
 /// Copy a stopped SQLite database family (main file plus any `-wal`/`-shm`/`-journal`
 /// companions) into `destination` without writing to `source` or acquiring locks.
-/// Fails if `destination`'s filesystem lacks room or if `source` changes while copying.
+/// Fails if `destination`'s filesystem lacks room (including checkpoint headroom for
+/// any `-wal`), if `source` changes while copying, or if the copied family fails WAL
+/// validation (closing any TOCTOU gap between inspection and copy).
 pub(crate) fn copy_family_readonly(source: &Path, destination: &Path) -> Result<u64> {
     const HEADROOM: u64 = 32 * 1024 * 1024;
     let family = Family::read(source)?;
@@ -1328,9 +1330,12 @@ pub(crate) fn copy_family_readonly(source: &Path, destination: &Path) -> Result<
         .0
         .values()
         .fold(0u64, |acc, m| acc.saturating_add(m.length));
+    let wal_bytes = family.0.get("-wal").map_or(0u64, |m| m.length);
     let dest_parent = destination.parent().context("destination needs a parent")?;
     let available = fs2::available_space(dest_parent)?;
-    let needed = total_bytes.saturating_add(HEADROOM);
+    let needed = total_bytes
+        .saturating_add(wal_bytes)
+        .saturating_add(HEADROOM);
     ensure!(
         available >= needed,
         "insufficient temporary disk space to preview trim (need {} bytes, have {} bytes)",
@@ -1338,6 +1343,12 @@ pub(crate) fn copy_family_readonly(source: &Path, destination: &Path) -> Result<
         available
     );
     family.copy_to(source, destination)?;
+    let copied = Family::read(destination)?;
+    let retain_recovery = wal::validate(&copied)?;
+    ensure!(
+        !retain_recovery,
+        "copied database family requires WAL recovery; skipping preview"
+    );
     Ok(total_bytes)
 }
 

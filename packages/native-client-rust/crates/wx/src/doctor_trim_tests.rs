@@ -440,3 +440,232 @@ async fn doctor_fix_trims_healthy_account_and_skips_damaged_account_unchanged() 
         "damaged account files must remain byte-for-byte untouched"
     );
 }
+
+#[tokio::test]
+async fn doctor_fix_with_storage_key_keeps_recall_evidence_and_leaves_siblings_untouched() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    seed_trim_fixture(&data_dir, "good");
+
+    // Create real vault keys (`storage-key` and `cursor-key`) as a real daemon does,
+    // plus recall evidence on `good`, a `retain_recovery: true` sibling (`recovery`,
+    // 3-byte zero `-shm`), and an admission-refused sibling (`corrupt`).
+    write_private(&data_dir.join("storage-key"), &[7u8; 32]);
+    write_private(&data_dir.join("cursor-key"), &[9u8; 32]);
+    {
+        let store = Store::open_existing(&data_dir).unwrap();
+        // Recall evidence written before the old retention-day marker must survive.
+        store
+            .put_runtime(
+                "good",
+                "sync-control:projected:recall-batch:0",
+                b"raw-recall",
+            )
+            .unwrap();
+        store
+            .put_runtime(
+                "good",
+                "recall-control:msg-recall-1",
+                b"projected:recall-batch:0",
+            )
+            .unwrap();
+        let old_day =
+            chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() - 34 * 86_400, 0)
+                .unwrap()
+                .format("%Y-%m-%d");
+        store
+            .put_runtime("good", &format!("retention-day:{old_day}"), b"1")
+            .unwrap();
+        store.create_account("recovery").unwrap();
+        store.create_account("corrupt").unwrap();
+        store.close().unwrap();
+    }
+
+    let recovery_dir = data_dir.join("accounts/recovery/agent");
+    write_private(&recovery_dir.join("control.sqlite-shm"), &[0, 0, 0]);
+    write_private(&recovery_dir.join("control.sqlite-wal"), &[]);
+    let recovery_before = snapshot_tree(&recovery_dir);
+
+    let corrupt_dir = data_dir.join("accounts/corrupt/agent");
+    write_private(&corrupt_dir.join("control.sqlite-shm"), &[0xde, 0xad, 0xbe]);
+    write_private(&corrupt_dir.join("control.sqlite-wal"), &[]);
+    let corrupt_before = snapshot_tree(&corrupt_dir);
+
+    let env = Environment {
+        home: Some(temp.path().to_path_buf()),
+        ..Default::default()
+    };
+    let overrides = Overrides {
+        data_dir: Some(data_dir.clone()),
+        listen: Some("127.0.0.1:19994".parse().unwrap()),
+        ..Default::default()
+    };
+
+    let report = diagnose(
+        &overrides,
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: true,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(report.store_trims.len(), 1);
+    assert_eq!(report.store_trims[0].report.account_id, "good");
+    assert!(report.store_trims[0].report.vacuumed);
+
+    // Neither the `retain_recovery` sibling nor the `corrupt` sibling may be
+    // opened, recovered, or have `.sqlite-admission-*`/`.sqlite-recovery-*` created.
+    assert_eq!(
+        recovery_before,
+        snapshot_tree(&recovery_dir),
+        "retain_recovery sibling must remain byte-for-byte untouched by --fix"
+    );
+    assert_eq!(
+        corrupt_before,
+        snapshot_tree(&corrupt_dir),
+        "corrupt sibling must remain byte-for-byte untouched by --fix"
+    );
+
+    // Recall evidence on `good` must survive `--fix`.
+    let store = Store::open_existing(&data_dir).unwrap();
+    assert_eq!(
+        store
+            .runtime("good", "sync-control:projected:recall-batch:0")
+            .unwrap()
+            .as_deref(),
+        Some(b"raw-recall".as_slice()),
+        "recall sync-control evidence must survive --fix"
+    );
+    assert_eq!(
+        store
+            .runtime("good", "recall-control:msg-recall-1")
+            .unwrap()
+            .as_deref(),
+        Some(b"projected:recall-batch:0".as_slice()),
+        "recall-control pointer must survive --fix"
+    );
+    store.close().unwrap();
+}
+
+#[tokio::test]
+async fn doctor_fix_refuses_invalid_config_symlink_data_dir_and_reports_fix_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    seed_trim_fixture(&data_dir, "acct1");
+    let stale_proc = data_dir.join("daemon/process.json");
+    write_private(
+        &stale_proc,
+        serde_json::to_vec(&json!({
+            "pid": u32::MAX,
+            "startTicks": "1",
+            "executable": "/nonexistent/wx",
+            "dataDir": data_dir,
+            "endpoint": "http://127.0.0.1:19995",
+            "serverId": "srv-old",
+            "ownershipGeneration": "gen-old"
+        }))
+        .unwrap()
+        .as_slice(),
+    );
+
+    // 1. Invalid `server/config.toml` must prevent BOTH process.json removal and store trim.
+    let bad_cfg = temp.path().join("cfg/bad-server.toml");
+    write_private(&bad_cfg, b"schemaVersion = 999\n");
+    let before = snapshot_tree(&data_dir);
+    let env = Environment {
+        home: Some(temp.path().to_path_buf()),
+        ..Default::default()
+    };
+    let bad_cfg_report = diagnose(
+        &Overrides {
+            data_dir: Some(data_dir.clone()),
+            server_config: Some(bad_cfg),
+            listen: Some("127.0.0.1:19995".parse().unwrap()),
+            ..Default::default()
+        },
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(bad_cfg_report
+        .checks
+        .iter()
+        .any(|c| c.id == "store.trim" && c.status == CheckStatus::Fail));
+    assert!(
+        stale_proc.is_file(),
+        "stale process.json must stay when server config is invalid"
+    );
+    assert_eq!(before, snapshot_tree(&data_dir));
+
+    // 2. Symlink `data_dir` must be refused without mutating the target folder.
+    #[cfg(unix)]
+    {
+        let link_dir = temp.path().join("data-link");
+        std::os::unix::fs::symlink(&data_dir, &link_dir).unwrap();
+        let sym_report = diagnose(
+            &Overrides {
+                data_dir: Some(link_dir),
+                listen: Some("127.0.0.1:19995".parse().unwrap()),
+                ..Default::default()
+            },
+            &env,
+            temp.path(),
+            &DoctorOptions {
+                all: false,
+                fix: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(sym_report
+            .checks
+            .iter()
+            .any(|c| c.id == "store.trim" && c.status == CheckStatus::Fail));
+        assert_eq!(before, snapshot_tree(&data_dir));
+    }
+
+    // 3. Running daemon + stale process.json: check_process_record receives fix=false
+    //    when daemon_running=true, so process.json must stay untouched.
+    let mut proc_checks = Vec::new();
+    let rec = doctor_discovery::read_process_record(&data_dir);
+    check_process_record(&data_dir, &rec, true, Some(12345), false, &mut proc_checks);
+    assert!(
+        stale_proc.is_file(),
+        "stale process.json must not be removed while daemon is running"
+    );
+
+    // 4. Stopped 0-account folder with `--fix` must print `stopped (--fix)`,
+    //    never `stopped (read-only check)`.
+    let empty_dir = temp.path().join("empty-data");
+    wechat_platform::private_dir(&empty_dir).unwrap();
+    let empty_report = diagnose(
+        &Overrides {
+            data_dir: Some(empty_dir),
+            listen: Some("127.0.0.1:19996".parse().unwrap()),
+            ..Default::default()
+        },
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: true,
+        },
+    )
+    .await
+    .unwrap();
+    let human = format_human(&empty_report);
+    assert!(human.contains("stopped (--fix)"), "got:\n{human}");
+    assert!(
+        !human.contains("stopped (read-only check)"),
+        "got:\n{human}"
+    );
+}

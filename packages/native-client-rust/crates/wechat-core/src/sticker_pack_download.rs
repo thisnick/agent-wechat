@@ -5,6 +5,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use wechat_error::codes;
 use wechat_profile::StickerPackCacheKind as Cache;
 use wechat_protocol::sticker_packs as wire;
+use wechat_store::Store;
 
 /// What finishing an acquisition reads from the pack's detail and captions.
 #[derive(Clone, Serialize, Deserialize)]
@@ -612,40 +613,48 @@ impl Core {
         self.finish_pack_content(account, id, &plan, &bytes)?;
         Ok(true)
     }
-    /// Reduce a finished acquisition's plan to what a later pack add reads:
-    /// the pack, selected item, item IDs, captions and archive locator. The
-    /// reply and the decoded detail are dropped. Returns whether the plan was
-    /// rewritten; one already reduced is left as it is.
-    pub(super) fn compact_acquisition(&self, account: &str, row: &MediaJobRecord) -> Result<bool> {
-        ensure!(
-            row.kind == "sticker_acquire" && row.state == "available",
-            codes::INVALID_STICKER_CONSUMER
-        );
-        let mut plan: Acquisition = serde_json::from_slice(&self.vault.open_record(
-            account,
-            &format!("media-job:{}", row.id),
-            &row.payload,
-        )?)?;
-        if plan.locator.is_none()
-            || (plan.contents.is_some()
-                && plan.reply.is_none()
-                && plan.detail.is_none()
-                && plan.captions.is_none())
-        {
-            return Ok(false);
-        }
-        plan.contents = Some(plan.contents()?);
-        plan.reply = None;
-        plan.detail = None;
-        plan.captions = None;
-        let sealed = self.vault.seal(
-            account,
-            &format!("media-job:{}", row.id),
-            &serde_json::to_vec(&plan)?,
-        )?;
-        self.store
-            .replace_media_job_payload(account, &row.id, &row.payload, &sealed)
+}
+
+/// Reduce a finished acquisition's plan to what a later pack add reads:
+/// the pack, selected item, item IDs, captions and archive locator. The
+/// reply and the decoded detail are dropped. Returns whether the plan was
+/// rewritten; one already reduced is left as it is.
+pub(super) fn compact_acquisition_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    row: &MediaJobRecord,
+) -> Result<bool> {
+    ensure!(
+        row.kind == "sticker_acquire" && row.state == "available",
+        codes::INVALID_STICKER_CONSUMER
+    );
+    let mut plan: Acquisition = serde_json::from_slice(&vault.open_record(
+        account,
+        &format!("media-job:{}", row.id),
+        &row.payload,
+    )?)?;
+    if plan.locator.is_none()
+        || (plan.contents.is_some()
+            && plan.reply.is_none()
+            && plan.detail.is_none()
+            && plan.captions.is_none())
+    {
+        return Ok(false);
     }
+    plan.contents = Some(plan.contents()?);
+    plan.reply = None;
+    plan.detail = None;
+    plan.captions = None;
+    let sealed = vault.seal(
+        account,
+        &format!("media-job:{}", row.id),
+        &serde_json::to_vec(&plan)?,
+    )?;
+    store.replace_media_job_payload(account, &row.id, &row.payload, &sealed)
+}
+
+impl Core {
     pub(super) fn promote_owned_sticker_pack(&self, account: &str, pack: &str) -> Result<()> {
         for id in self.store.completed_sticker_acquisitions(account, pack)? {
             let Ok(bytes) = self.media_content(account, &format!("{id}_archive")) else {

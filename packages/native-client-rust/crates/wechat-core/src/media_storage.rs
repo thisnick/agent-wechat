@@ -15,6 +15,7 @@
 use super::*;
 use std::collections::BTreeSet;
 use wechat_error::codes;
+use wechat_store::Store;
 
 /// A finished send keeps its upload this long, so a client that reuses the
 /// source ID shortly after a send still finds it.
@@ -347,57 +348,16 @@ impl Core {
         let _ = self.run_plan_compaction(account)?;
         self.run_retention_at(account, now)
     }
-    /// Run full offline store trim (`wx daemon doctor --fix`) for one stopped
-    /// account using the exact same retention, upload-release, plan-compaction,
-    /// and recreatable-asset pruning code as the daemon, with no hourly step
-    /// budget, followed by a full `VACUUM`.
+    /// Run full offline store trim for one stopped account using the exact same
+    /// sidecar retention, sticker-preparation expiry, upload-release, sealed
+    /// plan compaction, recreatable-plan pruning, and `VACUUM` logic as the
+    /// daemon, without opening or modifying official WeChat profiles.
     pub fn trim_account_store(
         &self,
         account: &str,
         now: i64,
     ) -> Result<wechat_store::AccountTrimReport> {
-        let before = self.store.all_storage_usage(account)?;
-        let swept = self.store.sweep_media_files(account)?;
-        // Expire old sticker previews and release finished uploads first so
-        // retention can compact finished sends and drop orphaned media rows.
-        self.store
-            .expire_sticker_preparation_assets(account, now, 1000)?;
-        let _ = self.release_finished_uploads(account)?;
-        let _ = self.run_plan_compaction(account)?;
-
-        let mut total_steps = 0usize;
-        let mut evicted_files = 0usize;
-        for _ in 0..4 {
-            let (_, steps, evicted) = self.store.trim_account_retention(account, now)?;
-            total_steps += steps;
-            evicted_files += evicted;
-            let plan_pruned = self.run_recreatable_plan_pruning(account, now)?;
-            if plan_pruned == 0 {
-                break;
-            }
-        }
-
-        let (vacuumed, vacuum_skipped_reason) = match self.store.vacuum_control(account) {
-            Ok(done) => (done, None),
-            Err(err) if codes::CONTROL_COMPACTION_NEEDS_SPACE.is_in(&err) => (
-                false,
-                Some(
-                    "insufficient free disk space for VACUUM (needs about 2x the account store size)"
-                        .into(),
-                ),
-            ),
-            Err(err) => return Err(err),
-        };
-        let after = self.store.all_storage_usage(account)?;
-        Ok(wechat_store::AccountTrimReport::from_diff(
-            account,
-            &before,
-            &after,
-            total_steps,
-            vacuumed,
-            vacuum_skipped_reason,
-            evicted_files + swept,
-        ))
+        trim_account_store_with(&self.store, Some(&self.vault), account, now)
     }
     /// Run sidecar retention, verified recreatable media-asset pruning, and
     /// incremental compaction at timestamp `now`.
@@ -522,54 +482,7 @@ impl Core {
         account: &str,
         grace: i64,
     ) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>> {
-        let jobs = self.store.send_jobs_for_source_release(account, grace)?;
-        let mut needed = BTreeSet::new();
-        let mut finished = BTreeSet::new();
-        for (id, done) in jobs {
-            let row = self.store.media_job(account, &id)?;
-            let plan = self
-                .vault
-                .open_record(account, &format!("media-job:{id}"), &row.payload)
-                .ok()
-                .and_then(|plain| serde_json::from_slice::<SendPlan>(&plain).ok());
-            let Some(plan) = plan else {
-                // Without its plan a job's uploads are unknown. Keep everything
-                // when that job may still need them; a finished one still
-                // releases the upload its record names.
-                if done {
-                    finished.extend(row.data["sourceId"].as_str().map(str::to_owned));
-                    continue;
-                }
-                return Ok(None);
-            };
-            let ids = [
-                Some(plan.request.source_id.clone()),
-                row.data["sourceId"].as_str().map(str::to_owned),
-                plan.request.standard_source_id.clone(),
-                plan.request.thumbnail_source_id.clone(),
-                plan.prepared_video_thumbnail_source_id.clone(),
-                plan.prepared_video_source_id.clone(),
-            ];
-            let set = if done { &mut finished } else { &mut needed };
-            set.extend(ids.into_iter().flatten());
-        }
-        // A Moments post job's uploads, as its record names them.
-        for (source, done) in self
-            .store
-            .moment_post_sources_for_release(account, grace)?
-            .into_iter()
-            .chain(
-                self.store
-                    .sticker_preparation_sources_for_release(account, grace)?,
-            )
-        {
-            if done {
-                finished.insert(source);
-            } else {
-                needed.insert(source);
-            }
-        }
-        Ok(Some((needed, finished)))
+        upload_use_with(&self.store, &self.vault, account, grace)
     }
     /// Delete one upload now, for a caller that has finished with it, such as
     /// after adding the sticker it was prepared into. An upload that an
@@ -586,16 +499,7 @@ impl Core {
     /// nothing left to retry, review or write to the profile. An upload that no
     /// job has used yet is kept.
     fn release_finished_uploads(&self, account: &str) -> Result<usize> {
-        let Some((needed, finished)) = self.upload_use(account, UPLOAD_GRACE_SECONDS)? else {
-            return Ok(0);
-        };
-        let mut removed = 0;
-        for id in finished.difference(&needed) {
-            if self.store.delete_media_source(account, id)? {
-                removed += 1;
-            }
-        }
-        Ok(removed)
+        release_finished_uploads_with(&self.store, &self.vault, account)
     }
     /// Run the storage pass for every account in the background, once per
     /// process. The account's mutation guard is taken for one small batch at a
@@ -712,4 +616,162 @@ impl Core {
             .ok()?
             .ok()
     }
+}
+
+fn upload_use_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+    grace: i64,
+) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>> {
+    let jobs = store.send_jobs_for_source_release(account, grace)?;
+    let mut needed = BTreeSet::new();
+    let mut finished = BTreeSet::new();
+    for (id, done) in jobs {
+        let row = store.media_job(account, &id)?;
+        let plan = vault
+            .open_record(account, &format!("media-job:{id}"), &row.payload)
+            .ok()
+            .and_then(|plain| serde_json::from_slice::<SendPlan>(&plain).ok());
+        let Some(plan) = plan else {
+            if done {
+                finished.extend(row.data["sourceId"].as_str().map(str::to_owned));
+                continue;
+            }
+            return Ok(None);
+        };
+        let ids = [
+            Some(plan.request.source_id.clone()),
+            row.data["sourceId"].as_str().map(str::to_owned),
+            plan.request.standard_source_id.clone(),
+            plan.request.thumbnail_source_id.clone(),
+            plan.prepared_video_thumbnail_source_id.clone(),
+            plan.prepared_video_source_id.clone(),
+        ];
+        let set = if done { &mut finished } else { &mut needed };
+        set.extend(ids.into_iter().flatten());
+    }
+    for (source, done) in store
+        .moment_post_sources_for_release(account, grace)?
+        .into_iter()
+        .chain(store.sticker_preparation_sources_for_release(account, grace)?)
+    {
+        if done {
+            finished.insert(source);
+        } else {
+            needed.insert(source);
+        }
+    }
+    Ok(Some((needed, finished)))
+}
+
+fn release_finished_uploads_with(
+    store: &Store,
+    vault: &wechat_store::vault::Vault,
+    account: &str,
+) -> Result<usize> {
+    let Some((needed, finished)) = upload_use_with(store, vault, account, UPLOAD_GRACE_SECONDS)?
+    else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for id in finished.difference(&needed) {
+        if store.delete_media_source(account, id)? {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Offline sidecar-only store trim entry point for `wx daemon doctor --fix`.
+///
+/// Opens only `storage-key` (never creating key files, never opening
+/// `cursor-key`, never acquiring profile leases, never running startup crash
+/// recovery across other registered accounts, and never opening or writing
+/// official WeChat profiles). Runs the exact same sidecar retention,
+/// sticker-preparation expiry, upload release, sticker-plan compaction,
+/// blocked-batch slimming, recreatable-plan pruning, and `VACUUM` code as the
+/// daemon on `account` alone.
+pub fn trim_account_store_offline(
+    store: &Store,
+    account: &str,
+    storage_key: Option<&std::path::Path>,
+    now: i64,
+) -> Result<wechat_store::AccountTrimReport> {
+    let default = store.root.join("storage-key");
+    let key_path = storage_key.unwrap_or(&default);
+    let vault = if key_path.is_file() {
+        wechat_store::vault::Vault::open(key_path, false).ok()
+    } else {
+        None
+    };
+    trim_account_store_with(store, vault.as_ref(), account, now)
+}
+
+fn trim_account_store_with(
+    store: &Store,
+    vault: Option<&wechat_store::vault::Vault>,
+    account: &str,
+    now: i64,
+) -> Result<wechat_store::AccountTrimReport> {
+    let before = store.all_storage_usage(account)?;
+    let swept = store.sweep_media_files(account)?;
+    let expired_stickers = store.expire_all_sticker_preparation_assets(account, now)?;
+    let mut released_uploads = 0usize;
+    if let Some(vault) = vault {
+        released_uploads = release_finished_uploads_with(store, vault, account)?;
+        let mut after = String::new();
+        for _ in 0..plan_compaction::PLAN_STEPS {
+            let step = plan_compaction::compact_sticker_plans_with(
+                store,
+                vault,
+                account,
+                now,
+                &after,
+                plan_compaction::PLAN_STEP,
+            )?;
+            let Some(next) = step.next else { break };
+            after = next;
+        }
+        after.clear();
+        for _ in 0..plan_compaction::PLAN_STEPS {
+            let step = plan_compaction::slim_blocked_batches_with(
+                store,
+                vault,
+                account,
+                &after,
+                plan_compaction::PLAN_STEP,
+            )?;
+            let Some(next) = step.next else { break };
+            after = next;
+        }
+    }
+
+    let mut total_steps = 0usize;
+    let mut evicted_files = 0usize;
+    for _ in 0..16 {
+        let (_, steps, evicted) = store.trim_account_retention(account, now)?;
+        total_steps += steps;
+        evicted_files += evicted;
+        let plan_pruned = if let Some(vault) = vault {
+            plan_compaction::run_recreatable_plan_pruning_with(store, vault, account, now)?
+        } else {
+            0
+        };
+        if plan_pruned == 0 {
+            break;
+        }
+    }
+
+    let (vacuumed, vacuum_skipped_reason) = store.vacuum_control_or_note(account)?;
+    let after = store.all_storage_usage(account)?;
+    Ok(wechat_store::AccountTrimReport::from_diff(
+        account,
+        &before,
+        &after,
+        total_steps,
+        vacuumed,
+        vacuum_skipped_reason,
+        evicted_files + swept + expired_stickers + released_uploads,
+    ))
 }

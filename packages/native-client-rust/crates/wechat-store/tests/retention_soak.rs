@@ -983,3 +983,99 @@ fn preview_account_trim_readonly_matches_store_trim_without_touching_source() {
         .unwrap();
     assert_eq!(auto_vacuum, 2, "VACUUM should upgrade store to INCREMENTAL");
 }
+
+#[test]
+fn preview_handles_clean_db_compaction_only_and_uncheckpointed_wal() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let now = unix_seconds();
+    {
+        let store = Store::open(&hub).unwrap();
+        store.create_account("a").unwrap();
+        store.put_runtime("a", "desired", b"connected").unwrap();
+        store.close().unwrap();
+    }
+    let db_path = hub.join("accounts/a/agent/control.sqlite");
+
+    // 1. Clean DB with no retention-day marker yet: preview must not claim
+    //    file_bytes_after > file_bytes_before when mark_day adds today's marker.
+    let clean = wechat_store::preview_account_trim_readonly(&db_path, "a", now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(clean.total_rows_removed, 0);
+    assert_eq!(clean.reclaimed_bytes, 0);
+    assert_eq!(clean.file_bytes_after, clean.file_bytes_before);
+
+    // 2. Compaction-only case (`rows_removed == 0`, `bytes_removed > 0`) written
+    //    into an uncheckpointed `-wal` (`wal_autocheckpoint=0`), snapshotted
+    //    before close so the stopped DB retains the uncheckpointed `-wal`/`-shm`.
+    let two_days_ago = chrono::DateTime::from_timestamp(now - 2 * DAY, 0)
+        .unwrap()
+        .to_rfc3339();
+    let wal_path = db_path.with_file_name("control.sqlite-wal");
+    let shm_path = db_path.with_file_name("control.sqlite-shm");
+    let (main_snap, wal_snap, shm_snap) = {
+        let db = Connection::open(&db_path).unwrap();
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+            .unwrap();
+        let big = vec![b'B'; 65_536];
+        for i in 0..8usize {
+            db.execute(
+                "INSERT INTO outbox(id,idempotency_key,payload_hash,destination,payload,state,client_id,server_id,error_code,created_at) \
+                 VALUES(?1,?2,'h','peer',?3,'failed','c',NULL,'err',?4)",
+                params![
+                    format!("ob_{i}"),
+                    format!("ok_{i}"),
+                    big.as_slice(),
+                    two_days_ago
+                ],
+            )
+            .unwrap();
+        }
+        (
+            std::fs::read(&db_path).unwrap(),
+            std::fs::read(&wal_path).unwrap(),
+            std::fs::read(&shm_path).unwrap(),
+        )
+    };
+    for (path, bytes) in [
+        (&db_path, &main_snap),
+        (&wal_path, &wal_snap),
+        (&shm_path, &shm_snap),
+    ] {
+        let mut f = wechat_platform::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap();
+        std::io::Write::write_all(&mut f, bytes).unwrap();
+    }
+    assert!(
+        std::fs::metadata(&wal_path).is_ok_and(|m| m.len() > 0),
+        "test fixture should have an uncheckpointed -wal"
+    );
+    let wal_before = std::fs::read(&wal_path).unwrap();
+    let compact_preview = wechat_store::preview_account_trim_readonly(&db_path, "a", now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wal_before,
+        std::fs::read(&wal_path).unwrap(),
+        "preview must leave uncheckpointed -wal byte-for-byte untouched"
+    );
+    assert_eq!(compact_preview.total_rows_removed, 0);
+    assert!(
+        compact_preview
+            .tables
+            .iter()
+            .any(|t| t.name == "outbox" && t.rows_removed == 0 && t.bytes_removed >= 500_000),
+        "compaction-only outbox byte reduction must appear in preview: {:?}",
+        compact_preview.tables
+    );
+    assert!(
+        compact_preview.reclaimed_bytes >= 400_000,
+        "compaction-only preview must report reclaimed bytes via exact VACUUM: {compact_preview:?}"
+    );
+}

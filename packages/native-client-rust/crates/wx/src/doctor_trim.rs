@@ -11,7 +11,6 @@
 //! It never deletes `.sqlite-recovery-*` backups, official profile files, or
 //! damaged databases.
 use super::*;
-use std::sync::Arc;
 use wechat_store::{AccountTrimReport, Store};
 
 const WARN_TRIM_RECLAIM_BYTES: i64 = 16 * 1024 * 1024;
@@ -37,8 +36,10 @@ pub(crate) struct AccountTrimEntry {
 /// offline store trimming (`wx daemon doctor --fix`) for one data folder.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_folder_trim(
-    data_dir: &Path,
+    raw_data_dir: &Path,
     data_dir_exists: bool,
+    config_ok: bool,
+    data_dir_ok: bool,
     storage_key_file: Option<&Path>,
     daemon_running: bool,
     daemon_pid: Option<u32>,
@@ -55,9 +56,18 @@ pub(super) fn run_folder_trim(
     if fix {
         if daemon_running {
             refuse_fix_while_running(daemon_pid, daemon_owner, checks);
+        } else if !config_ok || (data_dir_exists && !data_dir_ok) {
+            checks.push(Check::fail(
+                "store.trim",
+                "Refused to apply offline fixes because server_config or data_dir failed validation; existing files preserved",
+                Some(
+                    "Fix the server_config or data_dir error above before running `wx daemon doctor --fix`."
+                        .into(),
+                ),
+            ));
         } else if data_dir_exists {
             apply_stopped_store_trims(
-                data_dir,
+                raw_data_dir,
                 storage_key_file,
                 registry_ok,
                 account_ids,
@@ -68,9 +78,9 @@ pub(super) fn run_folder_trim(
                 store_trims,
             );
         }
-    } else if data_dir_exists && !daemon_running {
+    } else if data_dir_exists && data_dir_ok && !daemon_running {
         for account_id in healthy_account_ids {
-            let control_path = data_dir
+            let control_path = raw_data_dir
                 .join("accounts")
                 .join(account_id)
                 .join("agent/control.sqlite");
@@ -216,7 +226,7 @@ pub(super) fn apply_stopped_store_trims(
     }
 
     let store = match Store::open_existing(data_dir) {
-        Ok(store) => Arc::new(store),
+        Ok(store) => store,
         Err(err) => {
             checks.push(Check::fail(
                 "store.trim",
@@ -232,24 +242,9 @@ pub(super) fn apply_stopped_store_trims(
         }
     };
 
-    // Use `Core::trim_account_store` (which also runs sealed-plan compaction,
-    // upload release, and verified recreatable-plan pruning) when the folder's
-    // existing vault keys are present, without creating new key files.
-    let default_storage_key = data_dir.join("storage-key");
-    let key_path = storage_key_file.unwrap_or(&default_storage_key);
-    let cursor_key_path = data_dir.join("cursor-key");
-    let core = if key_path.is_file() && cursor_key_path.is_file() {
-        wechat_core::Core::new(store.clone(), storage_key_file).ok()
-    } else {
-        None
-    };
-
     for account_id in &to_trim {
-        let trimmed = if let Some(core) = &core {
-            core.trim_account_store(account_id, now)
-        } else {
-            store.trim_account_store(account_id, now)
-        };
+        let trimmed =
+            wechat_core::trim_account_store_offline(&store, account_id, storage_key_file, now);
         match trimmed {
             Ok(report) => {
                 let before = format_bytes(report.file_bytes_before.max(0) as u64);
@@ -293,7 +288,6 @@ pub(super) fn apply_stopped_store_trims(
         }
     }
 
-    drop(core);
     let _ = store.close();
 }
 
@@ -346,7 +340,11 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
             }
         }
 
-        let trimmed_tables: Vec<_> = r.tables.iter().filter(|t| t.rows_removed > 0).collect();
+        let trimmed_tables: Vec<_> = r
+            .tables
+            .iter()
+            .filter(|t| t.rows_removed > 0 || t.bytes_removed > 0)
+            .collect();
         if !trimmed_tables.is_empty() {
             let _ = writeln!(out);
             render_table(
@@ -367,7 +365,7 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
         let trimmed_families: Vec<_> = r
             .runtime_families
             .iter()
-            .filter(|f| f.rows_removed > 0)
+            .filter(|f| f.rows_removed > 0 || f.bytes_removed > 0)
             .collect();
         if !trimmed_families.is_empty() {
             let _ = writeln!(out);

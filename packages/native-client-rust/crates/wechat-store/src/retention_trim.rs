@@ -13,16 +13,23 @@ use std::path::Path;
 const TRIM_STEP_ROWS: i64 = 2_000;
 /// `runtime` rows scanned per transaction during offline trim and preview.
 const TRIM_RUNTIME_SCAN: i64 = 20_000;
-/// Maximum outer passes so cascading cleanups (e.g., removing download jobs
-/// then freeing their now-unreferenced `media_assets`, or retiring a mutation
-/// then freeing its owned `runtime` keys) settle in one invocation.
-const MAX_OUTER_PASSES: usize = 4;
+/// Maximum outer passes so cascading cleanups (e.g., removing deep download
+/// renewal chains, then freeing their now-unreferenced `media_assets`, or
+/// retiring a mutation then freeing its owned `runtime` keys) settle in one run.
+const MAX_OUTER_PASSES: usize = 16;
 /// Upper safety bound on steps per outer pass.
 const MAX_STEPS_PER_PASS: usize = 100_000;
+/// Batch size for expiring sticker preparation assets during offline trim.
+const STICKER_EXPIRE_BATCH: u32 = 1_000;
+/// Upper safety bound on sticker preparation expiry batches.
+const MAX_STICKER_EXPIRE_BATCHES: usize = 1_000;
 /// Below this database size, read-only preview runs `VACUUM` on its private
 /// temp copy for a byte-exact post-vacuum size; larger databases estimate from
 /// post-retention freelist pages so preview stays fast and needs only 1x temp space.
 const PREVIEW_EXACT_VACUUM_MAX_BYTES: i64 = 16 * 1024 * 1024;
+/// Message reported when `VACUUM` cannot run due to insufficient free disk space.
+const VACUUM_NEEDS_SPACE_MESSAGE: &str =
+    "insufficient free disk space for VACUUM (needs about 2x the account store size)";
 
 /// Row and payload-byte delta for one table or `runtime` key family.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,9 +68,9 @@ pub struct AccountTrimReport {
     pub free_bytes_after: i64,
     /// Reclaimed (or estimated reclaimable) bytes.
     pub reclaimed_bytes: i64,
-    /// Per-table row and byte changes, largest `rows_removed` first.
+    /// Per-table row and byte changes, largest `rows_removed` / `bytes_removed` first.
     pub tables: Vec<TrimCount>,
-    /// Per-`runtime` key family row and byte changes, largest `rows_removed` first.
+    /// Per-`runtime` key family row and byte changes, largest `rows_removed` / `bytes_removed` first.
     pub runtime_families: Vec<TrimCount>,
     /// Total rows removed across all tables.
     pub total_rows_removed: i64,
@@ -159,6 +166,35 @@ fn step_changes(step: &RetentionStep) -> usize {
         + step.expired_previews
 }
 
+/// Shared outer/inner retention settling loop used by both
+/// [`preview_account_trim_readonly`] and [`Store::trim_account_retention`].
+fn run_retention_passes(
+    mut run_step: impl FnMut(i64) -> Result<(RetentionStep, usize)>,
+) -> Result<(RetentionStep, usize, usize)> {
+    let mut total = RetentionStep::default();
+    let mut steps = 0usize;
+    let mut files_removed = 0usize;
+    for _ in 0..MAX_OUTER_PASSES {
+        let mut after = 0i64;
+        let mut pass_changes = 0usize;
+        for _ in 0..MAX_STEPS_PER_PASS {
+            let (step, evicted) = run_step(after)?;
+            total.add(&step);
+            steps += 1;
+            pass_changes += step_changes(&step);
+            files_removed += evicted;
+            after = step.runtime_after;
+            if !step.more {
+                break;
+            }
+        }
+        if pass_changes == 0 {
+            break;
+        }
+    }
+    Ok((total, steps, files_removed))
+}
+
 /// Single transaction implementation shared by [`Store::retention_step`],
 /// [`Store::trim_account_retention`], and [`preview_account_trim_readonly`].
 pub(super) fn retention_step_on_db(
@@ -193,15 +229,8 @@ pub(super) fn retention_step_on_db(
     Ok((step, evicted_files))
 }
 
-fn has_core_account_tables(db: &Connection) -> Result<bool> {
-    for table in [
-        "runtime",
-        "apply_intents",
-        "media_assets",
-        "media_jobs",
-        "retired_keys",
-        "moment_posts",
-    ] {
+fn has_base_account_tables(db: &Connection) -> Result<bool> {
+    for table in ["runtime", "apply_intents"] {
         let exists: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
             [table],
@@ -214,13 +243,20 @@ fn has_core_account_tables(db: &Connection) -> Result<bool> {
     Ok(true)
 }
 
+fn page_sizes(db: &Connection) -> Result<(i64, i64)> {
+    let page: i64 = db.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    let total: i64 = db.pragma_query_value(None, "page_count", |r| r.get(0))?;
+    let free: i64 = db.pragma_query_value(None, "freelist_count", |r| r.get(0))?;
+    Ok((total.saturating_mul(page), free.saturating_mul(page)))
+}
+
 /// Preview what running full unbounded retention and `VACUUM` (`wx daemon doctor --fix`)
 /// would trim on a stopped account's `control.sqlite`, without modifying the data folder.
 ///
 /// Copies the database family into a private temporary directory via
-/// [`admission::copy_family_readonly`], runs the exact same retention logic as the daemon
-/// on that copy, and diffs before/after counts. Returns `Ok(None)` when the database has
-/// not been populated with account tables yet.
+/// [`admission::copy_family_readonly`] (re-validating the copied WAL before opening),
+/// runs the exact same retention logic as the daemon on that copy, and diffs before/after
+/// counts. Returns `Ok(None)` when the database has not been populated with account tables yet.
 pub fn preview_account_trim_readonly(
     control_path: &Path,
     account_id: &str,
@@ -262,55 +298,46 @@ pub fn preview_account_trim_readonly(
         &temp_db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    Store::prepare_account(&mut db)?;
-    if !has_core_account_tables(&db)? {
+    if !has_base_account_tables(&db)? {
         return Ok(None);
     }
-    // Fold any copied WAL pages into the temp copy so `page_count` and
-    // `freelist_count` reflect the true stopped state before retention.
+    // Fold any copied WAL pages into the temp copy so pre-migration sizes
+    // reflect the real stopped database before retention.
     crate::media::checkpoint(&db)?;
+    let (file_bytes_before, free_bytes_before) = page_sizes(&db)?;
+    Store::prepare_account(&mut db)?;
     let before = crate::storage_usage::read_all_storage_usage(&db)?;
 
-    let mut steps = 0usize;
-    let mut media_files_removed = 0usize;
-    for _ in 0..MAX_OUTER_PASSES {
-        let mut after = 0i64;
-        let mut pass_changes = 0usize;
-        for _ in 0..MAX_STEPS_PER_PASS {
-            let (step, evicted) = retention_step_on_db(
-                &mut db,
-                account_id,
-                now,
-                after,
-                TRIM_STEP_ROWS,
-                TRIM_RUNTIME_SCAN,
-            )?;
-            steps += 1;
-            pass_changes += step_changes(&step);
-            media_files_removed += evicted.len();
-            after = step.runtime_after;
-            if !step.more {
-                break;
-            }
-        }
-        if pass_changes == 0 {
-            break;
-        }
-    }
+    let (_, steps, media_files_removed) = run_retention_passes(|after| {
+        let (step, evicted) = retention_step_on_db(
+            &mut db,
+            account_id,
+            now,
+            after,
+            TRIM_STEP_ROWS,
+            TRIM_RUNTIME_SCAN,
+        )?;
+        Ok((step, evicted.len()))
+    })?;
 
     let after_retention = crate::storage_usage::read_all_storage_usage(&db)?;
     let tables = diff_counts(&before.tables, &after_retention.tables);
     let runtime_families = diff_counts(&before.runtime_families, &after_retention.runtime_families);
     let total_rows_removed: i64 = tables.iter().map(|t| t.rows_removed).sum();
+    let total_bytes_removed: i64 = tables.iter().map(|t| t.bytes_removed).sum();
+    let has_reclaimable_work = total_rows_removed > 0
+        || total_bytes_removed > 0
+        || free_bytes_before > 0
+        || after_retention.free_bytes > 0;
 
-    let (file_bytes_after, free_bytes_after) = if before.file_bytes
-        <= PREVIEW_EXACT_VACUUM_MAX_BYTES
-        && (total_rows_removed > 0 || before.free_bytes > 0)
-    {
+    let (file_bytes_after, free_bytes_after) = if !has_reclaimable_work {
+        // On an already-clean store, `mark_day` may append today's marker row;
+        // do not report a synthetic 1-page growth as the post-trim expectation.
+        (file_bytes_before, free_bytes_before)
+    } else if file_bytes_before <= PREVIEW_EXACT_VACUUM_MAX_BYTES {
         db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;VACUUM;")?;
         crate::media::checkpoint(&db)?;
-        let post = crate::storage_usage::read_all_storage_usage(&db)?;
-        (post.file_bytes, post.free_bytes)
+        page_sizes(&db)?
     } else {
         // Estimate post-VACUUM size as allocated pages minus freelist pages
         // after all retention deletes, avoiding a second large copy in $TMPDIR.
@@ -318,14 +345,14 @@ pub fn preview_account_trim_readonly(
             .file_bytes
             .saturating_sub(after_retention.free_bytes)
             .max(0);
-        (used_after, 0)
+        (used_after.min(file_bytes_before), 0)
     };
-    let reclaimed_bytes = before.file_bytes.saturating_sub(file_bytes_after).max(0);
+    let reclaimed_bytes = file_bytes_before.saturating_sub(file_bytes_after).max(0);
 
     Ok(Some(AccountTrimReport {
         account_id: account_id.to_owned(),
-        file_bytes_before: before.file_bytes,
-        free_bytes_before: before.free_bytes,
+        file_bytes_before,
+        free_bytes_before,
         file_bytes_after,
         free_bytes_after,
         reclaimed_bytes,
@@ -370,6 +397,24 @@ impl Store {
         })
     }
 
+    /// Expire every aged sticker preparation asset for `account` at `now`
+    /// without an hourly batch limit, returning how many assets were expired.
+    pub fn expire_all_sticker_preparation_assets(&self, account: &str, now: i64) -> Result<usize> {
+        if self.is_read_snapshot() {
+            return Ok(0);
+        }
+        let mut total = 0usize;
+        for _ in 0..MAX_STICKER_EXPIRE_BATCHES {
+            let expired =
+                self.expire_sticker_preparation_assets(account, now, STICKER_EXPIRE_BATCH)?;
+            total += expired;
+            if expired < STICKER_EXPIRE_BATCH as usize {
+                break;
+            }
+        }
+        Ok(total)
+    }
+
     /// Apply every store retention rule for `account` at `now` with no hourly
     /// step cap until no eligible rows remain. Returns `(totals, steps, media_files_removed)`.
     pub fn trim_account_retention(
@@ -380,34 +425,9 @@ impl Store {
         if self.is_read_snapshot() {
             return Ok((RetentionStep::default(), 0, 0));
         }
-        let mut total = RetentionStep::default();
-        let mut steps = 0usize;
-        let mut files_removed = 0usize;
-        for _ in 0..MAX_OUTER_PASSES {
-            let mut after = 0i64;
-            let mut pass_changes = 0usize;
-            for _ in 0..MAX_STEPS_PER_PASS {
-                let (step, evicted) = self.retention_step_with_budget(
-                    account,
-                    now,
-                    after,
-                    TRIM_STEP_ROWS,
-                    TRIM_RUNTIME_SCAN,
-                )?;
-                total.add(&step);
-                steps += 1;
-                pass_changes += step_changes(&step);
-                files_removed += evicted;
-                after = step.runtime_after;
-                if !step.more {
-                    break;
-                }
-            }
-            if pass_changes == 0 {
-                break;
-            }
-        }
-        Ok((total, steps, files_removed))
+        run_retention_passes(|after| {
+            self.retention_step_with_budget(account, now, after, TRIM_STEP_ROWS, TRIM_RUNTIME_SCAN)
+        })
     }
 
     /// Rewrite `control.sqlite` with `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`
@@ -433,23 +453,27 @@ impl Store {
         })
     }
 
-    /// Run full store-level retention (unbounded), orphan media-file sweep, and
-    /// `VACUUM` for one stopped account, returning before/after counts and sizes.
+    /// Run [`Self::vacuum_control`], turning `control_compaction_needs_space`
+    /// into `(false, Some(reason))` so callers still return a full trim report.
+    pub fn vacuum_control_or_note(&self, account: &str) -> Result<(bool, Option<String>)> {
+        match self.vacuum_control(account) {
+            Ok(done) => Ok((done, None)),
+            Err(err) if codes::CONTROL_COMPACTION_NEEDS_SPACE.is_in(&err) => {
+                Ok((false, Some(VACUUM_NEEDS_SPACE_MESSAGE.into())))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Run full store-level retention (unbounded), sticker preparation expiry,
+    /// orphan media-file sweep, and `VACUUM` for one stopped account, returning
+    /// before/after counts and sizes.
     pub fn trim_account_store(&self, account: &str, now: i64) -> Result<AccountTrimReport> {
         let before = self.all_storage_usage(account)?;
         let swept = self.sweep_media_files(account)?;
+        let expired_stickers = self.expire_all_sticker_preparation_assets(account, now)?;
         let (_, steps, evicted) = self.trim_account_retention(account, now)?;
-        let (vacuumed, vacuum_skipped_reason) = match self.vacuum_control(account) {
-            Ok(done) => (done, None),
-            Err(err) if codes::CONTROL_COMPACTION_NEEDS_SPACE.is_in(&err) => (
-                false,
-                Some(
-                    "insufficient free disk space for VACUUM (needs about 2x control.sqlite size)"
-                        .into(),
-                ),
-            ),
-            Err(err) => return Err(err),
-        };
+        let (vacuumed, vacuum_skipped_reason) = self.vacuum_control_or_note(account)?;
         let after = self.all_storage_usage(account)?;
         Ok(AccountTrimReport::from_diff(
             account,
@@ -458,7 +482,7 @@ impl Store {
             steps,
             vacuumed,
             vacuum_skipped_reason,
-            evicted + swept,
+            evicted + swept + expired_stickers,
         ))
     }
 }

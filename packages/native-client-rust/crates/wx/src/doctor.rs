@@ -31,7 +31,7 @@ use wechat_store::{DatabaseInspection, WalInspection};
 mod storage;
 #[path = "doctor_trim.rs"]
 mod trim;
-pub(crate) use trim::{AccountTrimEntry, TrimMode};
+pub(crate) use trim::AccountTrimEntry;
 
 const TROUBLESHOOTING_DAEMON_URL: &str =
     "https://thisnick.github.io/agent-wechat/reference/troubleshooting/#starting-the-daemon";
@@ -136,6 +136,8 @@ pub(crate) struct OtherDaemonEntry {
     pub(crate) bug_report: Option<BugReport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) store_trims: Vec<AccountTrimEntry>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) fix: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -208,6 +210,8 @@ pub(crate) struct DoctorReport {
     pub(crate) bug_report: Option<BugReport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) store_trims: Vec<AccountTrimEntry>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) fix: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -416,6 +420,7 @@ pub(crate) async fn diagnose(
             checks: other_checks,
             bug_report: other_bug_report,
             store_trims: other_trims,
+            fix: options.fix,
         });
     }
 
@@ -426,6 +431,7 @@ pub(crate) async fn diagnose(
         docker_hint: DOCKER_HINT.into(),
         bug_report,
         store_trims,
+        fix: options.fix,
     })
 }
 
@@ -610,6 +616,11 @@ async fn inspect_folder(
         }
     };
 
+    let data_dir_ok = checks
+        .last()
+        .is_some_and(|c| c.id == "data_dir" && c.status == CheckStatus::Ok);
+    let config_ok = config_error.is_none();
+
     // 3. Token file owner, permissions & format (never prints token value)
     checks.push(check_token_file(
         &active_token_file,
@@ -620,11 +631,11 @@ async fn inspect_folder(
 
     // 4. Process record (`daemon/process.json`)
     check_process_record(
-        &data_dir,
+        raw_data_dir,
         &process_record_res,
         daemon_running,
         daemon_pid,
-        fix,
+        fix && !daemon_running && config_ok && data_dir_ok,
         &mut checks,
     );
 
@@ -785,8 +796,10 @@ async fn inspect_folder(
         }
     }
     trim::run_folder_trim(
-        &data_dir,
+        raw_data_dir,
         data_dir_exists,
+        config_ok,
+        data_dir_ok,
         config.storage_key_file.as_deref(),
         daemon_running,
         daemon_pid,
@@ -2688,11 +2701,7 @@ pub(crate) fn format_human(report: &DoctorReport) -> String {
                 .daemon_pid
                 .map_or(String::new(), |p| format!(", PID {p}"))
         )
-    } else if report
-        .store_trims
-        .iter()
-        .any(|t| t.mode == TrimMode::Applied)
-    {
+    } else if report.fix {
         "stopped (--fix)".into()
     } else {
         "stopped (read-only check)".into()
