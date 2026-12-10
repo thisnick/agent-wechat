@@ -299,9 +299,10 @@ impl Upstream for SimulatorUpstream {
     }
     fn resolve_web_a8key(
         &self,
-        _state: &mut AccountState,
+        state: &mut AccountState,
         request: &wechat_protocol::webview_a8key::WebA8KeyRequest,
     ) -> Result<wechat_protocol::webview_a8key::WebA8KeyResponse> {
+        self.validate_state(state)?;
         crate::article_fixture::authorize(request)
     }
     fn download_sticker(

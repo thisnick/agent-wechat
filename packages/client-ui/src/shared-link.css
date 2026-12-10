@@ -26,12 +26,17 @@ button.shared-link-card:hover,
   color: inherit;
   text-decoration: none;
 }
+.shared-link-main:focus-visible,
+.shared-link-read:focus-visible {
+  outline-offset: -2px;
+}
 .shared-link-read {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   width: 100%;
+  min-height: 36px;
   padding: 8px 12px;
   border-top: 1px solid var(--line);
   background: none;
@@ -40,7 +45,7 @@ button.shared-link-card:hover,
   font-weight: 500;
 }
 .shared-link-read:hover {
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 button.channels-video-card {
   font: inherit;

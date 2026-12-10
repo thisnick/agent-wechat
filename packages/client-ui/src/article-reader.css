@@ -7,10 +7,14 @@
   padding: 0;
   overflow: hidden;
 }
+.dark .article-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
 .article-bar {
   flex: none;
+  gap: 8px;
   margin: 0;
-  padding: 14px 16px 12px 24px;
+  padding: 12px 16px 12px 24px;
   border-bottom: 1px solid var(--line);
 }
 .article-bar h2 {
@@ -24,16 +28,29 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.article-bar button {
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+}
+.article-bar button:hover {
+  background: var(--canvas);
+}
 .article-original {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 4px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 7px;
   color: var(--ink);
   font-size: 13px;
   text-decoration: none;
 }
 .article-original:hover {
+  background: var(--canvas);
   text-decoration: underline;
 }
 .article-status {
@@ -58,6 +75,17 @@
   margin: 0;
   line-height: 1.5;
 }
+.article-status .secondary {
+  min-height: 36px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.article-status .secondary:hover {
+  border-color: var(--muted);
+  background: var(--canvas);
+}
 .article-status .icon {
   width: 22px;
   height: 22px;
@@ -73,7 +101,7 @@
   overscroll-behavior: contain;
 }
 .article-scroll:focus-visible {
-  outline: 2px solid var(--muted);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .article-page {
@@ -147,7 +175,7 @@
 .article-body blockquote {
   padding: 2px 0 2px 16px;
   border-left: 3px solid var(--line);
-  color: var(--muted);
+  color: color-mix(in srgb, var(--ink) 75%, transparent);
 }
 .article-body blockquote > :last-child {
   margin-bottom: 0;
@@ -208,7 +236,7 @@
   margin: 0 auto;
   border-radius: 6px;
 }
-.article-body a.article-image-missing {
+.article-body .article-image-missing {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -219,6 +247,9 @@
   font-size: 13px;
   line-height: 1.4;
   text-decoration: none;
+}
+.article-body a.article-image-missing:hover {
+  border-color: var(--muted);
 }
 .article-image-missing .icon {
   flex: none;

@@ -251,7 +251,10 @@ function cells(line: string): string[] {
   const found: string[] = [];
   let cell = "";
   for (let at = 0; at < line.length; at += 1) {
-    if (line[at] === "\\" && line[at + 1] === "|") {
+    if (line[at] === "\\" && line[at + 1] === "\\") {
+      cell += "\\\\";
+      at += 1;
+    } else if (line[at] === "\\" && line[at + 1] === "|") {
       cell += "|";
       at += 1;
     } else if (line[at] === "|") {

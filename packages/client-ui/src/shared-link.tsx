@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { MediaAsset, NativeMessage } from "@agent-wechat/shared";
+import { WECHAT_APP_SUBTYPE, type MediaAsset, type NativeMessage } from "@agent-wechat/shared";
 import { Link2, ArrowUpRight, BookOpen, Play } from "lucide-react";
 import { isArticleLink } from "./article-reader.ts";
 import { ArticleReaderDialog } from "./article-reader.tsx";
@@ -28,7 +28,7 @@ export function SharedLink({ message, connection, compact = false }: { message: 
   }, [model, visible, opening, thumbnail]);
   const gallery = useMediaViewer();
   const [reading, setReading] = useState(false);
-  const channels = message.appMessageType === 51;
+  const channels = message.appMessageType === WECHAT_APP_SUBTYPE.CHANNELS_VIDEO;
   // A Channels card's own address is WeChat's upgrade notice, never the post.
   const target = channels ? null : sharedLinkTarget(link.url);
   const video = isChannelsCard(message) && media.assets.some((asset) => asset.kind === "video");

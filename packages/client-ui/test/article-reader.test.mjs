@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NativeApiError } from "@agent-wechat/shared";
+import { NativeApiError, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { ArticleReader, articleProblem, isArticleLink } from "../src/article-reader.ts";
 
-const link = (url, extra = {}) => ({ type: 49, appMessageType: 5, link: { url, title: "A title" }, ...extra });
+const link = (url, extra = {}) => ({
+  type: WECHAT_MESSAGE_TYPE.APP,
+  appMessageType: WECHAT_APP_SUBTYPE.LINK,
+  link: { url, title: "A title" },
+  ...extra,
+});
 
 test("only a saved link card on the article host offers reading", () => {
   assert.equal(isArticleLink(link("http://mp.weixin.qq.com/s?__biz=synthetic&mid=1&idx=1&sn=abc")), true);
@@ -22,11 +27,11 @@ test("only a saved link card on the article host offers reading", () => {
     assert.equal(isArticleLink(link(url)), false, String(url));
   const article = "https://mp.weixin.qq.com/s/synthetic";
   // Channels cards carry WeChat's upgrade notice as their address, never an article.
-  assert.equal(isArticleLink(link(article, { appMessageType: 51 })), false);
-  assert.equal(isArticleLink(link(article, { appMessageType: 50 })), false);
+  assert.equal(isArticleLink(link(article, { appMessageType: WECHAT_APP_SUBTYPE.CHANNELS_VIDEO })), false);
+  assert.equal(isArticleLink(link(article, { appMessageType: WECHAT_APP_SUBTYPE.CHANNELS_CARD })), false);
   assert.equal(isArticleLink(link(article, { recall: { replacementText: "recalled" } })), false);
-  assert.equal(isArticleLink({ type: 1, appMessageType: null, link: { url: article } }), false);
-  assert.equal(isArticleLink({ type: 49, appMessageType: 5, link: null }), false);
+  assert.equal(isArticleLink({ type: WECHAT_MESSAGE_TYPE.TEXT, appMessageType: null, link: { url: article } }), false);
+  assert.equal(isArticleLink({ type: WECHAT_MESSAGE_TYPE.APP, appMessageType: WECHAT_APP_SUBTYPE.LINK, link: null }), false);
 });
 
 test("each answer from the daemon maps to its reason by code", () => {

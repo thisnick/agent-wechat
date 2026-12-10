@@ -43,6 +43,7 @@ function publishedOn(value: string | undefined): string | null {
  */
 export function ArticleReaderDialog({ message, connection, close }: { message: NativeMessage; connection: Connection; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdropDown = useRef(false);
   const [reader] = useState(() => new ArticleReader(connection.session.client));
   const view = useSyncExternalStore(reader.subscribe, reader.snapshot);
   useEffect(() => {
@@ -78,7 +79,14 @@ export function ArticleReaderDialog({ message, connection, close }: { message: N
       // must not page or scroll the conversation behind it.
       onWheel={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        backdropDown.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (backdropDown.current && event.target === event.currentTarget) close();
+        backdropDown.current = false;
+      }}
       onTouchStart={(event) => event.stopPropagation()}
       onTouchMove={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()}
@@ -122,7 +130,9 @@ export function ArticleReaderDialog({ message, connection, close }: { message: N
 
 function ArticleContent({ article, title }: { article: MessageArticle; title: string }) {
   const published = publishedOn(article.publishedAt);
-  const byline = [article.accountName?.trim(), article.author?.trim()].filter(Boolean);
+  const accountName = article.accountName?.trim() || "";
+  const author = article.author?.trim() || "";
+  const byline = [accountName, author && author !== accountName ? author : ""].filter(Boolean);
   return (
     <div className="article-scroll">
       <article className="article-page">
@@ -130,7 +140,7 @@ function ArticleContent({ article, title }: { article: MessageArticle; title: st
         {(byline.length > 0 || published) && (
           <p className="article-byline">
             {byline.map((name) => (
-              <span key={name}>{name}</span>
+              <span key={name}>{emojiText(name)}</span>
             ))}
             {published && <time dateTime={article.publishedAt}>{published}</time>}
           </p>

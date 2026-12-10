@@ -204,11 +204,12 @@ test("a list item holds its own blocks, and a block right after a text line star
   ]);
 });
 
-test("a table pads short rows and ignores extra cells", () => {
-  const [table] = parseArticleMarkdown("| A | B |\n| --- | --- |\n| 1 |\n| 2 | 3 | 4 |");
+test("a table pads short rows, keeps escaped backslashes before pipes, and ignores extra cells", () => {
+  const [table] = parseArticleMarkdown("| A | B |\n| --- | --- |\n| 1 |\n| 2 | 3 | 4 |\n| a\\\\\\|b | end\\\\|");
   assert.deepEqual(table.rows, [
     [[text("1")], []],
     [[text("2")], [text("3")]],
+    [[text("a\\|b")], [text("end\\")]],
   ]);
   // Without its divider line, a row of bars is a paragraph.
   assert.equal(parseArticleMarkdown("| A | B |\n| 1 | 2 |")[0].kind, "paragraph");
