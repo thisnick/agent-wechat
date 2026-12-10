@@ -507,6 +507,14 @@ wx favorites add --note | takes <NOTE>, repeatable | Add text to the note: each 
 wx favorites add --text | takes <TEXT> | Save this text as a favorite of its own, from no chat
 wx favorites add --video | takes <PATH>, repeatable | Upload this local video and insert it into the note in argument order. Repeat for more
 wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text or note flags
+wx favorites download | - | Download all attachments from one or more stored favorites as a raw file, ZIP archive or extracted directory (for a note, includes its pictures, videos, files and note body). Use wx favorites media for a single attachment; --detach is not available here yet (use wx favorites media --detach for one attachment)
+wx favorites download --cached-only | switch | Use only copies the daemon has already saved; never start a transfer
+wx favorites download --dry-run | switch | Preview included files, kinds, advertised sizes and states without retrieving media or writing files
+wx favorites download --format | takes <FORMAT>, default zip, values zip|dir | Output format for multi-item downloads: zip archive (default) or extracted directory
+wx favorites download --output | takes <PATH> | Save the downloaded file, archive or directory to this new path; existing paths are not overwritten
+wx favorites download --standard | switch | Prefer a smaller copy when offered (thumbnail or cover for pictures, videos and sights); otherwise download the original
+wx favorites download --wait | takes <SECONDS>, default 60 | Seconds to wait for media retrieval before returning; work continues after the wait ends
+wx favorites download <FAVORITE_ID> | position 1, required, repeatable | One or more favorite IDs from wx favorites list
 wx favorites get | - | Get one favorite with the fields of its type
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
 wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background
@@ -514,6 +522,14 @@ wx favorites list --cursor | takes <CURSOR> | Continue from the nextCursor of th
 wx favorites list --limit | takes <LIMIT> | How many favorites to show, from 1 to 200 (default 50)
 wx favorites list --tag | takes <TAG> | Only favorites with this tag, by name or ID
 wx favorites list --type | takes <TYPE> | Only favorites of this type, such as text, image, link, file, location or chat_history
+wx favorites media | - | Retrieve one favorite attachment or note body, or report its availability
+wx favorites media --cached-only | switch | Use only a copy the daemon has already saved; never start a download
+wx favorites media --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx favorites media --item | takes <DATA_ID> | Data item ID inside the favorite, from wx favorites get --json (optional when the favorite has only one attachment)
+wx favorites media --output | takes <FILE> | Save the attachment to this new file; an existing file is not overwritten
+wx favorites media --quality | takes <QUALITY>, default best, values best|thumbnail|original | Copy to retrieve: pictures, videos and sights offer thumbnail and original; files and note bodies offer original. best picks the best available
+wx favorites media --wait | takes <WAIT>, default 20 | Seconds to wait for the download; it keeps running after the wait ends
+wx favorites media <FAVORITE_ID> | position 1, required | Favorite ID from wx favorites list
 wx favorites remove | - | Remove favorites on WeChat, one request each, stopping at the first that fails
 wx favorites remove <IDS> | position 1, required, repeatable | Favorite IDs from favorites list
 wx favorites set | - | Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes)

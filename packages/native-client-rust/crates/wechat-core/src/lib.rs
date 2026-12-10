@@ -75,6 +75,8 @@ pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
 pub use mention_send::{TextMentionPosition, TextMentions};
+/// Official `htmlid` value marking a Favorites note's HTML/Markdown body entry.
+pub use wechat_protocol::favorites::NOTE_BODY_HTML_ID as FAVORITE_NOTE_BODY_HTML_ID;
 /// Official per-file size limit for Favorites notes (200 MiB).
 pub use wechat_protocol::favorites::NOTE_FILE_SIZE_LIMIT as FAVORITE_NOTE_FILE_SIZE_LIMIT;
 /// What to do with a received transfer, for [`Core::act_on_transfer`].

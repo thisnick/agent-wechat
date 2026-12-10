@@ -170,7 +170,7 @@ pub fn result_exit(value: &Value) -> i32 {
         Some("approval_required" | "challenge_required") => 6,
         Some(
             "failed" | "rejected" | "cancelled" | "expired" | "unavailable" | "unsupported"
-            | "not_found" | "not_cached",
+            | "not_found" | "not_cached" | "partial",
         ) => 9,
         _ => 0,
     }
@@ -216,6 +216,7 @@ mod tests {
         assert_eq!(result_exit(&json!({"state":"needs_review"})), 8);
         assert_eq!(result_exit(&json!({"state":"needs_login"})), 5);
         assert_eq!(result_exit(&json!({"state":"expired"})), 9);
+        assert_eq!(result_exit(&json!({"state":"partial"})), 9);
     }
     #[test]
     fn unknown_and_refused_changes_are_not_retryable() {

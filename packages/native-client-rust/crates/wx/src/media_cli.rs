@@ -1,6 +1,8 @@
-//! `wx messages media`: retrieve a message's attachment, or one chat-history item's.
+//! `wx messages media` and shared single-item media retrieval helpers.
 use super::*;
 use crate::wait::wait_resource;
+use wechat_api::contracts::NativeMediaAssets;
+use wechat_core::{MediaAsset, MediaKind, MediaVariant};
 
 /// Which attachment `wx messages media` retrieves: a message's, or one chat-history item's.
 #[derive(Clone, Copy)]
@@ -8,6 +10,32 @@ pub struct MediaTarget<'a> {
     pub thread: &'a str,
     pub message: &'a str,
     pub item: Option<&'a str>,
+}
+
+/// Shared options for retrieving one media item from a `{base}/media` and
+/// `{base}/media-transfers` resource pair (messages or favorites).
+pub(crate) struct MediaRetrieveOptions<'a> {
+    pub base: &'a str,
+    pub quality: MediaVariant,
+    pub transfer_body: Value,
+    pub not_cached_payload: Value,
+    pub output: Option<PathBuf>,
+    pub cached_only: bool,
+    pub detach: bool,
+    pub wait: u64,
+}
+
+/// Parses a CLI `--quality` value into [`MediaVariant`] (`full` maps to `Original`).
+pub(crate) fn parse_media_variant(quality: &str) -> Result<MediaVariant> {
+    Ok(match quality {
+        "best" => MediaVariant::Best,
+        "thumbnail" => MediaVariant::Thumbnail,
+        "standard" => MediaVariant::Standard,
+        "original" | "full" => MediaVariant::Original,
+        "normal" => MediaVariant::Normal,
+        "encoded" => MediaVariant::Encoded,
+        other => bail!("invalid quality: {other}"),
+    })
 }
 
 pub async fn media(
@@ -35,7 +63,8 @@ pub async fn media(
             bail!("{}", chat_history_item_hint(message, history));
         }
     }
-    let quality = if quality == "full" {
+    let variant = parse_media_variant(quality)?;
+    let quality_str = if quality == "full" {
         "original"
     } else {
         quality
@@ -45,33 +74,73 @@ pub async fn media(
         Some(item) => format!("messages/{}/items/{}", encode(message), encode(item)),
         None => format!("messages/{}", encode(message)),
     };
-    let list = r.get(&r.path(&format!("{base}/media"))?).await?;
-    let items = list["items"].as_array().context("invalid media catalog")?;
-    let mut candidates = items
+    retrieve_media_item(
+        r,
+        MediaRetrieveOptions {
+            base: &base,
+            quality: variant,
+            transfer_body: json!({"messageId": message, "quality": variant}),
+            not_cached_payload: json!({
+                "state": "not_cached",
+                "quality": quality_str,
+                "messageId": message,
+            }),
+            output,
+            cached_only,
+            detach,
+            wait,
+        },
+    )
+    .await
+}
+
+/// Lists copies under `{base}/media`, reuses an already-available copy or starts
+/// `{base}/media-transfers`, polls via `wait_resource`, and optionally streams
+/// `/media/{assetId}/content` to `--output` with no-clobber and integrity checks.
+pub(crate) async fn retrieve_media_item(
+    r: &Remote,
+    options: MediaRetrieveOptions<'_>,
+) -> Result<Value> {
+    let MediaRetrieveOptions {
+        base,
+        quality,
+        transfer_body,
+        not_cached_payload,
+        output,
+        cached_only,
+        detach,
+        wait,
+    } = options;
+    if let Some(path) = &output {
+        downloads_cli::check_output_noclobber(path)?;
+    }
+    let list_raw = r.get(&r.path(&format!("{base}/media"))?).await?;
+    let list: NativeMediaAssets =
+        serde_json::from_value(list_raw).context("invalid media catalog")?;
+    let mut candidates: Vec<&MediaAsset> = list
+        .items
         .iter()
         .filter(|a| {
-            a["state"] == "available" && (quality == "best" || a["actualVariant"] == quality)
+            a.state == "available"
+                && (quality == MediaVariant::Best || a.actual_variant == Some(quality))
         })
-        .collect::<Vec<_>>();
-    candidates.sort_by_key(|a| match a["actualVariant"].as_str() {
-        Some("original") => 0,
-        Some("standard" | "normal") => 1,
-        Some("thumbnail") => 2,
+        .collect();
+    candidates.sort_by_key(|a| match a.actual_variant {
+        Some(MediaVariant::Original) => 0,
+        Some(MediaVariant::Standard | MediaVariant::Normal) => 1,
+        Some(MediaVariant::Thumbnail) => 2,
         _ => 3,
     });
     let found = candidates.first().copied().cloned();
     let asset = if let Some(asset) = found {
         asset
     } else if cached_only {
-        return Ok(json!({"state":"not_cached","quality":quality,"messageId":message}));
+        return Ok(not_cached_payload);
     } else {
         let job = r
-            .post(
-                &r.path(&format!("{base}/media-transfers"))?,
-                json!({"messageId":message,"quality":quality}),
-            )
+            .post(&r.path(&format!("{base}/media-transfers"))?, transfer_body)
             .await?;
-        let job = wait_resource(
+        let mut job = wait_resource(
             r,
             job,
             crate::wait::Polled::MediaJob,
@@ -82,22 +151,29 @@ pub async fn media(
             job["state"].as_str(),
             Some("succeeded" | "available" | "completed")
         ) {
+            if !detach
+                && matches!(job["state"].as_str(), Some("queued" | "running"))
+                && job["clientInterrupted"] != true
+            {
+                job["clientWaitExpired"] = json!(true);
+            }
             return Ok(job);
         }
         let id = job["assetId"]
             .as_str()
             .context("completed transfer asset missing")?;
-        r.get(&r.path(&format!("media/{}", encode(id)))?).await?
+        let raw_asset = r.get(&r.path(&format!("media/{}", encode(id)))?).await?;
+        serde_json::from_value(raw_asset).context("invalid media asset")?
     };
+    let mut value = serde_json::to_value(&asset)?;
     if let Some(path) = output {
-        if asset["state"] != "available" {
-            return Ok(asset);
+        if asset.state != "available" {
+            return Ok(value);
         }
-        let id = asset["id"].as_str().context("media identity missing")?;
         let response = r
             .response_with_timeout(
                 reqwest::Method::GET,
-                &r.path(&format!("media/{}/content", encode(id)))?,
+                &r.path(&format!("media/{}/content", encode(&asset.id)))?,
                 None,
                 None,
                 Duration::from_secs(3600),
@@ -106,16 +182,14 @@ pub async fn media(
         private_media_output(
             &path,
             response,
-            media_output_limit(asset["kind"].as_str()),
-            asset["byteLength"].as_u64(),
-            asset["sha256"].as_str(),
+            media_output_limit_for_kind(asset.kind),
+            asset.byte_length,
+            asset.sha256.as_deref(),
         )
         .await?;
-        let mut asset = asset;
-        asset["output"] = json!(path);
-        return Ok(asset);
+        value["output"] = json!(path);
     }
-    Ok(asset)
+    Ok(value)
 }
 
 /// Why `wx messages media` needs `--item` for a chat history, listing the items that have an
@@ -148,6 +222,14 @@ fn chat_history_item_hint(message: &str, history: &Value) -> String {
 
 /// Saved files and videos use the daemon's 512 MiB download ceiling; the
 /// output writer streams to disk and still checks size and SHA-256.
+pub(crate) fn media_output_limit_for_kind(kind: MediaKind) -> usize {
+    match kind {
+        MediaKind::File | MediaKind::Video => wechat_core::MAX_SOURCE_BYTES,
+        MediaKind::Image | MediaKind::Voice | MediaKind::Sticker => 128 * 1024 * 1024,
+    }
+}
+
+#[cfg(test)]
 fn media_output_limit(kind: Option<&str>) -> usize {
     match kind {
         Some("file" | "video") => wechat_core::MAX_SOURCE_BYTES,
@@ -155,15 +237,15 @@ fn media_output_limit(kind: Option<&str>) -> usize {
     }
 }
 
-/// Save a downloaded attachment to a new private file, checking its size and SHA-256 while it
-/// streams; an existing file is never replaced.
-pub(crate) async fn private_media_output(
-    path: &Path,
+/// Streams a verified media response into a private temporary file in `parent`,
+/// checking byte length and SHA-256 while streaming (never buffering the file).
+pub(crate) async fn stream_asset_to_tempfile(
+    parent: &Path,
     response: reqwest::Response,
     limit: usize,
     expected_bytes: Option<u64>,
     expected_sha256: Option<&str>,
-) -> Result<()> {
+) -> Result<(tempfile::NamedTempFile, u64)> {
     use futures_util::StreamExt;
     use sha2::{Digest, Sha256};
     use std::io::Write;
@@ -176,10 +258,6 @@ pub(crate) async fn private_media_output(
     if response.content_length().is_some_and(|n| n != expected) {
         bail!("media integrity check failed");
     }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let mut temp = wechat_platform::private_tempfile_in(parent, ".wx-media-output-")?;
     let mut stream = response.bytes_stream();
     let mut hash = Sha256::new();
@@ -199,10 +277,22 @@ pub(crate) async fn private_media_output(
         bail!("media integrity check failed");
     }
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(path)
-        .map_err(|_| anyhow::anyhow!("output already exists or cannot be installed"))?;
-    wechat_platform::sync_dir(parent)?;
-    Ok(())
+    Ok((temp, size))
+}
+
+/// Save a downloaded attachment to a new private file, checking its size and SHA-256 while it
+/// streams; an existing file is never replaced.
+pub(crate) async fn private_media_output(
+    path: &Path,
+    response: reqwest::Response,
+    limit: usize,
+    expected_bytes: Option<u64>,
+    expected_sha256: Option<&str>,
+) -> Result<()> {
+    let parent = downloads_cli::parent_dir(path);
+    let (temp, _) =
+        stream_asset_to_tempfile(parent, response, limit, expected_bytes, expected_sha256).await?;
+    downloads_cli::persist_tempfile_noclobber(temp, path, parent)
 }
 
 #[cfg(test)]
