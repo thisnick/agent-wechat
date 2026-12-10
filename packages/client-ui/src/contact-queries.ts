@@ -133,5 +133,8 @@ function snapshotFromContact(contact: NativeContact): ContactPrivacySnapshot | u
     version: contact.privacyVersion,
     remark: contact.remark ?? null,
     remarkPending: contact.remarkPending === true,
+    starred: contact.starred === true,
+    blocked: contact.blocked === true,
+    labels: contact.labels ?? [],
   };
 }

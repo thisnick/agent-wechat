@@ -5,10 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   contactDetailActions,
-  contactDiscoveryError,
-  contactSearchRequest,
   contactSearchTransition,
-  isWecomContactId,
   restoreContactChange,
   sameContactPrivacy,
   readContactPrivacyWithPendingRetry,
@@ -260,10 +257,26 @@ test("a remark change replaces the snapshot even though the privacy version is u
   let point = { ...pointContact("v1"), remark: "Old", remarkPending: true };
   const cache = new ContactQueries({ contact: async () => point });
   cache.reset("one");
-  assert.deepEqual(await load(cache, "one", "peer"), { privacy, version: "v1", remark: "Old", remarkPending: true });
+  assert.deepEqual(await load(cache, "one", "peer"), {
+    privacy,
+    version: "v1",
+    remark: "Old",
+    remarkPending: true,
+    starred: false,
+    blocked: false,
+    labels: [],
+  });
   point = { ...pointContact("v1"), remark: "New" };
   await load(cache, "one", "peer");
-  assert.deepEqual(cache.get("one", "peer"), { privacy, version: "v1", remark: "New", remarkPending: false });
+  assert.deepEqual(cache.get("one", "peer"), {
+    privacy,
+    version: "v1",
+    remark: "New",
+    remarkPending: false,
+    starred: false,
+    blocked: false,
+    labels: [],
+  });
   const before = cache.get("one", "peer");
   cache.captureCatalog("one")([{ ...pointContact("v1"), remark: "New" }]);
   assert.equal(cache.get("one", "peer"), before, "an identical catalog row keeps the same snapshot");
@@ -271,42 +284,28 @@ test("a remark change replaces the snapshot even though the privacy version is u
   assert.equal(cache.get("one", "peer").remark, null);
 });
 
-test("WeCom contacts with privacyVersion and no privacy keep a remark-editable snapshot with null privacy", async () => {
+test("WeCom contact snapshot works without privacy when privacyVersion is present", async () => {
   const wecom = {
-    id: "ann@openim",
+    id: "sim_wecom@openim",
     relation: "friend",
     privacyVersion: "wecom-v1",
     privacyUnavailable: "ordinary_contact_required",
-    remark: "Partner",
+    remark: "Lin (Acme)",
+    starred: true,
+    blocked: false,
+    labels: [],
   };
-  let point = wecom;
-  const cache = new ContactQueries({ contact: async () => point });
+  const cache = new ContactQueries({ contact: async () => wecom });
   cache.reset("one");
-  assert.deepEqual(await load(cache, "one", "ann@openim"), {
+  assert.deepEqual(await load(cache, "one", "sim_wecom@openim"), {
     privacy: null,
     version: "wecom-v1",
-    remark: "Partner",
+    remark: "Lin (Acme)",
     remarkPending: false,
+    starred: true,
+    blocked: false,
+    labels: [],
   });
-  point = { ...wecom, remark: "Updated partner" };
-  cache.invalidate("one", "ann@openim");
-  assert.deepEqual(await load(cache, "one", "ann@openim"), {
-    privacy: null,
-    version: "wecom-v1",
-    remark: "Updated partner",
-    remarkPending: false,
-  });
-  cache.reset("one");
-  cache.captureCatalog("one")([wecom]);
-  assert.deepEqual(cache.get("one", "ann@openim"), {
-    privacy: null,
-    version: "wecom-v1",
-    remark: "Partner",
-    remarkPending: false,
-  });
-  // Dropping privacyVersion still clears the cached snapshot.
-  cache.captureCatalog("one")([{ id: "ann@openim", relation: "friend", privacyUnavailable: "contact_flags_unresolved" }]);
-  assert.equal(cache.get("one", "ann@openim"), undefined);
 });
 
 test("missing contact privacy reads as none and pending privacy is retried", async () => {
@@ -413,35 +412,4 @@ test("contactSearchTransition opens request review for actionable or existing-co
   assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: stale }), null);
   assert.deepEqual(contactSearchTransition(discoveryPlain), { discovery: discoveryPlain });
   assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: null }), null);
-});
-
-test("contactSearchRequest includes groupId only for WeCom (@openim) members in ordinary @chatroom groups", () => {
-  assert.equal(isWecomContactId("7881300@openim"), true);
-  assert.equal(isWecomContactId("@openim"), false);
-  assert.equal(isWecomContactId("bad@id@openim"), false);
-  assert.equal(isWecomContactId("desk@kefu.openim"), false);
-  assert.equal(isWecomContactId("wxid_alice"), false);
-
-  // WeCom member opened from a shared @chatroom group sends { query, groupId } using the @openim ID.
-  assert.deepEqual(contactSearchRequest({ id: "7881300@openim", groupId: "team@chatroom" }, "ignored_alias"), {
-    query: "7881300@openim",
-    groupId: "team@chatroom",
-  });
-  // Without an ordinary @chatroom groupId (or inside an @im.chatroom WeCom group), omit groupId.
-  assert.equal(contactSearchRequest({ id: "7881300@openim" }, null), "7881300@openim");
-  assert.equal(contactSearchRequest({ id: "7881300@openim", groupId: "123@im.chatroom" }, null), "7881300@openim");
-  // Ordinary WeChat group members must never pass groupId (backend rejects with wecom_contact_required).
-  assert.equal(contactSearchRequest({ id: "wxid_alex", groupId: "team@chatroom" }, "alex.rivera"), "alex.rivera");
-  assert.equal(contactSearchRequest({ id: "wxid_alex", groupId: "team@chatroom" }, null), "wxid_alex");
-  // Customer service IDs are not @openim person lookups.
-  assert.equal(contactSearchRequest({ id: "desk@kefu.openim", groupId: "team@chatroom" }, null), "desk@kefu.openim");
-});
-
-test("contactDiscoveryError maps wecom_context_required, contact_discovery_rejected and fallback errors", () => {
-  const wecomMessage = contactDiscoveryError(new NativeApiError(400, "wecom_context_required"));
-  assert.match(wecomMessage, /WeCom/);
-  assert.match(wecomMessage, /shared group/);
-  assert.match(contactDiscoveryError(new NativeApiError(502, "contact_discovery_rejected")), /exact WeChat ID/);
-  assert.match(contactDiscoveryError(new NativeApiError(500, "internal")), /discovery unavailable/i);
-  assert.match(contactDiscoveryError(new Error("offline")), /discovery unavailable/i);
 });

@@ -25,6 +25,7 @@ import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
 import { chatHistoryScenes } from "./chat-history-scenes.mjs";
 import { contactCardScenes } from "./contact-card-scenes.mjs";
+import { contactDetailsScenes } from "./contact-details-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
@@ -1323,4 +1324,5 @@ export const scenes = [
   ...appMessageScenes,
   ...articleScenes,
   ...patScenes,
+  ...contactDetailsScenes,
 ];

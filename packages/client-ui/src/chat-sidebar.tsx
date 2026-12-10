@@ -1,5 +1,6 @@
 import type { NativeThread } from "@agent-wechat/shared";
 import type { RequestSelection, useContactRequests } from "./contact-requests.tsx";
+import { ContactsSidebarList } from "./contacts-sidebar-list.tsx";
 import { ConversationRow } from "./conversation-row.tsx";
 import { ConversationFilterBar } from "./conversation-filter-bar.tsx";
 import type { ConversationCategory } from "./conversation-filters.ts";
@@ -12,7 +13,7 @@ import type { Account, SessionState } from "./session.ts";
 import { Button, Icon, Logo } from "./ui.tsx";
 import { HubAvatar } from "./avatars.tsx";
 import { router } from "./router.ts";
-import type { Route } from "./routes.ts";
+import type { Route, ViewRoute } from "./routes.ts";
 import type { CallControllerState } from "./calls/call-controller.ts";
 
 function threadLiveCall(threadId: string, callState: CallControllerState | null): "active" | "invitation" | undefined {
@@ -92,6 +93,8 @@ export function ChatsSidebar({
   minimized,
   openMinimized,
   closeMinimized,
+  activeView,
+  labelsCount,
   categories,
   setCategories,
   unreadCounts,
@@ -121,6 +124,8 @@ export function ChatsSidebar({
   minimized: boolean;
   openMinimized: () => void;
   closeMinimized: () => void;
+  activeView: ViewRoute["name"];
+  labelsCount: number;
   categories: ConversationCategory[];
   setCategories: (categories: ConversationCategory[]) => void;
   unreadCounts: Record<ConversationCategory | "total", number>;
@@ -179,30 +184,38 @@ export function ChatsSidebar({
           <button onClick={dismissNotice}>{t("main.dismiss")}</button>
         </div>
       )}
-      {section === "contacts" && (
-        <button className="friend-request-link" onClick={() => router.push({ name: "friend-requests", ...here })}>
-          <span>{t("contactsUi.requests")}</span>
-          {requests.count > 0 && <span className="contact-request-badge">{requests.count}</span>}
-        </button>
-      )}
-      <div className="chat-list">
-        {section === "chats" && minimized
-          ? foldedThreads.length > 0
-            ? foldedThreads.map((thread) => (
-                <ConversationRow
-                  key={thread.id}
-                  connection={connection}
-                  account={here.account}
-                  thread={thread}
-                  name={name(thread.id)}
-                  selected={state.selected === thread.id}
-                  select={() => selectMinimized(thread.id)}
-                  liveCall={threadLiveCall(thread.id, callState)}
-                />
-              ))
-            : !state.loading && <MinimizedGroupsEmpty onBack={closeMinimized} />
-          : section === "chats"
-            ? sidebarItems.map((item, index) => {
+      {section === "contacts" && state.account ? (
+        <ContactsSidebarList
+          connection={connection}
+          account={state.account}
+          here={here}
+          activeView={activeView}
+          contacts={state.contacts}
+          loading={state.loading}
+          query={query}
+          requestsCount={requests.count}
+          labelsCount={labelsCount}
+          select={select}
+          setRequestSelection={setRequestSelection}
+        />
+      ) : (
+        <div className="chat-list">
+          {minimized
+            ? foldedThreads.length > 0
+              ? foldedThreads.map((thread) => (
+                  <ConversationRow
+                    key={thread.id}
+                    connection={connection}
+                    account={here.account}
+                    thread={thread}
+                    name={name(thread.id)}
+                    selected={state.selected === thread.id}
+                    select={() => selectMinimized(thread.id)}
+                    liveCall={threadLiveCall(thread.id, callState)}
+                  />
+                ))
+              : !state.loading && <MinimizedGroupsEmpty onBack={closeMinimized} />
+            : sidebarItems.map((item, index) => {
                 const prev = index > 0 ? sidebarItems[index - 1] : undefined;
                 const prevPinned = prev?.kind === "thread" && prev.thread.pinned === true;
                 if (item.kind === "minimized") {
@@ -225,31 +238,12 @@ export function ChatsSidebar({
                     liveCall={threadLiveCall(thread.id, callState)}
                   />
                 );
-              })
-            : state.contacts
-                .filter((c) => c.relation === "friend" && (c.displayName || c.id).toLowerCase().includes(query.toLowerCase()))
-                .map((c) => (
-                  <div key={c.id} className="contact-list-row">
-                    <button className="chat-row contact-list-main" onClick={() => select(c.id)}>
-                      <HubAvatar connection={connection} account={state.account!} username={c.id} name={c.displayName || c.id} />
-                      <div className="chat-copy">
-                        <strong>{c.displayName || c.id}</strong>
-                        <p className="preview">{c.username}</p>
-                      </div>
-                    </button>
-                    <button
-                      className="contact-list-details icon-btn"
-                      aria-label={t("contactsUi.detailsFor", { name: c.displayName || c.id })}
-                      onClick={() => setRequestSelection({ contact: { id: c.id, displayName: c.displayName || c.id } })}
-                    >
-                      <Icon name="panel" />
-                    </button>
-                  </div>
-                ))}
-        {!state.loading && !minimized && (section === "chats" ? sidebarItems.length : state.contacts.length) === 0 && (
-          <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>
-        )}
-      </div>
+              })}
+          {!state.loading && !minimized && sidebarItems.length === 0 && (
+            <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>
+          )}
+        </div>
+      )}
       <div className="side-footer">
         {localHubBanner ? (
           <button

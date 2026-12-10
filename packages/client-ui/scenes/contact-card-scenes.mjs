@@ -85,8 +85,8 @@ export const contactCardScenes = [
       });
       expect(
         await details.evaluate((el) => {
-          const peer = el.querySelector(".peer-id");
-          return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+          const header = el.querySelector(".detail-profile");
+          return Boolean(header && header.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
         }),
       ).toBe(true);
       await add.click();
@@ -308,8 +308,8 @@ export const contactCardScenes = [
       });
       expect(
         await details.evaluate((el) => {
-          const peer = el.querySelector(".peer-id");
-          return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+          const header = el.querySelector(".detail-profile");
+          return Boolean(header && header.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
         }),
       ).toBe(true);
       await details.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();

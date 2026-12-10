@@ -1,0 +1,518 @@
+/* Option C1 ContactCard, InfoPopover, WeCom styling, 1:1 side panel identity card,
+   and Contacts sidebar filters/grouping. */
+
+/* Keep the full Option C1 ContactCard (including primary footer actions) visible on 800px desktop viewports. */
+.contact-detail-dialog {
+  max-height: min(92vh, 780px);
+  padding: 20px 22px;
+}
+.contact-detail-dialog .contact-request-heading {
+  margin-bottom: 14px;
+}
+.contact-detail-dialog .contact-detail-identity {
+  margin-bottom: 12px;
+}
+.contact-detail-dialog .contact-detail-privacy {
+  margin-top: 12px;
+}
+.contact-detail-dialog .contact-request-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+/* Quiet WeCom @Company text — never wraps mid-company, high contrast in light & dark. */
+.wecom-company {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 0.8em;
+  font-weight: 500;
+  color: #1d5fd6;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.dark .wecom-company {
+  color: #6ea8fe;
+}
+
+.contact-row-star {
+  color: #c9830a;
+  flex-shrink: 0;
+}
+.dark .contact-row-star {
+  color: #f3b544;
+}
+
+.contact-blocked-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b42318;
+  background: rgba(180, 35, 24, 0.1);
+  vertical-align: middle;
+}
+.dark .contact-blocked-badge {
+  color: #f89c94;
+  background: rgba(248, 156, 148, 0.14);
+}
+
+/* Star button in ContactCard header */
+.contact-request-heading .contact-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+.contact-request-heading .contact-star-btn:hover {
+  background: var(--canvas);
+  color: var(--ink);
+}
+.contact-request-heading .contact-star-btn.is-starred {
+  color: #c9830a;
+}
+.dark .contact-request-heading .contact-star-btn.is-starred {
+  color: #f3b544;
+}
+.contact-star-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -10px 0 12px;
+}
+
+/* ContactCard labels chips + popover */
+.contact-labels-section {
+  position: relative;
+  margin: 0 0 12px;
+}
+.contact-labels-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.contact-label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+.contact-label-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--line);
+  cursor: pointer;
+}
+.contact-label-add-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+.contact-labels-popover {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.12);
+}
+.dark .contact-labels-popover {
+  background: #232325;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+.contact-labels-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow: auto;
+  margin-bottom: 10px;
+}
+.contact-labels-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  padding: 4px 2px;
+  cursor: pointer;
+}
+.contact-labels-option input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-ink);
+}
+.contact-labels-create {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.contact-labels-create input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.contact-labels-create button,
+.contact-labels-popover-actions button {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+.contact-labels-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.contact-labels-popover-actions .contact-primary-action {
+  background: var(--accent-ink);
+  color: var(--surface);
+  border-color: var(--accent-ink);
+}
+.contact-labels-empty {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ContactCard #1071 & WeCom profile metadata list */
+.contact-profile-meta {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.contact-profile-meta-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.contact-profile-meta-row dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+.contact-profile-meta-row dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.contact-profile-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #1d5fd6;
+  text-decoration: none;
+}
+.contact-profile-link:hover {
+  text-decoration: underline;
+}
+.dark .contact-profile-link {
+  color: #6ea8fe;
+}
+
+/* ContactCard switch rows, Block inline confirm & WeCom quiet footer */
+.contact-section-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.contact-switch-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+.contact-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 2px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.contact-switch-label-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.contact-switch-row label {
+  cursor: pointer;
+}
+.contact-switch-row input[role="switch"] {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: var(--line);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.contact-switch-row input[role="switch"]::before {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: left 0.15s ease;
+}
+.contact-switch-row input[role="switch"]:checked {
+  background: var(--accent-ink);
+}
+.contact-switch-row input[role="switch"]:checked::before {
+  left: 17px;
+}
+.contact-switch-row input.contact-switch-destructive:checked {
+  background: #b42318;
+}
+.dark .contact-switch-row input.contact-switch-destructive:checked {
+  background: #e05246;
+}
+
+.contact-block-section {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.contact-block-confirm {
+  margin: 8px 0 6px;
+  padding: 12px;
+  border: 1px solid rgba(180, 35, 24, 0.28);
+  border-radius: 9px;
+  background: rgba(180, 35, 24, 0.05);
+}
+.dark .contact-block-confirm {
+  border-color: rgba(248, 156, 148, 0.3);
+  background: rgba(248, 156, 148, 0.08);
+}
+.contact-block-confirm p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+.contact-block-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.contact-block-confirm-actions button {
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.contact-block-confirm-actions .contact-danger-action {
+  background: #b42318;
+  border-color: #b42318;
+  color: #ffffff;
+}
+.contact-danger-text {
+  color: #b42318;
+}
+.dark .contact-danger-text {
+  color: #f89c94;
+}
+
+.contact-wecom-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+}
+
+/* Option C1: 1:1 side panel compact clickable identity header card */
+.detail-identity-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.detail-identity-card:hover {
+  background: var(--canvas);
+}
+.detail-identity-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.detail-identity-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.detail-identity-name strong {
+  font-weight: 600;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-identity-sub {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-identity-chevron {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+/* Clickable 1:1 chat header identity button */
+.chat-header-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px 8px 4px 4px;
+  margin-left: -4px;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-header-identity:hover {
+  background: var(--canvas);
+}
+.chat-header-identity .chat-heading {
+  min-width: 0;
+}
+.chat-heading h2 {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.chat-heading h2 > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Contacts sidebar utility rows, filter chips & Starred group */
+.contacts-utility-links .friend-request-link.is-active {
+  background: var(--accent-soft);
+}
+.contacts-utility-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.contacts-utility-count {
+  font-size: 12px;
+  color: var(--muted);
+}
+.contacts-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.contacts-filter-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.contacts-filter-chip:hover {
+  color: var(--ink);
+}
+.contacts-filter-chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+.contacts-group-heading {
+  padding: 10px 16px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.contact-row-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.contact-row-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .contact-profile-meta-row {
+    grid-template-columns: 82px 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contact-save-spinner {
+    animation: none;
+  }
+  .contact-switch-row input[role="switch"],
+  .contact-switch-row input[role="switch"]::before,
+  .detail-identity-card {
+    transition: none;
+  }
+}

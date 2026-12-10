@@ -321,6 +321,12 @@ pub trait Upstream: Send + Sync {
     fn answers_moments(&self) -> bool {
         self.kind() == UpstreamKind::Native
     }
+    /// Whether WeCom (OpenIM) sync (CGI 810), resource (CGI 453) and exact
+    /// lookup (CGI 881) requests are answered. The native upstream does; a
+    /// simulator that implements them says so.
+    fn answers_openim(&self) -> bool {
+        self.kind() != UpstreamKind::Simulator
+    }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
     fn favorites_delete(
