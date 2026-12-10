@@ -34,6 +34,10 @@ fn publish(engine: &Engine, author: Option<&str>, notify: bool) -> u64 {
             author: author.map(str::to_owned),
             text: "A <synthetic> post".into(),
             notify,
+            location: None,
+            media: Vec::new(),
+            share: None,
+            content_style: None,
         })
         .unwrap();
     reply["id"].as_str().unwrap().parse().unwrap()
@@ -54,6 +58,9 @@ fn act(
             kind,
             text: text.map(str::to_owned),
             comment: None,
+            reply_to: None,
+            image_count: 0,
+            sticker_count: 0,
             notify: true,
         })
         .unwrap()
@@ -192,6 +199,8 @@ fn the_accounts_likes_and_comments_change_the_post_the_replies_carry() {
                 id,
                 client_id: client_id.into(),
                 text: text.map(str::to_owned),
+                reply_comment_id: None,
+                reply_username: None,
             },
         );
         m::decode_comment(&raw, id).unwrap().unwrap()
@@ -239,6 +248,9 @@ fn the_accounts_likes_and_comments_change_the_post_the_replies_carry() {
             kind: MomentActionKind::DeleteComment,
             text: None,
             comment: theirs["commentId"].as_i64().map(|c| c as i32),
+            reply_to: None,
+            image_count: 0,
+            sticker_count: 0,
             notify: true,
         })
     };
@@ -379,4 +391,197 @@ fn a_post_must_name_this_account_and_a_contacts_post_cannot_be_deleted() {
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "auth_required");
+}
+
+#[test]
+fn rich_seeded_posts_and_synthetic_media_round_trip() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-rich-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+
+    let photo_reply = engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some("sim_mei".into()),
+            text: "Sunset over the headlands".into(),
+            notify: false,
+            location: Some(Box::new(MomentSeedLocation {
+                name: Some("Marin Headlands".into()),
+                city: Some("San Francisco".into()),
+                address: None,
+            })),
+            media: vec![MomentSeedMedia {
+                kind: "image".into(),
+                art: "sunset".into(),
+                width: Some(640),
+                height: Some(400),
+                duration_seconds: None,
+            }],
+            share: None,
+            content_style: None,
+        })
+        .unwrap();
+    let photo_id: u64 = photo_reply["id"].as_str().unwrap().parse().unwrap();
+
+    let video_reply = engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some("sim_daniel".into()),
+            text: "Last ferry".into(),
+            notify: false,
+            location: None,
+            media: vec![MomentSeedMedia {
+                kind: "video".into(),
+                art: "harbor".into(),
+                width: Some(640),
+                height: Some(360),
+                duration_seconds: Some(21),
+            }],
+            share: None,
+            content_style: None,
+        })
+        .unwrap();
+    let video_id: u64 = video_reply["id"].as_str().unwrap().parse().unwrap();
+
+    let article_reply = engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some("sim_mei".into()),
+            text: "Worth a read".into(),
+            notify: false,
+            location: None,
+            media: Vec::new(),
+            share: Some(Box::new(MomentSeedShare {
+                kind: "article".into(),
+                title: "Quiet Desktop Software".into(),
+                source: Some("Design Weekly".into()),
+                url: Some("https://mp.weixin.qq.com/s?__biz=sim&mid=1&idx=1&sn=quiet".into()),
+                subtitle: None,
+                album: None,
+                cover_art: Some("editorial".into()),
+                app_id: None,
+                item_id: None,
+            })),
+            content_style: None,
+        })
+        .unwrap();
+    let article_id: u64 = article_reply["id"].as_str().unwrap().parse().unwrap();
+
+    let read_detail = |id: u64| {
+        let raw = rpc(&engine, &session, MomentsRpc::Post { id });
+        let obj = m::decode_object_detail(&raw, id).unwrap().unwrap();
+        let xml = String::from_utf8(obj.object_desc).unwrap();
+        wechat_profile::MomentPost::parse(&xml).unwrap()
+    };
+    let photo_post = read_detail(photo_id);
+    assert_eq!(photo_post.content_type, 1);
+    assert_eq!(photo_post.media.len(), 1);
+    assert_eq!(
+        photo_post.location.as_ref().unwrap().poi_name,
+        "Marin Headlands"
+    );
+    let video_post = read_detail(video_id);
+    assert_eq!(video_post.content_type, 15);
+    assert!(video_post.media[0].is_video());
+    assert_eq!(video_post.media[0].video_duration, 21.0);
+    let article_post = read_detail(article_id);
+    assert_eq!(article_post.content_type, 3);
+    assert_eq!(article_post.title, "Quiet Desktop Software");
+
+    let png_thumb_b64: String = serde_json::from_value(
+        engine
+            .request(Request::Moments {
+                session: session.clone(),
+                request: MomentsRpc::Media {
+                    url: photo_post.media[0].thumbs[0].url.clone(),
+                    thumb: true,
+                    video: false,
+                },
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let png_bytes = STANDARD.decode(png_thumb_b64).unwrap();
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let mp4_b64: String = serde_json::from_value(
+        engine
+            .request(Request::Moments {
+                session: session.clone(),
+                request: MomentsRpc::Media {
+                    url: video_post.media[0].url.as_ref().unwrap().url.clone(),
+                    thumb: false,
+                    video: true,
+                },
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!STANDARD.decode(mp4_b64).unwrap().is_empty());
+
+    assert!(engine
+        .request(Request::Moments {
+            session,
+            request: MomentsRpc::Media {
+                url: "https://example.invalid/photo.png".into(),
+                thumb: true,
+                video: false,
+            },
+        })
+        .is_err());
+}
+
+#[test]
+fn threaded_comment_replies_and_album_notice_round_trip() {
+    let scratch = wechat_platform::private_tempdir("simulator-moments-reply-").unwrap();
+    let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+    let session = login(&engine, "personal");
+    let post_id = publish(&engine, Some("sim_mei"), false);
+
+    let first = engine
+        .control(Control::MomentAction {
+            account: "personal".into(),
+            post: post_id.to_string(),
+            from: "sim_daniel".into(),
+            kind: MomentActionKind::Comment,
+            text: Some("Great light".into()),
+            comment: None,
+            reply_to: None,
+            image_count: 1,
+            sticker_count: 1,
+            notify: false,
+        })
+        .unwrap();
+    let first_id = first["commentId"].as_i64().unwrap() as i32;
+    let reply_raw = rpc(
+        &engine,
+        &session,
+        MomentsRpc::Comment {
+            id: post_id,
+            client_id: "sns_comment:reply-1".into(),
+            text: Some("Thanks!".into()),
+            reply_comment_id: Some(first_id),
+            reply_username: Some("sim_daniel".into()),
+        },
+    );
+    let updated = m::decode_comment(&reply_raw, post_id).unwrap().unwrap();
+    assert_eq!(updated.comments.len(), 2);
+    assert_eq!(updated.comments[0].image_count, 1);
+    assert_eq!(updated.comments[0].emojis.len(), 1);
+    assert_eq!(updated.comments[1].reply_comment_id, first_id);
+    assert_eq!(updated.comments[1].reply_username, "sim_daniel");
+
+    engine
+        .control(Control::MomentAlbumNotice {
+            account: "personal".into(),
+            author: "sim_mei".into(),
+            notice: Some("Only posts from the last 6 months are visible".into()),
+        })
+        .unwrap();
+    let mei_album = album(&engine, &session, "sim_mei");
+    assert_eq!(mei_album.code, 2003);
+    assert_eq!(
+        mei_album.notice(),
+        Some("Only posts from the last 6 months are visible")
+    );
 }

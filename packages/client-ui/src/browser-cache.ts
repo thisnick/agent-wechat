@@ -21,7 +21,7 @@ export type AccountSnapshot = {
 };
 export type ViewState = {
   thread?: string;
-  section?: "chats" | "contacts";
+  section?: "chats" | "contacts" | "moments";
   categories?: ConversationCategory[];
   filter?: "all" | "unread" | "groups";
 };

@@ -14,6 +14,7 @@ import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { clearCardAvatars, closeCardAvatars, invalidateCardAvatar } from "./card-avatar-cache.ts";
 import { MediaInbox } from "./media-inbox.ts";
+import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
@@ -46,6 +47,7 @@ export type Connection = {
   close: () => void;
   avatars: AvatarCache;
   incomingMedia: MediaInbox;
+  momentMedia: MomentMediaCache;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
   clearLogout: (account: string) => void;
@@ -163,9 +165,11 @@ export async function connect(
   const attachmentDrafts = new AttachmentDrafts();
   const avatars = new AvatarCache(client, Date.now, () => !session.snapshot().opening, persistent);
   const incomingMedia = new MediaInbox(client, persistent);
+  const momentMedia = new MomentMediaCache(client);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
+    momentMedia.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
   });
@@ -183,6 +187,7 @@ export async function connect(
   const stopSignOut = session.onSignedOut((account) => {
     attachmentDrafts.clear(account);
     incomingMedia.clear(account);
+    momentMedia.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
     media.get(account)?.close();
@@ -256,6 +261,7 @@ export async function connect(
     async clearCache(account) {
       attachmentDrafts.clear(account);
       incomingMedia.clear(account);
+      momentMedia.clear(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
       await session.clearLocalCache(account);
@@ -279,6 +285,7 @@ export async function connect(
       stopSettings();
       stopMediaInvalidation();
       incomingMedia.close();
+      momentMedia.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
       for (const mute of mutes.values()) mute.close();
@@ -304,6 +311,7 @@ export async function connect(
     },
     avatars,
     incomingMedia,
+    momentMedia,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);

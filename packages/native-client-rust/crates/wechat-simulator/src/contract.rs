@@ -218,6 +218,10 @@ pub enum MomentsRpc {
         client_id: String,
         #[serde(default)]
         text: Option<String>,
+        #[serde(default)]
+        reply_comment_id: Option<i32>,
+        #[serde(default)]
+        reply_username: Option<String>,
     },
     /// An unlike, or with `comment` deleting the comment with that 32-bit ID
     /// (CGI 218).
@@ -242,6 +246,12 @@ pub enum MomentsRpc {
     Feed { max_id: u64 },
     /// One person's album page (CGI 212), in the same way.
     Album { username: String, max_id: u64 },
+    /// Synthetic photo, video or thumbnail bytes for a seeded Moments post.
+    Media {
+        url: String,
+        thumb: bool,
+        video: bool,
+    },
 }
 impl MomentsRpc {
     /// The request's name, for counting what the hub asked for.
@@ -257,6 +267,7 @@ impl MomentsRpc {
             Self::DeletePost { .. } => "moments_delete",
             Self::Feed { .. } => "moments_feed",
             Self::Album { .. } => "moments_album",
+            Self::Media { .. } => "moments_media",
         }
     }
 }
@@ -467,10 +478,27 @@ pub enum Control {
         account: String,
         #[serde(default)]
         author: Option<String>,
+        #[serde(default)]
         text: String,
         /// Raise a Moments notice (push selector 0x100) now.
         #[serde(default = "yes")]
         notify: bool,
+        #[serde(default)]
+        location: Option<Box<MomentSeedLocation>>,
+        #[serde(default)]
+        media: Vec<MomentSeedMedia>,
+        #[serde(default)]
+        share: Option<Box<MomentSeedShare>>,
+        #[serde(default)]
+        content_style: Option<u32>,
+    },
+    /// Set or clear the album visibility footer (`ret_tips`) returned on the
+    /// final page of `author`'s album (code 2003).
+    MomentAlbumNotice {
+        account: String,
+        author: String,
+        #[serde(default)]
+        notice: Option<String>,
     },
     /// A contact likes or comments on a post, or deletes one of their own
     /// comments. It reaches the account as a Moments action group; a comment's
@@ -486,9 +514,70 @@ pub enum Control {
         /// The comment to delete, as `commentId` named it.
         #[serde(default)]
         comment: Option<i32>,
+        /// The comment ID this comment replies to.
+        #[serde(default)]
+        reply_to: Option<i32>,
+        /// Synthetic photo count on a seeded comment.
+        #[serde(default)]
+        image_count: u32,
+        /// Synthetic sticker count on a seeded comment.
+        #[serde(default)]
+        sticker_count: u32,
         #[serde(default = "yes")]
         notify: bool,
     },
+}
+
+/// Optional place metadata for [`Control::MomentPost`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentSeedLocation {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub city: Option<String>,
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// One synthetic photo or video item for [`Control::MomentPost`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentSeedMedia {
+    /// `"image"` or `"video"`.
+    pub kind: String,
+    /// Named synthetic illustration (`sunset`, `forest`, `coffee`, `bench`, `harbor`, `editorial`, `autumn`, `live`).
+    #[serde(default)]
+    pub art: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub duration_seconds: Option<u32>,
+}
+
+/// Optional shared card for [`Control::MomentPost`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentSeedShare {
+    /// One of the `MomentShareKind` wire names.
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub cover_art: Option<String>,
+    #[serde(default)]
+    pub app_id: Option<String>,
+    #[serde(default)]
+    pub item_id: Option<String>,
 }
 /// What a contact does on a Moments post, as [`Control::MomentAction`] sets.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

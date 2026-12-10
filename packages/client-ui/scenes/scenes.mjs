@@ -27,6 +27,7 @@ import { contactCardScenes } from "./contact-card-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
+import { momentsScenes } from "./moments-scenes.mjs";
 import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
@@ -1316,5 +1317,6 @@ export const scenes = [
   ...fileUploadScenes,
   ...chatHistoryScenes,
   ...appMessageScenes,
+  ...momentsScenes,
   ...patScenes,
 ];

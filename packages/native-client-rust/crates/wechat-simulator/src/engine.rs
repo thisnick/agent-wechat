@@ -697,7 +697,33 @@ impl Engine {
                 author,
                 text,
                 notify,
-            } => return moments::publish(&mut db, &account, author.as_deref(), &text, notify),
+                location,
+                media,
+                share,
+                content_style,
+            } => {
+                let seed = moments::SeedPost {
+                    location: location.as_deref(),
+                    media: &media,
+                    share: share.as_deref(),
+                    content_style,
+                };
+                return moments::publish(
+                    &mut db,
+                    &account,
+                    author.as_deref(),
+                    &text,
+                    notify,
+                    &seed,
+                );
+            }
+            Control::MomentAlbumNotice {
+                account,
+                author,
+                notice,
+            } => {
+                moments::set_album_notice(&mut db, &account, &author, notice.as_deref())?;
+            }
             Control::MomentAction {
                 account,
                 post,
@@ -705,6 +731,9 @@ impl Engine {
                 kind,
                 text,
                 comment,
+                reply_to,
+                image_count,
+                sticker_count,
                 notify,
             } => {
                 let action = moments::Action {
@@ -713,6 +742,9 @@ impl Engine {
                     kind,
                     text: text.as_deref(),
                     comment,
+                    reply_to,
+                    image_count,
+                    sticker_count,
                 };
                 return moments::act(&mut db, &account, action, notify);
             }

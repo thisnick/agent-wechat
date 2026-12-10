@@ -320,6 +320,16 @@ pub trait Upstream: Send + Sync {
     fn answers_moments(&self) -> bool {
         self.kind() == UpstreamKind::Native
     }
+    /// Download a Moments photo, video or thumbnail from the simulator.
+    /// Native upstreams return `Ok(None)` and use the Moments CDN or HTTPS path.
+    fn simulator_moment_media(
+        &self,
+        _state: &mut AccountState,
+        _source: &wechat_protocol::moments::SnsMediaSource,
+        _variant: wechat_profile::MomentMediaVariant,
+    ) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
     fn favorites_delete(

@@ -8,7 +8,13 @@
 //! raw responses the native client decodes. Their layout follows the protocol
 //! crate's decoders, and all values are synthetic.
 use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use wechat_protocol::moments::{SnsActionKind, SyncItem, SYNC_CMD_ACTION_GROUP, SYNC_CMD_OBJECT};
+
+#[path = "moments_media_fixture.rs"]
+mod media_fixture;
+
+pub(super) use media_fixture::SeedPost;
 
 /// The Moments stream's ID in the shared sync key. WeChat assigns Moments key
 /// IDs; this one is synthetic.
@@ -32,10 +38,12 @@ pub(super) fn create(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS moment_posts(account TEXT NOT NULL, id INTEGER NOT NULL,
             author TEXT NOT NULL, created INTEGER NOT NULL, text TEXT NOT NULL,
-            comments INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account,id));
+            comments INTEGER NOT NULL DEFAULT 0, seed_xml TEXT, PRIMARY KEY(account,id));
         CREATE TABLE IF NOT EXISTS moment_reactions(account TEXT NOT NULL, post INTEGER NOT NULL,
             kind INTEGER NOT NULL, comment INTEGER NOT NULL, username TEXT NOT NULL,
             text TEXT NOT NULL, created INTEGER NOT NULL, client_id TEXT NOT NULL,
+            reply_comment INTEGER NOT NULL DEFAULT 0, reply_username TEXT NOT NULL DEFAULT '',
+            image_count INTEGER NOT NULL DEFAULT 0, sticker_count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(account,post,kind,comment,username));
         CREATE TABLE IF NOT EXISTS moment_changes(account TEXT NOT NULL, sequence INTEGER NOT NULL,
             command TEXT NOT NULL, PRIMARY KEY(account,sequence));
@@ -44,7 +52,9 @@ pub(super) fn create(db: &Connection) -> Result<()> {
             UNIQUE(account,client_id));
         CREATE TABLE IF NOT EXISTS moment_streams(account TEXT PRIMARY KEY,
             waiting INTEGER NOT NULL DEFAULT 0, notices INTEGER NOT NULL DEFAULT 0,
-            returned INTEGER NOT NULL DEFAULT 0, repeats INTEGER NOT NULL DEFAULT 0);",
+            returned INTEGER NOT NULL DEFAULT 0, repeats INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS moment_album_notices(account TEXT NOT NULL, author TEXT NOT NULL,
+            notice TEXT NOT NULL, PRIMARY KEY(account,author));",
     )?;
     Ok(())
 }
@@ -63,8 +73,11 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: MomentsRpc) -
             id,
             client_id,
             text,
+            reply_comment_id,
+            reply_username,
         } => {
-            react(db, account, id, &client_id, text.as_deref())?;
+            let reply = reply_comment_id.map(|cid| (cid, reply_username.as_deref().unwrap_or("")));
+            react(db, account, id, &client_id, text.as_deref(), reply)?;
             let post = object(db, account, id)?.context("unknown_synthetic_moment")?;
             p::message(&[ok()?, p::bytes(2, &post)])?
         }
@@ -103,7 +116,25 @@ pub(super) fn request(db: &mut Connection, session: &Session, rpc: MomentsRpc) -
         }
         MomentsRpc::Album { username, max_id } => {
             let (posts, total) = page(db, account, Some(&username), max_id)?;
-            p::message(&[vec![ok()?], posts, vec![p::uint(5, total)]].concat())?
+            let notice = album_notice(db, account, &username)?;
+            let is_end = posts.len() < PAGE_POSTS as usize;
+            let mut fields = vec![if is_end && notice.is_some() {
+                p::bytes(1, &p::uint(1, 2003))
+            } else {
+                ok()?
+            }];
+            fields.extend(posts);
+            fields.push(p::uint(5, total));
+            if is_end {
+                if let Some(tip) = notice {
+                    fields.push(p::bytes(12, tip.as_bytes()));
+                }
+            }
+            p::message(&fields)?
+        }
+        MomentsRpc::Media { url, thumb, video } => {
+            let bytes = media_fixture::media_bytes(&url, thumb, video)?;
+            return Ok(json!(STANDARD.encode(bytes)));
         }
     };
     Ok(serde_json::to_value(raw)?)
@@ -359,17 +390,56 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Read an album's configured visibility footer notice, if any.
+fn album_notice(db: &Connection, account: &str, author: &str) -> Result<Option<String>> {
+    Ok(db
+        .query_row(
+            "SELECT notice FROM moment_album_notices WHERE account=?1 AND author=?2",
+            params![account, author],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Answer [`Control::MomentAlbumNotice`]: set or clear the album visibility footer.
+pub(super) fn set_album_notice(
+    db: &mut Connection,
+    account: &str,
+    author: &str,
+    notice: Option<&str>,
+) -> Result<()> {
+    validate_account(account)?;
+    validate_peer(author)?;
+    match notice.filter(|v| !v.is_empty()) {
+        Some(text) => {
+            ensure!(text.len() <= 512, "invalid_moment_text");
+            db.execute(
+                "INSERT OR REPLACE INTO moment_album_notices(account,author,notice) VALUES(?1,?2,?3)",
+                params![account, author, text],
+            )?;
+        }
+        None => {
+            db.execute(
+                "DELETE FROM moment_album_notices WHERE account=?1 AND author=?2",
+                params![account, author],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// The post as an `SnsObject`, with its likes and comments, or `None`.
 fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
-    let Some((author, created, text)) = db
+    let Some((author, created, text, seed_xml)) = db
         .query_row(
-            "SELECT author,created,text FROM moment_posts WHERE account=?1 AND id=?2",
+            "SELECT author,created,text,seed_xml FROM moment_posts WHERE account=?1 AND id=?2",
             params![account, id as i64],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, u32>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             },
         )
@@ -384,7 +454,7 @@ fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
             |r| r.get(0),
         )
         .optional()?;
-    let xml = published.unwrap_or_else(|| {
+    let xml = published.or(seed_xml).unwrap_or_else(|| {
         format!(
             "<TimelineObject><id>{id}</id><username>{author}</username><createTime>{created}</createTime>\
              <contentDesc>{}</contentDesc><ContentObject><contentStyle>2</contentStyle></ContentObject>\
@@ -395,8 +465,8 @@ fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
     let mut likes = Vec::new();
     let mut comments = Vec::new();
     let mut query = db.prepare(
-        "SELECT kind,comment,username,text,created FROM moment_reactions WHERE account=?1 AND post=?2 \
-         ORDER BY created,comment",
+        "SELECT kind,comment,username,text,created,reply_comment,reply_username,image_count,sticker_count \
+         FROM moment_reactions WHERE account=?1 AND post=?2 ORDER BY created,comment",
     )?;
     let rows = query.query_map(params![account, id as i64], |r| {
         Ok((
@@ -405,18 +475,50 @@ fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
             r.get::<_, u32>(4)?,
+            r.get::<_, i32>(5)?,
+            r.get::<_, String>(6)?,
+            r.get::<_, u32>(7)?,
+            r.get::<_, u32>(8)?,
         ))
     })?;
     for row in rows {
-        let (kind, comment, username, text, created) = row?;
-        let info = p::message(&[
+        let (
+            kind,
+            comment,
+            username,
+            text,
+            created,
+            reply_comment,
+            reply_username,
+            image_count,
+            sticker_count,
+        ) = row?;
+        let mut info_fields = vec![
             p::bytes(1, username.as_bytes()),
             p::bytes(2, username.as_bytes()),
             p::uint(4, kind.into()),
             p::bytes(5, text.as_bytes()),
             p::uint(6, created.into()),
             p::int32(7, comment),
-        ])?;
+        ];
+        if reply_comment != 0 {
+            info_fields.push(p::int32(8, reply_comment));
+        }
+        if !reply_username.is_empty() {
+            info_fields.push(p::bytes(9, reply_username.as_bytes()));
+        }
+        if sticker_count > 0 {
+            for idx in 0..sticker_count.min(4) {
+                let md5 = format!("{:032x}", idx + 1);
+                let emoji = p::message(&[p::bytes(1, md5.as_bytes())])?;
+                info_fields.push(p::bytes(15, &emoji));
+            }
+            info_fields.push(p::uint(16, sticker_count.min(4).into()));
+        }
+        if image_count > 0 {
+            info_fields.push(p::uint(20, image_count.into()));
+        }
+        let info = p::message(&info_fields)?;
         if kind == LIKE {
             likes.push(p::bytes(9, &info));
         } else {
@@ -437,6 +539,15 @@ fn object(db: &Connection, account: &str, id: u64) -> Result<Option<Vec<u8>>> {
     Ok(Some(p::message(&fields)?))
 }
 
+/// Extra metadata for a stored reaction row.
+#[derive(Default)]
+struct ReactionExtra<'a> {
+    reply_comment: i32,
+    reply_username: &'a str,
+    image_count: u32,
+    sticker_count: u32,
+}
+
 /// The account's like, or with `text` its comment, on a post. A client ID
 /// already used, or a second like, changes nothing.
 fn react(
@@ -445,6 +556,7 @@ fn react(
     id: u64,
     client_id: &str,
     text: Option<&str>,
+    reply: Option<(i32, &str)>,
 ) -> Result<()> {
     post_author(db, account, id)?;
     ensure!(
@@ -461,7 +573,15 @@ fn react(
     if known {
         return Ok(());
     }
-    add_reaction(db, account, id, &own(account), text, client_id)?;
+    let extra = match reply {
+        Some((reply_comment, reply_username)) => ReactionExtra {
+            reply_comment,
+            reply_username,
+            ..Default::default()
+        },
+        None => ReactionExtra::default(),
+    };
+    add_reaction(db, account, id, &own(account), text, client_id, &extra)?;
     Ok(())
 }
 
@@ -474,6 +594,7 @@ fn add_reaction(
     username: &str,
     text: Option<&str>,
     client_id: &str,
+    extra: &ReactionExtra<'_>,
 ) -> Result<i32> {
     let (kind, comment) = match text {
         None => (LIKE, 0),
@@ -487,8 +608,10 @@ fn add_reaction(
         ),
     };
     db.execute(
-        "INSERT OR IGNORE INTO moment_reactions(account,post,kind,comment,username,text,created,client_id) \
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT OR IGNORE INTO moment_reactions(\
+            account,post,kind,comment,username,text,created,client_id,\
+            reply_comment,reply_username,image_count,sticker_count\
+         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             account,
             id as i64,
@@ -497,7 +620,11 @@ fn add_reaction(
             username,
             text.unwrap_or_default(),
             clock(db)?,
-            client_id
+            client_id,
+            extra.reply_comment,
+            extra.reply_username,
+            extra.image_count,
+            extra.sticker_count,
         ],
     )?;
     Ok(comment)
@@ -510,6 +637,7 @@ pub(super) fn publish(
     author: Option<&str>,
     text: &str,
     notify: bool,
+    seed: &SeedPost<'_>,
 ) -> Result<Value> {
     validate_account(account)?;
     let author = match author {
@@ -520,14 +648,22 @@ pub(super) fn publish(
         None => own(account),
     };
     ensure!(
-        !text.is_empty() && text.len() <= 2000,
+        text.len() <= 2000 && (!text.is_empty() || !seed.is_plain_text()),
         "invalid_moment_text"
     );
     let tx = db.transaction()?;
     let id = next_post_id(&tx, account)?;
+    let created = clock(&tx)?;
+    let seed_xml = if seed.is_plain_text() {
+        None
+    } else {
+        Some(media_fixture::build_timeline_xml(
+            id, &author, created, text, seed,
+        )?)
+    };
     tx.execute(
-        "INSERT INTO moment_posts(account,id,author,created,text) VALUES(?1,?2,?3,?4,?5)",
-        params![account, id as i64, author, clock(&tx)?, text],
+        "INSERT INTO moment_posts(account,id,author,created,text,seed_xml) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![account, id as i64, author, created, text, seed_xml],
     )?;
     let post = object(&tx, account, id)?.context("unknown_synthetic_moment")?;
     append(&tx, account, SYNC_CMD_OBJECT, post, notify)?;
@@ -542,6 +678,9 @@ pub(super) struct Action<'a> {
     pub kind: MomentActionKind,
     pub text: Option<&'a str>,
     pub comment: Option<i32>,
+    pub reply_to: Option<i32>,
+    pub image_count: u32,
+    pub sticker_count: u32,
 }
 
 /// Answer [`Control::MomentAction`]: a contact's like, comment or comment
@@ -558,6 +697,9 @@ pub(super) fn act(
         kind,
         text,
         comment,
+        reply_to,
+        image_count,
+        sticker_count,
     } = action;
     validate_account(account)?;
     validate_peer(from)?;
@@ -567,15 +709,40 @@ pub(super) fn act(
     let created = clock(&tx)?;
     let sequence = head(&tx, account)? + 1;
     let client_id = format!("sim_moment:{id}:{sequence}");
+    let reply_user: String = match reply_to {
+        Some(target_comment) => tx
+            .query_row(
+                "SELECT username FROM moment_reactions WHERE account=?1 AND post=?2 AND kind=?3 AND comment=?4",
+                params![account, id as i64, COMMENT, target_comment],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default(),
+        None => String::new(),
+    };
     let (action, comment_id, text) = match kind {
         MomentActionKind::Like => {
-            add_reaction(&tx, account, id, from, None, &client_id)?;
+            add_reaction(
+                &tx,
+                account,
+                id,
+                from,
+                None,
+                &client_id,
+                &ReactionExtra::default(),
+            )?;
             (SnsActionKind::Like, 0, "")
         }
         MomentActionKind::Comment => {
             let text = text.filter(|t| !t.is_empty() && t.len() <= 2000);
             let text = text.context("invalid_moment_text")?;
-            let comment = add_reaction(&tx, account, id, from, Some(text), &client_id)?;
+            let extra = ReactionExtra {
+                reply_comment: reply_to.unwrap_or(0),
+                reply_username: &reply_user,
+                image_count,
+                sticker_count,
+            };
+            let comment = add_reaction(&tx, account, id, from, Some(text), &client_id, &extra)?;
             (SnsActionKind::Comment, comment, text)
         }
         MomentActionKind::DeleteComment => {
@@ -592,7 +759,7 @@ pub(super) fn act(
         }
     };
     let flag = if author == own(account) { RELATED } else { 0 };
-    let current = p::message(&[
+    let mut current_fields = vec![
         p::bytes(1, from.as_bytes()),
         p::bytes(2, author.as_bytes()),
         p::bytes(3, from.as_bytes()),
@@ -601,7 +768,11 @@ pub(super) fn act(
         p::bytes(8, text.as_bytes()),
         p::int32(10, comment_id),
         p::uint(15, flag),
-    ])?;
+    ];
+    if let Some(target_comment) = reply_to {
+        current_fields.push(p::int32(12, target_comment));
+    }
+    let current = p::message(&current_fields)?;
     let post_created: u32 = tx.query_row(
         "SELECT created FROM moment_posts WHERE account=?1 AND id=?2",
         params![account, id as i64],

@@ -1,0 +1,427 @@
+/* Engagement bar */
+.moments-engage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px 14px;
+}
+
+.moments-engage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.moments-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--moments-subtle);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.moments-pill-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--moments-subtle) 70%, var(--line));
+}
+
+.moments-pill-btn.is-liked {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.moments-engage-summary {
+  font-size: 12.5px;
+  color: var(--moments-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.moments-card-error {
+  margin: 0 18px 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--moments-danger-soft);
+  color: var(--moments-danger);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Detail likes strip */
+.moments-detail-likes {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--moments-hairline);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--moments-muted);
+}
+
+.moments-detail-likes-icon {
+  margin-top: 3px;
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+
+.moments-detail-likes-list {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Comments preview (feed) */
+.moments-comment-preview {
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--moments-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.moments-comment-preview-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.moments-comment-preview-body {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.moments-inline-author {
+  padding: 0;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline;
+}
+
+.moments-inline-author.is-muted {
+  color: var(--moments-muted);
+  font-weight: 500;
+}
+
+.moments-inline-author:hover {
+  text-decoration: underline;
+}
+
+.moments-reply-to {
+  color: var(--moments-muted);
+  font-size: 12.5px;
+}
+
+.moments-comment-text {
+  color: var(--ink);
+}
+
+.moments-comment-time {
+  font-size: 12px;
+  color: var(--moments-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.moments-comment-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: baseline;
+}
+
+.moments-comment-chip {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--moments-muted);
+  background: var(--moments-subtle);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+.moments-view-all-comments {
+  align-self: flex-start;
+  padding: 2px 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--moments-muted);
+}
+
+.moments-view-all-comments:hover {
+  color: var(--ink);
+}
+
+/* Full comment thread (detail) */
+.moments-thread {
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--moments-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.moments-no-comments {
+  margin: 4px 0;
+  font-size: 13.5px;
+  color: var(--moments-muted);
+}
+
+.moments-thread-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.moments-thread-item.is-reply {
+  padding-left: 34px;
+}
+
+.moments-thread-avatar {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.moments-thread-avatar .avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.moments-thread-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.moments-thread-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.moments-thread-text {
+  margin: 3px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.moments-thread-actions {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.moments-text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--moments-muted);
+}
+
+.moments-text-action:hover {
+  color: var(--ink);
+}
+
+.moments-text-action.is-danger:hover {
+  color: var(--moments-danger);
+}
+
+.moments-delete-confirm {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--moments-muted);
+}
+
+.moments-confirm-cancel,
+.moments-confirm-danger {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.moments-confirm-cancel {
+  background: var(--moments-subtle);
+  color: var(--ink);
+}
+
+.moments-confirm-danger {
+  background: var(--moments-danger);
+  color: #ffffff;
+}
+
+/* Bottom reply bar & recovery banner */
+.moments-composer-area {
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--moments-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.moments-recovery-banner {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--moments-warning-bg);
+  border: 1px solid var(--moments-warning-border);
+  color: var(--moments-warning-ink);
+  font-size: 13px;
+}
+
+.moments-recovery-copy {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.moments-recovery-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.moments-recovery-copy span {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.moments-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.moments-inline-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--moments-danger-soft);
+  color: var(--moments-danger);
+  font-size: 12.5px;
+}
+
+.moments-inline-error span {
+  flex: 1;
+}
+
+.moments-inline-error-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: inherit;
+}
+
+.moments-reply-chip {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--moments-subtle);
+  color: var(--moments-muted);
+  font-size: 12px;
+}
+
+.moments-reply-chip button {
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  color: var(--moments-muted);
+}
+
+.moments-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 8px;
+  border-radius: 999px;
+  background: var(--moments-subtle);
+  border: 1px solid transparent;
+}
+
+.moments-reply-bar:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.moments-reply-avatar {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.moments-reply-avatar .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+}
+
+.moments-reply-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  padding: 6px 4px;
+}
+
+.moments-reply-input::placeholder {
+  color: var(--moments-muted);
+}
+
+.moments-send-btn {
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.moments-send-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}

@@ -16,6 +16,9 @@ export type RouteName =
   | "info"
   | "contacts"
   | "friend-requests"
+  | "moments"
+  | "moment-album"
+  | "moment-detail"
   | "new-chat"
   | "settings";
 
@@ -30,6 +33,9 @@ export type Route =
   | { name: "info"; server: string; account: string; thread: string }
   | { name: "contacts"; server: string; account: string }
   | { name: "friend-requests"; server: string; account: string }
+  | { name: "moments"; server: string; account: string }
+  | { name: "moment-album"; server: string; account: string; username: string }
+  | { name: "moment-detail"; server: string; account: string; postId: string }
   | { name: "new-chat"; server: string; account: string }
   | { name: "settings"; server: string; account: string };
 
@@ -97,6 +103,21 @@ export const routeTable: readonly RouteEntry[] = [
     pattern: "/{server}/{account}/contacts",
     name: "contacts",
     description: "The contact list of an account.",
+  },
+  {
+    pattern: "/{server}/{account}/moments",
+    name: "moments",
+    description: "The Moments feed for an account.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/album/{username}",
+    name: "moment-album",
+    description: "One person's Moments album, including the account's own album.",
+  },
+  {
+    pattern: "/{server}/{account}/moments/{postId}",
+    name: "moment-detail",
+    description: "One Moments post with its media, likes and comments.",
   },
   {
     pattern: "/{server}/{account}/new-chat",

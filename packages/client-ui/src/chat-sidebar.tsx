@@ -13,7 +13,7 @@ import { router } from "./router.ts";
 import type { Route } from "./routes.ts";
 import type { CallControllerState } from "./calls/call-controller.ts";
 
-/** The narrow navigation rail: chats, contacts, settings and the account button. */
+/** The narrow navigation rail: chats, contacts, moments, settings and the account button. */
 export function ChatsRail({
   connection,
   state,
@@ -29,7 +29,7 @@ export function ChatsRail({
   state: SessionState;
   account: Account | undefined;
   here: { server: string; account: string };
-  section: "chats" | "contacts";
+  section: "chats" | "contacts" | "moments";
   listRoute: Route;
   requests: ReturnType<typeof useContactRequests>;
   accountMenu: boolean;
@@ -54,6 +54,14 @@ export function ChatsRail({
             {requests.count}
           </span>
         )}
+      </button>
+      <button
+        type="button"
+        className={`nav-btn ${section === "moments" ? "active" : ""}`}
+        aria-label={t("moments.title")}
+        onClick={() => router.push({ name: "moments", ...here })}
+      >
+        <Icon name="moments" />
       </button>
       <div className="rail-spacer" />
       <button className="nav-btn" aria-label={t("main.settings")} onClick={() => router.push({ name: "settings", ...here })}>
