@@ -23,6 +23,7 @@ pub(crate) use plan::{
     MSG_TYPE_VIDEO,
 };
 pub(crate) use registry::DownloadRegistry;
+pub use render::{deduplicate_name, extension_for_mime, sanitize_filename};
 pub use types::*;
 pub use zip_stream::extract_zip_file_to_new_dir;
 

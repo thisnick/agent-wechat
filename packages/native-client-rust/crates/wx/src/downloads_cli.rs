@@ -1,17 +1,21 @@
 //! CLI commands and streaming output writers for multi-select message downloads.
-use super::{client_actions, encode, Remote};
+use super::{client_actions, encode, media_cli, Remote};
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::{
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
 use wechat_core::{
-    downloads::extract_zip_file_to_new_dir, DownloadBundleState, DownloadPackaging,
-    DownloadQuality, MessageDownload, MessageDownloadPreview, MessageDownloadRequest,
+    downloads::{
+        extract_zip_file_to_new_dir,
+        zip_stream::{compute_stream_crc32, ZipArchiveStream, ZipEntryData, ZipEntrySpec},
+    },
+    DownloadBundleState, DownloadPackaging, DownloadQuality, MediaAsset, MessageDownload,
+    MessageDownloadPreview, MessageDownloadRequest,
 };
 
 /// Arguments for `wx messages download`.
@@ -188,12 +192,15 @@ async fn save_ready_bundle(
         .content_bytes
         .context("ready download bundle missing contentBytes")?;
     let want_dir = format == "dir";
-    let dest = resolve_destination_path(bundle, output, want_dir)?;
-    ensure!(
-        !dest.exists(),
-        "output path already exists: {}",
-        dest.display()
+    let is_zip = bundle.packaging == DownloadPackaging::Zip;
+    let dest = resolve_output_path(
+        &bundle.suggested_filename,
+        is_zip,
+        output,
+        want_dir,
+        "wechat-download",
     );
+    check_output_noclobber(&dest)?;
 
     let response = r
         .response_with_timeout(
@@ -211,11 +218,8 @@ async fn save_ready_bundle(
         bail!("download content length mismatch");
     }
 
-    if want_dir && bundle.packaging == DownloadPackaging::Zip {
-        let parent = dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
+    let parent = parent_dir(&dest);
+    if want_dir && is_zip {
         let temp = stream_response_to_tempfile(parent, response, expected_bytes).await?;
         let zip_path = temp.path().to_path_buf();
         let dest_clone = dest.clone();
@@ -225,42 +229,62 @@ async fn save_ready_bundle(
         return Ok(dest);
     }
 
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let temp = stream_response_to_tempfile(parent, response, expected_bytes).await?;
     let final_file = if want_dir {
         std::fs::create_dir(&dest).context("cannot create output directory")?;
-        dest.join(safe_leaf_name(&bundle.suggested_filename))
+        dest.join(safe_leaf_name(
+            &bundle.suggested_filename,
+            "wechat-download.zip",
+        ))
     } else {
         dest.clone()
     };
     let persist_dir = if want_dir { dest.as_path() } else { parent };
-    if let Err(err) = temp.persist_noclobber(&final_file) {
+    if let Err(err) = persist_tempfile_noclobber(temp, &final_file, persist_dir) {
         if want_dir {
             let _ = std::fs::remove_dir(&dest);
         }
-        return Err(anyhow::anyhow!(
-            "output already exists or cannot be installed: {}",
-            err.error
-        ));
+        return Err(err);
     }
-    wechat_platform::sync_dir(persist_dir)?;
     Ok(dest)
 }
 
-fn resolve_destination_path(
-    bundle: &MessageDownload,
+/// Refuses to overwrite an existing output file or directory.
+pub(crate) fn check_output_noclobber(dest: &Path) -> Result<()> {
+    ensure!(
+        !dest.exists(),
+        "output path already exists: {}",
+        dest.display()
+    );
+    Ok(())
+}
+
+/// Parent directory for a destination path, defaulting to `.` when bare.
+pub(crate) fn parent_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// Resolves the output path for a raw file, ZIP archive, or extracted directory.
+pub(crate) fn resolve_output_path(
+    suggested_filename: &str,
+    is_zip: bool,
     output: Option<PathBuf>,
     want_dir: bool,
-) -> Result<PathBuf> {
+    default_dir_fallback: &str,
+) -> PathBuf {
     if let Some(path) = output {
-        return Ok(path);
+        return path;
     }
-    let leaf = safe_leaf_name(&bundle.suggested_filename);
+    let fallback_leaf = if is_zip {
+        format!("{default_dir_fallback}.zip")
+    } else {
+        default_dir_fallback.to_owned()
+    };
+    let leaf = safe_leaf_name(suggested_filename, &fallback_leaf);
     if want_dir {
-        let dir_name = if bundle.packaging == DownloadPackaging::Zip {
+        let dir_name = if is_zip {
             leaf.strip_suffix(".zip").unwrap_or(&leaf)
         } else {
             Path::new(&leaf)
@@ -269,23 +293,242 @@ fn resolve_destination_path(
                 .unwrap_or(&leaf)
         };
         let dir_name = if dir_name.is_empty() {
-            "wechat-download"
+            default_dir_fallback
         } else {
             dir_name
         };
-        Ok(PathBuf::from(dir_name))
+        PathBuf::from(dir_name)
     } else {
-        Ok(PathBuf::from(leaf))
+        PathBuf::from(leaf)
     }
 }
 
-fn safe_leaf_name(suggested: &str) -> String {
+/// Extracts a safe single filename component from a suggested filename.
+pub(crate) fn safe_leaf_name(suggested: &str, fallback: &str) -> String {
     Path::new(suggested)
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| !n.is_empty() && !n.contains(['/', '\\', '\0']) && *n != "." && *n != "..")
-        .unwrap_or("wechat-download.zip")
+        .unwrap_or(fallback)
         .to_owned()
+}
+
+/// Atomically installs a private tempfile at `final_file` without overwriting,
+/// then fsyncs `sync_dir`.
+pub(crate) fn persist_tempfile_noclobber(
+    temp: tempfile::NamedTempFile,
+    final_file: &Path,
+    sync_dir: &Path,
+) -> Result<()> {
+    temp.persist_noclobber(final_file).map_err(|err| {
+        anyhow::anyhow!(
+            "output already exists or cannot be installed: {}",
+            err.error
+        )
+    })?;
+    wechat_platform::sync_dir(sync_dir)?;
+    Ok(())
+}
+
+/// Streams a `ZipArchiveStream` directly to disk at `dest` via a private tempfile
+/// with no-clobber install, never buffering the whole archive in memory.
+pub(crate) fn write_zip_stream_noclobber(dest: &Path, specs: Vec<ZipEntrySpec>) -> Result<u64> {
+    check_output_noclobber(dest)?;
+    let parent = parent_dir(dest);
+    let mut stream = ZipArchiveStream::new(specs)?;
+    let expected = stream.total_bytes();
+    let mut temp = wechat_platform::private_tempfile_in(parent, ".wx-download-")?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut written = 0u64;
+    loop {
+        let n = stream.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        temp.write_all(&buf[..n])?;
+        written = written
+            .checked_add(n as u64)
+            .context("archive size overflow")?;
+    }
+    ensure!(written == expected, "archive stream ended early");
+    temp.as_file().sync_all()?;
+    persist_tempfile_noclobber(temp, dest, parent)?;
+    Ok(written)
+}
+
+/// One verified media asset ready to stream into a raw file, directory, or ZIP archive.
+pub(crate) struct MediaOutputEntry<'a> {
+    pub folder: &'a str,
+    pub filename: &'a str,
+    pub archive_path: &'a str,
+    pub mtime: (u16, u16),
+    pub asset: &'a MediaAsset,
+}
+
+/// Streams verified `/media/{assetId}/content` responses into a raw file,
+/// per-folder directory tree, or streaming ZIP archive with no-clobber install.
+pub(crate) async fn write_media_entries_output(
+    r: &Remote,
+    entries: &[MediaOutputEntry<'_>],
+    packaging: DownloadPackaging,
+    want_dir: bool,
+    dest: &Path,
+) -> Result<u64> {
+    if packaging == DownloadPackaging::SingleFile {
+        let entry = entries.first().context("ready download item missing")?;
+        return write_single_media_entry(r, entry, want_dir, dest).await;
+    }
+    if want_dir {
+        write_directory_media_entries(r, entries, dest).await
+    } else {
+        write_zip_media_entries(r, entries, dest).await
+    }
+}
+
+async fn fetch_asset_content(r: &Remote, asset_id: &str) -> Result<reqwest::Response> {
+    r.response_with_timeout(
+        reqwest::Method::GET,
+        &r.path(&format!("media/{}/content", encode(asset_id)))?,
+        None,
+        None,
+        Duration::from_secs(3600),
+    )
+    .await
+}
+
+async fn write_single_media_entry(
+    r: &Remote,
+    entry: &MediaOutputEntry<'_>,
+    want_dir: bool,
+    dest: &Path,
+) -> Result<u64> {
+    check_output_noclobber(dest)?;
+    let response = fetch_asset_content(r, &entry.asset.id).await?;
+    let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
+    let parent = parent_dir(dest);
+    let (temp, size) = media_cli::stream_asset_to_tempfile(
+        parent,
+        response,
+        limit,
+        entry.asset.byte_length,
+        entry.asset.sha256.as_deref(),
+    )
+    .await?;
+    let final_file = if want_dir {
+        std::fs::create_dir(dest).context("cannot create output directory")?;
+        dest.join(safe_leaf_name(entry.filename, "wechat-download"))
+    } else {
+        dest.to_path_buf()
+    };
+    let sync_dir = if want_dir { dest } else { parent };
+    if let Err(err) = persist_tempfile_noclobber(temp, &final_file, sync_dir) {
+        if want_dir {
+            let _ = std::fs::remove_dir(dest);
+        }
+        return Err(err);
+    }
+    Ok(size)
+}
+
+async fn write_directory_media_entries(
+    r: &Remote,
+    entries: &[MediaOutputEntry<'_>],
+    dest: &Path,
+) -> Result<u64> {
+    check_output_noclobber(dest)?;
+    std::fs::create_dir(dest).context("cannot create output directory")?;
+    let mut total = 0u64;
+    let write_res: Result<()> = async {
+        for entry in entries {
+            let folder_path = dest.join(entry.folder);
+            std::fs::create_dir_all(&folder_path)?;
+            let response = fetch_asset_content(r, &entry.asset.id).await?;
+            let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
+            let target = folder_path.join(entry.filename);
+            let (temp, size) = media_cli::stream_asset_to_tempfile(
+                &folder_path,
+                response,
+                limit,
+                entry.asset.byte_length,
+                entry.asset.sha256.as_deref(),
+            )
+            .await?;
+            persist_tempfile_noclobber(temp, &target, &folder_path)?;
+            total = total.saturating_add(size);
+        }
+        wechat_platform::sync_dir(parent_dir(dest))?;
+        Ok(())
+    }
+    .await;
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_dir_all(dest);
+        return Err(err);
+    }
+    Ok(total)
+}
+
+struct StagedZipEntry {
+    archive_path: String,
+    mtime: (u16, u16),
+    byte_length: u64,
+    temp: tempfile::NamedTempFile,
+}
+
+async fn write_zip_media_entries(
+    r: &Remote,
+    entries: &[MediaOutputEntry<'_>],
+    dest: &Path,
+) -> Result<u64> {
+    check_output_noclobber(dest)?;
+    let parent = parent_dir(dest);
+    let stage_dir = tempfile::Builder::new()
+        .prefix(".wx-download-stage-")
+        .tempdir_in(parent)
+        .context("cannot create download staging directory")?;
+    let mut staged = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let response = fetch_asset_content(r, &entry.asset.id).await?;
+        let limit = media_cli::media_output_limit_for_kind(entry.asset.kind);
+        let (temp, size) = media_cli::stream_asset_to_tempfile(
+            stage_dir.path(),
+            response,
+            limit,
+            entry.asset.byte_length,
+            entry.asset.sha256.as_deref(),
+        )
+        .await?;
+        staged.push(StagedZipEntry {
+            archive_path: entry.archive_path.to_owned(),
+            mtime: entry.mtime,
+            byte_length: size,
+            temp,
+        });
+    }
+    let dest_owned = dest.to_path_buf();
+    let written = tokio::task::spawn_blocking(move || -> Result<u64> {
+        let mut specs = Vec::with_capacity(staged.len());
+        for entry in &staged {
+            let file = std::fs::File::open(entry.temp.path())?;
+            let crc32 = compute_stream_crc32(file, entry.byte_length)?;
+            let path = entry.temp.path().to_path_buf();
+            specs.push(ZipEntrySpec {
+                name: entry.archive_path.clone(),
+                mtime: entry.mtime,
+                data: ZipEntryData::Stream {
+                    byte_length: entry.byte_length,
+                    crc32,
+                    opener: Box::new(move || Ok(Box::new(std::fs::File::open(&path)?))),
+                },
+            });
+        }
+        let bytes = write_zip_stream_noclobber(&dest_owned, specs)?;
+        drop(staged);
+        Ok(bytes)
+    })
+    .await
+    .context("archive worker failed")??;
+    drop(stage_dir);
+    Ok(written)
 }
 
 async fn stream_response_to_tempfile(

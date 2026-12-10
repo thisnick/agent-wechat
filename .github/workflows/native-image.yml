@@ -74,7 +74,6 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ inputs.version }}
-          cache-from: type=gha,scope=native-runtime-image-${{ runner.arch }}
       - name: Test on the native architecture before publishing
         run: |
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges native-candidate --json version
@@ -100,8 +99,6 @@ jobs:
             org.opencontainers.image.version=${{ inputs.version }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=native-runtime-image-${{ runner.arch }}
-          cache-to: type=gha,mode=max,scope=native-runtime-image-${{ runner.arch }}
       - name: Verify the published executable and record the image digest
         env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}

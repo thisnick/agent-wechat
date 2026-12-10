@@ -101,6 +101,7 @@ payloads! {
     "LoginRequest" => wechat_core::LoginRequest,
     "RefreshAvatarRequest" => crate::actions::RefreshAvatarRequest,
     "MediaTransferRequest" => wechat_core::MediaTransferRequest,
+    "FavoriteMediaTransferRequest" => wechat_core::FavoriteMediaTransferRequest,
     "MediaSendRequest" => wechat_core::MediaSendRequest,
     "StickerSendRequest" => wechat_core::StickerSendRequest,
     "ShareSendRequest" => wechat_core::ShareSendRequest,
@@ -358,6 +359,7 @@ fn param_doc(path: &str, name: &str) -> String {
         "call" => "Call ID.",
         "stickerId" => "Stable content identity of an item in the selected pack.",
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+        "dataId" => "Data item ID inside the favorite, from `dataItems[].dataId`.",
         "index" => "Position of the photo or video in the post, from 0.",
         "comment" => "Comment ID, as the post's comments give it.",
         "id" => {

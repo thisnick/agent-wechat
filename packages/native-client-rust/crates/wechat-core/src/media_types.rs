@@ -67,6 +67,18 @@ pub struct MediaTransferRequest {
     #[serde(default)]
     pub quality: MediaVariant,
 }
+/// Request to download one copy of a favorite item's attachment.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FavoriteMediaTransferRequest {
+    /// ID of the specific attachment to download. When null, the daemon picks the attachment that
+    /// matches `quality`.
+    #[serde(default)]
+    pub asset_id: Option<String>,
+    /// Which copy to download. The default is `best`.
+    #[serde(default)]
+    pub quality: MediaVariant,
+}
 /// How a video is sent: `normal` sends a prepared playback copy and a thumbnail, and `original`
 /// also includes the unchanged source video.
 #[derive(
@@ -155,8 +167,13 @@ pub struct MediaAsset {
     pub account_id: String,
     /// ID of the message the attachment belongs to. Null when it is not tied to a message.
     pub message_id: Option<String>,
-    /// ID of the chat-history item the attachment belongs to, when the message is a forwarded chat
-    /// history (see `chatHistory` on the message). Omitted for other attachments.
+    /// ID of the favorite the attachment belongs to, when it belongs to a favorite item.
+    /// Omitted for other attachments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub favorite_id: Option<u32>,
+    /// ID of the chat-history item or favorite data item (`dataId`) the attachment belongs to.
+    /// Omitted for other attachments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub item_id: Option<String>,

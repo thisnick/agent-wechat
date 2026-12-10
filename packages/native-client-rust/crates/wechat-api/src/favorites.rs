@@ -22,6 +22,14 @@ pub(super) fn routes() -> Router<App> {
             get(item).patch(update_tags).delete(delete),
         )
         .api_route("/v1/accounts/{a}/favorites/{id}/note", put(set_note))
+        .api_route(
+            "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media",
+            get(item_media),
+        )
+        .api_route(
+            "/v1/accounts/{a}/favorites/{id}/items/{dataId}/media-transfers",
+            post(item_media_transfer),
+        )
         .api_route("/v1/accounts/{a}/favorite-tags", get(tags))
         .api_route(
             "/v1/accounts/{a}/favorite-tags/{id}",
@@ -137,6 +145,37 @@ async fn item(
     c.require(Some(&a), "read")?;
     let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
     Ok(Json(app.core.favorite(&a, id).await?))
+}
+
+async fn item_media(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, data_id)): Path<(String, String, String)>,
+) -> ApiResult<Json<contracts::NativeMediaAssets>> {
+    c.require(Some(&a), "media")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    let items = app
+        .core
+        .media(&a)
+        .favorite_item_assets(id, &data_id)
+        .await?;
+    Ok(Json(contracts::NativeMediaAssets { items }))
+}
+
+async fn item_media_transfer(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, data_id)): Path<(String, String, String)>,
+    Json(input): Json<wechat_core::FavoriteMediaTransferRequest>,
+) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
+    c.require(Some(&a), "media")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    let job = app
+        .core
+        .media(&a)
+        .favorite_item_transfer(id, &data_id, input)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
 async fn tags(

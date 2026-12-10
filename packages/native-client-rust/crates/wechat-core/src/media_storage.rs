@@ -25,6 +25,31 @@ const BY_MESSAGE: &str = "message";
 const RETENTION_STEPS: usize = 10_000;
 
 impl Core {
+    fn profile_favorite_media_bytes(
+        &self,
+        account: &str,
+        asset: &MediaAsset,
+        slot: wechat_profile::FavoriteMediaSlot,
+        file_key: &str,
+    ) -> Result<Vec<u8>> {
+        let reader = self.profile_reader_owned(account)?;
+        let mut opened = reader
+            .open_favorite_media(slot, file_key, None)
+            .map_err(|_| anyhow::anyhow!(codes::MEDIA_NOT_CACHED))?;
+        ensure!(
+            opened.byte_length <= wechat_media::MAX_FILE_BYTES as u64,
+            codes::MEDIA_INTEGRITY_FAILED
+        );
+        let mut bytes = Vec::with_capacity(opened.byte_length as usize);
+        std::io::Read::read_to_end(&mut opened.reader, &mut bytes)?;
+        ensure!(
+            asset.byte_length == Some(bytes.len() as u64)
+                && asset.sha256.as_deref() == Some(digest(&bytes).as_str()),
+            codes::MEDIA_INTEGRITY_FAILED
+        );
+        Ok(bytes)
+    }
+
     /// Read one attachment from the official profile and check it against the
     /// size and hash recorded when it was first verified. A profile file that
     /// was deleted or changed is an error; nothing is fetched to replace it.
@@ -34,6 +59,9 @@ impl Core {
         asset: &MediaAsset,
         key: &str,
     ) -> Result<Vec<u8>> {
+        if let Some((slot, file_key)) = favorites::parse_favorite_profile_key(key) {
+            return self.profile_favorite_media_bytes(account, asset, slot, file_key);
+        }
         if let Some(reference) = key.strip_prefix("sticker-message:") {
             let mut parts = reference.split(':');
             let month = parts.next().context(codes::UNSUPPORTED_MEDIA_PROFILE)?;
@@ -191,10 +219,35 @@ impl Core {
         if asset.state != "available"
             || asset.official_writeback != "complete"
             || asset.actual_variant != Some(asset.variant)
-            || asset.message_id.is_none()
             || asset.byte_length != Some(payload.len())
             || asset.sha256.as_deref() != Some(payload.sha256().as_str())
         {
+            return Ok(false);
+        }
+        if asset.favorite_id.is_some() {
+            let Some((slot, file_key)) = self.favorite_asset_cache_slot(account, &asset.id)? else {
+                return Ok(false);
+            };
+            let Ok(verified) = self
+                .profile_reader_owned(account)?
+                .verified_favorite_media(slot, &file_key)
+            else {
+                return Ok(false);
+            };
+            if verified.byte_length != payload.len() || verified.sha256 != payload.sha256() {
+                return Ok(false);
+            }
+            let key = favorites::favorite_profile_key(slot, &file_key);
+            self.authorize_media_record(account, &self.store.media_asset(account, &asset.id)?)?;
+            self.store.save_media_asset_in_profile(
+                account,
+                &asset.id,
+                &serde_json::to_value(asset)?,
+                &key,
+            )?;
+            return Ok(true);
+        }
+        if asset.message_id.is_none() {
             return Ok(false);
         }
         let key = match asset.kind {

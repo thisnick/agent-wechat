@@ -226,7 +226,12 @@ impl Core {
                     .store
                     .media_asset_profile_key(account, id)?
                     .context(codes::MEDIA_NOT_CACHED)?;
-                if matches!(asset.kind, MediaKind::File | MediaKind::Video) {
+                if let Some((slot, file_key)) = favorites::parse_favorite_profile_key(&profile_key)
+                {
+                    self.favorite_profile_content_reader(
+                        account, &asset, slot, file_key, range, &key,
+                    )?
+                } else if matches!(asset.kind, MediaKind::File | MediaKind::Video) {
                     let file = self.profile_content_file(account, &asset, &profile_key, &key)?;
                     let mut file = std::io::BufReader::with_capacity(STEP, file);
                     match range {
@@ -290,6 +295,71 @@ impl Core {
             .context(codes::MEDIA_INTEGRITY_FAILED)?;
         self.remember_verified(key.clone(), identity);
         Ok(file)
+    }
+    /// Open one verified Favorites attachment directly from the official V2
+    /// profile cache (`business/favorite/{data|thumb}/`), verifying the whole
+    /// plaintext once and then serving arbitrary byte ranges in O(1) memory.
+    fn favorite_profile_content_reader(
+        &self,
+        account: &str,
+        asset: &MediaAsset,
+        slot: wechat_profile::FavoriteMediaSlot,
+        file_key: &str,
+        range: Option<(u64, u64)>,
+        key: &(String, String),
+    ) -> Result<Box<dyn Read + Send>> {
+        let reader = self.profile_reader_owned(account)?;
+        let expected_len = asset.byte_length.context(codes::MEDIA_INTEGRITY_FAILED)?;
+        let expected_sha256 = asset
+            .sha256
+            .as_deref()
+            .context(codes::MEDIA_INTEGRITY_FAILED)?;
+        let remembered = self
+            .verified_content
+            .lock()
+            .ok()
+            .and_then(|verified| verified.0.get(key).cloned())
+            .filter(|identity| identity.location.starts_with("profile-fav:"));
+        if let Some(identity) = remembered {
+            if identity.byte_length == expected_len && identity.sha256 == expected_sha256 {
+                if let Ok(opened) = reader.open_favorite_media(slot, file_key, range) {
+                    if format!("profile-fav:{}", opened.relative_path) == identity.location
+                        && opened.file_length == identity.file_length
+                        && Some(opened.modified) == identity.modified
+                        && opened.byte_length == expected_len
+                    {
+                        return Ok(Box::new(opened.reader));
+                    }
+                }
+            }
+        }
+        let verified = reader
+            .verified_favorite_media(slot, file_key)
+            .map_err(|_| anyhow::anyhow!(codes::MEDIA_NOT_CACHED))?;
+        ensure!(
+            verified.byte_length == expected_len && verified.sha256 == expected_sha256,
+            codes::MEDIA_INTEGRITY_FAILED
+        );
+        let opened = reader
+            .open_favorite_media(slot, file_key, range)
+            .map_err(|_| anyhow::anyhow!(codes::MEDIA_NOT_CACHED))?;
+        ensure!(
+            opened.file_length == verified.file_length
+                && opened.modified == verified.modified
+                && opened.byte_length == expected_len,
+            codes::MEDIA_INTEGRITY_FAILED
+        );
+        self.remember_verified(
+            key.clone(),
+            ContentIdentity {
+                location: format!("profile-fav:{}", verified.relative_path),
+                file_length: verified.file_length,
+                modified: Some(verified.modified),
+                byte_length: verified.byte_length,
+                sha256: verified.sha256,
+            },
+        );
+        Ok(Box::new(opened.reader))
     }
 }
 /// Open a previously checked regular file if it still has the recorded

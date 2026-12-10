@@ -375,6 +375,7 @@ fn an_item_over_the_upload_limit_is_not_downloaded() {
         id: id.into(),
         account_id: "one".into(),
         message_id: Some("m1".into()),
+        favorite_id: None,
         item_id: None,
         kind: MediaKind::Image,
         variant: MediaVariant::Original,

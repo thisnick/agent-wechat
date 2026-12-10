@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "7d690c7646f4"
+sourceHash: "b14fe27701ba"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -303,7 +303,9 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 wx favorites add MESSAGE_ID
 wx favorites add --text "Buy oat milk"
 wx favorites add --note $'Packing list\nTent\nStove'
+wx favorites add --note "Trip photos" --image ./camp.jpg --file ./map.pdf
 wx favorites set FAVORITE_ID --note $'Packing list\nTent\nStove\nLamp'
+wx favorites set FAVORITE_ID --note "Updated trip" --keep DATA_ID --image ./view.jpg
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
 wx favorites tags rename TAG_ID Office
@@ -320,12 +322,18 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
   -d '{"text":"Buy oat milk"}' "$WX/accounts/$ACCOUNT/favorites"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"note":{"text":"Packing list\nTent\nStove"}}' "$WX/accounts/$ACCOUNT/favorites"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"note":{"blocks":[{"kind":"text","text":"Trip photos"},{"kind":"image","sourceId":"UPLOAD_ID"},{"kind":"message","messageId":"MESSAGE_ID"}]}}' \
+  "$WX/accounts/$ACCOUNT/favorites"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"text":"Packing list\nTent\nStove\nLamp"}' \
+  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/note"
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"blocks":[{"kind":"text","text":"Updated trip"},{"kind":"existing","dataId":"DATA_ID"}]}' \
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/note"
 ```
 
@@ -336,9 +344,9 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
 
 你也可以保存一段不在任何聊天中的文字：使用 `text` 代替 `messageId`（CLI 中为 `--text`）。它会以你自己账号的文字收藏保存，与微信保存不来自聊天的文字的方式相同。再次添加完全相同的文字，会将其收藏移到最前面。
 
-若要创建笔记，请传入 `note` 及其 `text`（CLI 中为 `--note`）。笔记的生成方式与微信笔记编辑器保存纯文本笔记的方式相同：每一行成为一个段落，空行会被保留。一条笔记最多可包含 100,000 个字符，单行最多 10,000 个字符。与消息或 `text` 不同，每次添加都会创建一条新笔记，即使文字相同。
+要创建笔记，请传入 `note`：纯文字使用 `text`；若要按顺序混合文字、图片、视频和文件，则使用 `blocks`（CLI 中为 `--note`、`--image`、`--video`、`--file`、`--from-message`；参数会按它们在命令行中的顺序保留）。HTTP API 的本地媒体需先通过 `POST /v1/accounts/{account}/uploads` 上传，再以 `sourceId` 传入；聊天中的图片、视频和文件可以通过 `messageId` 引用。一条笔记最多可包含 100,000 个字符的文字（每行 10,000 个字符）和 30 个媒体附件，单个文件遵循微信官方 200 MiB 的上限（超过 25 MiB 的文件会以分块方式上传到收藏）。添加或编辑包含大文件的收藏时，`POST .../favorites` 和 `PUT .../favorites/FAVORITE_ID/note` 可能需要几分钟才能完成媒体上传，因此直接调用 API 时请设置较长的 HTTP 客户端超时（`wx` 和 SDK 使用一小时的上传超时）。与消息或 `text` 不同，每次添加都会创建一条新笔记，即使内容相同。
 
-要修改笔记的文字，请发送 `PUT .../favorites/FAVORITE_ID/note`，并传入新的 `text`（CLI 中为 `wx favorites set FAVORITE_ID --note`）。新文字会替换全部旧文字，上限相同，保存方式与微信笔记编辑器保存修改的方式相同：笔记保留原来的 ID、创建时间和标签，并移到列表最前面。上传前，守护进程会先从微信刷新该笔记，使其标签和版本保持最新；如果笔记的详情仍不完整，请求会以 `favorite_details_incomplete` 被拒绝。只有无标题的纯文字笔记可以编辑：含图片、视频或文件的笔记，或带有标题（包括下文所述的冲突副本）的笔记，会以 `unsupported_favorite_note` 被拒绝；其他收藏则以 `favorite_not_a_note` 被拒绝。若副本完全无法保存，修改会以 `favorite_note_conflict_unsaved` 失败：笔记已在其他地方被修改，且没有保存任何内容，因此请重新读取后再重试。副本建立后，再次发送相同的修改会完成或返回该副本。使用 `wx` 时，退出状态 0 也包括 `conflict_copy`，因此请检查 `outcome`。如果守护进程上次读取后，笔记又在其他地方被修改（例如在你的手机上，此时微信返回 `-435`），守护进程会与官方客户端保持一致：原笔记保持不变，你的版本会另存为一条新的冲突副本笔记，标题为 `Conflicting edit(YYYY-M-D)`，并返回 `outcome: "conflict_copy"` 和 `conflictCopyId`。在临时重试窗口内（副本确认后 1 小时，或副本待定期间最长 24 小时），以相同文字重复发送冲突的修改，会返回同一副本（若仍待定则重新发送），而不会覆盖原笔记或再创建一份副本；之后以不同文字修改原笔记、删除冲突副本后，或重试窗口过期后，修改即可正常进行。
+要修改笔记，请发送 `PUT .../favorites/FAVORITE_ID/note`，并传入 `text` 或 `blocks`（CLI 中为 `wx favorites set FAVORITE_ID`，配合 `--note`、`--keep`、`--image`、`--video`、`--file`、`--from-message`）。发送 `text` 会替换笔记的文字，并保留其后已保存的图片、视频和文件；发送 `blocks` 则按顺序设置文字和媒体，用 `existing`（CLI 中为 `--keep DATA_ID`，其中的 `dataId` 来自 `GET .../favorites/FAVORITE_ID`）保留已保存的项目，省略的项目会被删除。笔记保留原来的 ID、创建时间和标签，并移到列表最前面。上传前，守护进程会先从微信刷新该笔记，使其标签和版本保持最新；如果笔记的详情仍不完整，请求会以 `favorite_details_incomplete` 被拒绝。只有无标题、内容为文字、图片、视频和文件的笔记可以编辑；带有标题（包括下文所述的冲突副本）的笔记，或包含语音、位置、Markdown 正文或其他未支持内容的笔记，会以 `unsupported_favorite_note` 被拒绝；其他收藏则以 `favorite_not_a_note` 被拒绝。如果笔记在守护进程上次读取后又在其他地方被修改（例如在你的手机上，此时微信返回 `-435`），守护进程会与官方客户端保持一致：原笔记保持不变，你的版本会另存为一条新的冲突副本笔记，标题为 `Conflicting edit(YYYY-M-D)`，并返回 `outcome: "conflict_copy"` 和 `conflictCopyId`。若副本完全无法保存，修改会以 `favorite_note_conflict_unsaved` 失败：笔记已在其他地方被修改，且没有保存任何内容，因此请重新读取后再重试。副本建立后，再次发送相同的修改会完成或返回该副本。使用 `wx` 时，退出状态 0 也包括 `conflict_copy`，因此请检查 `outcome`。在临时重试窗口内（副本确认后 1 小时，或副本待定期间最长 24 小时），以相同内容重复发送冲突的修改，会返回同一副本（若仍待定则重新发送），而不会覆盖原笔记或再创建一份副本；之后以不同内容修改原笔记、删除冲突副本后，或重试窗口过期后，修改即可正常进行。
 
 令牌需要 `admin` 权限范围。每个结果会说明微信是否 `applied`（已应用）该修改、是否保存了 `conflict_copy`（冲突副本，仅适用于笔记修改，附带 `conflictCopyId`）、是否 `refused`（已拒绝，并附带微信的错误码），或因回复中未提及该收藏或标签而为 `unconfirmed`（未确认）。守护进程会在修改后立即重新读取收藏，该次同步即可显示修改是否生效。为收藏添加一个尚不存在的标签名称会创建该标签（最多 28 个字符）；从最后一个使用该标签的收藏中移除它，标签就会被删除。收藏的标签列表会在稍后更新，即守护进程从微信读回修改之后。
 
@@ -346,7 +354,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
 - 修改只发送一次，不会自动重试。如果回复丢失，结果为 `favorite_change_uncertain`，下一次同步会显示微信中的实际状态。再次发送相同的修改是安全的：已删除的收藏会被判为不存在；重复添加或移除已有标签不会产生任何变化；创建标签前，守护进程会先检查微信的标签列表，因此先前丢失回复的请求所创建的标签会被复用，而不会重复创建。
 - 如果笔记修改或其冲突副本的回复丢失，守护进程会在回复前读取一次收藏：若微信已持有该修改，结果为 `applied`（或为 `conflict_copy` 并附带 `conflictCopyId`）；否则为 `unconfirmed`（未确认）。待定的冲突副本会保留在存储中，因此重复修改时会以相同的客户端 ID 重新发送，而不会再创建第二份副本。
 - 如果添加的回复丢失，守护进程会在回复前读取一次收藏：若该收藏已到达，结果为 `applied`；否则为 `unconfirmed`。再次添加同一消息不会重复保存：若此时收藏已到达，该收藏会移到最前面；否则守护进程会再次发送相同的请求。笔记是例外：再次添加会生成第二条笔记，因此在重复一条 `unconfirmed`（未确认）的笔记之前，请先检查列表。
-- 只能修改已从微信读取到的收藏和标签。文件、语音消息及其他类型的消息暂时无法添加，笔记目前只能包含文字，且只有笔记的文字可以修改。
+- 只能修改已从微信读取到的收藏和标签。文件、语音消息及其他类型的消息暂时无法单独添加为收藏（文件消息可以放入笔记中），包含语音、位置或 Markdown 正文的笔记暂时无法编辑。
 </Aside>
 
 ## 阅读朋友圈 \{#read-moments}

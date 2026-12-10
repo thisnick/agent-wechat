@@ -31,6 +31,7 @@ on:
       - '.github/workflows/native-release.yml'
       - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - 'package.json'
       - '.node-version'
       - 'pnpm-lock.yaml'
@@ -50,6 +51,7 @@ on:
       - 'packages/native-client-rust/**/.cargo/config*'
       - 'packages/desktop/src-tauri/Cargo.lock'
       - 'packages/desktop/src-tauri/Cargo.toml'
+      - 'packages/desktop/src-tauri/.cargo/config*'
       - 'rust-toolchain.toml'
       - '.cargo/config*'
       - 'deploy/native/Dockerfile'
@@ -58,6 +60,7 @@ on:
       - '.github/workflows/native-dist-linux.yml'
       - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
   schedule:
     - cron: '41 10 * * 0'
 permissions:
@@ -139,6 +142,7 @@ jobs:
               - 'scripts/ci/wait-artifact.mjs'
               - '.github/workflows/desktop.yml'
               - '.github/actions/apt-install/**'
+              - '.github/actions/rust-cache/**'
               - '.github/workflows/native-dist-linux.yml'
               - 'rust-toolchain.toml'
               - 'package.json'
@@ -214,8 +218,7 @@ jobs:
           load: true
           tags: agent-wechat-native:ci
           # No export: the builder layers come from the artifact scope above, and
-          # the runtime layer takes about 20 seconds. Releases write the
-          # native-linux scope only for ARM64, which this job doesn't build.
+          # the runtime layer takes about 20 seconds.
           cache-from: type=gha,scope=native-linux-artifact-${{ runner.arch }}
       - name: Check image identity without touching account data
         run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges agent-wechat-native:ci --json version

@@ -1000,6 +1000,7 @@ pub fn typescript() -> String {
         wechat_core::media_types::VideoSendQuality::decl(),
         wechat_core::media_types::ImageSendQuality::decl(),
         wechat_core::media_types::MediaTransferRequest::decl(),
+        wechat_core::media_types::FavoriteMediaTransferRequest::decl(),
         wechat_core::media_types::MediaSendRequest::decl(),
         wechat_core::media_types::MediaImagePreview::decl(),
         wechat_core::media_types::MediaAsset::decl(),

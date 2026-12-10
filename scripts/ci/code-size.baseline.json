@@ -15,10 +15,6 @@
     "lines": 1712,
     "longLines": 0
   },
-  "packages/desktop/src-tauri/src/notifications.rs": {
-    "lines": 1941,
-    "longLines": 0
-  },
   "packages/desktop/test/pinning.mjs": {
     "lines": 578,
     "longLines": 1

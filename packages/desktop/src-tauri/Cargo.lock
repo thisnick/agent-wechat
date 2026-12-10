@@ -61,6 +61,7 @@ dependencies = [
  "wechat-call-contracts",
  "wechat-calls",
  "wechat-platform",
+ "windows",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
  "zeroize",

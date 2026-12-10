@@ -183,6 +183,14 @@ impl AccountActor {
         {
             self.camera.retire_early(self.early_camera.take());
         }
+        if let Some((call_id, deadline)) = self.pending_alert_deadline.as_ref() {
+            if *deadline <= now {
+                let call_id = call_id.clone();
+                self.pending_alert_deadline = None;
+                self.call_alerts
+                    .clear_pending_offer(&self.endpoint.account, &call_id);
+            }
+        }
     }
 
     pub(in crate::calls) fn on_prewarm_opened(
