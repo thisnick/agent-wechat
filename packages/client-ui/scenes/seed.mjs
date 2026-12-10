@@ -220,7 +220,10 @@ export function seeder(stack, { templates } = {}) {
     /**
      * An image, file, video, voice note, sticker, forwarded chat history (`chat_history`), Group
      * Note (`group_note`, then `group_note_joined` for its next copy) or Channels contact card
-     * (`channels_card`) from a contact, or from `sender` in a group. `file_upload_notice` posts the
+     * (`channels_card`) from a contact, or from `sender` in a group. `article_link` is a link to
+     * an Official Account article the hub can read, `article_link_removed` and
+     * `article_link_refused` are links it can't, and `web_link` links to another site.
+     * `file_upload_notice` posts the
      * upload notice for the file fixture, and `uploaded_file` then posts that file, which replaces
      * the chat's latest notice.
      */

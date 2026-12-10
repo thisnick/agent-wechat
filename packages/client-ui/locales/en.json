@@ -1442,5 +1442,21 @@
     "patName": "Pat {{name}}",
     "patYourself": "Pat yourself",
     "viewContactDetails": "View contact details"
+  },
+  "articleReader": {
+    "failed": "The article couldn’t be loaded.",
+    "imageNotShown": "Image not shown",
+    "label": "Article",
+    "loading": "Loading article…",
+    "notArticle": "This message doesn’t link to an Official Account article.",
+    "offline": "This account isn’t connected to WeChat right now. Try again in a moment.",
+    "openImage": "Open image",
+    "openOriginal": "Open original",
+    "read": "Read",
+    "readTitle": "Read {{title}} here",
+    "refused": "WeChat didn’t open this article for this account.",
+    "signedOut": "Sign in to WeChat again to read this article.",
+    "tryAgain": "Try again",
+    "unavailable": "This article can’t be read here. It may have been removed, or its page may ask for verification."
   }
 }

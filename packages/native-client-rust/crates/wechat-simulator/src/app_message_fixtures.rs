@@ -1,7 +1,9 @@
 //! Synthetic Group Notes (`49/53`) and a Channels contact card (`49/50`) for scenes and
 //! journeys. The XML follows the compact form official clients send: the note's whole text in
 //! `<title>`, with its `solitaire_info` ranges in UTF-16 code units, and the Channels account in
-//! `<findernamecard>`. The values are made up.
+//! `<findernamecard>`. The link cards are in `article_fixture.rs`. The values are made up.
+
+use crate::article_fixture::Link;
 
 /// An app message `receive_media` can deliver, by its `kind`.
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -13,6 +15,14 @@ pub(super) enum Fixture {
     GroupNoteJoined,
     /// A Channels contact card.
     ChannelsCard,
+    /// A link to an Official Account article that can be read.
+    ArticleLink,
+    /// A link to an article whose page no longer has a body.
+    ArticleLinkRemoved,
+    /// A link to an article WeChat refuses to open for the account.
+    ArticleLinkRefused,
+    /// A link to another site, which is never read as an article.
+    WebLink,
 }
 
 impl Fixture {
@@ -22,6 +32,10 @@ impl Fixture {
             Self::GroupNote => group_note_xml(sender, false),
             Self::GroupNoteJoined => group_note_xml(sender, true),
             Self::ChannelsCard => channels_card_xml(sender),
+            Self::ArticleLink => Link::Article.xml(sender),
+            Self::ArticleLinkRemoved => Link::Removed.xml(sender),
+            Self::ArticleLinkRefused => Link::Refused.xml(sender),
+            Self::WebLink => Link::OtherSite.xml(sender),
         }
     }
 }

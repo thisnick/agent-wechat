@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { MediaAsset, NativeMessage } from "@agent-wechat/shared";
-import { Link2, ArrowUpRight, Play } from "lucide-react";
+import { WECHAT_APP_SUBTYPE, type MediaAsset, type NativeMessage } from "@agent-wechat/shared";
+import { Link2, ArrowUpRight, BookOpen, Play } from "lucide-react";
+import { isArticleLink } from "./article-reader.ts";
+import { ArticleReaderDialog } from "./article-reader.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
@@ -25,7 +27,8 @@ export function SharedLink({ message, connection, compact = false }: { message: 
     if (visible && !opening && thumbnail) model.ensure(thumbnail);
   }, [model, visible, opening, thumbnail]);
   const gallery = useMediaViewer();
-  const channels = message.appMessageType === 51;
+  const [reading, setReading] = useState(false);
+  const channels = message.appMessageType === WECHAT_APP_SUBTYPE.CHANNELS_VIDEO;
   // A Channels card's own address is WeChat's upgrade notice, never the post.
   const target = channels ? null : sharedLinkTarget(link.url);
   const video = isChannelsCard(message) && media.assets.some((asset) => asset.kind === "video");
@@ -73,6 +76,32 @@ export function SharedLink({ message, connection, compact = false }: { message: 
     >
       {content}
     </button>
+  ) : target && isArticleLink(message) ? (
+    // An Official Account article opens outside like any link, and can be read here too.
+    <>
+      <div className="bubble shared-link-card article-link-card">
+        <a
+          className="shared-link-main"
+          href={target.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("sharedLink.open", { title, host: target.host })}
+        >
+          {content}
+        </a>
+        <button
+          type="button"
+          className="shared-link-read"
+          aria-haspopup="dialog"
+          aria-label={t("articleReader.readTitle", { title })}
+          onClick={() => setReading(true)}
+        >
+          <BookOpen aria-hidden="true" size={14} />
+          {t("articleReader.read")}
+        </button>
+      </div>
+      {reading && <ArticleReaderDialog message={message} connection={connection} close={() => setReading(false)} />}
+    </>
   ) : target ? (
     <a
       className="bubble shared-link-card"

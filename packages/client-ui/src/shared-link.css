@@ -12,8 +12,40 @@
   white-space: normal;
 }
 a.shared-link-card:hover,
-button.shared-link-card:hover {
+button.shared-link-card:hover,
+.article-link-card:hover {
   border-color: var(--muted);
+}
+/* An article card stacks the link above its Read action. */
+.bubble.shared-link-card.article-link-card {
+  display: block;
+}
+.shared-link-main {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  color: inherit;
+  text-decoration: none;
+}
+.shared-link-main:focus-visible,
+.shared-link-read:focus-visible {
+  outline-offset: -2px;
+}
+.shared-link-read {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.shared-link-read:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 button.channels-video-card {
   font: inherit;
@@ -121,7 +153,8 @@ button.channels-video-card {
   flex: none;
 }
 @media (max-width: 480px) {
-  .bubble.shared-link-card {
+  .bubble.shared-link-card,
+  .shared-link-main {
     grid-template-columns: 56px minmax(0, 1fr);
   }
   .shared-link-copy {
