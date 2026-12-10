@@ -167,7 +167,7 @@ test("typed note-edit error codes map cleanly without branching on error text", 
   const unsupported = classifyNoteEditError(new NativeApiError(400, "unsupported_favorite_note", "opaque internal details"));
   assert.equal(unsupported.kind, "error");
   assert.equal(unsupported.code, "unsupported_favorite_note");
-  assert.match(unsupported.message, /plain-text notes/i);
+  assert.match(unsupported.message, /unsupported items|edited/i);
 
   const conflictUnsaved = classifyNoteEditError(new NativeApiError(409, "favorite_note_conflict_unsaved", "opaque details"));
   assert.equal(conflictUnsaved.kind, "conflict_unsaved");

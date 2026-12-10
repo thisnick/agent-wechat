@@ -1,22 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, CircleAlert, Copy, RefreshCw, Tag } from "lucide-react";
 import type { Favorite } from "@agent-wechat/shared";
+import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { FavoriteNoteAttachments, useNoteDraftAttachments } from "./favorite-note-attachments.tsx";
 import {
-  canSubmitNoteEdit,
+  buildFavoriteNoteInput,
+  canSubmitRichNoteEdit,
   classifyNoteEditError,
-  doesReloadedNoteMatchDraft,
-  hasUnsavedNoteChanges,
+  doesReloadedRichNoteMatchDraft,
+  hasUnsavedRichNoteChanges,
+  initialNoteEditAttachments,
   initialNoteEditText,
   interpretNoteEditResult,
-  normalizeNoteText,
+  noteDraftFingerprint,
   noteLimitWarning,
+  uploadNoteDraftAttachments,
+  validateRichNoteDraft,
   type NoteEditBanner,
 } from "./favorite-note-helpers.ts";
 import { ConfirmFavoriteActionDialog } from "./favorite-tags-popover.tsx";
-import { NOTE_MAX_CHARS, formatFavoriteFullDate, validateFavoriteNote } from "./favorites-helpers.ts";
+import { NOTE_MAX_CHARS, formatFavoriteFullDate } from "./favorites-helpers.ts";
 import type { FavoritesState } from "./use-favorites.ts";
 import { useUnsavedLeaveGuard } from "./use-unsaved-guard.ts";
 import "./favorite-note-editor.css";
@@ -119,11 +125,12 @@ function NoteEditStatusBanner({
 }
 
 /**
- * Distraction-free plain-text note editor (`PUT /v1/accounts/{account}/favorites/{id}/note`)
- * with unchanged guard, unsaved-changes confirmation across cancel/route switches, and
- * full conflict-copy, unconfirmed, refused, and typed error UX.
+ * Rich Favorites note editor (`PUT /v1/accounts/{account}/favorites/{id}/note`) supporting
+ * text plus kept, removed, and newly uploaded pictures, videos, and files (up to 30), with
+ * unsaved-changes guard and conflict-copy / unconfirmed / refused handling.
  */
 export function FavoriteNoteEditor({
+  connection,
   here,
   favorite,
   favorites,
@@ -131,6 +138,7 @@ export function FavoriteNoteEditor({
   onReloadedOriginal,
   onCancel,
 }: {
+  connection: Connection;
   here: { server: string; account: string };
   favorite: Favorite;
   favorites: FavoritesState;
@@ -139,18 +147,28 @@ export function FavoriteNoteEditor({
   onCancel: () => void;
 }) {
   const [initialText] = useState(() => initialNoteEditText(favorite));
+  const [initialAttachments] = useState(() => initialNoteEditAttachments(favorite));
+  const initialExistingIds = useMemo(
+    () => initialAttachments.filter((item): item is Extract<typeof item, { kind: "existing" }> => item.kind === "existing").map((item) => item.dataId),
+    [initialAttachments],
+  );
+  const initialFingerprint = useMemo(() => noteDraftFingerprint(initialText, initialAttachments), [initialText, initialAttachments]);
+
   const [draft, setDraft] = useState(initialText);
+  const { attachments, attachmentError, addFiles, removeAttachment } = useNoteDraftAttachments(initialAttachments);
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number } | null>(null);
   const [reloading, setReloading] = useState(false);
   const [banner, setBanner] = useState<NoteEditBanner | null>(null);
   const [reloadStatus, setReloadStatus] = useState("");
   const [copiedDraft, setCopiedDraft] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
 
-  const savedConflictDraft = banner?.kind === "conflict_copy" && banner.conflictCopyId != null ? banner.savedDraft : null;
-  const dirty = hasUnsavedNoteChanges(initialText, draft, savedConflictDraft);
-  const validation = validateFavoriteNote(draft);
-  const canSave = canSubmitNoteEdit(initialText, draft, savedConflictDraft, busy || reloading);
+  const draftFingerprint = noteDraftFingerprint(draft, attachments);
+  const savedConflictFingerprint = banner?.kind === "conflict_copy" && banner.conflictCopyId != null ? banner.savedDraft : null;
+  const dirty = hasUnsavedRichNoteChanges(initialFingerprint, draftFingerprint, savedConflictFingerprint);
+  const validation = validateRichNoteDraft(draft, attachments.length);
+  const canSave = canSubmitRichNoteEdit(initialFingerprint, draftFingerprint, savedConflictFingerprint, draft, attachments.length, busy || reloading);
   const charCount = Array.from(draft).length;
   const limitWarning = noteLimitWarning(validation);
   const showCounter = charCount > NOTE_MAX_CHARS * 0.8;
@@ -169,23 +187,39 @@ export function FavoriteNoteEditor({
 
   async function handleSave() {
     if (!canSave) return;
-    const submittedText = normalizeNoteText(draft);
     setBusy(true);
     setReloadStatus("");
     setBanner(null);
+    const pendingUploads = attachments.filter((item) => item.kind === "new").length;
+    setUploadProgress(pendingUploads > 0 ? { uploaded: 0, total: pendingUploads } : null);
+    let uploadedIds: string[] = [];
     try {
-      const result = await favorites.editFavoriteNote(favorite.id, submittedText);
-      const resolution = interpretNoteEditResult(result, submittedText);
+      const uploaded = await uploadNoteDraftAttachments(connection.session.client, here.account, attachments, (done, total) =>
+        setUploadProgress({ uploaded: done, total }),
+      );
+      uploadedIds = uploaded.uploadedIds;
+      setUploadProgress(null);
+      const payload = buildFavoriteNoteInput(draft, uploaded.resolved, initialAttachments.length > 0);
+      const result = await favorites.editFavoriteNote(favorite.id, payload);
+      const resolution = interpretNoteEditResult(result, draftFingerprint);
       if (resolution.kind === "applied") {
         runWithoutGuard(() => {
           onSaved(resolution.profilePending ? t("favorites.noteSavedProfilePending") : t("favorites.noteSaved"));
         });
         return;
       }
+      if (result.outcome === "refused" && uploadedIds.length > 0) {
+        void Promise.all(uploadedIds.map((id) => connection.session.client.releaseUpload(here.account, id).catch(() => {})));
+      }
       setBanner(resolution.banner);
     } catch (err) {
-      setBanner(classifyNoteEditError(err));
+      const classified = classifyNoteEditError(err);
+      if (classified.kind !== "unconfirmed" && uploadedIds.length > 0) {
+        void Promise.all(uploadedIds.map((id) => connection.session.client.releaseUpload(here.account, id).catch(() => {})));
+      }
+      setBanner(classified);
     } finally {
+      setUploadProgress(null);
       setBusy(false);
     }
   }
@@ -213,21 +247,16 @@ export function FavoriteNoteEditor({
     }
   }
 
-  function handleReloadOriginal() {
-    requestLeave(() => void reloadOriginalNow());
-  }
-
   async function handleReloadNote() {
     if (busy || reloading) return;
     setReloading(true);
     setReloadStatus("");
     try {
       const fresh = await favorites.refreshItem(favorite.id);
-      if (fresh && doesReloadedNoteMatchDraft(initialText, draft, initialNoteEditText(fresh))) {
+      if (fresh && doesReloadedRichNoteMatchDraft(initialText, initialExistingIds, draft, attachments, fresh)) {
         runWithoutGuard(() => onSaved(t("favorites.noteSaved")));
         return;
       }
-      // Never discard the user's draft if WeChat doesn't show it yet.
       setReloadStatus(t("favorites.reloadStillPendingDraftKept"));
     } catch (err) {
       setBanner(classifyNoteEditError(err));
@@ -245,6 +274,12 @@ export function FavoriteNoteEditor({
       })
       .catch(() => setReloadStatus(t("messageActions.couldnTCopyText")));
   }
+
+  const saveLabel = uploadProgress
+    ? t("favorites.uploadingAttachment", { uploaded: uploadProgress.uploaded, total: uploadProgress.total })
+    : busy
+      ? t("favorites.saving")
+      : t("accountSettings.save");
 
   return (
     <div className="fav-create-shell">
@@ -268,7 +303,7 @@ export function FavoriteNoteEditor({
             {t("messageActions.cancel")}
           </button>
           <button type="button" className="fav-save-btn" disabled={!canSave} onClick={() => void handleSave()}>
-            {busy ? t("favorites.saving") : t("accountSettings.save")}
+            {saveLabel}
           </button>
         </div>
       </header>
@@ -282,7 +317,7 @@ export function FavoriteNoteEditor({
               reloading={reloading}
               copiedDraft={copiedDraft}
               onOpenConflictCopy={handleOpenConflictCopy}
-              onReloadOriginal={handleReloadOriginal}
+              onReloadOriginal={() => requestLeave(() => void reloadOriginalNow())}
               onReloadNote={() => void handleReloadNote()}
               onCopyDraft={handleCopyDraft}
             />
@@ -329,6 +364,23 @@ export function FavoriteNoteEditor({
             }}
           />
 
+          <FavoriteNoteAttachments
+            connection={connection}
+            account={here.account}
+            favoriteId={favorite.id}
+            attachments={attachments}
+            disabled={busy || reloading}
+            error={attachmentError}
+            onAddFiles={(files) => {
+              addFiles(files);
+              if (banner && banner.kind !== "conflict_copy") setBanner(null);
+            }}
+            onRemove={(key) => {
+              removeAttachment(key);
+              if (banner && banner.kind !== "conflict_copy") setBanner(null);
+            }}
+          />
+
           <div className="fav-editor-foot">
             {limitWarning ? (
               <span className="fav-editor-error" role="alert">
@@ -336,7 +388,7 @@ export function FavoriteNoteEditor({
               </span>
             ) : validation === "empty" && dirty ? (
               <span className="fav-editor-error" role="alert">
-                {t("favorites.validationNoteEmpty")}
+                {t("favorites.validationNoteOrMediaEmpty")}
               </span>
             ) : (
               <span className="fav-editor-hint">{t("favorites.saveShortcutHint")}</span>

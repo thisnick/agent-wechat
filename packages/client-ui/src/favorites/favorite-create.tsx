@@ -1,35 +1,51 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeApiError } from "@agent-wechat/shared";
 import { Plus, Tag, X } from "lucide-react";
+import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
 import { readableError } from "../session.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { FavoriteNoteAttachments, useNoteDraftAttachments } from "./favorite-note-attachments.tsx";
+import { buildFavoriteNoteInput, classifyNoteEditError, noteLimitWarning, uploadNoteDraftAttachments, validateRichNoteDraft } from "./favorite-note-helpers.ts";
 import { ConfirmFavoriteActionDialog } from "./favorite-tags-popover.tsx";
-import { NOTE_LINE_MAX_CHARS, NOTE_MAX_CHARS, TAG_MAX_CHARS, TEXT_MAX_BYTES, validateFavoriteNote, validateFavoriteText } from "./favorites-helpers.ts";
+import { NOTE_MAX_CHARS, TAG_MAX_CHARS, TEXT_MAX_BYTES, validateFavoriteText } from "./favorites-helpers.ts";
 import type { FavoritesState } from "./use-favorites.ts";
 import { useUnsavedLeaveGuard } from "./use-unsaved-guard.ts";
+import "./favorite-note-editor.css";
 
 type CreateKind = "note" | "text";
 
 /**
- * Distraction-free creator for a new plain-text Note (`POST /favorites { note }`)
- * or standalone Text snippet (`POST /favorites { text }`), preserving user input
- * if WeChat returns an `unconfirmed` outcome so the user avoids creating duplicates.
+ * Distraction-free creator for a new Note (`POST /favorites { note }`, supporting
+ * text plus up to 30 pictures, videos and files) or standalone Text snippet
+ * (`POST /favorites { text }`), preserving user input on `unconfirmed` outcomes.
  */
-export function FavoriteCreate({ here, favorites }: { here: { server: string; account: string }; favorites: FavoritesState }) {
+export function FavoriteCreate({
+  connection,
+  here,
+  favorites,
+}: {
+  connection: Connection;
+  here: { server: string; account: string };
+  favorites: FavoritesState;
+}) {
   const [kind, setKind] = useState<CreateKind>("note");
   const [text, setText] = useState("");
+  const { attachments, attachmentError, addFiles, removeAttachment } = useNoteDraftAttachments();
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
   const [addingTag, setAddingTag] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number } | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [error, setError] = useState("");
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
+
+  const noteAttachments = kind === "note" ? attachments : [];
   const saveBlockedUncertain = kind === "note" && unconfirmed;
-  const dirty = text.trim().length > 0 || selectedTags.length > 0;
+  const dirty = text.trim().length > 0 || selectedTags.length > 0 || noteAttachments.length > 0;
   const { pendingDiscard, runWithoutGuard, requestLeave, confirmDiscard, cancelDiscard } = useUnsavedLeaveGuard({
     dirty,
     busy,
@@ -44,17 +60,19 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
     if (addingTag) tagInputRef.current?.focus();
   }, [addingTag]);
 
-  const validation = kind === "note" ? validateFavoriteNote(text) : validateFavoriteText(text);
+  const noteValidation = kind === "note" ? validateRichNoteDraft(text, noteAttachments.length) : null;
+  const textValidation = kind === "text" ? validateFavoriteText(text) : null;
+  const validation = kind === "note" ? noteValidation : textValidation;
   const charCount = Array.from(text).length;
   const byteCount = kind === "text" ? new TextEncoder().encode(text).byteLength : 0;
 
   let limitWarning = "";
-  if (validation === "nul") {
+  if (kind === "note") {
+    limitWarning = noteLimitWarning(noteValidation);
+  } else if (textValidation === "nul") {
     limitWarning = t("favorites.validationNul");
-  } else if (validation === "too_long") {
-    limitWarning = kind === "note" ? t("favorites.validationNoteTooLong", { max: NOTE_MAX_CHARS.toLocaleString() }) : t("favorites.validationTextTooLong");
-  } else if (validation === "line_too_long") {
-    limitWarning = t("favorites.validationLineTooLong", { max: NOTE_LINE_MAX_CHARS.toLocaleString() });
+  } else if (textValidation === "too_long") {
+    limitWarning = t("favorites.validationTextTooLong");
   }
 
   const showCounter = kind === "note" ? charCount > NOTE_MAX_CHARS * 0.8 : byteCount > TEXT_MAX_BYTES * 0.8;
@@ -79,8 +97,25 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
     setBusy(true);
     setError("");
     setUnconfirmed(false);
+    let uploadedIds: string[] = [];
     try {
-      const payload = kind === "note" ? { note: { text } } : { text };
+      let payload: { text: string } | { note: ReturnType<typeof buildFavoriteNoteInput> };
+      if (kind === "note") {
+        if (noteAttachments.length > 0) {
+          setUploadProgress({ uploaded: 0, total: noteAttachments.length });
+          const uploaded = await uploadNoteDraftAttachments(connection.session.client, here.account, noteAttachments, (done, total) =>
+            setUploadProgress({ uploaded: done, total }),
+          );
+          uploadedIds = uploaded.uploadedIds;
+          setUploadProgress(null);
+          payload = { note: buildFavoriteNoteInput(text, uploaded.resolved, false) };
+        } else {
+          payload = { note: { text } };
+        }
+      } else {
+        payload = { text };
+      }
+
       const { result } = await favorites.addFavorite(payload, selectedTags.length ? selectedTags : undefined);
       if (result.outcome === "applied") {
         runWithoutGuard(() => {
@@ -93,21 +128,34 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
         return;
       }
       if (result.outcome === "unconfirmed") {
-        // Keep the user's text intact so they can verify Favorites before retrying.
         setUnconfirmed(true);
         return;
+      }
+      if (uploadedIds.length > 0) {
+        void Promise.all(uploadedIds.map((id) => connection.session.client.releaseUpload(here.account, id).catch(() => {})));
       }
       setError(t("favorites.saveRefused"));
     } catch (err) {
       if (err instanceof NativeApiError && err.code === "favorite_change_uncertain") {
         setUnconfirmed(true);
       } else {
-        setError(readableError(err));
+        if (uploadedIds.length > 0) {
+          void Promise.all(uploadedIds.map((id) => connection.session.client.releaseUpload(here.account, id).catch(() => {})));
+        }
+        const classified = classifyNoteEditError(err);
+        setError(classified.kind === "error" ? classified.message : readableError(err));
       }
     } finally {
+      setUploadProgress(null);
       setBusy(false);
     }
   }
+
+  const saveLabel = uploadProgress
+    ? t("favorites.uploadingAttachment", { uploaded: uploadProgress.uploaded, total: uploadProgress.total })
+    : busy
+      ? t("favorites.saving")
+      : t("accountSettings.save");
 
   return (
     <div className="fav-create-shell">
@@ -150,7 +198,7 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
         </div>
         <div className="fav-detail-actions">
           <button type="button" className="fav-save-btn" disabled={busy || validation !== null || saveBlockedUncertain} onClick={() => void save()}>
-            {busy ? t("favorites.saving") : t("accountSettings.save")}
+            {saveLabel}
           </button>
         </div>
       </header>
@@ -251,6 +299,26 @@ export function FavoriteCreate({ here, favorites }: { here: { server: string; ac
               }
             }}
           />
+
+          {kind === "note" && (
+            <FavoriteNoteAttachments
+              connection={connection}
+              account={here.account}
+              attachments={attachments}
+              disabled={busy}
+              error={attachmentError}
+              onAddFiles={(files) => {
+                addFiles(files);
+                if (error) setError("");
+                if (unconfirmed) setUnconfirmed(false);
+              }}
+              onRemove={(key) => {
+                removeAttachment(key);
+                if (error) setError("");
+                if (unconfirmed) setUnconfirmed(false);
+              }}
+            />
+          )}
 
           <div className="fav-editor-foot">
             {limitWarning ? (

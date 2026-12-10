@@ -1,44 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowUpRight, Check, Copy, MapPin, Paperclip } from "lucide-react";
 import type { Favorite, FavoriteDataItem } from "@agent-wechat/shared";
-import { fileSize } from "../file-size.ts";
+import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { googleMapsCoordinateTarget, googleMapsLocationTarget } from "../location-target.ts";
 import { sharedLinkTarget } from "../shared-link-target.ts";
-import { favoriteTypeLabel, groupChatHistoryMessages, noteBodyText, noteVisibleAttachments } from "./favorites-helpers.ts";
-import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
-
-function AttachmentMetadataRows({ items }: { items: readonly FavoriteDataItem[] }) {
-  if (items.length === 0) return null;
-  const counts = new Map<string, number>();
-  const rows = items.map((item) => {
-    const base = `${item.type}:${item.title ?? ""}:${item.format ?? ""}:${item.size ?? ""}:${item.description ?? ""}`;
-    const seen = (counts.get(base) ?? 0) + 1;
-    counts.set(base, seen);
-    return { key: `${base}#${seen}`, item };
-  });
-  return (
-    <div className="fav-attachments">
-      {rows.map(({ key, item }) => {
-        const label = item.title?.trim() || item.description?.trim() || favoriteTypeLabel(item.type);
-        const meta = [item.format?.replace(/^\./, "").toUpperCase(), item.size != null && item.size > 0 ? fileSize(item.size) : null]
-          .filter(Boolean)
-          .join(" · ");
-        return (
-          <div key={key} className="fav-meta-row">
-            <span className="fav-meta-icon">
-              <FavoriteTypeIcon type={item.type} size={15} />
-            </span>
-            <span className="fav-meta-copy">
-              <strong className="fav-meta-name">{label}</strong>
-              {meta && <span className="fav-meta-sub">{meta}</span>}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+import { FavoriteMediaLightbox, type FavoritePhotoItem } from "./favorite-media-lightbox.tsx";
+import { FavoriteAttachmentFallbackRow, FavoriteDataItemView } from "./favorite-media-views.tsx";
+import { FavoriteNoteBody } from "./favorite-note-body.tsx";
+import { favoriteDisplayTitle, favoriteTypeLabel, groupChatHistoryMessages, isNoteBodyDataItem } from "./favorites-helpers.ts";
 
 function FavoriteLocationBody({ favorite }: { favorite: Favorite }) {
   const loc = favorite.location;
@@ -101,8 +71,44 @@ function FavoriteLocationBody({ favorite }: { favorite: Favorite }) {
   );
 }
 
-/** Type-specific read-only body renderer for a favorite item. */
-export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
+function keyDataItems(items: readonly FavoriteDataItem[]): { key: string; item: FavoriteDataItem }[] {
+  const counts = new Map<string, number>();
+  return items.map((item) => {
+    const base = item.dataId ?? `${item.type}:${item.title ?? ""}:${item.format ?? ""}:${item.size ?? ""}:${item.description ?? ""}`;
+    const seen = (counts.get(base) ?? 0) + 1;
+    counts.set(base, seen);
+    return { key: `${base}#${seen}`, item };
+  });
+}
+
+/** Type-specific read-only body renderer for a favorite item, with interactive media & lightbox. */
+export function FavoriteDetailBody({ connection, account, favorite }: { connection: Connection; account: string; favorite: Favorite }) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  const photos = useMemo<FavoritePhotoItem[]>(
+    () => favorite.dataItems.filter((item): item is FavoritePhotoItem => item.type === "image" && Boolean(item.dataId) && !isNoteBodyDataItem(item)),
+    [favorite.dataItems],
+  );
+
+  function openPhoto(dataId: string) {
+    const found = photos.findIndex((item) => item.dataId === dataId);
+    if (found >= 0) setLightboxIndex(found);
+  }
+
+  const lightbox =
+    photos.length > 0 ? (
+      <FavoriteMediaLightbox
+        connection={connection}
+        account={account}
+        favoriteId={favorite.id}
+        title={favoriteDisplayTitle(favorite, favorite)}
+        photos={photos}
+        index={lightboxIndex}
+        onSelect={setLightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+      />
+    ) : null;
+
   if (favorite.status === "pending") {
     return (
       <div className="fav-detail-pending" role="status">
@@ -115,13 +121,11 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
   }
 
   if (favorite.type === "note") {
-    const body = noteBodyText(favorite);
-    const attachments = noteVisibleAttachments(favorite);
     return (
-      <div className="fav-prose-section">
-        {body && <div className="fav-prose">{body}</div>}
-        <AttachmentMetadataRows items={attachments} />
-      </div>
+      <>
+        <FavoriteNoteBody connection={connection} account={account} favorite={favorite} onOpenPhoto={openPhoto} />
+        {lightbox}
+      </>
     );
   }
 
@@ -219,6 +223,7 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
       : [
           {
             dataId: null,
+            htmlId: null,
             type: favorite.type,
             typeCode: favorite.typeCode,
             title: favorite.title,
@@ -228,10 +233,21 @@ export function FavoriteDetailBody({ favorite }: { favorite: Favorite }) {
           },
         ];
 
+  const rows = keyDataItems(items);
+
   return (
     <div className="fav-prose-section">
       {favorite.description && favorite.description !== favorite.title && <p className="fav-prose">{favorite.description}</p>}
-      <AttachmentMetadataRows items={items} />
+      <div className="fav-attachments">
+        {rows.map(({ key, item }) =>
+          item.dataId ? (
+            <FavoriteDataItemView key={key} connection={connection} account={account} favoriteId={favorite.id} item={item} onOpenPhoto={openPhoto} />
+          ) : (
+            <FavoriteAttachmentFallbackRow key={key} item={item} />
+          ),
+        )}
+      </div>
+      {lightbox}
     </div>
   );
 }

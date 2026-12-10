@@ -14,6 +14,7 @@ import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { clearCardAvatars, closeCardAvatars, invalidateCardAvatar } from "./card-avatar-cache.ts";
 import { MediaInbox } from "./media-inbox.ts";
+import { FavoriteMediaStore } from "./favorites/favorite-media-store.ts";
 import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
@@ -48,6 +49,7 @@ export type Connection = {
   close: () => void;
   avatars: AvatarCache;
   incomingMedia: MediaInbox;
+  favoriteMedia: FavoriteMediaStore;
   momentMedia: MomentMediaCache;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
@@ -167,17 +169,22 @@ export async function connect(
   const attachmentDrafts = new AttachmentDrafts();
   const avatars = new AvatarCache(client, Date.now, () => !session.snapshot().opening, persistent);
   const incomingMedia = new MediaInbox(client, persistent);
+  const favoriteMedia = new FavoriteMediaStore(client);
   const momentMedia = new MomentMediaCache(client);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
+    favoriteMedia.clear(account);
     momentMedia.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
   });
   const recalls = new Map<string, MessageRecall>();
   const stopSettings = session.onAccountSettings((account) => incomingMedia.refreshAccount(account));
-  const stopMedia = session.onMediaReady((id) => incomingMedia.ready(id));
+  const stopMedia = session.onMediaReady((id) => {
+    incomingMedia.ready(id);
+    favoriteMedia.onMediaReady(id);
+  });
   const stopMediaInvalidation = session.onMediaInvalidated((account, messageId) => {
     incomingMedia.invalidateMessage(account, messageId);
     invalidateCardAvatar(client, account, messageId);
@@ -190,6 +197,7 @@ export async function connect(
   const stopSignOut = session.onSignedOut((account) => {
     attachmentDrafts.clear(account);
     incomingMedia.clear(account);
+    favoriteMedia.clear(account);
     momentMedia.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
@@ -269,6 +277,7 @@ export async function connect(
     async clearCache(account) {
       attachmentDrafts.clear(account);
       incomingMedia.clear(account);
+      favoriteMedia.clear(account);
       momentMedia.clear(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
@@ -293,6 +302,7 @@ export async function connect(
       stopSettings();
       stopMediaInvalidation();
       incomingMedia.close();
+      favoriteMedia.close();
       momentMedia.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
@@ -320,6 +330,7 @@ export async function connect(
     },
     avatars,
     incomingMedia,
+    favoriteMedia,
     momentMedia,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);

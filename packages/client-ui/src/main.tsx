@@ -960,6 +960,7 @@ function Chats({
       />
       {section === "favorites" ? (
         <FavoritesSidebar
+          connection={connection}
           state={state}
           account={account}
           simulator={simulator}

@@ -18,6 +18,7 @@ export const FAVORITES_CHAT_TIP_ID = "favorites.chatTip";
 export class FavoriteActionError extends Error {}
 export const NOTE_MAX_CHARS = 100_000;
 export const NOTE_LINE_MAX_CHARS = 10_000;
+export const NOTE_MEDIA_LIMIT = 30;
 export const TEXT_MAX_BYTES = 512 * 1024;
 export const TAG_MAX_CHARS = 28;
 
@@ -164,19 +165,54 @@ export function validateFavoriteTagName(
   return { ok: true, name };
 }
 
-/** Whether a `dataItem` is WeChat's internal `.htm` wrapper for a note. */
-export function isNoteHtmlDataItem(item: Pick<FavoriteDataItem, "type" | "format" | "title">): boolean {
+/** Whether a `dataItem` is WeChat's `.htm` note body wrapper (not a `.md` note or user-attached HTML file). */
+export function isNoteHtmlDataItem(item: Pick<FavoriteDataItem, "type" | "format" | "title"> & { htmlId?: string | null }): boolean {
   if (item.type !== "file") return false;
-  const format = item.format?.toLowerCase() ?? "";
+  const format = item.format?.trim().toLowerCase() ?? "";
+  if (item.htmlId != null) {
+    if (item.htmlId !== "WeNoteHtmlFile") return false;
+    return !format || format === ".htm" || format === "htm" || format === ".html" || format === "html";
+  }
   if (format === ".htm" || format === "htm" || format === ".html" || format === "html") return true;
-  const title = item.title?.toLowerCase() ?? "";
+  const title = item.title?.trim().toLowerCase() ?? "";
   return title.endsWith(".htm") || title.endsWith(".html");
 }
 
+/** Whether a `dataItem` is a Markdown note body (`WeNoteHtmlFile` with `.md` format). */
+export function isNoteMarkdownDataItem(item: Pick<FavoriteDataItem, "type" | "format" | "title"> & { htmlId?: string | null }): boolean {
+  if (item.type !== "file") return false;
+  if (item.htmlId != null && item.htmlId !== "WeNoteHtmlFile") return false;
+  const format = item.format?.trim().toLowerCase() ?? "";
+  if (format === ".md" || format === "md") return true;
+  const title = item.title?.trim().toLowerCase() ?? "";
+  return title.endsWith(".md");
+}
+
+/** Whether a `dataItem` is any internal note body wrapper (`.htm` or `.md`). */
+export function isNoteBodyDataItem(item: Pick<FavoriteDataItem, "type" | "format" | "title"> & { htmlId?: string | null }): boolean {
+  return isNoteHtmlDataItem(item) || isNoteMarkdownDataItem(item);
+}
+
+/** Locate the downloadable `WeNoteHtmlFile` HTML body item of a note, if present with a `dataId`. */
+export function findNoteHtmlBodyItem(favorite: Pick<Favorite, "type" | "dataItems">): FavoriteDataItem | null {
+  if (favorite.type !== "note") return null;
+  return favorite.dataItems.find((item) => Boolean(item.dataId) && isNoteHtmlDataItem(item)) ?? null;
+}
+
+/** Locate the first picture or video data item with a `dataId` suitable for a sidebar thumbnail. */
+export function findSidebarThumbnailItem(item: Pick<FavoriteSummary, "type" | "status">, detail?: Favorite | null): FavoriteDataItem | null {
+  if (item.status !== "complete" || !detail) return null;
+  if (item.type !== "image" && item.type !== "video" && item.type !== "sight" && item.type !== "note") return null;
+  return (
+    detail.dataItems.find(
+      (entry) => Boolean(entry.dataId) && !isNoteBodyDataItem(entry) && (entry.type === "image" || entry.type === "video" || entry.type === "sight"),
+    ) ?? null
+  );
+}
+
 /**
- * True when a note matches the plain-text shape supported by `PUT /favorites/{id}/note`:
- * complete note, no title/description/link/location, one `.htm` body item, at most one
- * text item, and no non-text attachments.
+ * True when a note matches the plain-text shape: complete note, no title/description/link/location,
+ * one `.htm` body item, at most one text item, and no non-text attachments.
  */
 export function isPlainTextNote(favorite: Pick<Favorite, "type" | "status" | "title" | "description" | "link" | "location" | "dataItems">): boolean {
   if (favorite.type !== "note" || favorite.status !== "complete") return false;
@@ -186,13 +222,51 @@ export function isPlainTextNote(favorite: Pick<Favorite, "type" | "status" | "ti
   for (const item of favorite.dataItems) {
     if (isNoteHtmlDataItem(item)) {
       bodyItems += 1;
-    } else if (item.type === "text") {
+    } else if (item.type === "text" && (item.htmlId == null || item.htmlId === "-1")) {
       textItems += 1;
     } else {
       return false;
     }
   }
   return bodyItems === 1 && textItems <= 1;
+}
+
+const EDITABLE_NOTE_MEDIA_TYPES = new Set<FavoriteDataType>(["image", "video", "file"]);
+
+/**
+ * True when a note matches `#1202`'s `FavoriteStoredNote::is_editable`:
+ * complete note, no root title/description/link/location, one `.htm` body item (not `.md`),
+ * at most one text abstract item, and zero unsupported attachments (pictures, videos and files
+ * with distinct `dataId`s are editable; voice, location, link, chat history, etc. stay read-only).
+ */
+export function isEditableNote(favorite: Pick<Favorite, "type" | "status" | "title" | "description" | "link" | "location" | "dataItems">): boolean {
+  if (favorite.type !== "note" || favorite.status !== "complete") return false;
+  if (favorite.title || favorite.description || favorite.link || favorite.location) return false;
+  let bodyItems = 0;
+  let bodyDataId: string | null = null;
+  let textItems = 0;
+  const mediaDataIds = new Set<string>();
+  for (const item of favorite.dataItems) {
+    if (isNoteMarkdownDataItem(item)) return false;
+    if (isNoteHtmlDataItem(item)) {
+      bodyItems += 1;
+      bodyDataId = item.dataId ?? null;
+      continue;
+    }
+    if (item.type === "text" && (item.htmlId == null || item.htmlId === "-1")) {
+      textItems += 1;
+      continue;
+    }
+    if (EDITABLE_NOTE_MEDIA_TYPES.has(item.type) && item.dataId && item.dataId.trim().length > 0) {
+      if (mediaDataIds.has(item.dataId)) return false;
+      mediaDataIds.add(item.dataId);
+      continue;
+    }
+    return false;
+  }
+  if (bodyItems !== 1 || textItems > 1) return false;
+  if (bodyDataId && mediaDataIds.has(bodyDataId)) return false;
+  return true;
 }
 
 /** Extract the plain-text body of a note from its text data items, falling back to description/title. */
@@ -205,9 +279,16 @@ export function noteBodyText(favorite: Pick<Favorite, "title" | "description" | 
   return favorite.description ?? favorite.title ?? "";
 }
 
-/** Non-text attachments carried by a mixed-media note (hiding WeChat's `.htm` wrapper). */
+/** Non-text attachments carried by a mixed-media note (hiding WeChat's note body wrapper). */
 export function noteVisibleAttachments(favorite: Pick<Favorite, "dataItems">): FavoriteDataItem[] {
-  return favorite.dataItems.filter((item) => item.type !== "text" && !isNoteHtmlDataItem(item));
+  return favorite.dataItems.filter((item) => item.type !== "text" && !isNoteBodyDataItem(item));
+}
+
+/** Editable stored attachments (image, video, file with `dataId`) in saved order. */
+export function noteEditableAttachments(favorite: Pick<Favorite, "dataItems">): (FavoriteDataItem & { dataId: string })[] {
+  return noteVisibleAttachments(favorite).filter(
+    (item): item is FavoriteDataItem & { dataId: string } => EDITABLE_NOTE_MEDIA_TYPES.has(item.type) && Boolean(item.dataId?.trim()),
+  );
 }
 
 function firstNonEmptyLine(text: string | null | undefined): string {
@@ -249,7 +330,7 @@ export function favoriteDisplayTitle(item: FavoriteSummary, detail?: Favorite | 
   if (detail?.location?.label?.trim()) return detail.location.label.trim();
   if (detail?.link?.title?.trim()) return detail.link.title.trim();
   if (detail?.link?.url?.trim()) return sharedLinkTarget(detail.link.url)?.host ?? detail.link.url.trim();
-  const firstAttachment = detail?.dataItems.find((entry) => !isNoteHtmlDataItem(entry) && entry.title?.trim());
+  const firstAttachment = detail?.dataItems.find((entry) => !isNoteBodyDataItem(entry) && entry.title?.trim());
   if (firstAttachment?.title?.trim()) return firstAttachment.title.trim();
   return favoriteTypeLabel(item.type);
 }
@@ -276,7 +357,7 @@ export function favoriteDisplaySubtitle(item: FavoriteSummary, detail?: Favorite
   }
   const desc = firstNonEmptyLine(item.description);
   if (desc && desc !== title) return desc;
-  const attachment = detail?.dataItems.find((entry) => !isNoteHtmlDataItem(entry) && entry.size != null && entry.size > 0);
+  const attachment = detail?.dataItems.find((entry) => !isNoteBodyDataItem(entry) && entry.size != null && entry.size > 0);
   if (attachment?.size != null) return fileSize(attachment.size);
   return "";
 }

@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type { FavoriteTag, FavoriteType } from "@agent-wechat/shared";
+import type { Connection } from "../connection.ts";
 import type { LocalHubStatus } from "../desktop.ts";
 import { t } from "../i18n.ts";
 import { router } from "../router.ts";
@@ -40,6 +41,7 @@ import {
   type FavoriteFilterId,
 } from "./favorites-helpers.ts";
 import { ConfirmFavoriteActionDialog, CreateTagDialog, RenameTagDialog } from "./favorite-tags-popover.tsx";
+import { FavoriteSidebarThumb } from "./favorite-sidebar-thumb.tsx";
 import type { FavoritesState } from "./use-favorites.ts";
 import "./favorites-sidebar.css";
 
@@ -150,6 +152,7 @@ function FavoritesFilterStrip({ selected, onChange }: { selected: FavoriteFilter
 
 /** Two-pane Favorites sidebar: header, search, type pills, collapsible tags, list and quota bar. */
 export function FavoritesSidebar({
+  connection,
   state,
   account,
   simulator,
@@ -160,6 +163,7 @@ export function FavoritesSidebar({
   localHubStatus,
   setFocusTroubleshoot,
 }: {
+  connection: Connection;
   state: SessionState;
   account: Account | undefined;
   simulator: boolean;
@@ -319,9 +323,7 @@ export function FavoritesSidebar({
                       router.push({ name: "favorite", ...here, favorite: String(item.id) });
                     }}
                   >
-                    <span className="fav-row-icon">
-                      <FavoriteTypeIcon type={item.type} size={15} />
-                    </span>
+                    <FavoriteSidebarThumb connection={connection} account={here.account} item={item} detail={detail} ensureDetail={favorites.ensureDetail} />
                     <span className="fav-row-copy">
                       <span className="fav-row-top">
                         <strong className="fav-row-title">{title}</strong>

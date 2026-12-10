@@ -6,6 +6,7 @@ import {
   type FavoriteAdd,
   type FavoriteChange,
   type FavoriteNoteChange,
+  type FavoriteNoteInput,
   type FavoriteSummary,
   type FavoriteTag,
   type FavoriteTagName,
@@ -69,9 +70,10 @@ export type FavoritesState = {
   setSearchQuery: (query: string) => void;
   loadMore: () => Promise<void>;
   retry: () => void;
+  ensureDetail: (favoriteId: number) => void;
   refreshItem: (favoriteId: number) => Promise<Favorite | null>;
-  addFavorite: (input: { text: string } | { note: { text: string } }, tagNames?: string[]) => Promise<{ result: FavoriteAdd; tagError: string | null }>;
-  editFavoriteNote: (favoriteId: number, text: string) => Promise<FavoriteNoteChange>;
+  addFavorite: (input: { text: string } | { note: FavoriteNoteInput }, tagNames?: string[]) => Promise<{ result: FavoriteAdd; tagError: string | null }>;
+  editFavoriteNote: (favoriteId: number, input: string | FavoriteNoteInput) => Promise<FavoriteNoteChange>;
   deleteFavorite: (favoriteId: number) => Promise<FavoriteChange>;
   updateItemTags: (favoriteId: number, change: { addTags?: FavoriteTagName[]; removeTags?: FavoriteTagName[] }) => Promise<FavoriteTagsChange>;
   renameTag: (tagId: number, name: string) => Promise<FavoriteChange>;
@@ -111,6 +113,7 @@ export function useFavorites({
   const loadedPagesRef = useRef(1);
   const tagsRequestRef = useRef(0);
   const detailRequestsRef = useRef(new DetailRequestTracker());
+  const lazyDetailsInflightRef = useRef(new Set<number>());
   const usageRef = useRef<FavoriteUsage | null>(null);
   usageRef.current = usage;
   const usageRetriedRef = useRef(false);
@@ -141,6 +144,7 @@ export function useFavorites({
     loadedPagesRef.current = 1;
     tagsRequestRef.current += 1;
     detailRequestsRef.current.reset();
+    lazyDetailsInflightRef.current.clear();
     usageRetriedRef.current = false;
     setItems([]);
     setNextCursor(null);
@@ -369,8 +373,28 @@ export function useFavorites({
     }
   }, [account, fetchList, fetchTags, fetchDetail]);
 
+  const ensureDetail = useCallback(
+    (favoriteId: number) => {
+      if (!account || !active) return;
+      if (detailsByIdRef.current[favoriteId] || lazyDetailsInflightRef.current.has(favoriteId)) return;
+      const generation = generationRef.current;
+      lazyDetailsInflightRef.current.add(favoriteId);
+      void session.client
+        .favorite(account, favoriteId)
+        .then((detail) => {
+          if (generation !== generationRef.current) return;
+          setDetailsById((current) => (current[detail.id] && current[detail.id].updatedAt >= detail.updatedAt ? current : { ...current, [detail.id]: detail }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          lazyDetailsInflightRef.current.delete(favoriteId);
+        });
+    },
+    [account, active, session.client],
+  );
+
   const addFavorite = useCallback(
-    async (input: { text: string } | { note: { text: string } }, tagNames?: string[]) => {
+    async (input: { text: string } | { note: FavoriteNoteInput }, tagNames?: string[]) => {
       if (!account) throw new NativeApiError(409, "auth_required");
       setNotice(null);
       const generation = generationRef.current;
@@ -423,14 +447,15 @@ export function useFavorites({
   );
 
   const editFavoriteNote = useCallback(
-    async (favoriteId: number, text: string) => {
+    async (favoriteId: number, input: string | FavoriteNoteInput) => {
       if (!account) throw new NativeApiError(409, "auth_required");
       setNotice(null);
       const generation = generationRef.current;
       try {
-        const result = await session.client.editFavoriteNote(account, favoriteId, text);
+        const result = await session.client.editFavoriteNote(account, favoriteId, input);
         if (generation === generationRef.current) {
           if (result.outcome === "applied") {
+            connection.favoriteMedia.invalidateFavorite(account, favoriteId);
             await Promise.all([fetchDetail(account, generation, favoriteId, true), fetchList(account, generation, filterRef.current, tagRef.current, true)]);
           } else if (result.outcome === "conflict_copy") {
             await Promise.all([fetchList(account, generation, filterRef.current, tagRef.current, true), fetchTags(account, generation)]);
@@ -444,7 +469,7 @@ export function useFavorites({
         throw err;
       }
     },
-    [account, session.client, fetchDetail, fetchList, fetchTags],
+    [account, connection.favoriteMedia, session.client, fetchDetail, fetchList, fetchTags],
   );
 
   const deleteFavorite = useCallback(
@@ -453,6 +478,7 @@ export function useFavorites({
       const generation = generationRef.current;
       const result = await session.client.deleteFavorite(account, favoriteId);
       if (result.outcome === "applied" && generation === generationRef.current) {
+        connection.favoriteMedia.invalidateFavorite(account, favoriteId);
         setItems((current) => current.filter((item) => item.id !== favoriteId));
         setDetailsById((current) => {
           const next = { ...current };
@@ -464,7 +490,7 @@ export function useFavorites({
       }
       return result;
     },
-    [account, session.client, fetchTags, fetchList],
+    [account, connection.favoriteMedia, session.client, fetchTags, fetchList],
   );
 
   const updateItemTags = useCallback(
@@ -546,6 +572,7 @@ export function useFavorites({
     setSearchQuery,
     loadMore,
     retry,
+    ensureDetail,
     refreshItem,
     addFavorite,
     editFavoriteNote,

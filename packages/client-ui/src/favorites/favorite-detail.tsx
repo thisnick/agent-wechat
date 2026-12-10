@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, Pencil, Share2, Trash2, X } from "lucide-react";
+import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { InfoPopover } from "../info-popover.tsx";
 import { useMomentComposer } from "../moments/moment-composer-context.tsx";
@@ -9,21 +10,24 @@ import { readableError } from "../session.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
 import { FavoriteDetailBody } from "./favorite-detail-body.tsx";
 import { FavoriteNoteEditor } from "./favorite-note-editor.tsx";
-import {
-  FavoriteActionError,
-  favoriteCopyText,
-  favoriteDisplayTitle,
-  favoriteTypeLabel,
-  formatFavoriteFullDate,
-  isPlainTextNote,
-} from "./favorites-helpers.ts";
+import { FavoriteActionError, favoriteCopyText, favoriteDisplayTitle, favoriteTypeLabel, formatFavoriteFullDate, isEditableNote } from "./favorites-helpers.ts";
 import { FavoriteTypeIcon } from "./favorites-sidebar.tsx";
 import { AddTagPopover, ConfirmFavoriteActionDialog } from "./favorite-tags-popover.tsx";
 import type { FavoritesState } from "./use-favorites.ts";
 import "./favorite-detail.css";
 
 /** Editorial detail pane for one saved favorite item (`favorite` route). */
-export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server: string; account: string }; favoriteId: number; favorites: FavoritesState }) {
+export function FavoriteDetail({
+  connection,
+  here,
+  favoriteId,
+  favorites,
+}: {
+  connection: Connection;
+  here: { server: string; account: string };
+  favoriteId: number;
+  favorites: FavoritesState;
+}) {
   const detail = favorites.activeDetail;
   const summary = favorites.items.find((item) => item.id === favoriteId);
   const momentComposer = useMomentComposer();
@@ -37,6 +41,7 @@ export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server
     return (
       <FavoriteNoteEditor
         key={detail.id}
+        connection={connection}
         here={here}
         favorite={detail}
         favorites={favorites}
@@ -56,7 +61,7 @@ export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server
   const activeItem = detail ?? summary ?? null;
   const copyText = detail ? favoriteCopyText(detail) : "";
   const savedDate = formatFavoriteFullDate(detail?.createdAt ?? detail?.updatedAt ?? summary?.createdAt ?? summary?.updatedAt ?? null);
-  const canEditNote = detail != null && isPlainTextNote(detail);
+  const canEditNote = detail != null && isEditableNote(detail);
   const readOnlyNote = detail?.type === "note" && detail.status === "complete" && !canEditNote;
   const momentPrefill = detail && momentComposer ? prefillFromFavorite(detail) : null;
 
@@ -230,7 +235,7 @@ export function FavoriteDetail({ here, favoriteId, favorites }: { here: { server
               </p>
             )}
 
-            <FavoriteDetailBody favorite={detail} />
+            <FavoriteDetailBody connection={connection} account={here.account} favorite={detail} />
           </article>
         ) : null}
       </div>

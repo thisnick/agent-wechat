@@ -26,7 +26,7 @@ export function FavoritesWorkspace({
   if (view.name === "favorite-new") {
     return (
       <main className="workspace fav-workspace">
-        <FavoriteCreate here={here} favorites={favorites} />
+        <FavoriteCreate connection={connection} here={here} favorites={favorites} />
       </main>
     );
   }
@@ -35,7 +35,7 @@ export function FavoritesWorkspace({
   if (view.name === "favorite" && parsedId != null) {
     return (
       <main className="workspace fav-workspace">
-        <FavoriteDetail key={parsedId} here={here} favoriteId={parsedId} favorites={favorites} />
+        <FavoriteDetail key={parsedId} connection={connection} here={here} favoriteId={parsedId} favorites={favorites} />
       </main>
     );
   }

@@ -147,6 +147,153 @@
   background: #a74b1a;
 }
 
+.fav-note-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.fav-note-att-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fav-note-att-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fav-note-att-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.fav-note-att-add:hover:not(:disabled) {
+  background: #f1f1f3;
+}
+
+.fav-note-att-count {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fav-note-att-error {
+  margin: 0;
+  font-size: 12px;
+  color: #b43c2c;
+}
+
+.fav-note-att-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fav-note-att-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.fav-note-att-thumb {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #ececef;
+  flex-shrink: 0;
+}
+
+.fav-note-att-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.fav-note-att-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: #5c5b61;
+  flex-shrink: 0;
+}
+
+.fav-note-att-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fav-note-att-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: #6b6a70;
+  flex-shrink: 0;
+}
+
+.fav-note-att-remove:hover:not(:disabled) {
+  background: #efeff1;
+  color: #a93222;
+}
+
+.dark .fav-note-att-add:hover:not(:disabled) {
+  background: #353537;
+}
+
+.dark .fav-note-att-thumb {
+  background: #343436;
+}
+
+.dark .fav-note-att-icon {
+  color: #b4b3b8;
+}
+
+.dark .fav-note-att-remove:hover:not(:disabled) {
+  background: #3e2623;
+  color: #f2b4aa;
+}
+
+.dark .fav-note-att-error {
+  color: #f09c8e;
+}
+
 .dark .fav-edit-tag-pill {
   background: #343436;
   color: #d6d5da;
