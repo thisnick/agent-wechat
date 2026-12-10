@@ -412,6 +412,7 @@ export const favoritesScenes = [
   {
     name: "favorites-article-reader",
     route: "favorite",
+    coveredBy: "article-reader",
     description: "Official Account article saved in Favorites opens in the shared Article Reader dialog with images, Copy link, and Open original.",
     viewports: ["desktop", "narrow"],
     setup: favoritesMediaWorld,

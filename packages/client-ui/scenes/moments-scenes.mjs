@@ -483,6 +483,7 @@ export const momentsScenes = [
   {
     name: "moments-viewer-landscape-video",
     route: "moments",
+    coveredBy: "moments-viewer-portrait-video",
     description:
       "Phone-width full-screen viewer playing a single landscape Moments video: centered, clear of the header, with Download and Full screen and no filmstrip or arrows.",
     viewports: ["narrow"],
