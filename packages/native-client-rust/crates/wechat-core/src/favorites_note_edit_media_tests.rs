@@ -1063,7 +1063,10 @@ fn a_rebuilt_conflict_copy_describes_new_media_by_the_retry_file() {
     // the uploaded file, not the stored XML.
     let stored = parse_favorite_note(&stored_note(2, OTHER_DEVICE, &stored_media_items())).unwrap();
     let mut media = stored.media[0].clone();
-    assert_eq!((media.title.as_str(), media.desc.as_str()), ("pic.jpg", "3.99KB"));
+    assert_eq!(
+        (media.title.as_str(), media.desc.as_str()),
+        ("pic.jpg", "3.99KB")
+    );
     super::conflict::describe_rebuilt_media(&mut media, "original.png", "png", 0);
     assert_eq!(
         (
