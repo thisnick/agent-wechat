@@ -322,7 +322,7 @@ impl Core {
                 let post = core.profile_reader_owned(&a)?.moment(id)?;
                 // Only the comments are read, so the share card and the
                 // offered media files are not needed.
-                Ok(post.map(|post| moments_view::moment(&post, None, None, own.as_deref())))
+                Ok(post.map(|post| moments_view::moment(&post, None, None, None, own.as_deref())))
             })
             .await?
             .and_then(|moment| moment.comments.into_iter().find(|c| c.id == comment_id));

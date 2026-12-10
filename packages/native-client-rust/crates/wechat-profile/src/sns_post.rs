@@ -32,10 +32,10 @@ pub const MOMENT_CONTENT_LINK: u32 = 3;
 /// `ContentObject` type of a video post.
 pub const MOMENT_CONTENT_VIDEO: u32 = 15;
 /// `ContentObject` type of a shared Channels post.
-const MOMENT_CONTENT_CHANNELS: u32 = 28;
+pub const MOMENT_CONTENT_CHANNELS: u32 = 28;
 /// `ContentObject` type of a shared long Channels video, shown like a
 /// Channels post.
-const MOMENT_CONTENT_CHANNELS_MEGA_VIDEO: u32 = 36;
+pub const MOMENT_CONTENT_CHANNELS_MEGA_VIDEO: u32 = 36;
 
 /// One photo or video of a stored post (`<media>`).
 #[derive(Clone, Default, PartialEq)]

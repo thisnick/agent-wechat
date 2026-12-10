@@ -867,6 +867,7 @@ response Moment.share.audioUrl | string, nullable | A song's audio address, http
 response Moment.share.coverUrl | string, nullable | A cover image address given by the card itself, http or https. Photos stored with the post are served by the media route instead.
 response Moment.share.itemId | string, nullable | The shared item's ID: a Ting item or category ID, or a Channels live stream ID.
 response Moment.share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note | What is shared.
+response Moment.share.liveStatus | string, nullable, values live|ended|unknown | Live-stream status carried on a Channels live share card, when stored.
 response Moment.share.lowAudioUrl | string, nullable | A song's low-bandwidth audio address, http or https.
 response Moment.share.source | string, required, nullable | The account or Channels author it comes from, when given.
 response Moment.share.subtitle | string, nullable | A second line: a song's singer, or the shared item's description.
@@ -978,6 +979,7 @@ response MomentPage.items[].share.audioUrl | string, nullable | A song's audio a
 response MomentPage.items[].share.coverUrl | string, nullable | A cover image address given by the card itself, http or https. Photos stored with the post are served by the media route instead.
 response MomentPage.items[].share.itemId | string, nullable | The shared item's ID: a Ting item or category ID, or a Channels live stream ID.
 response MomentPage.items[].share.kind | string, required, values link|article|channels|music|ting_listen|ting_category|channels_live|mini_program|lite_app|note | What is shared.
+response MomentPage.items[].share.liveStatus | string, nullable, values live|ended|unknown | Live-stream status carried on a Channels live share card, when stored.
 response MomentPage.items[].share.lowAudioUrl | string, nullable | A song's low-bandwidth audio address, http or https.
 response MomentPage.items[].share.source | string, required, nullable | The account or Channels author it comes from, when given.
 response MomentPage.items[].share.subtitle | string, nullable | A second line: a song's singer, or the shared item's description.

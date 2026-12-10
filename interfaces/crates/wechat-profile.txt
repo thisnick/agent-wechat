@@ -17,6 +17,8 @@ const wechat_profile::MOMENT_ACTION_LIKE | u32 | `SnsAction.Type` of a like.
 const wechat_profile::MOMENT_ACTION_MENTION | u32 | `SnsAction.Type` of a mention.
 const wechat_profile::MOMENT_COMMENT_FLAG_MUTED | u32 | `SnsAction.CommentFlag` bit: the post's notices are muted. Such a notice is stored read, and the post is listed in `SnsIgnoredDataItem`.
 const wechat_profile::MOMENT_COMMENT_FLAG_RELATED | u32 | `SnsAction.CommentFlag` bit: the action concerns this account.
+const wechat_profile::MOMENT_CONTENT_CHANNELS | u32 | `ContentObject` type of a shared Channels post.
+const wechat_profile::MOMENT_CONTENT_CHANNELS_MEGA_VIDEO | u32 | `ContentObject` type of a shared long Channels video, shown like a Channels post.
 const wechat_profile::MOMENT_CONTENT_LINK | u32 | `ContentObject` type of a shared web page.
 const wechat_profile::MOMENT_CONTENT_PHOTOS | u32 | `ContentObject` type of a photo post.
 const wechat_profile::MOMENT_CONTENT_TEXT | u32 | `ContentObject` type of a text post.
@@ -413,11 +415,19 @@ field wechat_profile::MomentCard::audio_url | alloc::string::String | A song's a
 field wechat_profile::MomentCard::cover_url | alloc::string::String | A cover image address given by the card itself (never a post media address).
 field wechat_profile::MomentCard::item_id | alloc::string::String | The item's ID: a Ting item or category ID, or a Channels live ID.
 field wechat_profile::MomentCard::kind | wechat_profile::sns::post_cards::MomentCardKind | What is shared.
+field wechat_profile::MomentCard::live_status | alloc::string::String | A Channels live stream's status (`<liveStatus>`), such as `"1"` (live) or `"2"` (ended).
 field wechat_profile::MomentCard::low_audio_url | alloc::string::String | A song's low-bandwidth audio address.
 field wechat_profile::MomentCard::source | alloc::string::String | Who it comes from: the posting app's name, a live stream's Channels author or a note's author.
 field wechat_profile::MomentCard::subtitle | alloc::string::String | Second line: a song's singer, or the shared item's description.
 field wechat_profile::MomentCard::title | alloc::string::String | Title: the shared item's title, or a live stream's text.
 field wechat_profile::MomentCard::url | alloc::string::String | The page address (`<contentUrl>`), for a song, Mini Program or LiteApp.
+field wechat_profile::MomentChannelsPost::cover_url | alloc::string::String | Cover image address (`coverUrl`, else `thumbUrl`), empty when absent. Callers decide which addresses they accept.
+field wechat_profile::MomentChannelsPost::duration_seconds | u32 | Video length in seconds (`videoPlayDuration`), or 0 when absent or not positive.
+field wechat_profile::MomentChannelsPost::height | u32 | Height in pixels, or 0 when absent or not positive.
+field wechat_profile::MomentChannelsPost::video | core::option::Option<wechat_profile::sns::post_channels::MomentChannelsVideo> | The post's single retrievable video, when `<finderFeed>` matches the single-video shape (`feedType` 4, `mediaCount` 1, `mediaType` 4) with valid `objectId` and `objectNonceId`.
+field wechat_profile::MomentChannelsPost::width | u32 | Width in pixels, or 0 when absent or not positive.
+field wechat_profile::MomentChannelsVideo::object_id | u64 | Canonical nonzero Channels object ID (`objectId`).
+field wechat_profile::MomentChannelsVideo::object_nonce_id | alloc::string::String | Channels object nonce (`objectNonceId`).
 field wechat_profile::MomentCommentEmoji::data | wechat_profile::sns::model::MomentEmojiData | Download details (`<sns_emoji_data>`).
 field wechat_profile::MomentCommentEmoji::desc | alloc::string::String | Description.
 field wechat_profile::MomentCommentEmoji::expired_time | u32 | Expiry time.
@@ -954,6 +964,7 @@ fn wechat_profile::MmkvRecords::raw_value | fn(&self, name: &str) -> core::optio
 fn wechat_profile::MmkvRecords::string_value | fn(&self, name: &str) -> wechat_profile::Result<core::option::Option<zeroize::Zeroizing<alloc::vec::Vec<u8>>>> | MISSING DOC
 fn wechat_profile::MomentCard::parse | fn(content: &str) -> wechat_profile::Result<core::option::Option<Self>> | Read the card of a stored `<SnsDataItem>` (or a bare `<TimelineObject>`): `None` when its type carries no card read here, or the card's identifying field is empty.
 fn wechat_profile::MomentCardKind::of_content_type | fn(content_type: u32) -> core::option::Option<Self> | The card a post of this `ContentObject` type carries, or `None` for a type with no card read here.
+fn wechat_profile::MomentChannelsPost::parse | fn(content: &str) -> wechat_profile::Result<core::option::Option<Self>> | Read the Channels media metadata of a stored `<SnsDataItem>` (or a bare `<TimelineObject>`): `None` when its `ContentObject` type is not a Channels post (28 or 36), or when it holds no cover, dimensions, duration or retrievable video.
 fn wechat_profile::MomentMedia::enc_key | fn(&self) -> core::option::Option<u64> | The `<enc key>` that decrypts the download, when `<enc>` says to use it.
 fn wechat_profile::MomentMedia::is_video | fn(&self) -> bool | Whether this item is a video.
 fn wechat_profile::MomentMediaVariant::kind | fn(self) -> u32 | The kind number in the cache file name.
@@ -1002,6 +1013,7 @@ fn wechat_profile::ProfileReader::messages_by_server_id | fn(&self, chat: &str, 
 fn wechat_profile::ProfileReader::moment | fn(&self, tid: u64) -> wechat_profile::Result<core::option::Option<wechat_profile::sns::post::MomentPost>> | One stored post by ID, or `None` when it is not stored or unreadable.
 fn wechat_profile::ProfileReader::moment_break_flag | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, tid: u64) -> wechat_profile::Result<core::option::Option<i64>> | The break flag of one post's row in the feed or an album, as [`MomentRow::break_flag`] reads it, or `None` when the post is not listed there.
 fn wechat_profile::ProfileReader::moment_cards | fn(&self, tids: &[u64]) -> wechat_profile::Result<alloc::vec::Vec<(u64, wechat_profile::sns::post_cards::MomentCard)>> | The share cards of these stored posts (at most [`MAX_MOMENT_ROWS`]), as [`MomentCard::parse`] reads them, paired with their post IDs. Posts that are not stored, are unreadable or have no card are left out.
+fn wechat_profile::ProfileReader::moment_channels_posts | fn(&self, tids: &[u64]) -> wechat_profile::Result<alloc::vec::Vec<(u64, wechat_profile::sns::post_channels::MomentChannelsPost)>> | The Channels media and playback metadata of these stored posts (at most [`MAX_MOMENT_ROWS`]), as [`MomentChannelsPost::parse`] reads them, paired with their post IDs. Posts that are not stored, are unreadable or have no Channels metadata are left out.
 fn wechat_profile::ProfileReader::moment_content | fn(&self, tid: u64) -> wechat_profile::Result<core::option::Option<alloc::string::String>> | One stored post's `SnsTimeLine.content` as stored, or `None` when it is not stored. [`stage_moment_edit`](crate::stage_moment_edit) reads it.
 fn wechat_profile::ProfileReader::moment_listed | fn(&self, tid: u64) -> wechat_profile::Result<bool> | Whether the post is listed in the feed or in any album (`SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`), the tables the official client reads its lists through. A post read only by ID (CGI 210) is stored without such a row, so not being listed alone does not mean a post was deleted.
 fn wechat_profile::ProfileReader::moment_media | fn(&self, post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one cached media file of a stored post: a photo's `.dat` is decrypted with the account's image key. [`ProfileError::NotCached`] when it is not cached.
@@ -1266,6 +1278,8 @@ impl core::clone::Clone for wechat_profile::MomentActionGroupInput | impl | -
 impl core::clone::Clone for wechat_profile::MomentActionInput | impl | -
 impl core::clone::Clone for wechat_profile::MomentCard | impl | -
 impl core::clone::Clone for wechat_profile::MomentCardKind | impl | -
+impl core::clone::Clone for wechat_profile::MomentChannelsPost | impl | -
+impl core::clone::Clone for wechat_profile::MomentChannelsVideo | impl | -
 impl core::clone::Clone for wechat_profile::MomentCommentEmoji | impl | -
 impl core::clone::Clone for wechat_profile::MomentCommentImage | impl | -
 impl core::clone::Clone for wechat_profile::MomentEdit | impl | -
@@ -1387,6 +1401,8 @@ impl core::cmp::Eq for wechat_profile::ImageQuality | impl | -
 impl core::cmp::Eq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCard | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCardKind | impl | -
+impl core::cmp::Eq for wechat_profile::MomentChannelsPost | impl | -
+impl core::cmp::Eq for wechat_profile::MomentChannelsVideo | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCommentEmoji | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCommentImage | impl | -
 impl core::cmp::Eq for wechat_profile::MomentEdit | impl | -
@@ -1470,6 +1486,8 @@ impl core::cmp::PartialEq for wechat_profile::ImageQuality | impl | -
 impl core::cmp::PartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCard | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCardKind | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentChannelsPost | impl | -
+impl core::cmp::PartialEq for wechat_profile::MomentChannelsVideo | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCommentEmoji | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCommentImage | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentEdit | impl | -
@@ -1533,6 +1551,7 @@ impl core::default::Default for wechat_profile::ListQuery | impl | -
 impl core::default::Default for wechat_profile::MessageQuery | impl | -
 impl core::default::Default for wechat_profile::MomentActionGroupInput | impl | -
 impl core::default::Default for wechat_profile::MomentActionInput | impl | -
+impl core::default::Default for wechat_profile::MomentChannelsPost | impl | -
 impl core::default::Default for wechat_profile::MomentCommentEmoji | impl | -
 impl core::default::Default for wechat_profile::MomentCommentImage | impl | -
 impl core::default::Default for wechat_profile::MomentEmojiData | impl | -
@@ -1643,6 +1662,8 @@ impl core::fmt::Debug for wechat_profile::MessageSessionProjection | impl | -
 impl core::fmt::Debug for wechat_profile::MmkvPublication | impl | -
 impl core::fmt::Debug for wechat_profile::MomentCard | impl | -
 impl core::fmt::Debug for wechat_profile::MomentCardKind | impl | -
+impl core::fmt::Debug for wechat_profile::MomentChannelsPost | impl | -
+impl core::fmt::Debug for wechat_profile::MomentChannelsVideo | impl | -
 impl core::fmt::Debug for wechat_profile::MomentMediaFiles | impl | -
 impl core::fmt::Debug for wechat_profile::MomentMediaVariant | impl | -
 impl core::fmt::Debug for wechat_profile::MomentNoticesRead | impl | -
@@ -1765,6 +1786,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::ImageQuality | impl |
 impl core::marker::StructuralPartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCard | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCardKind | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentChannelsPost | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MomentChannelsVideo | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCommentEmoji | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCommentImage | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentEdit | impl | -
@@ -2000,6 +2023,8 @@ struct wechat_profile::MmkvRecords | struct { private fields } | Decoded v4 reco
 struct wechat_profile::MomentActionGroupInput | struct { public fields } | One notice (`micromsg.SnsActionGroup`) as the server sends it.
 struct wechat_profile::MomentActionInput | struct { public fields } | One action of a notice (`micromsg.SnsAction`), the fields the official notice row reads. The caller copies them from its protocol decoder.
 struct wechat_profile::MomentCard | #[non_exhaustive] struct { public fields } | A stored post's share card. Text fields are as stored, empty when the post has none.
+struct wechat_profile::MomentChannelsPost | #[non_exhaustive] struct { public fields } | Media and playback metadata of a stored Channels Moments post (types 28 and 36). `Debug` output leaves out the cover address and video identifiers.
+struct wechat_profile::MomentChannelsVideo | #[non_exhaustive] struct { public fields } | Retrievable single-video identifiers of a stored Channels Moments post (`<finderFeed>`). `Debug` output leaves out the identifiers.
 struct wechat_profile::MomentCommentEmoji | struct { public fields } | A sticker in a stored comment (`<emojiinfo>`).
 struct wechat_profile::MomentCommentImage | struct { public fields } | A photo in a comment, as both the server and `<imageinfo>` carry it.
 struct wechat_profile::MomentEmojiData | struct { public fields } | A comment sticker's download details (`<sns_emoji_data>`).

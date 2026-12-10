@@ -5,6 +5,7 @@
 //! serializer's child order and empty-element rules), not produced by our
 //! writer. Values are synthetic.
 use super::*;
+use crate::{initialize_profile, ProfileReader, ReadOptions, WriteOptions};
 
 fn stored(content: &str) -> String {
     stored_with(content, "")
@@ -77,6 +78,7 @@ fn a_live_stream_sent_as_finder_live_keeps_that_form() {
     );
     assert_eq!(card.item_id, "14539281726354910283");
     assert_eq!(card.cover_url, "https://finder.invalid/cover.jpg");
+    assert_eq!(card.live_status, "1");
     assert!(MomentPost::parse(&row).unwrap().finder_feed.is_none());
 }
 
@@ -342,5 +344,238 @@ fn a_finder_feed_does_not_make_other_types_channels_posts() {
         let post = MomentPost::parse(&row).unwrap();
         assert_eq!(post.content_type, content_type);
         assert!(post.finder_feed.is_none(), "{content_type}");
+        assert_eq!(
+            MomentChannelsPost::parse(&row).unwrap(),
+            None,
+            "{content_type}"
+        );
     }
+}
+
+/// Independently hand-written `<SnsDataItem>` XML (not produced by
+/// `stage_moment`) shaped like a stored type-28 single-video Channels post.
+const HAND_WRITTEN_CHANNELS_VIDEO: &str = concat!(
+    "<SnsDataItem><TimelineObject><id>14200000000000000901</id><username>wxid_friend</username>",
+    "<createTime>1790000100</createTime><contentDesc>watch this</contentDesc><ContentObject>",
+    "<type>28</type><contentSubStyle>0</contentSubStyle><mediaList/><finderFeed>",
+    "<objectId>18446744073709551000</objectId>",
+    "<objectNonceId>12345678901234567890_0_38_12_4_secret-token</objectNonceId>",
+    "<feedType>4</feedType><nickname>Studio</nickname><desc>Harbor dusk</desc><mediaCount>1</mediaCount>",
+    "<mediaList><media><mediaType>4</mediaType><thumbUrl>https://finder.invalid/secret-thumb.jpg</thumbUrl>",
+    "<width>1080</width><height>1920</height><coverUrl>https://finder.invalid/secret-cover.jpg</coverUrl>",
+    "<videoPlayDuration>96</videoPlayDuration></media></mediaList></finderFeed>",
+    "</ContentObject></TimelineObject><LocalExtraInfo/></SnsDataItem>",
+);
+
+#[test]
+fn moment_channels_post_parses_single_video_and_redacts_debug() {
+    let parsed = MomentChannelsPost::parse(HAND_WRITTEN_CHANNELS_VIDEO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.cover_url, "https://finder.invalid/secret-cover.jpg");
+    assert_eq!((parsed.width, parsed.height), (1080, 1920));
+    assert_eq!(parsed.duration_seconds, 96);
+    let video = parsed.video.as_ref().unwrap();
+    assert_eq!(video.object_id, 18_446_744_073_709_551_000);
+    assert_eq!(
+        video.object_nonce_id,
+        "12345678901234567890_0_38_12_4_secret-token"
+    );
+
+    let printed = format!("{parsed:?}");
+    assert!(!printed.contains("secret-cover"), "{printed}");
+    assert!(!printed.contains("secret-token"), "{printed}");
+    assert!(!printed.contains("18446744073709551000"), "{printed}");
+    assert!(printed.contains("[redacted]"), "{printed}");
+    assert!(
+        printed.contains("MomentChannelsVideo(<redacted>)"),
+        "{printed}"
+    );
+
+    // Falls back to `<thumbUrl>` when `<coverUrl>` is absent or blank.
+    let without_cover = HAND_WRITTEN_CHANNELS_VIDEO.replace(
+        "<coverUrl>https://finder.invalid/secret-cover.jpg</coverUrl>",
+        "<coverUrl>   </coverUrl>",
+    );
+    let fallback = MomentChannelsPost::parse(&without_cover).unwrap().unwrap();
+    assert_eq!(
+        fallback.cover_url,
+        "https://finder.invalid/secret-thumb.jpg"
+    );
+    assert_eq!(fallback.duration_seconds, 96);
+    assert!(fallback.video.is_some());
+}
+
+#[test]
+fn moment_channels_post_rejects_non_playable_shapes_while_keeping_cover_and_duration() {
+    let long_nonce = format!("12345_{}", "x".repeat(260));
+    let two_media = concat!(
+        "<media><mediaType>4</mediaType><width>1080</width><height>1920</height>",
+        "<coverUrl>https://finder.invalid/secret-cover.jpg</coverUrl>",
+        "<videoPlayDuration>96</videoPlayDuration></media>",
+        "<media><mediaType>4</mediaType><coverUrl>https://finder.invalid/second.jpg</coverUrl></media>",
+    );
+    let original_media = concat!(
+        "<media><mediaType>4</mediaType><thumbUrl>https://finder.invalid/secret-thumb.jpg</thumbUrl>",
+        "<width>1080</width><height>1920</height><coverUrl>https://finder.invalid/secret-cover.jpg</coverUrl>",
+        "<videoPlayDuration>96</videoPlayDuration></media>",
+    );
+    let cases = [
+        HAND_WRITTEN_CHANNELS_VIDEO.replace("<feedType>4</feedType>", "<feedType>2</feedType>"),
+        HAND_WRITTEN_CHANNELS_VIDEO
+            .replace("<mediaCount>1</mediaCount>", "<mediaCount>2</mediaCount>"),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace("<mediaType>4</mediaType>", "<mediaType>2</mediaType>"),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace(original_media, two_media),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace("18446744073709551000", "0"),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace("18446744073709551000", "018446744073709551000"),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace("12345678901234567890_", "abc_"),
+        HAND_WRITTEN_CHANNELS_VIDEO
+            .replace("12345678901234567890_0_38_12_4_secret-token", &long_nonce),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace(
+            "12345678901234567890_0_38_12_4_secret-token",
+            "12345_bad&#x7f;nonce",
+        ),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace(
+            "12345678901234567890_0_38_12_4_secret-token",
+            "12345_bad\u{0085}nonce",
+        ),
+        HAND_WRITTEN_CHANNELS_VIDEO.replace(
+            "12345678901234567890_0_38_12_4_secret-token",
+            "999999999999999999999_0",
+        ),
+    ];
+    for xml in cases {
+        let parsed = MomentChannelsPost::parse(&xml).unwrap().unwrap();
+        assert!(parsed.video.is_none(), "{xml}");
+        assert_eq!(parsed.cover_url, "https://finder.invalid/secret-cover.jpg");
+        assert_eq!((parsed.width, parsed.height), (1080, 1920));
+        assert_eq!(parsed.duration_seconds, 96);
+    }
+
+    // Ambiguous duplicate `<finderFeed>` is never playable.
+    let duplicated = HAND_WRITTEN_CHANNELS_VIDEO.replace(
+        "</finderFeed>",
+        "</finderFeed><finderFeed><objectId>9</objectId></finderFeed>",
+    );
+    let parsed = MomentChannelsPost::parse(&duplicated).unwrap().unwrap();
+    assert!(parsed.video.is_none());
+
+    // Non-Channels type with `<finderFeed>` is ignored.
+    let other_type = HAND_WRITTEN_CHANNELS_VIDEO.replace("<type>28</type>", "<type>3</type>");
+    assert_eq!(MomentChannelsPost::parse(&other_type).unwrap(), None);
+}
+
+#[test]
+fn moment_channels_post_extracts_type_36_mega_video_cover_and_duration() {
+    let mega_xml = concat!(
+        "<SnsDataItem><TimelineObject><id>14200000000000000902</id><username>wxid_friend</username>",
+        "<createTime>1790000200</createTime><ContentObject><type>36</type><contentSubStyle>0</contentSubStyle>",
+        "<mediaList/><finderFeed><objectId>14200000000000000888</objectId><nickname>Publisher</nickname>",
+        "<desc>Long film</desc><mediaList/></finderFeed><finderMegaVideo>",
+        "<objectId>14200000000000000889</objectId><mediaList><media>",
+        "<thumbUrl>https://finder.invalid/mega-thumb.jpg</thumbUrl>",
+        "<width>1920</width><height>1080</height><videoPlayDuration>3600</videoPlayDuration>",
+        "</media></mediaList></finderMegaVideo></ContentObject></TimelineObject>",
+        "<LocalExtraInfo/></SnsDataItem>",
+    );
+    let parsed = MomentChannelsPost::parse(mega_xml).unwrap().unwrap();
+    assert_eq!(parsed.cover_url, "https://finder.invalid/mega-thumb.jpg");
+    assert_eq!((parsed.width, parsed.height), (1920, 1080));
+    assert_eq!(parsed.duration_seconds, 3600);
+    assert!(parsed.video.is_none());
+
+    // Prefer `<coverUrl>` over `<thumbUrl>` on `<finderMegaVideo>` too.
+    let with_cover = mega_xml.replace(
+        "<thumbUrl>https://finder.invalid/mega-thumb.jpg</thumbUrl>",
+        "<coverUrl>https://finder.invalid/mega-cover.jpg</coverUrl><thumbUrl>https://finder.invalid/mega-thumb.jpg</thumbUrl>",
+    );
+    let parsed = MomentChannelsPost::parse(&with_cover).unwrap().unwrap();
+    assert_eq!(parsed.cover_url, "https://finder.invalid/mega-cover.jpg");
+}
+
+#[test]
+fn finder_live_status_is_read_into_moment_card() {
+    let ended_xml = concat!(
+        "<SnsDataItem><TimelineObject><id>14200000000000000903</id><username>wxid_friend</username>",
+        "<createTime>1790000300</createTime><ContentObject><type>34</type><mediaList/><finderLive>",
+        "<finderLiveID>14539281726354910284</finderLiveID><nickname>Host</nickname>",
+        "<desc>Recap stream</desc><liveStatus>2</liveStatus>",
+        "<media><width>720</width><height>1280</height></media></finderLive>",
+        "</ContentObject></TimelineObject><LocalExtraInfo/></SnsDataItem>",
+    );
+    let ended = MomentCard::parse(ended_xml).unwrap().unwrap();
+    assert_eq!(ended.kind, MomentCardKind::ChannelsLive);
+    assert_eq!(ended.live_status, "2");
+
+    // `<finderLiveInvite>` has no `<liveStatus>`.
+    let invite_xml = concat!(
+        "<SnsDataItem><TimelineObject><id>14200000000000000904</id><username>wxid_friend</username>",
+        "<createTime>1790000400</createTime><ContentObject><type>34</type><mediaList/><finderLiveInvite>",
+        "<finderLiveID>14539281726354910285</finderLiveID><nickname>Host</nickname>",
+        "<desc>Invite</desc></finderLiveInvite></ContentObject></TimelineObject>",
+        "<LocalExtraInfo/></SnsDataItem>",
+    );
+    let invite = MomentCard::parse(invite_xml).unwrap().unwrap();
+    assert_eq!(invite.kind, MomentCardKind::ChannelsLive);
+    assert_eq!(invite.live_status, "");
+}
+
+#[test]
+fn profile_reader_moment_channels_posts_reads_stored_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let (location, keys, _) = initialize_profile(temp.path(), &[7; 32]).unwrap();
+    let options = WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "channels-reader-test".into(),
+    };
+    let playable_id = 14_200_000_000_000_000_910;
+    let text_id = 14_200_000_000_000_000_911;
+    let playable_row = StagedMoment {
+        tid: playable_id,
+        user_name: "wxid_friend".into(),
+        content: Some(HAND_WRITTEN_CHANNELS_VIDEO.to_owned()),
+    };
+    let text_row = stage_moment(
+        &MomentObject {
+            id: text_id,
+            create_time: 1_790_000_101,
+            object_desc: b"<TimelineObject><username>wxid_friend</username><ContentObject><contentStyle>2</contentStyle></ContentObject></TimelineObject>".to_vec(),
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    apply_moments_page(
+        &location,
+        &keys,
+        &MomentTimeline::Feed,
+        0,
+        &[playable_row, text_row],
+        &options,
+    )
+    .unwrap();
+
+    let reader = ProfileReader::open(
+        location,
+        keys,
+        ReadOptions {
+            stopped_or_consistent_snapshot: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let found = reader
+        .moment_channels_posts(&[playable_id, text_id, 999])
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, playable_id);
+    assert_eq!(
+        found[0].1.cover_url,
+        "https://finder.invalid/secret-cover.jpg"
+    );
+    assert_eq!(
+        found[0].1.video.as_ref().unwrap().object_id,
+        18_446_744_073_709_551_000
+    );
 }

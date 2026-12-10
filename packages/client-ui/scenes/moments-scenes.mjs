@@ -37,7 +37,7 @@ async function seedMomentsWorld(sim) {
     },
   });
 
-  // Compact link & Channels live cards
+  // Compact link & Channels cards
   await sim.advance(60);
   await sim.momentPost({
     author: "sim_mei",
@@ -47,6 +47,35 @@ async function seedMomentsWorld(sim) {
       title: "Marin Headlands Coastal Loop — Map & Elevation",
       source: "example.org",
       url: "https://example.org/trails/marin-loop",
+    },
+  });
+
+  await sim.advance(60);
+  const channelsLivePost = await sim.momentPost({
+    author: "sim_daniel",
+    text: "Tuning in for the acoustic set tonight.",
+    share: {
+      kind: "channels_live",
+      title: "Late-night studio session & Q&A",
+      source: "Studio Acoustic",
+      item_id: "9001",
+      live_status: "live",
+    },
+  });
+
+  await sim.advance(60);
+  const channelsVideoPost = await sim.momentPost({
+    author: "sim_daniel",
+    text: "Caught the morning fog lifting over the coast.",
+    share: {
+      kind: "channels",
+      title: "Fog rolling across the Marin headlands",
+      source: "Coastal Trails",
+      cover_art: "autumn",
+      width: 1080,
+      height: 1920,
+      duration_seconds: 96,
+      playable: true,
     },
   });
 
@@ -119,7 +148,56 @@ async function seedMomentsWorld(sim) {
     collagePost,
     videoPost,
     ownPost,
+    channelsVideoPost,
+    channelsLivePost,
   };
+}
+
+/**
+ * Seeds a focused Moments world highlighting a playable Channels video card
+ * (with cover art, author, title, and 1:36 duration) and a Channels live card.
+ */
+function momentsChannelsWorld(sim) {
+  return sim.snapshot("moments-channels", seedMomentsChannelsWorld);
+}
+
+async function seedMomentsChannelsWorld(sim) {
+  await sim.addAccount(ACCOUNT);
+  await sim.signIn(ACCOUNT);
+  await sim.warmAvatars(["sim_mei", "sim_daniel"], ["MC", "DP"]);
+
+  await sim.advance(60);
+  const channelsLivePost = await sim.momentPost({
+    author: "sim_mei",
+    text: "Tuning in for the acoustic set tonight.",
+    share: {
+      kind: "channels_live",
+      title: "Late-night studio session & Q&A",
+      source: "Studio Acoustic",
+      item_id: "9001",
+      live_status: "live",
+    },
+  });
+
+  await sim.advance(60);
+  const channelsVideoPost = await sim.momentPost({
+    author: "sim_daniel",
+    text: "Caught the morning fog lifting over the coast.",
+    share: {
+      kind: "channels",
+      title: "Fog rolling across the Marin headlands",
+      source: "Coastal Trails",
+      cover_art: "autumn",
+      width: 1080,
+      height: 1920,
+      duration_seconds: 96,
+      playable: true,
+    },
+  });
+
+  await sim.client.moments(ACCOUNT.id, { refresh: true });
+
+  return { channelsVideoPost, channelsLivePost };
 }
 
 /**
@@ -317,6 +395,51 @@ export const momentsScenes = [
       await deleteDialog.getByRole("button", { name: "Delete" }).click();
       await expect(deleteDialog).toBeHidden();
       await expect(page.locator(`[data-moment-id="${world.ownPost}"]`)).toHaveCount(0);
+    },
+  },
+  {
+    name: "moments-channels",
+    route: "moments",
+    description:
+      "Moments feed showcasing a playable Channels video card with cover art, play overlay, and 1:36 duration pill alongside a Channels live stream card.",
+    viewports: ["desktop", "narrow"],
+    setup: momentsChannelsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.getByRole("heading", { name: "Moments" })).toBeVisible();
+      const videoPost = page.locator(`[data-moment-id="${world.channelsVideoPost}"]`);
+      const videoCard = videoPost.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" });
+      await expect(videoCard).toBeVisible();
+      await expect(videoCard.locator(".shared-link-play")).toBeVisible();
+      await expect(videoCard.locator(".shared-link-duration")).toHaveText("1:36");
+      await expect(videoCard.getByText("WeChat Channels · Coastal Trails")).toBeVisible();
+      const coverImg = videoCard.locator(".shared-link-art img");
+      await expect(coverImg).toBeVisible();
+      await expect(coverImg).toHaveJSProperty("complete", true);
+      const naturalWidth = await coverImg.evaluate((img) => img.naturalWidth);
+      expect(naturalWidth).toBeGreaterThan(0);
+
+      const livePost = page.locator(`[data-moment-id="${world.channelsLivePost}"]`);
+      const liveCard = livePost.locator(".summary-channels-live");
+      await expect(liveCard).toBeVisible();
+      await expect(liveCard.locator(".summary-live-dot")).toBeVisible();
+      await expect(liveCard.getByText("Studio Acoustic")).toBeVisible();
+      await expect(liveCard.getByText("Late-night studio session & Q&A")).toBeVisible();
+      await expect(liveCard.getByText("Channels Live")).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const videoPost = page.locator(`[data-moment-id="${world.channelsVideoPost}"]`);
+      await videoPost.getByRole("button", { name: "Play Channels video: Fog rolling across the Marin headlands" }).click();
+      const lightbox = page.getByRole("dialog");
+      await expect(lightbox).toBeVisible();
+      const videoEl = lightbox.locator("video.moments-lightbox-video");
+      await expect(videoEl).toBeVisible();
+      await expect(videoEl).toHaveAttribute("src", /^blob:/);
+      await page.keyboard.press("Escape");
+      await expect(lightbox).toBeHidden();
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
     },
   },
 ];

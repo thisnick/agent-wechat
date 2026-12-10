@@ -20,6 +20,7 @@ pub(super) fn stored_page(
         .filter_map(|r| Some((r.tid, r.post.as_ref()?)))
         .collect();
     let cards = moments_view::cards(&reader, posts.iter().copied())?;
+    let channels = moments_view::channels_posts(&reader, posts.iter().copied())?;
     let files = moments_view::media_files(&reader, posts)?;
     let full = rows.len() == limit;
     let mut items = Vec::new();
@@ -33,8 +34,15 @@ pub(super) fn stored_page(
             let mine = own.as_deref() == Some(post.username.as_str());
             if !(mine && core.has_deletion_receipt(account, row.tid)?) {
                 let card = cards.get(&row.tid);
+                let channels_post = channels.get(&row.tid);
                 let offered = files.get(&row.tid);
-                items.push(moments_view::moment(post, card, offered, own.as_deref()));
+                items.push(moments_view::moment(
+                    post,
+                    card,
+                    channels_post,
+                    offered,
+                    own.as_deref(),
+                ));
             }
         }
         let gap = row.break_flag != 0;

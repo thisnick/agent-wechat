@@ -456,11 +456,8 @@ fn rich_seeded_posts_and_synthetic_media_round_trip() {
                 title: "Quiet Desktop Software".into(),
                 source: Some("Design Weekly".into()),
                 url: Some("https://mp.weixin.qq.com/s?__biz=sim&mid=1&idx=1&sn=quiet".into()),
-                subtitle: None,
-                album: None,
                 cover_art: Some("editorial".into()),
-                app_id: None,
-                item_id: None,
+                ..Default::default()
             })),
             content_style: None,
         })
@@ -1091,4 +1088,155 @@ fn opening_legacy_workspace_upgrades_moments_tables_in_place() {
     assert_eq!(updated.comments[1].reply_comment_id, 1);
     assert_eq!(updated.comments[1].reply_username, "sim_daniel");
     assert!(new_post > FIRST_POST);
+}
+
+fn seed_share_post(engine: &Engine, author: &str, text: &str, share: MomentSeedShare) -> String {
+    engine
+        .control(Control::MomentPost {
+            account: "personal".into(),
+            author: Some(author.into()),
+            text: text.into(),
+            notify: false,
+            location: None,
+            media: Vec::new(),
+            share: Some(Box::new(share)),
+            content_style: None,
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn simulator_channels_video_and_live_posts_round_trip_through_hub() {
+    let hub = setup_e2e_hub().await;
+
+    let playable_id = seed_share_post(
+        &hub.engine,
+        "sim_daniel",
+        "Fog lifting over the headlands.",
+        MomentSeedShare {
+            kind: "channels".into(),
+            title: "Fog rolling across the Marin headlands".into(),
+            source: Some("Coastal Trails".into()),
+            cover_art: Some("autumn".into()),
+            width: Some(1080),
+            height: Some(1920),
+            duration_seconds: Some(96),
+            playable: Some(true),
+            ..Default::default()
+        },
+    );
+    let cover_only_id = seed_share_post(
+        &hub.engine,
+        "sim_mei",
+        "Trail photo set.",
+        MomentSeedShare {
+            kind: "channels".into(),
+            title: "Autumn ridge gallery".into(),
+            source: Some("Coastal Trails".into()),
+            cover_art: Some("forest".into()),
+            playable: Some(false),
+            ..Default::default()
+        },
+    );
+    let live_id = seed_share_post(
+        &hub.engine,
+        "sim_daniel",
+        "Tuning in tonight.",
+        MomentSeedShare {
+            kind: "channels_live".into(),
+            title: "Late-night studio session".into(),
+            source: Some("Studio Acoustic".into()),
+            item_id: Some("9001".into()),
+            live_status: Some("live".into()),
+            ..Default::default()
+        },
+    );
+
+    let page: Value = hub
+        .client
+        .get(format!("{}/moments?refresh=true", hub.base))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let items = page["items"].as_array().unwrap();
+    let find = |id: &str| items.iter().find(|item| item["id"] == id).unwrap();
+
+    let playable = find(&playable_id);
+    assert_eq!(playable["kind"], "channels");
+    assert_eq!(playable["media"][0]["kind"], "video");
+    assert_eq!(playable["media"][0]["full"], true);
+    assert_eq!(playable["media"][0]["durationSeconds"], 96.0);
+    assert_eq!(playable["media"][0]["width"], 1080);
+    assert_eq!(playable["media"][0]["height"], 1920);
+
+    let cover_only = find(&cover_only_id);
+    assert_eq!(cover_only["kind"], "channels");
+    assert_eq!(cover_only["media"][0]["kind"], "image");
+    assert_eq!(cover_only["media"][0]["full"], false);
+
+    let live = find(&live_id);
+    assert_eq!(live["kind"], "channels_live");
+    assert_eq!(live["share"]["liveStatus"], "live");
+    assert_eq!(live["share"]["source"], "Studio Acoustic");
+
+    // Thumb serves synthetic JPEG cover.
+    let thumb_resp = hub
+        .client
+        .get(format!(
+            "{}/moments/{playable_id}/media/0/content?variant=thumb",
+            hub.base
+        ))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(thumb_resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(thumb_resp.headers()["content-type"], "image/jpeg");
+    let thumb_bytes = thumb_resp.bytes().await.unwrap();
+    assert!(thumb_bytes.starts_with(&[0xff, 0xd8, 0xff]));
+
+    // Full serves synthetic MP4 for playable Channels post.
+    let video_resp = hub
+        .client
+        .get(format!(
+            "{}/moments/{playable_id}/media/0/content",
+            hub.base
+        ))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(video_resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(video_resp.headers()["content-type"], "video/mp4");
+    let video_bytes = video_resp.bytes().await.unwrap();
+    assert!(!video_bytes.is_empty());
+
+    // Cover-only Channels post refuses full content.
+    let refused_resp = hub
+        .client
+        .get(format!(
+            "{}/moments/{cover_only_id}/media/0/content",
+            hub.base
+        ))
+        .bearer_auth(hub.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused_resp.status(), reqwest::StatusCode::NOT_FOUND);
+    let refused_body: Value = refused_resp.json().await.unwrap();
+    assert_eq!(
+        refused_body["error"]["code"],
+        "moment_media_full_not_offered"
+    );
+
+    // No unknown files written into official `cache/Sns/`.
+    assert!(!hub.location.root().join("cache").exists());
+    hub.core.shutdown();
 }

@@ -46,7 +46,7 @@ export function MomentShareCard({
     case "channels":
       return <MomentChannelsVideoCard connection={connection} account={account} post={post} share={post.share} onOpenLightbox={onOpenLightbox} />;
     case "channels_live":
-      return <ChannelsLiveCard title={post.share.title} hostName={post.share.source} />;
+      return <ChannelsLiveCard title={post.share.title} hostName={post.share.source} liveStatus={post.share.liveStatus} />;
     case "link":
     case "lite_app":
     case "mini_program":

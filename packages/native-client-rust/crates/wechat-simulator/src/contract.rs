@@ -691,6 +691,16 @@ pub struct MomentSeedShare {
     pub app_id: Option<String>,
     #[serde(default)]
     pub item_id: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub duration_seconds: Option<u32>,
+    #[serde(default)]
+    pub playable: Option<bool>,
+    #[serde(default)]
+    pub live_status: Option<String>,
 }
 /// What a contact does on a Moments post, as [`Control::MomentAction`] sets.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

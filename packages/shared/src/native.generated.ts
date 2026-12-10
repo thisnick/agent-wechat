@@ -4965,7 +4965,11 @@ appId?: string,
  * The shared item's ID: a Ting item or category ID, or a Channels live
  * stream ID.
  */
-itemId?: string, };
+itemId?: string,
+/**
+ * Live-stream status carried on a Channels live share card, when stored.
+ */
+liveStatus?: ChannelsLiveStatus, };
 export type MomentShareKind = "link" | "article" | "channels" | "music" | "ting_listen" | "ting_category" | "channels_live" | "mini_program" | "lite_app" | "note";
 export type MomentLocation = {
 /**

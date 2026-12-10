@@ -490,3 +490,104 @@ async fn mark_moment_notices_read_checks_account_auth_scope_and_updates_profile(
         .count();
     assert_eq!(count, 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn channels_moments_payload_and_full_refusal_routes_work() {
+    let (_temp, core, app) = setup();
+    let (location, keys) = attach_profile_with_posts(&core, &[BIG + 50]);
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "moments-channels-http-fixture".into(),
+    };
+    let playable_id = BIG + 51;
+    let cover_only_id = BIG + 52;
+    let live_id = BIG + 53;
+    let rows: Vec<_> = [
+        (
+            playable_id,
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed>",
+                "<objectId>18446744073709551000</objectId>",
+                "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId>",
+                "<feedType>4</feedType><nickname>Studio</nickname><desc>Harbor dusk</desc>",
+                "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+                "<coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+                "<width>1080</width><height>1920</height><videoPlayDuration>96</videoPlayDuration>",
+                "</media></mediaList></finderFeed>",
+            ),
+        ),
+        (
+            cover_only_id,
+            concat!(
+                "<contentStyle>28</contentStyle><finderFeed>",
+                "<feedType>2</feedType><nickname>Gallery</nickname><desc>Photos</desc>",
+                "<mediaCount>2</mediaCount><mediaList><media><mediaType>2</mediaType>",
+                "<coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+                "</media></mediaList></finderFeed>",
+            ),
+        ),
+        (
+            live_id,
+            concat!(
+                "<contentStyle>34</contentStyle><finderLive>",
+                "<finderLiveID>14539281726354910283</finderLiveID><nickname>Host</nickname>",
+                "<desc>Evening set</desc><liveStatus>2</liveStatus></finderLive>",
+            ),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, content)| {
+        let xml = format!(
+            "<TimelineObject><username>wxid_friend</username><contentDesc>channels</contentDesc>\
+             <ContentObject>{content}</ContentObject></TimelineObject>"
+        );
+        wechat_profile::stage_moment(
+            &wechat_profile::MomentObject {
+                id,
+                create_time: 1_790_000_000,
+                object_desc: xml.into_bytes(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap()
+    })
+    .collect();
+    wechat_profile::apply_moments_page(
+        &location,
+        &keys,
+        &wechat_profile::MomentTimeline::Feed,
+        0,
+        &rows,
+        &options,
+    )
+    .unwrap();
+
+    let (status, playable) = get(&app, &format!("one/moments/{playable_id}")).await;
+    assert_eq!(status, 200, "{playable}");
+    assert_eq!(playable["kind"], "channels");
+    assert_eq!(playable["media"][0]["kind"], "video");
+    assert_eq!(playable["media"][0]["full"], true);
+    assert_eq!(playable["media"][0]["durationSeconds"], 96.0);
+
+    let (status, live) = get(&app, &format!("one/moments/{live_id}")).await;
+    assert_eq!(status, 200, "{live}");
+    assert_eq!(live["kind"], "channels_live");
+    assert_eq!(live["share"]["liveStatus"], "ended");
+
+    // Cover-only Channels post refuses full content with 404 moment_media_full_not_offered.
+    let (status, body) = get(
+        &app,
+        &format!("one/moments/{cover_only_id}/media/0/content"),
+    )
+    .await;
+    assert_eq!(
+        (status, code(&body)),
+        (404, "moment_media_full_not_offered")
+    );
+
+    // Index > 0 on Channels post returns 404 moment_media_unavailable.
+    let (status, body) = get(&app, &format!("one/moments/{playable_id}/media/1/content")).await;
+    assert_eq!((status, code(&body)), (404, "moment_media_unavailable"));
+}

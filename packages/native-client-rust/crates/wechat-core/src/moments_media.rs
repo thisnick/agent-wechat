@@ -1,6 +1,9 @@
 //! A Moments post's photo, video or thumbnail: served from the profile's
 //! Moments cache, or downloaded from the Moments CDN, decrypted and cached
 //! first. Never starts an upload.
+#[path = "moments_channels_media.rs"]
+mod channels;
+
 use crate::moments::{coded, parse_id, INTENT};
 use crate::runtime::SessionFence;
 use crate::Core;
@@ -69,6 +72,12 @@ impl Core {
         // A deleted post's media are not served.
         ensure!(!read.deleted, codes::MOMENT_NOT_FOUND);
         let post = read.post;
+        if index == 0
+            && post.media.is_empty()
+            && crate::moments_view::is_channels_content_type(post.content_type)
+        {
+            return self.moment_channels_media(account, id, thumb).await;
+        }
         let media = post
             .media
             .get(index)

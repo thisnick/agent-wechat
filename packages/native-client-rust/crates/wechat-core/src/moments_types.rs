@@ -149,6 +149,10 @@ pub struct MomentShare {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub item_id: Option<String>,
+    /// Live-stream status carried on a Channels live share card, when stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub live_status: Option<crate::message_summary::ChannelsLiveStatus>,
 }
 
 /// What a post shares.

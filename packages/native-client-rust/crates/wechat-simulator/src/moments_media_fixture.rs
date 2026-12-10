@@ -6,6 +6,7 @@ use anyhow::{bail, ensure, Result};
 use std::io::Cursor;
 
 pub(super) const URL_PREFIX: &str = "agentwechat-simulator://moments/";
+pub(super) const CHANNELS_COVER_URL_PREFIX: &str = "https://finder.simulator.invalid/moments/";
 
 /// Seed metadata for a rich synthetic post.
 pub(crate) struct SeedPost<'a> {
@@ -140,6 +141,66 @@ pub(super) fn build_timeline_xml(
     ))
 }
 
+fn build_channels_share(id: u64, title: &str, source: &str, share: &MomentSeedShare) -> String {
+    let playable = share.playable.unwrap_or(true);
+    let feed_type = if playable { 4 } else { 2 };
+    let media_type = if playable { 4 } else { 2 };
+    let art = safe_art(share.cover_art.as_deref().unwrap_or("autumn"));
+    let cover_url = format!("{CHANNELS_COVER_URL_PREFIX}cover/{art}.jpg");
+    let w = share.width.unwrap_or(1080);
+    let h = share.height.unwrap_or(1920);
+    let duration = share
+        .duration_seconds
+        .unwrap_or(if playable { 96 } else { 0 });
+    let duration_xml = if duration > 0 {
+        format!("<videoPlayDuration>{duration}</videoPlayDuration>")
+    } else {
+        String::new()
+    };
+    let nonce = format!("{id}_0_38_12_4");
+    format!(
+        "<contentStyle>28</contentStyle><finderFeed>\
+         <objectId>{id}</objectId><objectNonceId>{nonce}</objectNonceId>\
+         <feedType>{feed_type}</feedType><nickname>{}</nickname><desc>{title}</desc>\
+         <mediaCount>1</mediaCount><mediaList><media>\
+         <mediaType>{media_type}</mediaType><coverUrl>{cover_url}</coverUrl>\
+         <width>{w}</width><height>{h}</height>{duration_xml}\
+         </media></mediaList></finderFeed>",
+        escape(source)
+    )
+}
+
+fn build_channels_live_share(title: &str, source: &str, share: &MomentSeedShare) -> String {
+    let live_id = share.item_id.as_deref().unwrap_or("9001");
+    let live_status = match share.live_status.as_deref() {
+        None => "1",
+        Some("") => "",
+        Some("live") => "1",
+        Some("ended") => "2",
+        Some(other) => other,
+    };
+    let status_xml = if live_status.is_empty() {
+        String::new()
+    } else {
+        format!("<liveStatus>{}</liveStatus>", escape(live_status))
+    };
+    let cover_xml = share
+        .cover_art
+        .as_deref()
+        .map(|art| {
+            let art = safe_art(art);
+            format!("<coverUrl>{CHANNELS_COVER_URL_PREFIX}cover/{art}.jpg</coverUrl>")
+        })
+        .unwrap_or_default();
+    format!(
+        "<contentStyle>34</contentStyle><finderLive>\
+         <finderLiveID>{}</finderLiveID>{cover_xml}<nickname>{}</nickname>\
+         <desc>{title}</desc>{status_xml}</finderLive>",
+        escape(live_id),
+        escape(source)
+    )
+}
+
 fn build_share_content(
     id: u64,
     share: &MomentSeedShare,
@@ -175,21 +236,8 @@ fn build_share_content(
                 escape(link_url)
             ))
         }
-        "channels" => Ok(format!(
-            "<contentStyle>28</contentStyle><finderFeed><nickname>{}</nickname>\
-             <desc>{title}</desc></finderFeed>{cover}",
-            escape(source)
-        )),
-        "channels_live" => {
-            let live_id = share.item_id.as_deref().unwrap_or("9001");
-            Ok(format!(
-                "<contentStyle>34</contentStyle><finderLiveInvite>\
-                 <finderLiveID>{}</finderLiveID><nickname>{}</nickname>\
-                 <desc>{title}</desc></finderLiveInvite>{cover}",
-                escape(live_id),
-                escape(source)
-            ))
-        }
+        "channels" => Ok(build_channels_share(id, &title, source, share)),
+        "channels_live" => Ok(build_channels_live_share(&title, source, share)),
         "music" => {
             let album = share.album.as_deref().unwrap_or("");
             if !source.is_empty() {
@@ -282,8 +330,17 @@ fn build_share_content(
     }
 }
 
-/// Render synthetic bytes for a `agentwechat-simulator://moments/...` media URL.
+/// Render synthetic bytes for a simulator Moments media or Channels cover URL.
 pub(super) fn media_bytes(url: &str, thumb: bool, video: bool) -> Result<Vec<u8>> {
+    if let Some(rest) = url.strip_prefix(CHANNELS_COVER_URL_PREFIX) {
+        let parts: Vec<&str> = rest.split('/').collect();
+        ensure!(
+            parts.len() == 2 && parts[0] == "cover" && thumb && !video,
+            "moment_media_unavailable"
+        );
+        let art = parts[1].strip_suffix(".jpg").unwrap_or(parts[1]);
+        return render_jpeg(art, 320, 200);
+    }
     let rest = url
         .strip_prefix(URL_PREFIX)
         .ok_or_else(|| anyhow::anyhow!("moment_media_unavailable"))?;
@@ -313,10 +370,10 @@ fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     ]
 }
 
-fn render_png(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
+fn paint_image(art: &str, width: u32, height: u32) -> image::RgbImage {
     let wf = width as f32;
     let hf = height as f32;
-    let img = image::RgbImage::from_fn(width, height, |x, y| {
+    image::RgbImage::from_fn(width, height, |x, y| {
         let u = x as f32 / wf;
         let v = y as f32 / hf;
         let rgb = match art {
@@ -330,9 +387,20 @@ fn render_png(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
             _ => paint_sunset(u, v),
         };
         image::Rgb(rgb)
-    });
+    })
+}
+
+fn render_png(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
+    let img = paint_image(art, width, height);
     let mut out = Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+fn render_jpeg(art: &str, width: u32, height: u32) -> Result<Vec<u8>> {
+    let img = paint_image(art, width, height);
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Jpeg)?;
     Ok(out.into_inner())
 }
 

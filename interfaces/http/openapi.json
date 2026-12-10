@@ -7214,6 +7214,17 @@
             "$ref": "#/components/schemas/MomentShareKind",
             "description": "What is shared."
           },
+          "liveStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChannelsLiveStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live-stream status carried on a Channels live share card, when stored."
+          },
           "lowAudioUrl": {
             "description": "A song's low-bandwidth audio address, http or https.",
             "type": [

@@ -46,6 +46,8 @@ mod notices;
 mod post;
 #[path = "sns_post_cards.rs"]
 mod post_cards;
+#[path = "sns_post_channels.rs"]
+mod post_channels;
 #[path = "sns_publish.rs"]
 mod publish;
 #[cfg(test)]
@@ -73,6 +75,7 @@ pub use model::*;
 pub use notices::*;
 pub use post::*;
 pub use post_cards::*;
+pub use post_channels::*;
 pub use publish::*;
 pub use reader::*;
 pub use sync::*;
