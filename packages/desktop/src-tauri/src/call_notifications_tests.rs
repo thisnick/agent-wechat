@@ -443,3 +443,37 @@ fn clear_direct_alert_scopes_to_one_call_without_clearing_conferences_or_newer_o
     assert_eq!(store.alert_count("acct-1"), 1);
     assert_eq!(store.directive_for("acct-1").mode, CallAlertMode::App);
 }
+
+#[test]
+fn focus_then_blur_keeps_existing_offer_handed_off_without_reentering_pending() {
+    let store = CallAlertStore::new(CancellationToken::new(), true, true);
+    let _ = store.set_window_focused(false);
+    store.set_observer_ready("acct-1", true);
+
+    assert!(store.store_alert(
+        "acct-1".into(),
+        "call-1".into(),
+        true,
+        posted(CallAlertAudio::OsOwned),
+        false,
+    ));
+
+    // User focuses the window (draining the OS alert) and then leaves the window
+    // while the same offer is still ringing.
+    let cleared = store.set_window_focused(true);
+    assert_eq!(cleared.len(), 1);
+    for item in cleared {
+        item.clear();
+    }
+    let _ = store.set_window_focused(false);
+
+    // Resent Offered broadcasts for call-1 must stay in App mode instead of
+    // re-entering Pending for 1.5 s (since listen_calls already posted call-1).
+    assert_eq!(
+        store.prepare_incoming_offer("acct-1", "call-1"),
+        AccountCallAudioDirective {
+            call_id: None,
+            mode: CallAlertMode::App,
+        }
+    );
+}

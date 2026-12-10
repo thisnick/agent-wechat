@@ -181,11 +181,17 @@ impl CallAlertStore {
         guard.window_focused = focused;
         let to_clear = if focused {
             guard.pending_offers.clear();
-            guard
-                .alerts
-                .drain()
-                .map(|(_, entry)| ActiveCallAlertToClear(entry))
-                .collect()
+            let drained: Vec<(AlertKey, PostedCallAlert)> = guard.alerts.drain().collect();
+            let mut to_clear = Vec::with_capacity(drained.len());
+            for (key, entry) in drained {
+                if entry.is_direct {
+                    guard
+                        .handed_off_offers
+                        .insert(key.account_id, entry.call_id.clone());
+                }
+                to_clear.push(ActiveCallAlertToClear(entry));
+            }
+            to_clear
         } else {
             Vec::new()
         };

@@ -892,29 +892,22 @@ pub async fn notifications_context(
     }) {
         return Err("Invalid reading context".into());
     }
-    let window_focused = is_window_focused(&app);
     #[cfg(target_os = "macos")]
-    if window_focused {
-        if let Some(Focus {
-            connection_id,
-            account_id: Some(account),
-            thread_id: Some(thread),
-        }) = &focus
-        {
-            if crate::macos_notifications::available() {
-                crate::macos_notifications::clear_thread(&thread_key(
-                    connection_id,
-                    account,
-                    thread,
-                ));
-            }
+    if let Some(Focus {
+        connection_id,
+        account_id: Some(account),
+        thread_id: Some(thread),
+    }) = &focus
+    {
+        if crate::macos_notifications::available() {
+            crate::macos_notifications::clear_thread(&thread_key(connection_id, account, thread));
         }
     }
     *state.notifications.focus.lock().await = focus.clone();
     // Only dismiss OS call alerts when the main window is actually visible and focused:
     // React effects can re-report reading context while the window is hidden or unfocused,
     // which must never cut off an active background OS call ringtone.
-    if window_focused {
+    if is_window_focused(&app) {
         if let Some(Focus {
             account_id: Some(account),
             ..
