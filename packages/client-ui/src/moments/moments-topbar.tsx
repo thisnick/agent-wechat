@@ -67,7 +67,13 @@ export function MomentsTopbar({
                 type="button"
                 className={`moments-tab moments-tab-notices${mode.active === "notices" ? " is-active" : ""}`}
                 aria-current={mode.active === "notices" ? "page" : undefined}
-                aria-label={mode.unreadCount > 0 ? t("moments.notificationsTabUnread", { count: mode.unreadCount }) : undefined}
+                aria-label={
+                  mode.unreadCount > 0
+                    ? mode.unreadHasMore
+                      ? t("moments.notificationsTabUnreadMore", { count: mode.unreadCount })
+                      : t("moments.notificationsTabUnread", { count: mode.unreadCount })
+                    : undefined
+                }
                 onClick={mode.onOpenNotices}
               >
                 <span>{t("moments.notificationsTab")}</span>

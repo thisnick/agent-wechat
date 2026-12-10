@@ -45,6 +45,7 @@ export function useMomentNotices(connection: Connection, account: string | null)
             account,
             onEvent: connection.session.onEvent,
             onEventGap: connection.session.onEventGap,
+            autoStart: false,
           })
         : null,
     [connection, account],

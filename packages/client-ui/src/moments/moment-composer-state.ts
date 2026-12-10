@@ -15,6 +15,8 @@ import { sharedLinkTarget } from "../shared-link-target.ts";
 
 /** Maximum number of photos in one Moments post (`MAX_POST_PHOTOS`). */
 export const MAX_MOMENT_PHOTOS = 9;
+/** Maximum source file size for a Moments photo or cover image (64 MiB, matching `MAX_PHOTO_SOURCE_BYTES`). */
+export const MAX_MOMENT_PHOTO_BYTES = 64 * 1024 * 1024;
 /** Minimum video length in seconds (strictly greater than 1s, matching daemon validation). */
 export const MIN_MOMENT_VIDEO_SECONDS = 1;
 /** Maximum video length in seconds (inclusive, matching daemon validation). */
@@ -178,7 +180,7 @@ export function addComposerPhotos(
   let oversized = 0;
   let truncated = 0;
   for (const photo of incoming) {
-    if (photo.size <= 0 || photo.size > NATIVE_MAX_SOURCE_BYTES) {
+    if (photo.size <= 0 || photo.size > MAX_MOMENT_PHOTO_BYTES) {
       oversized += 1;
       rejected.push(photo);
       continue;
@@ -294,12 +296,52 @@ export function validateComposerDraft(
       if (draft.cover.mode === "url" && draft.cover.url.trim() && !sharedLinkTarget(draft.cover.url.trim())) {
         return { ok: false, error: t("moments.composerCoverUrlInvalid") };
       }
-      if (draft.cover.mode === "file" && (draft.cover.size <= 0 || draft.cover.size > NATIVE_MAX_SOURCE_BYTES)) {
+      if (draft.cover.mode === "file" && (draft.cover.size <= 0 || draft.cover.size > MAX_MOMENT_PHOTO_BYTES)) {
         return { ok: false, error: t("moments.fileTooLarge") };
       }
       return { ok: true, mode: "standard" };
     }
   }
+}
+
+/**
+ * Active field validation error to show inline while editing (without nagging
+ * about required fields the user has not yet filled in).
+ */
+export function liveComposerValidationError(draft: MomentComposerDraft): string {
+  if (isAdvancedPayloadActive(draft)) {
+    const parsed = parseAdvancedMomentPayload(draft.advancedJson);
+    return parsed.ok ? "" : parsed.error;
+  }
+
+  const normalizedText = normalizeMomentText(draft.text);
+  if (!normalizedText.ok) return normalizedText.error;
+
+  const vis = buildComposerVisibility(draft);
+  if (!vis.ok) return vis.error;
+
+  if (draft.visibilityKind !== "only_me" && draft.mentions.length > MAX_MOMENT_MENTIONS) {
+    return t("moments.mentionsMaxReached", { max: MAX_MOMENT_MENTIONS });
+  }
+
+  if (draft.kind === "video" && draft.video) {
+    if (draft.video.size <= 0 || draft.video.size > NATIVE_MAX_SOURCE_BYTES) return t("moments.fileTooLarge");
+    if (!draft.video.checking && draft.video.durationError) return draft.video.durationError;
+  }
+
+  if (draft.kind === "link" || draft.kind === "article") {
+    if (draft.url.trim().length > 0 && !sharedLinkTarget(draft.url.trim())) {
+      return t("moments.composerUrlInvalid");
+    }
+    if (draft.cover.mode === "url" && draft.cover.url.trim().length > 0 && !sharedLinkTarget(draft.cover.url.trim())) {
+      return t("moments.composerCoverUrlInvalid");
+    }
+    if (draft.cover.mode === "file" && (draft.cover.size <= 0 || draft.cover.size > MAX_MOMENT_PHOTO_BYTES)) {
+      return t("moments.fileTooLarge");
+    }
+  }
+
+  return "";
 }
 
 /** Build the final `MomentPostRequest` after any staged uploads have succeeded. */
@@ -388,8 +430,8 @@ function buildCover(cover: MomentComposerCover, uploadedSource?: string): Moment
   return undefined;
 }
 
-function validateCoverObject(value: unknown, fieldName: string): string | null {
-  if (value === undefined) return null;
+function validateCoverObject(value: unknown, fieldName: string, required = false): string | null {
+  if (value === undefined) return required ? `${fieldName} is required` : null;
   if (!value || typeof value !== "object" || Array.isArray(value)) return `${fieldName} must be an object`;
   const cover = value as Record<string, unknown>;
   for (const key of Object.keys(cover)) {
@@ -432,7 +474,7 @@ function validateAdvancedContent(content: Record<string, unknown>): string | nul
         if (!content.photoSet || typeof content.photoSet !== "object" || Array.isArray(content.photoSet)) return "content.photoSet must be an object";
         const set = content.photoSet as Record<string, unknown>;
         if (!Number.isInteger(set.count) || (set.count as number) < 1) return "content.photoSet.count must be >= 1";
-        const setCoverErr = validateCoverObject(set.cover, "content.photoSet.cover");
+        const setCoverErr = validateCoverObject(set.cover, "content.photoSet.cover", true);
         if (setCoverErr) return setCoverErr;
       }
       return null;

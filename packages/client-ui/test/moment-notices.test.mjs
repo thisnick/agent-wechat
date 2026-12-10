@@ -6,6 +6,7 @@ import {
   isNoticeWithinReadCutoff,
   mergeNoticePages,
   MomentNoticesController,
+  UNREAD_COUNT_LIMIT,
   upsertNotice,
 } from "../src/moments/moment-notices-store.ts";
 
@@ -87,7 +88,6 @@ test("pure notice helpers handle deduplication, cutoff checks, page merging, and
 
 test("moment_notice.committed prepends, deduplicates, tracks unread accurately, and notifies matching post", async (t) => {
   const bus = eventBus();
-  const notifiedPosts = [];
   const initialUnread = [notice({ id: "10", at: 1000n, unread: true })];
   const initialAll = [notice({ id: "10", at: 1000n, unread: true }), notice({ id: "9", at: 900n, unread: false })];
 
@@ -106,7 +106,6 @@ test("moment_notice.committed prepends, deduplicates, tracks unread accurately, 
     account: "acct-1",
     onEvent: bus.onEvent,
     onEventGap: bus.onEventGap,
-    onNoticePostChanged: (momentId) => notifiedPosts.push(momentId),
   });
   t.after(() => controller.close());
 
@@ -118,7 +117,7 @@ test("moment_notice.committed prepends, deduplicates, tracks unread accurately, 
     ["10", "9"],
   );
 
-  // New unread comment notice prepends, increments unreadCount, and notifies post ID.
+  // New unread comment notice prepends and increments unreadCount.
   const committed = notice({
     id: "11",
     kind: "comment",
@@ -134,7 +133,6 @@ test("moment_notice.committed prepends, deduplicates, tracks unread accurately, 
     controller.snapshot().items.map((item) => item.id),
     ["11", "10", "9"],
   );
-  assert.deepEqual(notifiedPosts, ["900002"]);
 
   // Duplicate event for the same ID does NOT double-count unread or duplicate rows.
   bus.emit({ kind: "moment_notice.committed", data: committed }, "acct-1");
@@ -403,4 +401,63 @@ test("SSE events arriving while refreshUnread is in flight are preserved, and on
   controller.start();
   bus.emit({ kind: "moment_notice.committed", data: notice({ id: "51", at: 5100n, unread: true }) }, "acct-1");
   assert.equal(controller.snapshot().unreadCount, 2);
+});
+
+test("autoStart: false defers listener registration, markAllRead fences in-flight loadList, and loadList buffers mid-flight SSE", async (t) => {
+  const bus = eventBus();
+  let resolveList;
+  let listCalls = 0;
+
+  const client = {
+    momentNotices(_account, query) {
+      if (query?.unread && query?.limit === UNREAD_COUNT_LIMIT) {
+        return Promise.resolve({ items: [notice({ id: "10", at: 1000n, unread: true })], next: null });
+      }
+      listCalls += 1;
+      return new Promise((resolve) => {
+        resolveList = resolve;
+      });
+    },
+    async markMomentNoticesRead() {
+      return { updated: 1, upTo: 1000n, remoteSync: "accepted", serviceCode: 0 };
+    },
+  };
+
+  const controller = new MomentNoticesController({
+    client,
+    account: "acct-1",
+    onEvent: bus.onEvent,
+    onEventGap: bus.onEventGap,
+    autoStart: false,
+  });
+  t.after(() => controller.close());
+
+  // Before start(), SSE events are ignored so discarded StrictMode renders leak nothing.
+  bus.emit({ kind: "moment_notice.committed", data: notice({ id: "99", at: 9999n, unread: true }) }, "acct-1");
+  assert.equal(controller.snapshot().unreadCount, 0);
+
+  controller.start();
+  await controller.refreshUnread();
+  assert.equal(controller.snapshot().unreadCount, 1);
+
+  // Start loadList("unread"), then complete markAllRead() before loadList resolves.
+  const staleLoad = controller.loadList("unread");
+  assert.equal(listCalls, 1);
+  await controller.markAllRead();
+  resolveList({ items: [notice({ id: "10", at: 1000n, unread: true })], next: null });
+  await staleLoad;
+  assert.equal(controller.snapshot().unreadCount, 0);
+  assert.deepEqual(controller.snapshot().items, []);
+  assert.equal(controller.snapshot().loading, false);
+
+  // New SSE notice arriving while loadList("all") is in flight is preserved after resolution.
+  const liveLoad = controller.loadList("all");
+  bus.emit({ kind: "moment_notice.committed", data: notice({ id: "20", at: 2000n, unread: true }) }, "acct-1");
+  resolveList({ items: [notice({ id: "10", at: 1000n, unread: false })], next: null });
+  await liveLoad;
+  assert.deepEqual(
+    controller.snapshot().items.map((item) => item.id),
+    ["20", "10"],
+  );
+  assert.equal(controller.snapshot().unreadCount, 1);
 });

@@ -56,6 +56,7 @@ export function MomentComposerProvider({
       storage: connection.cache,
       onEvent: connection.session.onEvent,
       account: activeAccount,
+      autoStart: false,
       onPublished: (info) => {
         setToast(info.profileError ? t("moments.postPublishedProfileWarning") : t("moments.postPublished"));
         for (const listener of publishedListeners.current) listener(info);
@@ -63,7 +64,20 @@ export function MomentComposerProvider({
     });
   }, [connection, activeAccount]);
 
-  useEffect(() => () => postController?.close(), [postController]);
+  useEffect(() => {
+    if (!postController) return;
+    postController.start();
+    return () => postController.stop();
+  }, [postController]);
+
+  const previousAccount = useRef(activeAccount);
+  useEffect(() => {
+    if (previousAccount.current !== activeAccount) {
+      previousAccount.current = activeAccount;
+      setComposerSession(null);
+      setToast("");
+    }
+  }, [activeAccount]);
 
   useEffect(() => {
     if (!toast) return;

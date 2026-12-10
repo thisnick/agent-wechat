@@ -93,7 +93,6 @@
   font-weight: 500;
   white-space: nowrap;
   color: var(--moments-muted);
-  white-space: nowrap;
   transition: background 140ms ease, color 140ms ease;
 }
 

@@ -86,7 +86,13 @@ export function ChatsRail({
       <button
         type="button"
         className={`nav-btn ${section === "moments" ? "active" : ""}`}
-        aria-label={momentUnreadCount > 0 ? t("moments.navUnreadLabel", { count: momentUnreadCount }) : t("moments.title")}
+        aria-label={
+          momentUnreadCount > 0
+            ? momentUnreadHasMore
+              ? t("moments.navUnreadLabelMore", { count: momentUnreadCount })
+              : t("moments.navUnreadLabel", { count: momentUnreadCount })
+            : t("moments.title")
+        }
         onClick={() => router.push({ name: "moments", ...here })}
       >
         <Icon name="moments" />

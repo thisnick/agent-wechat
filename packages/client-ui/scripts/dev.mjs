@@ -1,5 +1,6 @@
 // Local development only. Owns synthetic wx-dev processes; never discovers a wx daemon.
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
@@ -105,7 +106,18 @@ async function stop(code = 0) {
           });
         });
     }
-    if (temporary) await rm(data, { recursive: true, force: true });
+    if (temporary) {
+      await rm(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      // Vite's dependency pre-bundler can finish creating `vite-cache/deps_temp_*`
+      // after `vite.close()` resolves; sweep once more right before exit.
+      process.once("exit", () => {
+        try {
+          rmSync(data, { recursive: true, force: true });
+        } catch {
+          /* Best-effort final sweep on process exit. */
+        }
+      });
+    }
     process.exitCode = code;
   })();
   return stopping;

@@ -106,6 +106,10 @@ function asPostResult(operation: NativeOperation | MomentPostJob): MomentPostRes
   return result as MomentPostResult;
 }
 
+function isRetiredReceiptError(error: unknown): boolean {
+  return error instanceof NativeApiError && (error.status === 404 || error.code === "operation_expired" || error.code === "idempotency_key_expired");
+}
+
 /**
  * Manages persisted Moments post submissions (`moment_post`) with `Idempotency-Key`
  * receipts in `BrowserCache` scoped to `[origin, hubId, account]`, staged uploads via
@@ -115,13 +119,15 @@ function asPostResult(operation: NativeOperation | MomentPostJob): MomentPostRes
 export class MomentPostController {
   private readonly client: MomentPostClient;
   private readonly storage: MomentPostStorage;
+  private readonly onEvent: MomentPostEventSubscribe;
   private readonly account: string;
   private readonly onPublished: (info: { momentId?: string; profileError?: string }) => void;
   private readonly pollIntervalMs: number;
   private readonly now: () => number;
-  private readonly controller = new AbortController();
+  private controller = new AbortController();
   private readonly listeners = new Set<() => void>();
-  private readonly stopEvents: () => void;
+  private stopEvents: (() => void) | null = null;
+  private normalizedPersisted = false;
   private wakePoll: (() => void) | null = null;
   private value: MomentPostControllerSnapshot;
 
@@ -133,9 +139,11 @@ export class MomentPostController {
     onPublished: (info: { momentId?: string; profileError?: string }) => void;
     pollIntervalMs?: number;
     now?: () => number;
+    autoStart?: boolean;
   }) {
     this.client = options.client;
     this.storage = options.storage;
+    this.onEvent = options.onEvent;
     this.account = options.account;
     this.onPublished = options.onPublished;
     this.pollIntervalMs = options.pollIntervalMs ?? 700;
@@ -146,11 +154,9 @@ export class MomentPostController {
     if (restored?.state === "uploading") {
       // Interrupted while staging uploads before `postMoment` was sent; safe to clear.
       restored = null;
-      this.persist(null);
     } else if (restored && restored.state === "submitting" && !restored.operationId) {
       // Interrupted before receiving the job ID: require explicit status check, never auto-resend.
       restored = { ...restored, state: "uncertain", error: restored.error || t("moments.postNeedsReviewDetail") };
-      this.persist(restored);
     }
 
     this.value = {
@@ -160,14 +166,36 @@ export class MomentPostController {
       error: restored?.error ?? "",
     };
 
-    this.stopEvents = options.onEvent((event, eventAccount) => {
-      if (eventAccount !== this.account || !isEventKind(event, "operation.updated")) return;
-      const opId = this.value.receipt?.operationId;
-      if (opId && event.data.id === opId) this.wakePoll?.();
-    });
+    if (options.autoStart !== false) {
+      this.start();
+    }
+  }
 
-    // Resume polling an already-admitted in-flight job after a reload.
-    if (restored?.operationId && (restored.state === "queued" || restored.state === "running")) {
+  /** Attach SSE listener and resume any in-flight job (idempotent across React StrictMode remounts). */
+  start(): void {
+    if (this.controller.signal.aborted) {
+      this.controller = new AbortController();
+    }
+    if (!this.normalizedPersisted) {
+      this.normalizedPersisted = true;
+      const saved = this.storage.readState<unknown>(this.account, MOMENT_POST_RECEIPT_ID, "receipts");
+      if (isValidMomentPostReceipt(saved)) {
+        if (saved.state === "uploading") {
+          this.persist(null);
+        } else if (saved.state === "submitting" && !saved.operationId && this.value.receipt) {
+          this.persist(this.value.receipt);
+        }
+      }
+    }
+    if (!this.stopEvents) {
+      this.stopEvents = this.onEvent((event, eventAccount) => {
+        if (eventAccount !== this.account || !isEventKind(event, "operation.updated")) return;
+        const opId = this.value.receipt?.operationId;
+        if (opId && event.data.id === opId) this.wakePoll?.();
+      });
+    }
+    const receipt = this.value.receipt;
+    if (receipt?.operationId && (receipt.state === "queued" || receipt.state === "running") && !this.value.busy) {
       queueMicrotask(() => {
         if (!this.controller.signal.aborted) void this.checkStatus();
       });
@@ -327,9 +355,10 @@ export class MomentPostController {
     } catch (error) {
       if (this.controller.signal.aborted) return { ok: false, keepDraft: false };
       const message = momentErrorMessage(error);
-      if (error instanceof NativeApiError && error.status === 404 && current.operationId) {
+      if (isRetiredReceiptError(error) && (current.operationId || (error instanceof NativeApiError && error.code === "idempotency_key_expired"))) {
         const updated: MomentPostReceipt = {
           ...current,
+          request: undefined,
           state: "needs_review",
           error: t("moments.postReceiptExpired"),
         };
@@ -353,10 +382,19 @@ export class MomentPostController {
     if (this.value.error) this.publish({ error: "" });
   }
 
-  close(): void {
+  /** Abort in-flight work and detach SSE subscription without clearing store subscribers. */
+  stop(): void {
     this.controller.abort();
     this.wakePoll?.();
-    this.stopEvents();
+    this.stopEvents?.();
+    this.stopEvents = null;
+    if (this.value.busy || this.value.uploadProgress) {
+      this.value = { ...this.value, busy: false, uploadProgress: null };
+    }
+  }
+
+  close(): void {
+    this.stop();
     this.listeners.clear();
   }
 
@@ -366,9 +404,10 @@ export class MomentPostController {
     } catch (error) {
       if (this.controller.signal.aborted) return { ok: false, keepDraft: false };
       const latest = this.value.receipt ?? admitted;
-      if (error instanceof NativeApiError && error.status === 404) {
+      if (isRetiredReceiptError(error)) {
         const expired: MomentPostReceipt = {
           ...latest,
+          request: undefined,
           operationId: admitted.operationId,
           state: "needs_review",
           error: t("moments.postReceiptExpired"),
@@ -405,10 +444,14 @@ export class MomentPostController {
           this.onPublished({ momentId: result?.momentId, profileError: result?.profileError });
           return { ok: true, keepDraft: false, momentId: result?.momentId, profileError: result?.profileError };
         }
-        if (operation.state === "needs_review") {
-          const message = momentCodeMessage(result?.code) ?? t("moments.postNeedsReviewDetail");
+        if (operation.state === "needs_review" || operation.state === "expired" || result?.remoteOutcome === "unknown" || result?.reviewExpired === true) {
+          const message =
+            operation.state === "expired" || result?.reviewExpired === true
+              ? t("moments.postReceiptExpired")
+              : (momentCodeMessage(result?.code) ?? t("moments.postNeedsReviewDetail"));
           const review: MomentPostReceipt = {
             ...receipt,
+            request: undefined,
             operationId: operation.id,
             state: "needs_review",
             phase: "needs_review",
@@ -418,7 +461,7 @@ export class MomentPostController {
           this.publish({ busy: false, uploadProgress: null, receipt: review, error: message });
           return { ok: false, keepDraft: false };
         }
-        // Failed / expired / rejected: clear receipt and keep composer draft so the user can fix or retry.
+        // Definitely failed / rejected before remote publish: clear receipt and keep composer draft.
         const message = momentCodeMessage(result?.code) ?? t("moments.postFailed");
         this.persist(null);
         this.publish({ busy: false, uploadProgress: null, receipt: null, error: message });

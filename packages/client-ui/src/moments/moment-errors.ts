@@ -84,16 +84,6 @@ export function isMomentNotFoundError(error: unknown): boolean {
   return error instanceof NativeApiError && error.code === "moment_not_found";
 }
 
-/** Whether the error reports that a Moments deletion outcome was not confirmed (`moment_delete_uncertain`). */
-export function isMomentDeleteUncertainError(error: unknown): boolean {
-  return error instanceof NativeApiError && error.code === "moment_delete_uncertain";
-}
-
-/** Whether the error reports a friend-only reply restriction (`moment_reply_not_allowed`). */
-export function isMomentReplyNotAllowedError(error: unknown): boolean {
-  return error instanceof NativeApiError && error.code === "moment_reply_not_allowed";
-}
-
 /** Whether a media error should offer a Retry action to the user. */
 export function isRetryableMediaError(error: unknown): boolean {
   if (!(error instanceof NativeApiError)) return true;

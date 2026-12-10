@@ -1,13 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NativeApiError } from "@agent-wechat/shared";
-import {
-  isMomentNotFoundError,
-  isMomentReplyNotAllowedError,
-  isRetryableMediaError,
-  momentCodeMessage,
-  momentErrorMessage,
-} from "../src/moments/moment-errors.ts";
+import { isMomentNotFoundError, isRetryableMediaError, momentCodeMessage, momentErrorMessage } from "../src/moments/moment-errors.ts";
 import {
   formatLikesSummary,
   formatMomentDetailTime,
@@ -32,7 +26,6 @@ test("typed Moments error code mapping never branches on error message text", ()
   assert.equal(isRetryableMediaError(notFound), false);
 
   const replyBlocked = new NativeApiError(403, "moment_reply_not_allowed", false);
-  assert.equal(isMomentReplyNotAllowedError(replyBlocked), true);
   assert.match(momentErrorMessage(replyBlocked), /mutual friends/i);
 
   const notOffered = new NativeApiError(404, "moment_media_full_not_offered", false);

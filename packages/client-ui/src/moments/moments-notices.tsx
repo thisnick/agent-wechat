@@ -9,6 +9,7 @@ import { InfoPopover } from "../info-popover.tsx";
 import type { Account } from "../session.ts";
 import { useVisible } from "../visible.tsx";
 import { useMomentComposer } from "./moment-composer-context.tsx";
+import { isMomentNotFoundError } from "./moment-errors.ts";
 import { formatMomentTime, resolveMomentAuthor } from "./moment-helpers.ts";
 import { useMomentMedia } from "./moment-media.tsx";
 import { NoticeKindIcon, renderNoticeCopy } from "./moment-notice-copy.tsx";
@@ -56,12 +57,12 @@ function useNoticePosts(connection: Connection, accountId: string, notices: read
           if (abort.signal.aborted) return;
           const chunk = ids.slice(offset, offset + POST_FETCH_BATCH);
           const resolved = await Promise.all(
-            chunk.map(async (id): Promise<[string, CachedPost]> => {
+            chunk.map(async (id): Promise<[string, CachedPost | null]> => {
               try {
                 const post = await connection.session.client.moment(accountId, id, { signal: abort.signal });
                 return [id, post.deleted ? "missing" : post];
-              } catch {
-                return [id, "missing"];
+              } catch (error) {
+                return [id, isMomentNotFoundError(error) ? "missing" : null];
               }
             }),
           );
@@ -69,7 +70,7 @@ function useNoticePosts(connection: Connection, accountId: string, notices: read
           setPosts((prev) => {
             const next = new Map(prev);
             for (const [id, value] of resolved) {
-              next.set(id, value);
+              if (value !== null) next.set(id, value);
               inFlightRef.current.delete(id);
             }
             while (next.size > POST_CACHE_MAX) {
@@ -152,7 +153,11 @@ export function MomentsNotices({
             <div className="moments-notices-heading">
               <h2>{t("moments.notificationsTab")}</h2>
               {notices.unreadCount > 0 && (
-                <span className="moments-notices-unread-summary">{t("moments.noticesUnreadCount", { count: notices.unreadCount })}</span>
+                <span className="moments-notices-unread-summary">
+                  {notices.unreadHasMore
+                    ? t("moments.noticesUnreadCountMore", { count: notices.unreadCount })
+                    : t("moments.noticesUnreadCount", { count: notices.unreadCount })}
+                </span>
               )}
               <InfoPopover
                 label={t("moments.noticesSyncInfoLabel")}

@@ -1,4 +1,4 @@
-import type { NativeContact, NativeContactLabel } from "@agent-wechat/shared";
+import { NATIVE_MAX_SOURCE_BYTES, type NativeContact, type NativeContactLabel } from "@agent-wechat/shared";
 import { AlertCircle, Film, Image, Link2, Loader2, Newspaper, Type, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -7,13 +7,22 @@ import { isSavedGroupContact } from "../group-creation.ts";
 import { t } from "../i18n.ts";
 import type { Account } from "../session.ts";
 import { MomentAdvancedDisclosure, MomentPhotoStrip, MomentShareFields, MomentVideoPicker } from "./moment-composer-fields.tsx";
-import { MomentMentionChips, MomentMentionsPicker, MomentPostRecoveryBanner, MomentVisibilityPicker } from "./moment-composer-pickers.tsx";
+import {
+  MomentMentionChips,
+  MomentMentionsPanel,
+  MomentMentionsTrigger,
+  MomentPostRecoveryBanner,
+  MomentVisibilityPanel,
+  MomentVisibilityTrigger,
+} from "./moment-composer-pickers.tsx";
 import {
   addComposerPhotos,
   buildMomentPostRequest,
   createComposerDraft,
   isAdvancedPayloadActive,
   isComposerDraftDirty,
+  liveComposerValidationError,
+  MAX_MOMENT_PHOTO_BYTES,
   MAX_MOMENT_PHOTOS,
   toggleMention,
   validateComposerDraft,
@@ -203,6 +212,10 @@ function useMomentComposerDraft(prefill: MomentComposerPrefill | undefined, post
   function selectVideo(file: File) {
     setLocalError("");
     postController.clearError();
+    if (file.size <= 0 || file.size > NATIVE_MAX_SOURCE_BYTES) {
+      setLocalError(t("moments.fileTooLarge"));
+      return;
+    }
     revokeUrl(draft.video?.previewUrl);
     const previewUrl = trackUrl(file);
     const gen = ++videoProbeGen.current;
@@ -232,6 +245,10 @@ function useMomentComposerDraft(prefill: MomentComposerPrefill | undefined, post
 
   function setCoverFile(file: File) {
     setLocalError("");
+    if (file.size <= 0 || file.size > MAX_MOMENT_PHOTO_BYTES) {
+      setLocalError(t("moments.fileTooLarge"));
+      return;
+    }
     if (draft.cover.mode === "file") revokeUrl(draft.cover.previewUrl);
     const previewUrl = trackUrl(file);
     setDraft((prev) => ({ ...prev, cover: { mode: "file", file, previewUrl, name: file.name || "cover.jpg", size: file.size } }));
@@ -280,12 +297,21 @@ export function MomentComposerDialog({
     postController,
   );
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [openPicker, setOpenPicker] = useState<"visibility" | "mentions" | null>(null);
   const [labels, setLabels] = useState<NativeContactLabel[]>([]);
   const postState = useSyncExternalStore(postController.subscribe, postController.snapshot);
 
   const friends = useMemo(() => contacts.filter((contact) => isSavedGroupContact(contact, account?.ownUsername)), [contacts, account?.ownUsername]);
   const hasRecovery = postState.receipt?.state === "needs_review" || postState.receipt?.state === "uncertain";
   const advancedActive = isAdvancedPayloadActive(draft);
+
+  useEffect(() => {
+    if (advancedActive || postState.busy) setOpenPicker(null);
+  }, [advancedActive, postState.busy]);
+
+  useEffect(() => {
+    if (draft.visibilityKind === "only_me" && openPicker === "mentions") setOpenPicker(null);
+  }, [draft.visibilityKind, openPicker]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -340,7 +366,7 @@ export function MomentComposerDialog({
     : postState.receipt?.phase === "uploading" && (postState.receipt.media ?? 0) > 0
       ? t("moments.composerUploadingProgress", { uploaded: postState.receipt.uploaded ?? 0, total: postState.receipt.media ?? 1 })
       : t("moments.composerPublishing");
-  const errorText = localError || (!hasRecovery ? postState.error : "");
+  const errorText = localError || (!hasRecovery ? postState.error : "") || liveComposerValidationError(draft);
 
   return createPortal(
     <dialog
@@ -456,7 +482,26 @@ export function MomentComposerDialog({
           </div>
 
           <div className={`moments-composer-options${advancedActive ? " is-dimmed" : ""}`}>
-            <MomentVisibilityPicker
+            <MomentVisibilityTrigger
+              kind={draft.visibilityKind}
+              users={draft.visibilityUsers}
+              labelIds={draft.visibilityLabelIds}
+              open={openPicker === "visibility"}
+              disabled={postState.busy || advancedActive}
+              onToggle={() => setOpenPicker((current) => (current === "visibility" ? null : "visibility"))}
+            />
+
+            <MomentMentionsTrigger
+              mentions={draft.mentions}
+              disabledByVisibility={draft.visibilityKind === "only_me"}
+              open={openPicker === "mentions"}
+              disabled={postState.busy || advancedActive}
+              onToggle={() => setOpenPicker((current) => (current === "mentions" ? null : "mentions"))}
+            />
+          </div>
+
+          {!advancedActive && !postState.busy && openPicker === "visibility" && (
+            <MomentVisibilityPanel
               connection={connection}
               accountId={accountId}
               kind={draft.visibilityKind}
@@ -464,7 +509,6 @@ export function MomentComposerDialog({
               labelIds={draft.visibilityLabelIds}
               labels={labels}
               friends={friends}
-              disabled={postState.busy || advancedActive}
               onChangeKind={(visibilityKind) => {
                 setLocalError("");
                 setDraft((prev) => ({ ...prev, visibilityKind }));
@@ -485,23 +529,25 @@ export function MomentComposerDialog({
                     : [...prev.visibilityLabelIds, labelId],
                 }))
               }
+              onClose={() => setOpenPicker(null)}
             />
+          )}
 
-            <MomentMentionsPicker
+          {!advancedActive && !postState.busy && draft.visibilityKind !== "only_me" && openPicker === "mentions" && (
+            <MomentMentionsPanel
               connection={connection}
               accountId={accountId}
               mentions={draft.mentions}
               friends={friends}
-              disabledByVisibility={draft.visibilityKind === "only_me"}
-              disabled={postState.busy || advancedActive}
               onToggleMention={(userId) =>
                 setDraft((prev) => ({
                   ...prev,
                   mentions: toggleMention(prev.mentions, userId).next,
                 }))
               }
+              onClose={() => setOpenPicker(null)}
             />
-          </div>
+          )}
 
           {!advancedActive && draft.visibilityKind !== "only_me" && (
             <MomentMentionChips

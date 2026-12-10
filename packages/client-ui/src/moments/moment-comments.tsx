@@ -229,12 +229,16 @@ export function MomentCommentBar({
         onEvent: connection.session.onEvent,
         account: accountId,
         postId: post.id,
+        autoStart: false,
         onSettled: () => reloadRef.current(),
       }),
     [connection, accountId, post.id],
   );
 
-  useEffect(() => () => controller.close(), [controller]);
+  useEffect(() => {
+    controller.start();
+    return () => controller.stop();
+  }, [controller]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const needsRecovery = state.receipt?.state === "needs_review" || state.receipt?.state === "uncertain";
 

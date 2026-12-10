@@ -123,7 +123,6 @@ export class MomentNoticesController {
   private readonly account: string;
   private readonly onEvent: (listener: (event: NativeEvent, account: string) => void) => () => void;
   private readonly onEventGap: (listener: (account: string) => void) => () => void;
-  private readonly onNoticePostChanged?: (momentId: string) => void;
   private readonly listeners = new Set<() => void>();
   private readonly unreadById = new Map<string, number>();
   private state: MomentNoticesState = EMPTY_MOMENT_NOTICES_STATE;
@@ -135,6 +134,8 @@ export class MomentNoticesController {
   private bufferedUnreadEvents: BufferedUnreadEvent[] = [];
   private unreadAbort: AbortController | null = null;
   private listGeneration = 0;
+  private listInFlight = false;
+  private bufferedListEvents: BufferedUnreadEvent[] = [];
   private listAbort: AbortController | null = null;
   private moreAbort: AbortController | null = null;
   private recentGeneration = 0;
@@ -147,14 +148,15 @@ export class MomentNoticesController {
     account: string;
     onEvent: (listener: (event: NativeEvent, account: string) => void) => () => void;
     onEventGap: (listener: (account: string) => void) => () => void;
-    onNoticePostChanged?: (momentId: string) => void;
+    autoStart?: boolean;
   }) {
     this.client = options.client;
     this.account = options.account;
     this.onEvent = options.onEvent;
     this.onEventGap = options.onEventGap;
-    this.onNoticePostChanged = options.onNoticePostChanged;
-    this.start();
+    if (options.autoStart !== false) {
+      this.start();
+    }
   }
 
   /** Attach SSE event and gap listeners (idempotent; safe across React StrictMode remounts). */
@@ -232,6 +234,8 @@ export class MomentNoticesController {
     this.moreAbort?.abort();
     const abort = new AbortController();
     this.listAbort = abort;
+    this.listInFlight = true;
+    this.bufferedListEvents = [];
 
     this.setState({
       ...this.state,
@@ -255,23 +259,59 @@ export class MomentNoticesController {
       );
       if (this.closed || gen !== this.listGeneration || abort.signal.aborted) return;
 
+      const buffered = this.bufferedListEvents;
+      this.listInFlight = false;
+      this.bufferedListEvents = [];
+
+      let items = page.items;
+      let next = page.next;
+      let recent = filter === "all" ? page.items.slice(0, RECENT_NOTICES_LIMIT) : this.state.recent;
       let unreadCount = this.state.unreadCount;
       let unreadHasMore = this.state.unreadHasMore;
-      if (filter === "unread" && page.next === null && !this.unreadInFlight) {
+      const syncUnreadFromPage = filter === "unread" && page.next === null && !this.unreadInFlight;
+      if (syncUnreadFromPage) {
         this.unreadById.clear();
         for (const notice of page.items) {
           if (notice.unread) this.unreadById.set(notice.id, momentUnixSeconds(notice.at));
         }
-        unreadCount = this.unreadById.size;
         unreadHasMore = false;
+      }
+
+      for (const entry of buffered) {
+        if (syncUnreadFromPage) {
+          unreadHasMore = this.applyUnreadEntry(entry, unreadHasMore);
+        }
+        if (entry.kind === "committed") {
+          items =
+            filter === "unread"
+              ? entry.notice.unread
+                ? upsertNotice(items, entry.notice)
+                : items.filter((item) => item.id !== entry.notice.id)
+              : upsertNotice(items, entry.notice);
+          if (filter === "all") recent = upsertNotice(recent, entry.notice).slice(0, RECENT_NOTICES_LIMIT);
+        } else if (entry.kind === "removed") {
+          items = items.filter((item) => item.id !== entry.removed.id);
+          if (filter === "all") recent = items.slice(0, RECENT_NOTICES_LIMIT);
+        } else {
+          const upTo = entry.read.upTo;
+          const markRead = (item: MomentNotice): MomentNotice => (item.unread && isNoticeWithinReadCutoff(item.at, upTo) ? { ...item, unread: false } : item);
+          items = filter === "unread" ? items.filter((item) => !isNoticeWithinReadCutoff(item.at, upTo)) : items.map(markRead);
+          if (filter === "all") recent = recent.map(markRead);
+        }
+      }
+      if (syncUnreadFromPage) {
+        unreadCount = this.unreadById.size;
+      }
+      if (filter === "unread" && this.unreadById.size === 0 && !unreadHasMore) {
+        next = null;
       }
 
       this.setState({
         ...this.state,
         filter,
-        items: page.items,
-        next: page.next,
-        recent: filter === "all" ? page.items.slice(0, RECENT_NOTICES_LIMIT) : this.state.recent,
+        items,
+        next,
+        recent,
         recentLoaded: filter === "all" ? true : this.state.recentLoaded,
         unreadCount,
         unreadHasMore,
@@ -282,6 +322,8 @@ export class MomentNoticesController {
       });
     } catch (error) {
       if (this.closed || gen !== this.listGeneration || abort.signal.aborted) return;
+      this.listInFlight = false;
+      this.bufferedListEvents = [];
       this.setState({
         ...this.state,
         loading: false,
@@ -378,17 +420,31 @@ export class MomentNoticesController {
     try {
       const result = await this.client.markMomentNoticesRead(this.account);
       if (this.closed) return null;
-      // Fence any stale unread fetch started before markAllRead finished.
+      const listWasLoading = this.listInFlight;
+      // Fence any stale unread, list, or recent fetches started before markAllRead finished.
       this.unreadGeneration += 1;
       this.unreadAbort?.abort();
       this.unreadInFlight = false;
       this.bufferedUnreadEvents = [];
+      this.listGeneration += 1;
+      this.listAbort?.abort();
+      this.moreAbort?.abort();
+      this.listInFlight = false;
+      this.bufferedListEvents = [];
+      this.recentGeneration += 1;
+      this.recentAbort?.abort();
       const remoteSyncWarning = result.remoteSync === "failed" || result.remoteSync === "rejected" ? t("moments.noticesMarkReadRemoteFailed") : "";
       this.applyReadCutoff(result.upTo, {
+        loading: false,
+        refreshing: false,
+        loadingMore: false,
         markingRead: false,
         markReadError: "",
         remoteSyncWarning,
       });
+      if (listWasLoading && this.listActivated && this.state.filter === "all") {
+        void this.loadList("all", { refresh: true });
+      }
       return result;
     } catch (error) {
       if (this.closed) return null;
@@ -415,6 +471,8 @@ export class MomentNoticesController {
     this.recentGeneration += 1;
     this.unreadInFlight = false;
     this.bufferedUnreadEvents = [];
+    this.listInFlight = false;
+    this.bufferedListEvents = [];
     this.unreadAbort?.abort();
     this.listAbort?.abort();
     this.moreAbort?.abort();
@@ -434,12 +492,10 @@ export class MomentNoticesController {
   private handleEvent(event: NativeEvent): void {
     if (isEventKind(event, "moment_notice.committed")) {
       this.applyCommitted(event.data);
-      this.onNoticePostChanged?.(event.data.momentId);
       return;
     }
     if (isEventKind(event, "moment_notice.removed")) {
       this.applyRemoved(event.data);
-      this.onNoticePostChanged?.(event.data.momentId);
       return;
     }
     if (isEventKind(event, "moment_notice.read")) {
@@ -483,6 +539,7 @@ export class MomentNoticesController {
   private applyCommitted(notice: MomentNotice): void {
     const entry: BufferedUnreadEvent = { kind: "committed", notice };
     if (this.unreadInFlight) this.bufferedUnreadEvents.push(entry);
+    if (this.listInFlight) this.bufferedListEvents.push(entry);
     const unreadHasMore = this.applyUnreadEntry(entry, this.state.unreadHasMore);
     const recent = upsertNotice(this.state.recent, notice).slice(0, RECENT_NOTICES_LIMIT);
     let items = this.state.items;
@@ -505,6 +562,7 @@ export class MomentNoticesController {
   private applyRemoved(removed: MomentNoticeRemoved): void {
     const entry: BufferedUnreadEvent = { kind: "removed", removed };
     if (this.unreadInFlight) this.bufferedUnreadEvents.push(entry);
+    if (this.listInFlight) this.bufferedListEvents.push(entry);
     const hadMore = this.state.unreadHasMore;
     const unreadHasMore = this.applyUnreadEntry(entry, hadMore);
     const items = this.state.items.filter((item) => item.id !== removed.id);
@@ -525,6 +583,7 @@ export class MomentNoticesController {
   private applyReadEvent(read: MomentNoticeReadEvent): void {
     const entry: BufferedUnreadEvent = { kind: "read", read };
     if (this.unreadInFlight) this.bufferedUnreadEvents.push(entry);
+    if (this.listInFlight) this.bufferedListEvents.push(entry);
     const hadMore = this.state.unreadHasMore;
     this.applyReadCutoff(read.upTo);
     if (hadMore && read.upTo !== null && this.unreadById.size > 0) {

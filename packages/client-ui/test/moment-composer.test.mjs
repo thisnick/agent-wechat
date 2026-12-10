@@ -8,7 +8,9 @@ import {
   canShareMessageToMoments,
   createComposerDraft,
   isComposerDraftDirty,
+  liveComposerValidationError,
   MAX_MOMENT_MENTIONS,
+  MAX_MOMENT_PHOTO_BYTES,
   MAX_MOMENT_PHOTOS,
   parseAdvancedMomentPayload,
   prefillFromFavorite,
@@ -18,7 +20,7 @@ import {
   validateComposerDraft,
   validateVideoDuration,
 } from "../src/moments/moment-composer-state.ts";
-import { isMomentDeleteUncertainError, isMomentNotFoundError, momentCodeMessage, momentErrorMessage } from "../src/moments/moment-errors.ts";
+import { isMomentNotFoundError, momentCodeMessage, momentErrorMessage } from "../src/moments/moment-errors.ts";
 import { MOMENT_POST_RECEIPT_ID, MomentPostController } from "../src/moments/moment-post-store.ts";
 
 function memoryStorage() {
@@ -629,7 +631,6 @@ test("definite 4xx admission failure releases staged uploads and preserves draft
 
 test("typed delete and post error codes map cleanly without branching on error message text", () => {
   const uncertainDelete = new NativeApiError(502, "moment_delete_uncertain", true);
-  assert.equal(isMomentDeleteUncertainError(uncertainDelete), true);
   assert.match(momentErrorMessage(uncertainDelete), /deleted/i);
 
   const notOwn = new NativeApiError(403, "moment_not_own", false);
@@ -641,4 +642,95 @@ test("typed delete and post error codes map cleanly without branching on error m
   assert.equal(momentCodeMessage("moment_post_video_duration"), "Videos must be 30 seconds or shorter.");
   assert.match(momentCodeMessage("invalid_moment_cover_url") ?? "", /cover image/i);
   assert.match(momentCodeMessage("moment_upload_rejected") ?? "", /rejected/i);
+});
+
+test("composer enforces 64 MiB photo/cover limit, live validation errors, and required photoSet.cover", () => {
+  const oversizedPhoto = {
+    id: "big",
+    file: new Blob(["x"]),
+    previewUrl: "blob:big",
+    name: "big.jpg",
+    size: MAX_MOMENT_PHOTO_BYTES + 1,
+  };
+  const added = addComposerPhotos([], [oversizedPhoto]);
+  assert.equal(added.next.length, 0);
+  assert.equal(added.oversized, 1);
+
+  const badLink = createComposerDraft({ kind: "link", title: "Title", url: "example.com" });
+  assert.match(liveComposerValidationError(badLink), /http/i);
+
+  const badCover = createComposerDraft({ kind: "article", title: "Title", url: "https://mp.weixin.qq.com/s/1", coverUrl: "javascript:alert(1)" });
+  assert.match(liveComposerValidationError(badCover), /cover/i);
+
+  const missingPhotoSetCover = parseAdvancedMomentPayload(
+    JSON.stringify({
+      content: { kind: "article", title: "Photos", url: "https://mp.weixin.qq.com/s/1", photoSet: { count: 3 } },
+    }),
+  );
+  assert.equal(missingPhotoSetCover.ok, false);
+});
+
+test("MomentPostController keeps needs_review on expired/410 receipts and survives StrictMode stop/start", async (t) => {
+  const storage = memoryStorage();
+  const bus = eventBus();
+  let mode = "expired_state";
+
+  const client = {
+    async upload() {
+      throw new Error("unused");
+    },
+    async releaseUpload() {},
+    async postMoment(account) {
+      if (mode === "expired_state") {
+        return {
+          id: "job-expired",
+          accountId: account,
+          kind: "moment_post",
+          state: "expired",
+          result: { phase: "needs_review", uploaded: 0, media: 0, remoteOutcome: "unknown", reviewExpired: true },
+        };
+      }
+      return {
+        id: "job-ok",
+        accountId: account,
+        kind: "moment_post",
+        state: "succeeded",
+        result: { phase: "done", momentId: "9010", uploaded: 0, media: 0, remoteOutcome: "accepted" },
+      };
+    },
+    async operation() {
+      throw new NativeApiError(410, "operation_expired", false);
+    },
+  };
+
+  const controller = new MomentPostController({
+    client,
+    storage,
+    onEvent: bus.onEvent,
+    account: "acct-strict",
+    autoStart: false,
+    onPublished: () => {},
+  });
+  t.after(() => controller.close());
+
+  // Simulate React StrictMode mount -> stop -> remount start before submitting.
+  controller.start();
+  controller.stop();
+  controller.start();
+
+  const expiredOutcome = await controller.submit({ kind: "direct", request: { content: { kind: "text", text: "Maybe published" } } });
+  assert.deepEqual(expiredOutcome, { ok: false, keepDraft: false });
+  assert.equal(controller.snapshot().receipt?.state, "needs_review");
+  assert.match(controller.snapshot().receipt?.error ?? "", /no longer available/i);
+
+  // Checking status on a retired operation (HTTP 410 operation_expired) preserves needs_review with expired guidance.
+  const checked = await controller.checkStatus();
+  assert.deepEqual(checked, { ok: false, keepDraft: false });
+  assert.equal(controller.snapshot().receipt?.state, "needs_review");
+  assert.match(controller.snapshot().receipt?.error ?? "", /no longer available/i);
+
+  controller.dismiss();
+  mode = "succeed";
+  const okOutcome = await controller.submit({ kind: "direct", request: { content: { kind: "text", text: "After StrictMode remount" } } });
+  assert.equal(okOutcome.ok, true);
 });

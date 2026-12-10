@@ -77,6 +77,10 @@ function asCommentResult(operation: NativeOperation | MomentCommentOperation): M
   return result as MomentCommentResult;
 }
 
+function isRetiredReceiptError(error: unknown): boolean {
+  return error instanceof NativeApiError && (error.status === 404 || error.code === "operation_expired" || error.code === "idempotency_key_expired");
+}
+
 /**
  * Manages persisted comment/reply submission with `Idempotency-Key` receipts in
  * `BrowserCache`, SSE `operation.updated` wakeup, and safe `needs_review`
@@ -85,14 +89,16 @@ function asCommentResult(operation: NativeOperation | MomentCommentOperation): M
 export class MomentCommentController {
   private readonly client: MomentCommentClient;
   private readonly storage: MomentCommentStorage;
+  private readonly onEvent: MomentEventSubscribe;
   private readonly account: string;
   private readonly postId: string;
   private readonly onSettled: () => void;
   private readonly pollIntervalMs: number;
   private readonly now: () => number;
-  private readonly controller = new AbortController();
+  private controller = new AbortController();
   private readonly listeners = new Set<() => void>();
-  private readonly stopEvents: () => void;
+  private stopEvents: (() => void) | null = null;
+  private normalizedPersisted = false;
   private wakePoll: (() => void) | null = null;
   private value: MomentCommentControllerSnapshot;
 
@@ -105,9 +111,11 @@ export class MomentCommentController {
     onSettled: () => void;
     pollIntervalMs?: number;
     now?: () => number;
+    autoStart?: boolean;
   }) {
     this.client = options.client;
     this.storage = options.storage;
+    this.onEvent = options.onEvent;
     this.account = options.account;
     this.postId = options.postId;
     this.onSettled = options.onSettled;
@@ -115,11 +123,10 @@ export class MomentCommentController {
     this.now = options.now ?? Date.now;
 
     const saved = this.storage.readState<unknown>(this.account, commentReceiptStorageId(this.postId), "receipts");
-    const restored = isValidCommentReceipt(saved, this.postId) ? saved : null;
+    let restored: MomentCommentReceipt | null = isValidCommentReceipt(saved, this.postId) ? saved : null;
     if (restored && restored.state === "submitting" && !restored.operationId) {
       // Interrupted before receiving the operation ID: require explicit user check, never auto-resend.
-      restored.state = "uncertain";
-      this.persist(restored);
+      restored = { ...restored, state: "uncertain" };
     }
     this.value = {
       busy: false,
@@ -127,14 +134,32 @@ export class MomentCommentController {
       error: restored?.error ?? "",
     };
 
-    this.stopEvents = options.onEvent((event, eventAccount) => {
-      if (eventAccount !== this.account || !isEventKind(event, "operation.updated")) return;
-      const opId = this.value.receipt?.operationId;
-      if (opId && event.data.id === opId) this.wakePoll?.();
-    });
+    if (options.autoStart !== false) {
+      this.start();
+    }
+  }
 
-    // Resume polling an already-admitted in-flight operation after a reload.
-    if (restored?.operationId && (restored.state === "queued" || restored.state === "running")) {
+  /** Attach SSE listener and resume any in-flight comment operation (idempotent across StrictMode remounts). */
+  start(): void {
+    if (this.controller.signal.aborted) {
+      this.controller = new AbortController();
+    }
+    if (!this.normalizedPersisted) {
+      this.normalizedPersisted = true;
+      const saved = this.storage.readState<unknown>(this.account, commentReceiptStorageId(this.postId), "receipts");
+      if (isValidCommentReceipt(saved, this.postId) && saved.state === "submitting" && !saved.operationId && this.value.receipt) {
+        this.persist(this.value.receipt);
+      }
+    }
+    if (!this.stopEvents) {
+      this.stopEvents = this.onEvent((event, eventAccount) => {
+        if (eventAccount !== this.account || !isEventKind(event, "operation.updated")) return;
+        const opId = this.value.receipt?.operationId;
+        if (opId && event.data.id === opId) this.wakePoll?.();
+      });
+    }
+    const receipt = this.value.receipt;
+    if (receipt?.operationId && (receipt.state === "queued" || receipt.state === "running") && !this.value.busy) {
       queueMicrotask(() => {
         if (!this.controller.signal.aborted) void this.checkStatus();
       });
@@ -253,7 +278,7 @@ export class MomentCommentController {
     } catch (error) {
       if (this.controller.signal.aborted) return;
       const message = momentErrorMessage(error);
-      if (error instanceof NativeApiError && error.status === 404 && current.operationId) {
+      if (isRetiredReceiptError(error) && (current.operationId || (error instanceof NativeApiError && error.code === "idempotency_key_expired"))) {
         const updated: MomentCommentReceipt = { ...current, state: "needs_review", error: t("moments.commentReceiptExpired") };
         this.persist(updated);
         this.publish({ busy: false, receipt: updated, error: updated.error ?? "" });
@@ -275,10 +300,19 @@ export class MomentCommentController {
     if (this.value.error) this.publish({ error: "" });
   }
 
-  close(): void {
+  /** Abort in-flight work and detach SSE listener without clearing store subscribers. */
+  stop(): void {
     this.controller.abort();
     this.wakePoll?.();
-    this.stopEvents();
+    this.stopEvents?.();
+    this.stopEvents = null;
+    if (this.value.busy) {
+      this.value = { ...this.value, busy: false };
+    }
+  }
+
+  close(): void {
+    this.stop();
     this.listeners.clear();
   }
 
@@ -298,8 +332,9 @@ export class MomentCommentController {
           this.onSettled();
           return { ok: true, restoreDraft: false };
         }
-        if (operation.state === "needs_review") {
-          const message = momentCodeMessage(result?.code) ?? t("moments.commentNeedsReviewDetail");
+        if (operation.state === "needs_review" || operation.state === "expired" || result?.remoteOutcome === "unknown") {
+          const message =
+            operation.state === "expired" ? t("moments.commentReceiptExpired") : (momentCodeMessage(result?.code) ?? t("moments.commentNeedsReviewDetail"));
           const review: MomentCommentReceipt = {
             ...receipt,
             operationId: operation.id,
@@ -310,7 +345,7 @@ export class MomentCommentController {
           this.publish({ busy: false, receipt: review, error: message });
           return { ok: false, restoreDraft: false };
         }
-        // Failed / expired / rejected: clear receipt and let user try again with draft text.
+        // Definitely failed / rejected before remote comment: clear receipt and restore draft text.
         const message = momentCodeMessage(result?.code) ?? t("moments.commentFailed");
         this.persist(null);
         this.publish({ busy: false, receipt: null, error: message });
