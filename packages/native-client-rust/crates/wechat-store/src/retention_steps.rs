@@ -497,6 +497,16 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
         write_found(
             tx,
             "DELETE FROM runtime WHERE rowid IN",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-unreadable:' AND r.key<'metadata-unreadable;'
+                AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,21)) LIMIT ?1",
+            [(*budget).max(0)],
+        )?,
+    );
+    removed += take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
             &format!(
                 "SELECT r.rowid FROM runtime r WHERE r.key>='qr:' AND r.key<'qr;' AND NOT EXISTS(SELECT 1 FROM operations o
                     WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1"

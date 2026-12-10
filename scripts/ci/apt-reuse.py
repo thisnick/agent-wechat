@@ -92,14 +92,37 @@ def index_hashes(files):
     return parse_records(output)
 
 
+def archive_digest(directory):
+    """Deterministic 16-hex digest of the .deb files in `directory`, or '' when empty."""
+    files = sorted(path for path in directory.iterdir() if path.is_file() and path.name.endswith(".deb"))
+    if not files:
+        return ""
+    overall = hashlib.sha256()
+    for path in files:
+        file_digest = hashlib.sha256()
+        with open(path, "rb") as reader:
+            for block in iter(lambda: reader.read(1 << 20), b""):
+                file_digest.update(block)
+        overall.update(f"{path.name}\0{file_digest.hexdigest()}\n".encode("utf-8"))
+    return overall.hexdigest()[:16]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--saved", type=Path, required=True,
+    parser.add_argument("--digest", type=Path,
+                        help="print a deterministic cache-key digest for the .deb files in this directory")
+    parser.add_argument("--saved", type=Path,
                         help="directory the Actions cache restored .deb files into")
-    parser.add_argument("--archives", type=Path, required=True,
+    parser.add_argument("--archives", type=Path,
                         help="the empty apt archives directory (Dir::Cache::Archives) the install will use")
-    parser.add_argument("packages", nargs="+", help="Ubuntu packages to install")
+    parser.add_argument("packages", nargs="*", help="Ubuntu packages to install")
     args = parser.parse_args(argv)
+
+    if args.digest is not None:
+        print(archive_digest(args.digest))
+        return
+    if args.saved is None or args.archives is None or not args.packages:
+        parser.error("--saved, --archives, and at least one package are required unless --digest is given")
 
     try:
         files = needed_files(args.packages)

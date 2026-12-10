@@ -154,7 +154,8 @@ impl Core {
             .run_openim_sync(account, &fence, OpenImTrigger::Login)
             .await;
         self.openim_outcome(account, login)?;
-        self.drain_contact_sync(account, &fence).await?;
+        self.drain_contact_sync(account, &fence, ContactSyncScene::Login, 0)
+            .await?;
         let login = self
             .drain_openim_contact_sync(
                 account,
@@ -277,8 +278,12 @@ impl Core {
         self.push_state(account, fence)?;
         // Counted, not logged: one event per notice crowded the event log.
         self.count_sync(crate::SyncWork::PushNotice);
-        if notification.command == 356 {
-            self.drain_contact_sync(account, fence).await?;
+        if notification.is_contact_notice() {
+            let notify = u64::from(notification.selector);
+            let run = self
+                .drain_contact_sync(account, fence, ContactSyncScene::Notified, notify)
+                .await;
+            self.sync_outcome(account, "contacts.sync", run)?;
         } else if notification.is_openim_contact_notice() {
             let notify = u64::from(notification.selector);
             let run = self

@@ -509,6 +509,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_request",
     ),
+    (
+        codes::INVALID_MOMENT_COVER_URL,
+        400,
+        "invalid_moment_cover_url",
+    ),
     (codes::INVALID_MOMENT_POST, 400, "invalid_moment_post"),
     (
         codes::INVALID_MOMENT_POST_TRANSITION,
@@ -718,10 +723,18 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "moment_comment_not_found",
     ),
     (codes::MOMENT_COMMENT_NOT_OWN, 409, "moment_comment_not_own"),
+    // Raised inside a post job and reported in its result, never as a
+    // request's error.
+    (codes::MOMENT_COVER_UNAVAILABLE, 500, "operation_failed"),
     (
         codes::MOMENT_DELETE_UNCERTAIN,
         502,
         "moment_delete_uncertain",
+    ),
+    (
+        codes::MOMENT_MEDIA_FULL_NOT_OFFERED,
+        404,
+        "moment_media_full_not_offered",
     ),
     (
         codes::MOMENT_MEDIA_UNAVAILABLE,

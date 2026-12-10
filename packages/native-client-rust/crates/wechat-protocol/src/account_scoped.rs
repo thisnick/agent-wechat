@@ -449,9 +449,6 @@ impl AsyncAccountRequest {
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(
-        /// Read one contact-sync page.
-        contact_sync(cursor: &[u8], message_cursor: &[u8], continuation: bool) -> crate::contact_sync::ContactSyncBatch);
-    scoped!(
         /// Read the account's Favorites storage usage and configuration.
         favorites_info() -> crate::favorites::FavoritesInfo);
     scoped!(

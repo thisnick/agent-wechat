@@ -159,15 +159,24 @@ impl Core {
     /// WeCom sync never ends the push session, except when the session itself
     /// needs a new sign-in or renewal; other failures are recorded.
     pub(super) fn openim_outcome(&self, account: &str, result: Result<()>) -> Result<()> {
+        self.sync_outcome(account, "contacts.openim_sync", result)
+    }
+
+    /// The end of a pushed contact sync: a failure other than a rejected
+    /// session is recorded as `event` and the push session goes on, as Linux
+    /// waits for the next trigger after a failed sync.
+    pub(super) fn sync_outcome(
+        &self,
+        account: &str,
+        event: &str,
+        result: Result<()>,
+    ) -> Result<()> {
         match result {
             Ok(()) => Ok(()),
             Err(error) if auth_rejected(&error) || authentication_required(&error) => Err(error),
             Err(_) => {
-                self.store.append_event(
-                    account,
-                    "contacts.openim_sync",
-                    &json!({"state":"failed"}),
-                )?;
+                self.store
+                    .append_event(account, event, &json!({"state":"failed"}))?;
                 Ok(())
             }
         }

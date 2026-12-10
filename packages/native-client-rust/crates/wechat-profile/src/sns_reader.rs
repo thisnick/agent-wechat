@@ -1,6 +1,6 @@
 //! Reading the feed, albums and posts stored in `sns/sns.db`.
 use super::db::{check_schema, compare, tid_parts, MomentTimeline};
-use super::{MomentCard, MomentPost};
+use super::{MomentCard, MomentMediaFiles, MomentPost};
 use crate::snapshot::ReadConnection;
 use crate::{ProfileError, ProfileReader, Result};
 use rusqlite::{types::Value, OptionalExtension};
@@ -258,6 +258,51 @@ impl ProfileReader {
             if let Some(card) = card {
                 out.push((tid, card));
             }
+        }
+        Ok(out)
+    }
+
+    /// Which files of these posts' media the official client downloads (see
+    /// [`MomentMediaFiles`]), paired with their post IDs, for at most
+    /// [`MAX_MOMENT_ROWS`] posts. The stored post is read again only for a
+    /// type-3 post that may be an Official Account photo post; one that is
+    /// no longer stored or can't be read is taken as a share card.
+    pub fn moment_media_files(
+        &self,
+        posts: &[(u64, &MomentPost)],
+    ) -> Result<Vec<(u64, MomentMediaFiles)>> {
+        if posts.len() > MAX_MOMENT_ROWS {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let known: Vec<_> = posts
+            .iter()
+            .map(|(tid, post)| (*tid, MomentMediaFiles::of_post(post)))
+            .collect();
+        let db = if known.iter().any(|(_, files)| files.is_none()) {
+            self.sns()?
+        } else {
+            None
+        };
+        let mut query = match &db {
+            Some(db) => Some(db.prepare("SELECT content FROM SnsTimeLine WHERE tid=?1")?),
+            None => None,
+        };
+        let mut out = Vec::with_capacity(known.len());
+        for (tid, files) in known {
+            let files = match (files, query.as_mut()) {
+                (Some(files), _) => files,
+                (None, Some(query)) => {
+                    let content: Option<Option<String>> = query
+                        .query_row([tid_parts(tid).0], |r| r.get(0))
+                        .optional()?;
+                    content
+                        .flatten()
+                        .and_then(|c| MomentMediaFiles::parse(&c).ok())
+                        .unwrap_or(MomentMediaFiles::ThumbnailOnly)
+                }
+                (None, None) => MomentMediaFiles::ThumbnailOnly,
+            };
+            out.push((tid, files));
         }
         Ok(out)
     }

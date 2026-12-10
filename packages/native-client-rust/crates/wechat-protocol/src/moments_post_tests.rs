@@ -406,3 +406,6 @@ fn deleting_a_post_sends_op_type_one_without_ext() {
     );
     assert!(decode_object_op(&hex("ff")).is_err());
 }
+
+#[path = "moments_post_cards_tests.rs"]
+mod cards;

@@ -73,7 +73,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Same compile settings as Native client so this job shares its Rust cache.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_LTO: 'off'
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
@@ -168,14 +171,15 @@ jobs:
           key: wx-dev-v1-${{ steps.inputs.outputs.base }}
       - name: Decide what to build
         id: build
-        # The weekly run builds even on a cache hit, to keep the Rust dependency cache fresh.
+        # The weekly run restores wx-dev-v1 (refreshing its LRU) and builds it
+        # when Rust inputs changed since the last UI push to main.
         env:
           HEAD_HIT: ${{ steps.head-cache.outputs.cache-hit }}
           BASE_HIT: ${{ steps.base-cache.outputs.cache-hit }}
           BASE: ${{ steps.inputs.outputs.base }}
         run: |
           head=false; base=false
-          if [ "$HEAD_HIT" != true ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then head=true; fi
+          if [ "$HEAD_HIT" != true ]; then head=true; fi
           if [ -n "$BASE" ] && [ "$BASE_HIT" != true ]; then base=true; fi
           echo "head=$head" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -192,10 +196,12 @@ jobs:
       - uses: ./.github/actions/rust-cache
         if: steps.build.outputs.any == 'true'
         with:
-          key-prefix: ui-screenshots-${{ steps.rust.outputs.cachekey }}
+          # Share the Linux x64 dependency cache that Native client's main-branch
+          # test job saves instead of keeping a separate ui-screenshots copy.
+          key-prefix: native-ubuntu-24.04-test-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-simtrue
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
-          # Main-branch pushes fill the cache; PRs read it without saving copies.
-          save-if: ${{ github.event_name != 'pull_request' }}
+          shared-key: true
+          save-if: false
       - name: Install build tools
         if: steps.build.outputs.any == 'true'
         uses: ./.github/actions/apt-install
@@ -207,8 +213,11 @@ jobs:
           cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
           mkdir -p simulator/head
           cp packages/native-client-rust/target/debug/wx-dev simulator/head/
+      # Only main-branch and scheduled runs cache wx-dev-v1; pull requests pass
+      # their build to scenes and journeys via the wx-dev artifact below instead
+      # of leaking a 24 MiB cache entry per PR commit.
       - name: Save the head's build
-        if: steps.build.outputs.head == 'true' && steps.head-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && steps.build.outputs.head == 'true' && steps.head-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: simulator/head
@@ -216,6 +225,7 @@ jobs:
       - name: Build the base's simulator
         if: steps.build.outputs.base == 'true'
         # In a worktree with the same Rust target folder, so only what differs is rebuilt.
+        # Base is only built on pull requests and passed to scenes via the wx-dev artifact.
         run: |
           git worktree add --detach "$RUNNER_TEMP/ui-base" HEAD^1
           cargo build --profile test --locked --manifest-path "$RUNNER_TEMP/ui-base/packages/native-client-rust/Cargo.toml" -p wechat-simulator --bin wx-dev
@@ -223,12 +233,6 @@ jobs:
           cp packages/native-client-rust/target/debug/wx-dev simulator/base/
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/packages/native-client-rust/target
-      - name: Save the base's build
-        if: steps.build.outputs.base == 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: simulator/base
-          key: wx-dev-v1-${{ steps.inputs.outputs.base }}
       - name: Use the head's build for the base
         if: steps.inputs.outputs.base-is-head == 'true'
         run: mkdir -p simulator/base && cp simulator/head/wx-dev simulator/base/
@@ -268,10 +272,13 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       # The fonts decide how text renders, so every run installs the same ones.
+      # Only shard 1 saves on main so the four parallel shards do not race to
+      # upload the same package set.
       - name: Install fonts
         uses: ./.github/actions/apt-install
         with:
           packages: fonts-noto-cjk fonts-noto-color-emoji
+          save: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:

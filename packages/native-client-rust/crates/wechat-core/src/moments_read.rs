@@ -280,7 +280,9 @@ impl Core {
             let own = core.profile_username(&a)?;
             let reader = core.profile_reader_owned(&a)?;
             let cards = moments_view::cards(&reader, [(id, &read.post)])?;
-            let mut moment = moments_view::moment(&read.post, cards.get(&id), own.as_deref());
+            let files = moments_view::media_files(&reader, [(id, &read.post)])?;
+            let mut moment =
+                moments_view::moment(&read.post, cards.get(&id), files.get(&id), own.as_deref());
             moment.deleted = read.deleted;
             Ok(moment)
         })

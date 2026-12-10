@@ -121,7 +121,8 @@ pub fn decode_sync(raw: &[u8]) -> Result<OpenImSyncReply> {
     })
 }
 
-/// Why a CGI 15031 request is sent; each maps to the scene Linux sends.
+/// Why a ReliableSync request is sent, for the contact drain (CGI 8674) and
+/// WeCom contact sync (CGI 15031); each maps to the scene Linux sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContactSyncScene {

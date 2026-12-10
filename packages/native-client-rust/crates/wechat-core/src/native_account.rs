@@ -341,7 +341,6 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(lookup_room_receipt(room: &str, version: u32) -> wechat_protocol::MetadataReply<wechat_protocol::RoomRoster> => lookup_room_receipt);
     forward!(lookup_contacts_raw(ids: &[String]) -> Vec<u8> => lookup_contacts_raw);
     forward!(lookup_openim_contact_raw(username: &str, room: Option<&str>, ticket: Option<&str>) -> Vec<u8> => lookup_openim_contact_raw);
-    forward!(contact_sync(cursor: &[u8], message_cursor: &[u8], continuation: bool) -> wechat_protocol::contact_sync::ContactSyncBatch => contact_sync);
     forward!(favorites_info() -> wechat_protocol::favorites::FavoritesInfo => favorites_info);
     forward!(favorites_sync_page(
         selector: wechat_protocol::favorites::FavoriteSyncSelector,

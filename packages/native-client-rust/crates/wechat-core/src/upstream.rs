@@ -257,22 +257,6 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
-    fn contact_sync(
-        &self,
-        _state: &mut AccountState,
-        _cursor: &[u8],
-        _message_cursor: &[u8],
-        _continuation: bool,
-    ) -> Result<wechat_protocol::contact_sync::ContactSyncBatch> {
-        bail!(
-            "{}",
-            if self.kind() == UpstreamKind::Simulator {
-                "unsupported_simulator_operation"
-            } else {
-                "account_runtime_required"
-            }
-        )
-    }
     /// Read the account's Favorites storage usage (CGI 438).
     fn favorites_info(
         &self,
@@ -670,6 +654,21 @@ pub trait Upstream: Send + Sync {
         _ticket: Option<&str>,
     ) -> Result<Vec<u8>> {
         bail!(codes::UNSUPPORTED_OPENIM_CONTACT_LOOKUP)
+    }
+    /// Download a shared Moments post's cover from an `https://` address on
+    /// a public host: at most 8 MiB, an image, no redirect followed.
+    fn download_moment_cover(&self, address: &str) -> Result<Vec<u8>> {
+        require_native(self.kind())?;
+        ensure!(
+            address.starts_with("https://"),
+            codes::INVALID_MOMENT_COVER_URL
+        );
+        let http = public_media_http(self)?;
+        block_on(wechat_protocol::media::fetch_link_thumbnail_async(
+            address,
+            &*http,
+            |_, _| Ok(()),
+        ))
     }
     fn download_avatar(&self, _state: &mut AccountState, source: &str) -> Result<Vec<u8>> {
         require_native(self.kind())?;

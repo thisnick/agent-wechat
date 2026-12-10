@@ -85,6 +85,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_moment_cover_url", StatusCode::BAD_REQUEST),
     ("invalid_moment_post", StatusCode::BAD_REQUEST),
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),
@@ -101,6 +102,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // A post deletion was sent but its outcome is unknown; repeating it is
     // harmless.
     ("moment_delete_uncertain", StatusCode::BAD_GATEWAY),
+    // A share card's full photo, which the official client never requests;
+    // its thumbnail is offered.
+    ("moment_media_full_not_offered", StatusCode::NOT_FOUND),
     ("moment_media_unavailable", StatusCode::NOT_FOUND),
     ("moment_not_found", StatusCode::NOT_FOUND),
     ("moment_not_own", StatusCode::FORBIDDEN),
