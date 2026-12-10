@@ -111,10 +111,6 @@
     "lines": 1994,
     "longLines": 1
   },
-  "packages/native-client-rust/crates/wechat-profile/src/projection.rs": {
-    "lines": 2114,
-    "longLines": 2
-  },
   "packages/native-client-rust/crates/wechat-profile/src/reader.rs": {
     "lines": 2126,
     "longLines": 0
