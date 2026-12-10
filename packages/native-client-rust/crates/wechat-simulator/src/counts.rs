@@ -48,6 +48,17 @@ pub struct TransactionCount {
     pub count: u64,
 }
 
+/// Admission descriptor opens/closes, validation copies, and cached-control
+/// evictions, by label.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdmissionReport {
+    pub raw_fd_opens: Vec<Count>,
+    pub raw_fd_closes_while_open: Vec<Count>,
+    pub validation_copies: Vec<Count>,
+    pub control_evictions: Vec<Count>,
+}
+
 /// [`StoreCounts`] by label; see its fields for what each one counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +72,7 @@ pub struct StoreReport {
     pub empty_writes: Vec<Count>,
     pub rollbacks: Vec<Count>,
     pub abandoned: Vec<Count>,
+    pub admission: AdmissionReport,
 }
 
 /// [`LoopSnapshot`] by loop name, such as `push` or `eventStream`.
@@ -141,6 +153,12 @@ impl CountsReport {
                 empty_writes: counts(&store.empty_writes),
                 rollbacks: counts(&store.rollbacks),
                 abandoned: counts(&store.abandoned),
+                admission: AdmissionReport {
+                    raw_fd_opens: counts(&store.admission.raw_fd_opens),
+                    raw_fd_closes_while_open: counts(&store.admission.raw_fd_closes_while_open),
+                    validation_copies: counts(&store.admission.validation_copies),
+                    control_evictions: counts(&store.admission.control_evictions),
+                },
             },
             account_locks: counts(account_locks),
             sync: Vec::new(),
