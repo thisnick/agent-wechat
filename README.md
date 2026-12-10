@@ -216,6 +216,10 @@ Upgrading an older installation? Follow the [migration guide](https://thisnick.g
 - [whochats](https://github.com/bbkingisking/whochats) is an independent,
   lightweight desktop client built on Agent WeChat's backend and written in
   Rust with GPUI.
+- [wechat-reply](https://github.com/HansSJTU/wechat-reply) is an independent
+  AI assistant for WeChat built on Agent WeChat. It understands voice, images,
+  video and links, remembers each chat, and in group chats speaks only when it
+  should.
 
 ## Explore and contribute
 
