@@ -133,10 +133,10 @@ jobs:
           lockfile-hash: ${{ steps.cache-key.outputs.desktop }}
           shared-key: true
           cache-on-failure: true
-          # Native distribution's main-branch runs save this after pruning
-          # installers, sidecars and final binaries; PRs and releases read it.
-          # Release-only ARM64 desktop targets never save caches.
-          save-if: ${{ github.event_name != 'pull_request' && !inputs.release && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}
+          # Native distribution's main-branch runs save this (Swatinem/rust-cache
+          # already strips bundles, sidecars, binaries and workspace outputs);
+          # PRs and releases read it, and release-only ARM64 targets never save.
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.release && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}
       - run: pnpm install --frozen-lockfile --filter @agent-wechat/desktop...
       - run: pnpm --filter @agent-wechat/desktop build
       - run: pnpm --filter @agent-wechat/shared build
@@ -299,9 +299,6 @@ jobs:
           name: desktop-release-${{ matrix.platform }}
           path: artifacts/desktop-release/
           if-no-files-found: error
-      - name: Prune non-dependency outputs before caching desktop Rust dependencies
-        if: ${{ !cancelled() }}
-        run: python scripts/ci/prune-cargo-target.py packages/desktop/src-tauri/target ${{ matrix.target }}
 
   build-windows-x64:
     name: build

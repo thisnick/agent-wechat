@@ -238,7 +238,6 @@ jobs:
           bash -n scripts/boat/setup.sh
           bash -n scripts/revyl/setup.sh
           python3 scripts/ci/cache-key.test.py
-          python3 scripts/ci/prune-cargo-target.test.py
           python3 scripts/ci/apt-reuse.test.py
           python3 scripts/ci/build.test.py
           python3 scripts/release/build.test.py

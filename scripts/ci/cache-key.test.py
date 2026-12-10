@@ -215,8 +215,8 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         self.assertIn(f"key-prefix: {self.PRODUCER_PREFIX}", blocks[0])
         self.assertIn("shared-key: true", blocks[0])
         self.assertIn(
-            "save-if: ${{ github.event_name != 'pull_request' && matrix.suite == 'test'"
-            " && runner.arch == 'X64' && env.SIMULATOR_CHECKS == 'true' }}",
+            "save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+            " && matrix.suite == 'test' && runner.arch == 'X64' && env.SIMULATOR_CHECKS == 'true' }}",
             blocks[0],
         )
         # ts-smoke fast path reuses the shared native test cache read-only.
@@ -264,21 +264,23 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         self.assertEqual(len(saves), 1)
         self.assertIn("github.event_name != 'pull_request'", saves[0])
 
-    def test_audio_fixture_saves_on_miss_and_release_targets_skip_cache_writes(self):
+    def test_main_only_shared_caches_and_zero_release_only_cache_writes(self):
         native = self.read_workflow("native-client.yml")
+        self.assertIn("workflow_dispatch:", native)
         self.assertNotIn("actions/cache@v6", native)
         self.assertRegex(
             native,
             r"name:\s*Save the audio fixture image\n"
-            r"\s+if:\s*matrix\.suite == 'test' && runner\.arch == 'X64'"
+            r"\s+if:\s*github\.ref == 'refs/heads/main' && github\.event_name != 'pull_request'"
+            r" && matrix\.suite == 'test' && runner\.arch == 'X64'"
             r" && steps\.audio-fixture-cache\.outputs\.cache-hit != 'true'\n"
             r"\s+uses:\s*actions/cache/save@v6",
         )
-        self.assertNotIn('if [ "$GITHUB_EVENT_NAME" != pull_request ]; then', native)
         self.assertRegex(
             native,
             r"name:\s*Save pinned image decoder runtime\n"
-            r"\s+if:\s*matrix\.suite == 'test' && runner\.arch == 'X64'"
+            r"\s+if:\s*github\.ref == 'refs/heads/main' && github\.event_name != 'pull_request'"
+            r" && matrix\.suite == 'test' && runner\.arch == 'X64'"
             r" && steps\.ffmpeg-cache\.outputs\.cache-hit != 'true'\n"
             r"\s+uses:\s*actions/cache/save@v6",
         )
@@ -291,7 +293,7 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         for wf_name in ("native-release.yml", "native-image.yml"):
             self.assertNotIn("cache-to:", self.read_workflow(wf_name), wf_name)
 
-        # Desktop uses pruned desktop-v4 via ./.github/actions/rust-cache and
+        # Desktop uses lockfile-keyed desktop-v4 via ./.github/actions/rust-cache and
         # skips all cache writes on release-only ARM64 targets.
         desktop = self.read_workflow("desktop.yml")
         self.assertNotIn("desktop-v3-", desktop)
@@ -299,8 +301,8 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         self.assertIn("key-prefix: desktop-v4-", desktop)
         self.assertIn("lockfile-hash: ${{ steps.cache-key.outputs.desktop }}", desktop)
         self.assertIn(
-            "save-if: ${{ github.event_name != 'pull_request' && !inputs.release"
-            " && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}",
+            "save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+            " && !inputs.release && matrix.platform != 'windows-arm64' && matrix.platform != 'linux-arm64' }}",
             desktop,
         )
         self.assertIn(
@@ -311,14 +313,8 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             "save: ${{ github.ref == 'refs/heads/main' && !inputs.release && matrix.platform != 'linux-arm64' }}",
             desktop,
         )
-        self.assertIn("python scripts/ci/prune-cargo-target.py packages/desktop/src-tauri/target ${{ matrix.target }}", desktop)
 
         if yaml is not None:
-            dd = yaml.safe_load(desktop)
-            build_steps = dd["jobs"]["build-macos-arm64"]["steps"]
-            self.assertIn("prune-cargo-target.py", str(build_steps[-1].get("run", "")))
-            self.assertEqual(build_steps[-1].get("if"), "${{ !cancelled() }}")
-
             pd = yaml.safe_load(self.read_workflow("native-portable.yml"))
             pt_cache = next(
                 s for s in pd["jobs"]["platform-tests"]["steps"]
@@ -338,7 +334,6 @@ class WorkflowCacheSharingTest(unittest.TestCase):
 
         for name in ("native-dist-linux.yml", "native-dist-windows.yml", "native-dist-macos.yml"):
             text = self.read_workflow(name)
-            self.assertIn("scripts/ci/prune-cargo-target*.py", text, name)
             self.assertIn(".github/actions/rust-cache/**", text, name)
 
     def test_distribution_split_workflows_and_yaml_validity(self):
