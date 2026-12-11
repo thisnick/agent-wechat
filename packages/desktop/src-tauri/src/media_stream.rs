@@ -540,4 +540,107 @@ mod tests {
 
         server.await.unwrap();
     }
+
+    #[tokio::test]
+    async fn fetch_media_slice_preserves_stable_etag_head_and_206_across_channels_probes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let etag = "\"channels-900-2000\"";
+        let server = tokio::spawn(async move {
+            let responses: [(&str, &str, &str); 4] = [
+                (
+                    "head ",
+                    "",
+                    "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Length: 2000\r\nConnection: close\r\n\r\n",
+                ),
+                (
+                    "get ",
+                    "range: bytes=0-1",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 0-1/2000\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab",
+                ),
+                (
+                    "get ",
+                    "range: bytes=8-27",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 8-27/2000\r\nContent-Length: 20\r\nConnection: close\r\n\r\n0123456789abcdefghij",
+                ),
+                (
+                    "get ",
+                    "range: bytes=0-4194303",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 0-1999/2000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfull",
+                ),
+            ];
+            for (method_prefix, range_expect, wire) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap();
+                let text = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                assert!(text.starts_with(method_prefix), "{text}");
+                if !range_expect.is_empty() {
+                    assert!(text.contains(range_expect), "{text}");
+                    assert!(text.contains("if-range: \"channels-900-2000\""), "{text}");
+                }
+                socket.write_all(wire.as_bytes()).await.unwrap();
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let client = reqwest::Client::new();
+        let url = reqwest::Url::parse(&format!(
+            "http://{addr}/v1/accounts/one/moments/900/media/0/content"
+        ))
+        .unwrap();
+
+        let head =
+            fetch_media_slice(&client, url.clone(), "k", &Method::HEAD, None, None, None).await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(
+            head.headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()),
+            Some("2000")
+        );
+        assert_eq!(
+            head.headers().get("etag").and_then(|v| v.to_str().ok()),
+            Some(etag)
+        );
+        assert!(head.body().is_empty());
+
+        for (range, expected_cr, expected_body) in [
+            ("bytes=0-1", "bytes 0-1/2000", &b"ab"[..]),
+            (
+                "bytes=8-27",
+                "bytes 8-27/2000",
+                &b"0123456789abcdefghij"[..],
+            ),
+            // Explicit open-ended Range on a < 4 MiB video must stay 206, never promote to 200.
+            ("bytes=0-", "bytes 0-1999/2000", &b"full"[..]),
+        ] {
+            let resp = fetch_media_slice(
+                &client,
+                url.clone(),
+                "k",
+                &Method::GET,
+                Some(range),
+                Some(etag),
+                None,
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT, "{range}");
+            assert_eq!(
+                resp.headers()
+                    .get("content-range")
+                    .and_then(|v| v.to_str().ok()),
+                Some(expected_cr),
+                "{range}"
+            );
+            assert_eq!(
+                resp.headers().get("etag").and_then(|v| v.to_str().ok()),
+                Some(etag),
+                "{range}"
+            );
+            assert_eq!(resp.body().as_slice(), expected_body, "{range}");
+        }
+
+        server.await.unwrap();
+    }
 }

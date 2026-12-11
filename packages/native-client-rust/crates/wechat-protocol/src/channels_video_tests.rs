@@ -740,3 +740,176 @@ fn validate_leading_video_container_handles_u64_max_largesize_without_overflow()
     assert_eq!(media_type, "video/mp4");
     assert!(validate_leading_video_container(&prefix, Some(1024), false).is_err());
 }
+
+#[tokio::test]
+async fn stream_range_nonzero_inside_prefix_fetches_from_zero_and_trims() {
+    let plain = sample_mp4(CHANNELS_PREFIX_BYTES + 24_000);
+    let mut encrypted = plain.clone();
+    apply_channels_prefix(&mut encrypted, 0, &channels_prefix_keystream(99));
+
+    struct CorruptNonZeroPrefixHttp {
+        body: Vec<u8>,
+        seen_ranges: std::sync::Mutex<Vec<String>>,
+    }
+    impl HttpTransport for CorruptNonZeroPrefixHttp {
+        fn send<'a>(
+            &'a self,
+            _: HttpRequest,
+        ) -> TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            unreachable!("uses send_streaming_async")
+        }
+
+        fn send_streaming_async<'a>(
+            &'a self,
+            req: HttpRequest,
+            sink: &'a mut dyn AsyncHttpBodySink,
+        ) -> TransportFuture<'a, Result<HttpResponseHead>> {
+            Box::pin(async move {
+                let raw = req
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("range"))
+                    .map(|(_, v)| v.clone())
+                    .expect("range header");
+                self.seen_ranges.lock().unwrap().push(raw.clone());
+                let (s, e) = raw.strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+                let start: usize = s.parse().unwrap();
+                let end = if e.is_empty() {
+                    self.body.len() - 1
+                } else {
+                    e.parse::<usize>().unwrap().min(self.body.len() - 1)
+                };
+                let mut slice = self.body[start..=end].to_vec();
+                // Reproduce the Channels CDN quirk: non-zero range starts inside
+                // the encrypted 128 KiB prefix yield corrupted bytes for < 128 KiB.
+                if start > 0 && start < CHANNELS_PREFIX_BYTES {
+                    let corrupt_end = CHANNELS_PREFIX_BYTES.saturating_sub(start).min(slice.len());
+                    for byte in &mut slice[..corrupt_end] {
+                        *byte ^= 0xFF;
+                    }
+                }
+                let head = HttpResponseHead {
+                    status: 206,
+                    headers: vec![
+                        ("Content-Type".into(), "application/octet-stream".into()),
+                        ("X-ErrNo".into(), "0".into()),
+                        ("Content-Length".into(), slice.len().to_string()),
+                        (
+                            "Content-Range".into(),
+                            format!("bytes {start}-{end}/{}", self.body.len()),
+                        ),
+                    ],
+                };
+                sink.head(&head).await?;
+                for piece in slice.chunks(4_096) {
+                    sink.chunk(piece).await?;
+                }
+                Ok(head)
+            })
+        }
+    }
+
+    let info = media(
+        "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=prefix",
+        "&token=t",
+        99,
+        Some(encrypted.len() as u64),
+    );
+    let http = CorruptNonZeroPrefixHttp {
+        body: encrypted,
+        seen_ranges: std::sync::Mutex::new(Vec::new()),
+    };
+
+    for (start, end, expected_upstream) in [
+        (8u64, 27u64, "bytes=0-27"),
+        (32u64, 39u64, "bytes=0-39"),
+        (
+            (CHANNELS_PREFIX_BYTES - 4_096) as u64,
+            (CHANNELS_PREFIX_BYTES + 8_191) as u64,
+            "bytes=0-139263",
+        ),
+        (
+            CHANNELS_PREFIX_BYTES as u64,
+            (CHANNELS_PREFIX_BYTES + 4_095) as u64,
+            "bytes=131072-135167",
+        ),
+    ] {
+        let mut sink = CollectRangeSink::default();
+        stream_channels_video_range_async(&info, Some((start, Some(end))), &http, &mut sink)
+            .await
+            .unwrap();
+        assert_eq!(sink.bytes, plain[start as usize..=end as usize]);
+        let head = sink.head.unwrap();
+        assert_eq!(head.status, 206);
+        assert_eq!(head.start, start);
+        assert_eq!(head.end, Some(end));
+        assert_eq!(head.content_length, Some(end - start + 1));
+        assert_eq!(head.total_bytes, Some(plain.len() as u64));
+        if start < CHANNELS_PREFIX_BYTES as u64 {
+            assert_eq!(head.content_type, "video/mp4");
+        }
+        assert_eq!(
+            http.seen_ranges.lock().unwrap().last().map(String::as_str),
+            Some(expected_upstream)
+        );
+    }
+}
+
+#[tokio::test]
+async fn stream_range_nonzero_prefix_past_eof_returns_unsatisfiable() {
+    let plain = sample_mp4(128);
+    let mut encrypted = plain.clone();
+    apply_channels_prefix(&mut encrypted, 0, &channels_prefix_keystream(7));
+    let info = media(
+        "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=small",
+        "&token=t",
+        7,
+        Some(encrypted.len() as u64),
+    );
+    let http = CountingHttp {
+        response: crate::transport::HttpResponse {
+            status: 206,
+            headers: vec![
+                ("Content-Type".into(), "video/mp4".into()),
+                ("Content-Length".into(), encrypted.len().to_string()),
+                (
+                    "Content-Range".into(),
+                    format!("bytes 0-{}/{}", encrypted.len() - 1, encrypted.len()),
+                ),
+            ],
+            body: encrypted,
+        },
+        requests: AtomicU64::new(0),
+    };
+    let mut sink = CollectRangeSink::default();
+    let err = stream_channels_video_range_async(&info, Some((256, Some(300))), &http, &mut sink)
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "channels_range_not_satisfiable");
+    assert!(sink.head.is_none());
+
+    // Upstream clamping 206 short of `start` when total > start is a download failure, not 416.
+    let truncated_http = CountingHttp {
+        response: crate::transport::HttpResponse {
+            status: 206,
+            headers: vec![
+                ("Content-Type".into(), "video/mp4".into()),
+                ("Content-Length".into(), "128".into()),
+                ("Content-Range".into(), "bytes 0-127/1000000".into()),
+            ],
+            body: plain.clone(),
+        },
+        requests: AtomicU64::new(0),
+    };
+    let mut trunc_sink = CollectRangeSink::default();
+    let err = stream_channels_video_range_async(
+        &info,
+        Some((256, Some(300))),
+        &truncated_http,
+        &mut trunc_sink,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.to_string(), "channels_download_failed");
+    assert!(trunc_sink.head.is_none());
+}

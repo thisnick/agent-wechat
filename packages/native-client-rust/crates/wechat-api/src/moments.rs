@@ -407,12 +407,19 @@ fn moment_stream_response(
         .header("content-type", stream.content_type);
     let status = match stream.range {
         Some((start, end)) => {
+            let slice_len = end
+                .checked_sub(start)
+                .and_then(|d| d.checked_add(1))
+                .ok_or(ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "invalid_media_response",
+                ))?;
             let total = stream
                 .byte_length
                 .map_or_else(|| "*".to_owned(), |n| n.to_string());
             response = response
                 .header("content-range", format!("bytes {start}-{end}/{total}"))
-                .header("content-length", end - start + 1);
+                .header("content-length", slice_len);
             StatusCode::PARTIAL_CONTENT
         }
         None => {
@@ -592,3 +599,7 @@ async fn uncomment(
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "channels_stream_tests.rs"]
+mod channels_stream_tests;

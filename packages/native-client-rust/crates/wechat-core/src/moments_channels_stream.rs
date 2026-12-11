@@ -12,6 +12,7 @@ use anyhow::{bail, Context, Result};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wechat_error::codes;
+use wechat_media::channels::CHANNELS_PREFIX_BYTES;
 use wechat_profile::MomentChannelsVideo;
 use wechat_protocol::media::{
     stream_channels_video_range_async, ChannelsRangeHead, ChannelsRangeSink,
@@ -24,12 +25,10 @@ use wechat_protocol::CdnHttpStatus;
 const CHANNELS_SOURCE_TTL: Duration = Duration::from_secs(5 * 60);
 /// Maximum resolved Channels playback sources kept in memory per account.
 const MAX_CACHED_CHANNELS_SOURCES: usize = 16;
-/// Minimum leading window requested when probing container headers or `0-1` ranges.
-const MIN_LEADING_PROBE_END: u64 = 63;
-/// Probe size used when a resolved Channels entry omits `file_size` and `cdn_file_size`.
-const SIZE_PROBE_END: u64 = 65_535;
 /// Bounded in-flight chunks per active streaming HTTP response (`4 * <= 256 KiB <= 1 MiB`).
 const STREAM_CHANNEL_CAPACITY: usize = 4;
+/// Maximum bytes skipped when slicing an upstream `200 OK` fallback into a `206` range.
+const MAX_200_FALLBACK_SKIP_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Resolved Channels playback source held strictly in memory for Range streaming.
 /// Never persisted to disk and never logged. Cleared when the account signs out,
@@ -40,6 +39,7 @@ pub(crate) struct CachedChannelsSource {
     pub(crate) media: Arc<wechat_protocol::ChannelsMedia>,
     pub(crate) total_bytes: Option<u64>,
     pub(crate) content_type: String,
+    pub(crate) prefix: Arc<[u8]>,
     pub(crate) resolved_at: Instant,
     pub(crate) last_used_at: Instant,
 }
@@ -64,32 +64,89 @@ impl std::fmt::Display for StreamStop {
 }
 impl std::error::Error for StreamStop {}
 
-struct HeadProbeSink {
-    head: Option<ChannelsRangeHead>,
+struct ProbedChannelsPrefix {
+    total_bytes: Option<u64>,
+    content_type: String,
+    prefix: Arc<[u8]>,
 }
 
-impl ChannelsRangeSink for HeadProbeSink {
+struct PrefixProbeSink {
+    head: Option<ChannelsRangeHead>,
+    bytes: Vec<u8>,
+    stopped_early: bool,
+}
+
+impl ChannelsRangeSink for PrefixProbeSink {
     fn head<'a>(&'a mut self, head: ChannelsRangeHead) -> TransportFuture<'a, Result<()>> {
         self.head = Some(head);
-        Box::pin(std::future::ready(Err(StreamStop.into())))
+        Box::pin(std::future::ready(Ok(())))
     }
 
-    fn chunk<'a>(&'a mut self, _bytes: Vec<u8>) -> TransportFuture<'a, Result<()>> {
-        Box::pin(std::future::ready(Err(StreamStop.into())))
+    fn chunk<'a>(&'a mut self, bytes: Vec<u8>) -> TransportFuture<'a, Result<()>> {
+        let remaining = CHANNELS_PREFIX_BYTES.saturating_sub(self.bytes.len());
+        let overflow = bytes.len() > remaining;
+        let take = bytes.len().min(remaining);
+        self.bytes.extend_from_slice(&bytes[..take]);
+        let known_longer_200 = self.head.as_ref().is_some_and(|head| {
+            head.status == 200
+                && head
+                    .content_length
+                    .is_some_and(|len| len > CHANNELS_PREFIX_BYTES as u64)
+        });
+        if overflow || (self.bytes.len() >= CHANNELS_PREFIX_BYTES && known_longer_200) {
+            self.stopped_early = true;
+            return Box::pin(std::future::ready(Err(StreamStop.into())));
+        }
+        Box::pin(std::future::ready(Ok(())))
     }
+}
+
+#[derive(Default)]
+struct UpstreamStreamSpec {
+    upstream_range: Option<(u64, Option<u64>)>,
+    prepend: Option<Vec<u8>>,
+    slice_if_200: Option<(u64, u64)>,
 }
 
 struct MpscRangeSink {
     head_tx: Option<tokio::sync::oneshot::Sender<Result<ChannelsRangeHead>>>,
     chunk_tx: tokio::sync::mpsc::Sender<std::io::Result<Vec<u8>>>,
-    trim_if_partial: Option<u64>,
-    trim_remaining: Option<u64>,
+    prepend: Option<Vec<u8>>,
+    slice_if_200: Option<(u64, u64)>,
+    skip_remaining: u64,
+    take_remaining: Option<u64>,
 }
 
 impl ChannelsRangeSink for MpscRangeSink {
     fn head<'a>(&'a mut self, head: ChannelsRangeHead) -> TransportFuture<'a, Result<()>> {
-        if head.status == 206 {
-            self.trim_remaining = self.trim_if_partial;
+        if head.status == 200 {
+            if let Some((skip, take_bytes)) = self.slice_if_200 {
+                if skip > MAX_200_FALLBACK_SKIP_BYTES {
+                    return Box::pin(std::future::ready(Err(anyhow::anyhow!(
+                        codes::CHANNELS_DOWNLOAD_FAILED
+                    ))));
+                }
+                let Some(cl) = head.content_length else {
+                    return Box::pin(std::future::ready(Err(anyhow::anyhow!(
+                        codes::CHANNELS_DOWNLOAD_FAILED
+                    ))));
+                };
+                if cl <= skip {
+                    let code = if self.prepend.is_some() {
+                        codes::CHANNELS_DOWNLOAD_FAILED
+                    } else {
+                        codes::CHANNELS_RANGE_NOT_SATISFIABLE
+                    };
+                    return Box::pin(std::future::ready(Err(anyhow::anyhow!(code))));
+                }
+                self.skip_remaining = skip;
+                self.take_remaining = Some(take_bytes.min(cl - skip));
+            }
+        }
+        if let Some(prefix_bytes) = self.prepend.take() {
+            if !prefix_bytes.is_empty() && self.chunk_tx.try_send(Ok(prefix_bytes)).is_err() {
+                return Box::pin(std::future::ready(Err(StreamStop.into())));
+            }
         }
         if let Some(tx) = self.head_tx.take() {
             let _ = tx.send(Ok(head));
@@ -99,7 +156,17 @@ impl ChannelsRangeSink for MpscRangeSink {
 
     fn chunk<'a>(&'a mut self, mut bytes: Vec<u8>) -> TransportFuture<'a, Result<()>> {
         Box::pin(async move {
-            if let Some(rem) = self.trim_remaining.as_mut() {
+            if self.skip_remaining > 0 {
+                let drop_len = usize::try_from(self.skip_remaining)
+                    .unwrap_or(usize::MAX)
+                    .min(bytes.len());
+                self.skip_remaining -= drop_len as u64;
+                if drop_len == bytes.len() {
+                    return Ok(());
+                }
+                bytes.drain(..drop_len);
+            }
+            if let Some(rem) = self.take_remaining.as_mut() {
                 if *rem == 0 {
                     return Err(StreamStop.into());
                 }
@@ -115,7 +182,7 @@ impl ChannelsRangeSink for MpscRangeSink {
                 .send(Ok(bytes))
                 .await
                 .map_err(|_| anyhow::Error::new(StreamStop))?;
-            if self.trim_remaining == Some(0) {
+            if self.take_remaining == Some(0) {
                 return Err(StreamStop.into());
             }
             Ok(())
@@ -123,41 +190,66 @@ impl ChannelsRangeSink for MpscRangeSink {
     }
 }
 
-async fn probe_channels_head(
+async fn probe_channels_prefix(
     media: &wechat_protocol::ChannelsMedia,
     http: &dyn HttpTransport,
-) -> Result<ChannelsRangeHead> {
-    let mut sink = HeadProbeSink { head: None };
-    match stream_channels_video_range_async(media, Some((0, Some(SIZE_PROBE_END))), http, &mut sink)
-        .await
-    {
-        Ok(_) => sink
-            .head
-            .ok_or_else(|| anyhow::anyhow!(codes::CHANNELS_DOWNLOAD_FAILED)),
-        Err(error) if error.downcast_ref::<StreamStop>().is_some() => sink
-            .head
-            .ok_or_else(|| anyhow::anyhow!(codes::CHANNELS_DOWNLOAD_FAILED)),
-        Err(error) => Err(error),
+) -> Result<ProbedChannelsPrefix> {
+    let mut sink = PrefixProbeSink {
+        head: None,
+        bytes: Vec::new(),
+        stopped_early: false,
+    };
+    let end = (CHANNELS_PREFIX_BYTES as u64).saturating_sub(1);
+    match stream_channels_video_range_async(media, Some((0, Some(end))), http, &mut sink).await {
+        Ok(_) => {}
+        Err(error) if error.downcast_ref::<StreamStop>().is_some() => {}
+        Err(error) => return Err(error),
     }
+    let head = sink
+        .head
+        .ok_or_else(|| anyhow::anyhow!(codes::CHANNELS_DOWNLOAD_FAILED))?;
+    if head.start != 0 || sink.bytes.is_empty() {
+        bail!(codes::CHANNELS_DOWNLOAD_FAILED);
+    }
+    let total_bytes = head
+        .total_bytes
+        .or_else(|| {
+            (head.status == 200)
+                .then_some(head.content_length)
+                .flatten()
+        })
+        .or_else(|| (!sink.stopped_early && head.status == 200).then_some(sink.bytes.len() as u64))
+        .filter(|&n| n > 0);
+    Ok(ProbedChannelsPrefix {
+        total_bytes,
+        content_type: head.content_type,
+        prefix: Arc::from(sink.bytes),
+    })
 }
 
 async fn open_channels_upstream_stream(
     media: Arc<wechat_protocol::ChannelsMedia>,
     http: Arc<dyn HttpTransport>,
-    upstream_range: Option<(u64, Option<u64>)>,
-    trim_if_partial: Option<u64>,
+    spec: UpstreamStreamSpec,
 ) -> Result<(
     ChannelsRangeHead,
     tokio::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
 )> {
     let (head_tx, head_rx) = tokio::sync::oneshot::channel();
     let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let UpstreamStreamSpec {
+        upstream_range,
+        prepend,
+        slice_if_200,
+    } = spec;
     tokio::spawn(async move {
         let mut sink = MpscRangeSink {
             head_tx: Some(head_tx),
             chunk_tx: chunk_tx.clone(),
-            trim_if_partial,
-            trim_remaining: None,
+            prepend,
+            slice_if_200,
+            skip_remaining: 0,
+            take_remaining: None,
         };
         let outcome =
             stream_channels_video_range_async(&media, upstream_range, &*http, &mut sink).await;
@@ -165,6 +257,16 @@ async fn open_channels_upstream_stream(
             Ok(_) => {
                 if let Some(tx) = sink.head_tx.take() {
                     let _ = tx.send(Err(anyhow::anyhow!(codes::CHANNELS_DOWNLOAD_FAILED)));
+                } else if (sink.skip_remaining > 0
+                    || sink.take_remaining.is_some_and(|rem| rem > 0))
+                    && !chunk_tx.is_closed()
+                {
+                    let _ = chunk_tx
+                        .send(Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "upstream stream ended before requested range completed",
+                        )))
+                        .await;
                 }
             }
             Err(error) if error.downcast_ref::<StreamStop>().is_some() => {}
@@ -193,26 +295,82 @@ enum PlannedChannelsStream {
         total_bytes: u64,
         etag: String,
     },
-    HeadOnly {
+    Immediate {
         range: Option<(u64, u64)>,
-        total_bytes: u64,
+        total_bytes: Option<u64>,
+        body: Option<Vec<u8>>,
         etag: String,
         content_type: String,
     },
     Stream {
-        upstream_range: Option<(u64, Option<u64>)>,
-        trim_if_partial: Option<u64>,
+        client_range: Option<(u64, Option<u64>)>,
+        spec: UpstreamStreamSpec,
         etag: String,
     },
 }
 
+fn plan_bounded_range(
+    start: u64,
+    end: u64,
+    total_bytes: Option<u64>,
+    source: &CachedChannelsSource,
+    etag: String,
+) -> PlannedChannelsStream {
+    let prefix_len = source.prefix.len() as u64;
+    if end < prefix_len {
+        return PlannedChannelsStream::Immediate {
+            range: Some((start, end)),
+            total_bytes,
+            body: Some(source.prefix[start as usize..=end as usize].to_vec()),
+            etag,
+            content_type: source.content_type.clone(),
+        };
+    }
+    let (upstream_start, prepend) = if start < prefix_len {
+        (prefix_len, Some(source.prefix[start as usize..].to_vec()))
+    } else {
+        (start, None)
+    };
+    let take = end - upstream_start + 1;
+    PlannedChannelsStream::Stream {
+        client_range: Some((start, Some(end))),
+        spec: UpstreamStreamSpec {
+            upstream_range: Some((upstream_start, Some(end))),
+            prepend,
+            slice_if_200: Some((upstream_start, take)),
+        },
+        etag,
+    }
+}
+
+fn resolve_final_range(
+    client_range: Option<(u64, Option<u64>)>,
+    head: &ChannelsRangeHead,
+) -> Result<Option<(u64, u64)>> {
+    let valid = |start: u64, end: u64| {
+        end.checked_sub(start)
+            .and_then(|d| d.checked_add(1))
+            .map(|_| (start, end))
+            .ok_or_else(|| anyhow::anyhow!(codes::MOMENTS_MEDIA_DOWNLOAD_FAILED))
+    };
+    match client_range {
+        Some((client_start, Some(client_end))) => {
+            let actual_end = head.end.map_or(client_end, |end| end.min(client_end));
+            Ok(Some(valid(client_start, actual_end)?))
+        }
+        Some((client_start, None)) if head.status == 206 => {
+            Ok(Some(valid(client_start, head.end.unwrap_or(head.start))?))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn plan_channels_stream(
     object_id: u64,
-    total_bytes: Option<u64>,
-    content_type: &str,
+    source: &CachedChannelsSource,
     request: &MomentMediaRangeRequest,
 ) -> PlannedChannelsStream {
-    let etag = channels_etag(object_id, total_bytes);
+    let etag = channels_etag(object_id, source.total_bytes);
     if request
         .if_none_match
         .as_deref()
@@ -225,23 +383,34 @@ fn plan_channels_stream(
             .if_range
             .as_deref()
             .is_none_or(|value| value.trim() == etag);
+    let prefix_len = source.prefix.len() as u64;
     if !use_range {
-        if let (true, Some(total)) = (request.head_only, total_bytes) {
-            return PlannedChannelsStream::HeadOnly {
+        if request.head_only {
+            return PlannedChannelsStream::Immediate {
                 range: None,
-                total_bytes: total,
+                total_bytes: source.total_bytes,
+                body: None,
                 etag,
-                content_type: content_type.to_owned(),
+                content_type: source.content_type.clone(),
+            };
+        }
+        if let Some(total) = source.total_bytes.filter(|&total| total <= prefix_len) {
+            return PlannedChannelsStream::Immediate {
+                range: None,
+                total_bytes: Some(total),
+                body: Some(source.prefix[..total as usize].to_vec()),
+                etag,
+                content_type: source.content_type.clone(),
             };
         }
         return PlannedChannelsStream::Stream {
-            upstream_range: None,
-            trim_if_partial: None,
+            client_range: None,
+            spec: UpstreamStreamSpec::default(),
             etag,
         };
     }
     let raw_range = request.range.as_deref().unwrap_or_default();
-    if let Some(total) = total_bytes {
+    if let Some(total) = source.total_bytes {
         let Some((start, end)) = parse_byte_range_u64(raw_range, total) else {
             return PlannedChannelsStream::RangeNotSatisfiable {
                 total_bytes: total,
@@ -249,37 +418,52 @@ fn plan_channels_stream(
             };
         };
         if request.head_only {
-            return PlannedChannelsStream::HeadOnly {
+            return PlannedChannelsStream::Immediate {
                 range: Some((start, end)),
-                total_bytes: total,
+                total_bytes: Some(total),
+                body: None,
                 etag,
-                content_type: content_type.to_owned(),
+                content_type: source.content_type.clone(),
             };
         }
-        let (upstream_end, trim_if_partial) = if start == 0 && end < MIN_LEADING_PROBE_END {
-            let expanded = MIN_LEADING_PROBE_END.min(total.saturating_sub(1)).max(end);
-            (expanded, (expanded > end).then_some(end + 1))
-        } else {
-            (end, None)
-        };
-        return PlannedChannelsStream::Stream {
-            upstream_range: Some((start, Some(upstream_end))),
-            trim_if_partial,
+        return plan_bounded_range(start, end, Some(total), source, etag);
+    }
+    if request.head_only {
+        return PlannedChannelsStream::Immediate {
+            range: None,
+            total_bytes: None,
+            body: None,
             etag,
+            content_type: source.content_type.clone(),
         };
     }
-    let upstream_range = parse_open_byte_range_u64(raw_range);
-    let trim_if_partial = match upstream_range {
-        Some((0, Some(end))) if end < MIN_LEADING_PROBE_END => Some(end + 1),
-        _ => None,
+    let Some((start, end_opt)) = parse_open_byte_range_u64(raw_range) else {
+        return PlannedChannelsStream::Stream {
+            client_range: None,
+            spec: UpstreamStreamSpec::default(),
+            etag,
+        };
     };
-    let adjusted_range = match (upstream_range, trim_if_partial) {
-        (Some((0, Some(_))), Some(_)) => Some((0, Some(MIN_LEADING_PROBE_END))),
-        (other, _) => other,
-    };
+    if let Some(end) = end_opt {
+        if end
+            .checked_sub(start)
+            .and_then(|d| d.checked_add(1))
+            .is_none()
+        {
+            return PlannedChannelsStream::Stream {
+                client_range: None,
+                spec: UpstreamStreamSpec::default(),
+                etag,
+            };
+        }
+        return plan_bounded_range(start, end, None, source, etag);
+    }
     PlannedChannelsStream::Stream {
-        upstream_range: adjusted_range,
-        trim_if_partial,
+        client_range: Some((start, None)),
+        spec: UpstreamStreamSpec {
+            upstream_range: Some((start, None)),
+            ..Default::default()
+        },
         etag,
     }
 }
@@ -349,10 +533,12 @@ impl Core {
         self.with_moments_account(account, |memory| {
             if let Some(entry) = memory.channels_sources.get_mut(&post_id) {
                 if entry.fence == *fence {
-                    if let Some(total) = total_bytes.filter(|&n| n > 0) {
-                        entry.total_bytes = Some(total);
+                    if entry.total_bytes.is_none() {
+                        if let Some(total) = total_bytes.filter(|&n| n > 0) {
+                            entry.total_bytes = Some(total);
+                        }
                     }
-                    if !content_type.is_empty() {
+                    if !content_type.is_empty() && content_type != "application/octet-stream" {
                         entry.content_type = content_type.to_owned();
                     }
                     entry.last_used_at = now;
@@ -435,6 +621,7 @@ impl Core {
         account: &str,
         fence: &SessionFence,
         video: &MomentChannelsVideo,
+        http: &dyn HttpTransport,
     ) -> Result<CachedChannelsSource> {
         let post = wechat_protocol::ChannelsPost {
             object_id: video.object_id,
@@ -476,12 +663,24 @@ impl Core {
             })
             .await
             .context("account worker stopped")??;
+        let probed = probe_channels_prefix(&media, http)
+            .await
+            .map_err(map_channels_common_error)?;
+        // Re-verify the session fence after the unlocked CDN probe so a logout
+        // or account stop during the probe never repopulates ephemeral caches.
+        let a = account.to_owned();
+        let fence_check = fence.clone();
+        self.read(account, move |core| {
+            core.session_state(&a, &fence_check).map(|_| ())
+        })
+        .await?;
         let now = Instant::now();
         let source = CachedChannelsSource {
             fence: fence.clone(),
-            total_bytes: media.file_size.or(media.cdn_file_size).filter(|&n| n > 0),
             media: Arc::new(media),
-            content_type: "video/mp4".to_owned(),
+            total_bytes: probed.total_bytes,
+            content_type: probed.content_type,
+            prefix: probed.prefix,
             resolved_at: now,
             last_used_at: now,
         };
@@ -508,7 +707,7 @@ impl Core {
                 let source = match cached.take() {
                     Some(source) => source,
                     None => {
-                        self.resolve_channels_source(account, &fence, &video)
+                        self.resolve_channels_source(account, &fence, &video, &*http)
                             .await?
                     }
                 };
@@ -542,38 +741,12 @@ impl Core {
         account: &str,
         fence: &SessionFence,
         object_id: u64,
-        mut source: CachedChannelsSource,
+        source: CachedChannelsSource,
         http: &Arc<dyn HttpTransport>,
         request: &MomentMediaRangeRequest,
         can_retry: bool,
     ) -> Result<AttemptOutcome> {
-        if source.total_bytes.is_none() {
-            match probe_channels_head(&source.media, &**http).await {
-                Ok(head) => {
-                    let discovered = head.total_bytes.or_else(|| {
-                        (head.status == 200)
-                            .then_some(head.content_length)
-                            .flatten()
-                    });
-                    self.update_channels_source_meta(
-                        account,
-                        object_id,
-                        fence,
-                        discovered,
-                        &head.content_type,
-                    );
-                    if let Some(total) = discovered.filter(|&n| n > 0) {
-                        source.total_bytes = Some(total);
-                    }
-                    source.content_type = head.content_type;
-                }
-                Err(error) if can_retry && is_retryable_cached_source_error(&error) => {
-                    return Ok(AttemptOutcome::RetryFresh);
-                }
-                Err(error) => return Err(map_channels_common_error(error)),
-            }
-        }
-        match plan_channels_stream(object_id, source.total_bytes, &source.content_type, request) {
+        match plan_channels_stream(object_id, &source, request) {
             PlannedChannelsStream::NotModified { etag } => {
                 Ok(AttemptOutcome::Done(MomentMediaStream::NotModified {
                     etag,
@@ -582,17 +755,21 @@ impl Core {
             PlannedChannelsStream::RangeNotSatisfiable { total_bytes, etag } => Ok(
                 AttemptOutcome::Done(MomentMediaStream::RangeNotSatisfiable { total_bytes, etag }),
             ),
-            PlannedChannelsStream::HeadOnly {
+            PlannedChannelsStream::Immediate {
                 range,
                 total_bytes,
+                body,
                 etag,
                 content_type,
             } => {
-                let (_tx, rx) = tokio::sync::mpsc::channel(1);
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                if let Some(slice) = body {
+                    let _ = tx.try_send(Ok(slice));
+                }
                 Ok(AttemptOutcome::Done(MomentMediaStream::Stream(
                     MomentStreamBody {
                         content_type,
-                        byte_length: Some(total_bytes),
+                        byte_length: total_bytes,
                         range,
                         etag,
                         rx,
@@ -600,66 +777,59 @@ impl Core {
                 )))
             }
             PlannedChannelsStream::Stream {
-                upstream_range,
-                trim_if_partial,
+                client_range,
+                spec,
                 etag,
-            } => match open_channels_upstream_stream(
-                source.media.clone(),
-                http.clone(),
-                upstream_range,
-                trim_if_partial,
-            )
-            .await
-            {
-                Ok((head, rx)) => {
-                    let final_total = head.total_bytes.or(source.total_bytes).or_else(|| {
-                        (head.status == 200)
-                            .then_some(head.content_length)
-                            .flatten()
-                    });
-                    self.update_channels_source_meta(
-                        account,
-                        object_id,
-                        fence,
-                        final_total,
-                        &head.content_type,
-                    );
-                    let final_range = if head.status == 206 {
-                        match trim_if_partial {
-                            Some(trimmed) => Some((
-                                0,
-                                trimmed.saturating_sub(1).min(head.end.unwrap_or(u64::MAX)),
-                            )),
-                            None => Some((head.start, head.end.unwrap_or(head.start))),
-                        }
-                    } else {
-                        None
-                    };
-                    let final_etag = channels_etag(object_id, final_total);
-                    Ok(AttemptOutcome::Done(MomentMediaStream::Stream(
-                        MomentStreamBody {
-                            content_type: head.content_type,
-                            byte_length: final_total,
-                            range: final_range,
-                            etag: final_etag,
-                            rx,
-                        },
-                    )))
-                }
-                Err(error) if can_retry && is_retryable_cached_source_error(&error) => {
-                    Ok(AttemptOutcome::RetryFresh)
-                }
-                Err(error) => {
-                    if codes::CHANNELS_RANGE_NOT_SATISFIABLE.is_in(&error) {
-                        if let Some(total_bytes) = source.total_bytes {
-                            return Ok(AttemptOutcome::Done(
-                                MomentMediaStream::RangeNotSatisfiable { total_bytes, etag },
-                            ));
-                        }
+            } => {
+                match open_channels_upstream_stream(source.media.clone(), http.clone(), spec).await
+                {
+                    Ok((head, rx)) => {
+                        let final_range = resolve_final_range(client_range, &head)?;
+                        let final_total = source.total_bytes.or(head.total_bytes).or_else(|| {
+                            (head.status == 200)
+                                .then_some(head.content_length)
+                                .flatten()
+                        });
+                        let content_type = if head.content_type == "application/octet-stream"
+                            && source.content_type != "application/octet-stream"
+                        {
+                            source.content_type.clone()
+                        } else {
+                            head.content_type
+                        };
+                        self.update_channels_source_meta(
+                            account,
+                            object_id,
+                            fence,
+                            final_total,
+                            &content_type,
+                        );
+                        let final_etag = channels_etag(object_id, final_total);
+                        Ok(AttemptOutcome::Done(MomentMediaStream::Stream(
+                            MomentStreamBody {
+                                content_type,
+                                byte_length: final_total,
+                                range: final_range,
+                                etag: final_etag,
+                                rx,
+                            },
+                        )))
                     }
-                    Err(map_channels_common_error(error))
+                    Err(error) if can_retry && is_retryable_cached_source_error(&error) => {
+                        Ok(AttemptOutcome::RetryFresh)
+                    }
+                    Err(error) => {
+                        if codes::CHANNELS_RANGE_NOT_SATISFIABLE.is_in(&error) {
+                            if let Some(total_bytes) = source.total_bytes {
+                                return Ok(AttemptOutcome::Done(
+                                    MomentMediaStream::RangeNotSatisfiable { total_bytes, etag },
+                                ));
+                            }
+                        }
+                        Err(map_channels_common_error(error))
+                    }
                 }
-            },
+            }
         }
     }
 }
