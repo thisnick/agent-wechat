@@ -6,12 +6,14 @@ use super::{
 };
 use crate::media::{AsyncDownloadSink, RangeUnsupported};
 use crate::moments::{SnsEncryption, SnsMediaKind, SnsMediaSource, MAX_SNS_VIDEO_BYTES};
-use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, TransportError};
+use crate::transport::{
+    AsyncHttpBodySink, HttpMethod, HttpRequest, HttpResponse, HttpResponseHead, HttpTransport,
+    TransportError, TransportFuture,
+};
 use crate::CdnHttpStatus;
 use anyhow::{ensure, Result};
+use std::time::Duration;
 use wechat_media::channels::CHANNELS_PREFIX_BYTES;
-
-use super::super::download::SLICE_BYTES;
 
 fn map_sns_https_error(error: anyhow::Error) -> anyhow::Error {
     if RangeUnsupported::find(&error).is_some() {
@@ -30,6 +32,11 @@ fn map_sns_https_error(error: anyhow::Error) -> anyhow::Error {
         _ => "moments_media_download_failed",
     };
     error.context(code)
+}
+
+fn stream_timeout_for(expected_bytes: u64) -> Duration {
+    // At least two minutes, plus one second per MiB, capped at thirty minutes.
+    Duration::from_secs((120 + expected_bytes / (1024 * 1024)).min(30 * 60))
 }
 
 fn parse_https_content_range(value: &str) -> Result<(u64, u64, u64)> {
@@ -95,12 +102,104 @@ async fn https_range_get(
     Ok(response)
 }
 
-fn single_content_range(response: &HttpResponse) -> Result<&str> {
-    let values = response.header_values("content-range");
-    match values.as_slice() {
+fn single_content_range<'a>(values: &[&'a str]) -> Result<&'a str> {
+    match values {
         [only] => Ok(*only),
         [] => Err(RangeUnsupported::new("Moments HTTPS 206 missing Content-Range").into()),
         _ => anyhow::bail!("moments_media_integrity_failed"),
+    }
+}
+
+struct SnsHttpsRangeAdapter<'a, S: AsyncDownloadSink + ?Sized> {
+    cursor: u64,
+    end_inclusive: u64,
+    total_bytes: u64,
+    expected_body: u64,
+    received: u64,
+    sink: &'a mut S,
+    preserve_error: bool,
+}
+
+impl<S: AsyncDownloadSink + ?Sized> SnsHttpsRangeAdapter<'_, S> {
+    fn check_head(&mut self, head: &HttpResponseHead) -> Result<()> {
+        ensure!(
+            head.header_values("content-encoding")
+                .into_iter()
+                .all(|v| v.trim().eq_ignore_ascii_case("identity")),
+            "moments_media_integrity_failed"
+        );
+        if head.status == 200 {
+            return Err(
+                RangeUnsupported::new("Moments HTTPS returned 200 OK for mid-file Range").into(),
+            );
+        }
+        if head.status != 206 {
+            return Err(anyhow::Error::new(CdnHttpStatus {
+                status: head.status,
+            })
+            .context("moments_media_download_failed"));
+        }
+        let values = head.header_values("content-range");
+        let (got_start, got_end, total) =
+            parse_https_content_range(single_content_range(&values)?)?;
+        if got_start != self.cursor {
+            return Err(RangeUnsupported::new(format!(
+                "Moments HTTPS returned start {got_start} for requested {}",
+                self.cursor
+            ))
+            .into());
+        }
+        ensure!(
+            total == self.total_bytes && got_end <= self.end_inclusive,
+            "moments_media_integrity_failed"
+        );
+        let expected_body = got_end - got_start + 1;
+        if let Some(content_length) = head
+            .content_length()
+            .map_err(|_| anyhow::anyhow!("moments_media_integrity_failed"))?
+        {
+            ensure!(
+                content_length == expected_body,
+                "moments_media_integrity_failed"
+            );
+        }
+        let enc = SnsEncryption::from_headers(SnsMediaKind::Video, |name| {
+            head.header(name).map(str::to_owned)
+        });
+        if enc != SnsEncryption::None {
+            return Err(RangeUnsupported::new(format!(
+                "Moments HTTPS returned encrypted bytes at offset {}",
+                self.cursor
+            ))
+            .into());
+        }
+        self.expected_body = expected_body;
+        Ok(())
+    }
+}
+
+impl<S: AsyncDownloadSink + ?Sized> AsyncHttpBodySink for SnsHttpsRangeAdapter<'_, S> {
+    fn head<'a>(&'a mut self, head: &'a HttpResponseHead) -> TransportFuture<'a, Result<()>> {
+        let res = self.check_head(head).inspect_err(|_| {
+            self.preserve_error = true;
+        });
+        Box::pin(std::future::ready(res))
+    }
+
+    fn chunk<'a>(&'a mut self, bytes: &'a [u8]) -> TransportFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let len = bytes.len() as u64;
+            if len > self.expected_body.saturating_sub(self.received) {
+                self.preserve_error = true;
+                anyhow::bail!("moments_media_integrity_failed");
+            }
+            if let Err(err) = self.sink.write_all(bytes).await {
+                self.preserve_error = true;
+                return Err(err);
+            }
+            self.received += len;
+            Ok(())
+        })
     }
 }
 
@@ -123,8 +222,9 @@ pub async fn probe_sns_video_range_https(
     });
     let total = match response.status {
         206 => {
+            let values = response.header_values("content-range");
             let (got_start, got_end, total) =
-                parse_https_content_range(single_content_range(&response)?)?;
+                parse_https_content_range(single_content_range(&values)?)?;
             if got_start != 0 {
                 return Err(RangeUnsupported::new(format!(
                     "Moments HTTPS returned start {got_start} for requested 0"
@@ -191,50 +291,43 @@ pub async fn stream_sns_video_range_https(
         cursor = take_end + 1;
     }
     while cursor <= end_inclusive {
-        let slice_end = (cursor + SLICE_BYTES - 1).min(end_inclusive);
-        let response =
-            https_range_get(http, url.clone(), cursor, slice_end, SLICE_BYTES as usize).await?;
-        if response.status == 200 {
-            return Err(
-                RangeUnsupported::new("Moments HTTPS returned 200 OK for mid-file Range").into(),
-            );
-        }
-        if response.status != 206 {
-            return Err(anyhow::Error::new(CdnHttpStatus {
-                status: response.status,
-            })
-            .context("moments_media_download_failed"));
-        }
-        let (got_start, got_end, total) =
-            parse_https_content_range(single_content_range(&response)?)?;
-        if got_start != cursor {
-            return Err(RangeUnsupported::new(format!(
-                "Moments HTTPS returned start {got_start} for requested {cursor}"
-            ))
-            .into());
+        let requested_len = end_inclusive - cursor + 1;
+        let request = HttpRequest {
+            method: HttpMethod::Get,
+            url: url.clone(),
+            headers: vec![
+                ("Accept".into(), "*/*".into()),
+                ("Accept-Encoding".into(), "identity".into()),
+                ("User-Agent".into(), "MicroMessenger Client".into()),
+                ("Range".into(), format!("bytes={cursor}-{end_inclusive}")),
+            ],
+            body: Vec::new(),
+            timeout: stream_timeout_for(requested_len),
+            // Let `SnsHttpsRangeAdapter::head` inspect status/Content-Range/Content-Length
+            // before any body bytes are read, so small-range HTTP 4xx/5xx error bodies and
+            // oversized 206 bodies classify accurately instead of tripping ResponseTooLarge.
+            max_response_bytes: usize::MAX,
+        };
+        let mut adapter = SnsHttpsRangeAdapter {
+            cursor,
+            end_inclusive,
+            total_bytes: probe.total_bytes,
+            expected_body: 0,
+            received: 0,
+            sink,
+            preserve_error: false,
+        };
+        match http.send_streaming_async(request, &mut adapter).await {
+            Ok(_) => {}
+            Err(error) if adapter.preserve_error => return Err(error),
+            Err(error) => return Err(map_sns_https_error(error)),
         }
         ensure!(
-            total == probe.total_bytes
-                && got_end <= slice_end
-                && response.body.len() as u64 == got_end - got_start + 1,
+            adapter.received > 0 && adapter.received == adapter.expected_body,
             "moments_media_integrity_failed"
         );
-        let enc = SnsEncryption::from_headers(SnsMediaKind::Video, |name| {
-            response.header(name).map(str::to_owned)
-        });
-        if enc != SnsEncryption::None {
-            return Err(RangeUnsupported::new(format!(
-                "Moments HTTPS returned encrypted bytes at offset {cursor}"
-            ))
-            .into());
-        }
-        ensure!(
-            !response.body.is_empty(),
-            "Moments HTTPS range made no progress"
-        );
-        sink.write_all(&response.body).await?;
-        emitted += response.body.len() as u64;
-        cursor += response.body.len() as u64;
+        emitted += adapter.received;
+        cursor += adapter.received;
     }
     sink.flush().await?;
     Ok(emitted)

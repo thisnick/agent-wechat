@@ -788,6 +788,20 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Resolve a Channels post's playback material, reusing and updating an
+    /// ephemeral in-memory [`wechat_protocol::ChannelsTicket`] when valid.
+    /// Returns `(media, ticket_refreshed)` where `ticket_refreshed` is `true`
+    /// only when a fresh ticket was minted during this call.
+    fn resolve_channels_media_with_ticket(
+        &self,
+        state: &mut AccountState,
+        post: &wechat_protocol::ChannelsPost,
+        _cached_ticket: &mut Option<wechat_protocol::ChannelsTicket>,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<(wechat_protocol::ChannelsMedia, bool)> {
+        self.resolve_channels_media(state, post, checkpoint)
+            .map(|media| (media, false))
+    }
     fn push_connection(&self, _state: &AccountState) -> Result<Box<dyn PushConnection>> {
         bail!(
             "{}",

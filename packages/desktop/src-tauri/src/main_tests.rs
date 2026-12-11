@@ -32,6 +32,7 @@ fn active_fixture(connection: Connection) -> Arc<Active> {
         http: hub::http(&connection).unwrap(),
         connection,
         key: hub::fresh_key(),
+        stream_cancel: CancellationToken::new(),
     })
 }
 

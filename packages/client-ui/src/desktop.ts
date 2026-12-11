@@ -7,7 +7,7 @@ import { desktopMultipart } from "./desktop-multipart.ts";
 import type { Route } from "./routes.ts";
 import { t } from "./i18n.ts";
 export const desktop = isTauri();
-export type DesktopSession = { id: string; endpoint: string; local: boolean; status?: NativeStatus };
+export type DesktopSession = { id: string; endpoint: string; local: boolean; status?: NativeStatus; mediaStreamBaseUrl?: string };
 export type LocalHubState = "idle" | "starting" | "running" | "stopped" | "crashed" | "failed" | "official_conflict";
 export type LocalHubStatus = {
   state: LocalHubState;
@@ -77,6 +77,7 @@ export async function desktopConnect(session: DesktopSession): Promise<Connectio
     callTransportFactory: (account, client) => new DesktopCallTransport(session.id, account, client),
   });
   connection.desktopId = session.id;
+  connection.desktopMediaStreamBaseUrl = session.mediaStreamBaseUrl;
   return connection;
 }
 export type DesktopCallAction = {
@@ -353,32 +354,54 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
   }
 }
 
-/** True when running on Windows WebView2, where Tauri custom protocols use `http://<scheme>.localhost`. */
-export function isWindowsDesktop(userAgent?: string): boolean {
-  if (userAgent !== undefined) return /Windows/i.test(userAgent);
-  const nav = globalThis.navigator as (Navigator & { userAgentData?: { platform?: string } }) | undefined;
-  if (typeof nav?.userAgentData?.platform === "string") return nav.userAgentData.platform === "Windows";
-  return /Windows/i.test(nav?.userAgent ?? "");
-}
-
 /**
- * Builds a streamable `wxmedia` custom-protocol URL for a desktop hub media
- * content route (`/v1/accounts/.../content`), matching Tauri's platform scheme
- * (`wxmedia://localhost...` on macOS/Linux, `http://wxmedia.localhost...` on Windows).
+ * Builds a streamable loopback HTTP proxy URL (`http://127.0.0.1:<port>/<token>/v1/...`)
+ * for a desktop hub media content route (`/v1/accounts/.../content`).
  */
-export function desktopMediaStreamUrl(connectionId: string, contentPath: string, options?: { windows?: boolean }): string {
+export function desktopMediaStreamUrl(connectionId: string, contentPath: string, baseUrl: string): string {
   if (!connectionId || /[\r\n]/.test(connectionId)) throw new Error("Invalid desktop connection ID");
+  if (!baseUrl || /[\r\n]/.test(baseUrl)) throw new Error("Invalid desktop media stream base URL");
+  let base: URL;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    throw new Error("Invalid desktop media stream base URL");
+  }
+  const tokenPath = base.pathname.replace(/\/+$/, "");
+  if (
+    base.protocol !== "http:" ||
+    base.hostname !== "127.0.0.1" ||
+    !base.port ||
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash ||
+    !/^\/[0-9a-f]{32,128}$/i.test(tokenPath)
+  ) {
+    throw new Error("Invalid desktop media stream base URL");
+  }
   if (!contentPath.startsWith("/v1/") || contentPath.startsWith("//") || contentPath.includes("://")) {
     throw new Error("Invalid desktop media content path");
   }
-  const parsed = new URL(contentPath, "http://wxmedia.localhost");
-  if (parsed.origin !== "http://wxmedia.localhost" || !parsed.pathname.startsWith("/v1/")) {
+  const parsed = new URL(contentPath, base.origin);
+  if (parsed.origin !== base.origin || !parsed.pathname.startsWith("/v1/")) {
     throw new Error("Invalid desktop media content path");
   }
   parsed.searchParams.set("connectionId", connectionId);
-  const windows = options?.windows ?? isWindowsDesktop();
-  const origin = windows ? "http://wxmedia.localhost" : "wxmedia://localhost";
-  return `${origin}${parsed.pathname}${parsed.search}`;
+  return `${base.origin}${tokenPath}${parsed.pathname}${parsed.search}`;
+}
+
+/**
+ * Non-throwing wrapper around `desktopMediaStreamUrl` for render-time or
+ * fallback paths: returns `null` when the base URL or path is missing/invalid.
+ */
+export function tryDesktopMediaStreamUrl(connectionId: string, contentPath: string, baseUrl: string | undefined): string | null {
+  if (!connectionId || !baseUrl) return null;
+  try {
+    return desktopMediaStreamUrl(connectionId, contentPath, baseUrl);
+  } catch {
+    return null;
+  }
 }
 
 /**

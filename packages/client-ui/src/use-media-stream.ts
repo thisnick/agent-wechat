@@ -1,6 +1,6 @@
 import { NATIVE_MAX_SOURCE_BYTES, NativeApiError, type MomentMediaVariant, type NativeWeChatClient } from "@agent-wechat/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { desktop, desktopMediaStreamUrl } from "./desktop.ts";
+import { desktop, tryDesktopMediaStreamUrl } from "./desktop.ts";
 import { readableError } from "./session.ts";
 
 export type MediaTicketInput =
@@ -36,6 +36,7 @@ export type MediaTicketCapableClient = {
 
 export type MediaStreamConnection = {
   desktopId?: string;
+  desktopMediaStreamBaseUrl?: string;
   endpoint?: string;
   mediaStreamUrl?: (relativePath: string) => string;
   session: {
@@ -176,14 +177,13 @@ export type ResolvedMediaStream = {
 export type ResolveMediaStreamOptions = {
   signal?: AbortSignal;
   isDesktop?: boolean;
-  isWindows?: boolean;
   createObjectURL?: (blob: Blob) => string;
   revokeObjectURL?: (url: string) => void;
 };
 
 /**
  * Resolve a Range-streamable `<video>` URL:
- * - Tauri desktop: `wxmedia://localhost<path>?connectionId=...` (or `http://wxmedia.localhost...` on Windows)
+ * - Tauri desktop: authenticated loopback HTTP proxy (`http://127.0.0.1:<port>/<token><path>?connectionId=...`)
  * - Browser / Tailscale / Simulator: mints a media ticket and resolves through `connection.mediaStreamUrl`
  * - Legacy daemon fallback (404/405 only): bounded blob fetch (`NATIVE_MAX_SOURCE_BYTES`).
  */
@@ -194,11 +194,11 @@ export async function resolveMediaStreamUrl(
   options: ResolveMediaStreamOptions = {},
 ): Promise<ResolvedMediaStream> {
   const useDesktop = options.isDesktop ?? desktop;
-  if (useDesktop && connection.desktopId) {
-    const path = mediaContentPath(accountId, target);
-    return {
-      url: desktopMediaStreamUrl(connection.desktopId, path, { windows: options.isWindows }),
-    };
+  if (useDesktop && connection.desktopId && connection.desktopMediaStreamBaseUrl) {
+    const desktopUrl = tryDesktopMediaStreamUrl(connection.desktopId, mediaContentPath(accountId, target), connection.desktopMediaStreamBaseUrl);
+    if (desktopUrl) {
+      return { url: desktopUrl };
+    }
   }
 
   const client = connection.session.client;
@@ -247,7 +247,6 @@ export type UseMediaStreamUrlOptions = {
   enabled?: boolean;
   retryNonce?: number;
   isDesktop?: boolean;
-  isWindows?: boolean;
   formatError?: (error: unknown) => string;
   isRetryable?: (error: unknown) => boolean;
   createObjectURL?: (blob: Blob) => string;
@@ -268,8 +267,8 @@ export type UseMediaStreamUrlResult = {
 
 /**
  * React hook resolving a Range-streamable `<video>` URL for Chat, Favorites, and Moments.
- * Desktop resolves synchronously via `wxmedia`; web mints a short-lived media ticket and falls
- * back to bounded blob fetch only when talking to a hub without `/media-tickets`.
+ * Desktop resolves synchronously via its loopback streaming HTTP proxy; web mints a short-lived
+ * media ticket and falls back to bounded blob fetch only when talking to a hub without `/media-tickets`.
  */
 export function useMediaStreamUrl(
   connection: MediaStreamConnection,
@@ -280,7 +279,6 @@ export function useMediaStreamUrl(
   const enabled = options.enabled !== false && Boolean(target) && Boolean(accountId);
   const externalRetry = options.retryNonce ?? 0;
   const useDesktop = options.isDesktop ?? desktop;
-  const isWindows = options.isWindows;
   const rawTargetKey = targetCacheKey(target);
   const targetKey = rawTargetKey && accountId ? `${accountId}:${rawTargetKey}` : "";
 
@@ -300,8 +298,8 @@ export function useMediaStreamUrl(
   revokeUrlRef.current = options.revokeObjectURL;
 
   const syncDesktopUrl =
-    enabled && target && useDesktop && connection.desktopId
-      ? desktopMediaStreamUrl(connection.desktopId, mediaContentPath(accountId, target), { windows: isWindows })
+    enabled && target && useDesktop && connection.desktopId && connection.desktopMediaStreamBaseUrl
+      ? (tryDesktopMediaStreamUrl(connection.desktopId, mediaContentPath(accountId, target), connection.desktopMediaStreamBaseUrl) ?? "")
       : "";
 
   const [state, setState] = useState<{
@@ -331,12 +329,12 @@ export function useMediaStreamUrl(
       return;
     }
 
-    if (useDesktop && connection.desktopId) {
-      const nextUrl = desktopMediaStreamUrl(connection.desktopId, mediaContentPath(accountId, activeTarget), {
-        windows: isWindows,
-      });
-      setState({ key: targetKey, url: nextUrl, expiresAt: null, isTicketed: false, loading: false, error: "", rawError: null, retryable: true });
-      return;
+    if (useDesktop && connection.desktopId && connection.desktopMediaStreamBaseUrl) {
+      const nextUrl = tryDesktopMediaStreamUrl(connection.desktopId, mediaContentPath(accountId, activeTarget), connection.desktopMediaStreamBaseUrl);
+      if (nextUrl) {
+        setState({ key: targetKey, url: nextUrl, expiresAt: null, isTicketed: false, loading: false, error: "", rawError: null, retryable: true });
+        return;
+      }
     }
 
     let active = true;
@@ -347,7 +345,6 @@ export function useMediaStreamUrl(
     void resolveMediaStreamUrl(connection, accountId, activeTarget, {
       signal: controller.signal,
       isDesktop: useDesktop,
-      isWindows,
       createObjectURL: createUrlRef.current,
       revokeObjectURL: revokeUrlRef.current,
     })
@@ -388,7 +385,7 @@ export function useMediaStreamUrl(
       controller.abort();
       revoke?.();
     };
-  }, [connection, accountId, targetKey, loadKey, enabled, useDesktop, isWindows]);
+  }, [connection, accountId, targetKey, loadKey, enabled, useDesktop]);
 
   const retry = useCallback(() => {
     setInternalRetry((current) => current + 1);

@@ -135,6 +135,7 @@ struct MultiCarrierHttp {
     channels_ct: Vec<u8>,
     reject_out_of_order: AtomicBool,
     expire_chat_cdn: AtomicBool,
+    probe_delay_ms: AtomicUsize,
     cdn_ranges: Mutex<Vec<(String, u64, u64)>>,
     http_ranges: Mutex<Vec<(String, Option<String>)>>,
 }
@@ -374,6 +375,10 @@ impl MultiCarrierHttp {
 impl HttpTransport for MultiCarrierHttp {
     fn send<'a>(&'a self, req: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
         Box::pin(async move {
+            let delay = self.probe_delay_ms.load(Ordering::SeqCst) as u64;
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
             if req.method == HttpMethod::Post {
                 return self.serve_cdn_post(req);
             }
@@ -395,6 +400,10 @@ impl HttpTransport for MultiCarrierHttp {
         sink: &'a mut dyn AsyncHttpBodySink,
     ) -> TransportFuture<'a, Result<HttpResponseHead>> {
         Box::pin(async move {
+            let delay = self.probe_delay_ms.load(Ordering::SeqCst) as u64;
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
             let (head, body) = self.serve_sns_or_channels_stream(req);
             sink.head(&head).await?;
             for piece in body.chunks(16_384) {
@@ -408,6 +417,9 @@ impl HttpTransport for MultiCarrierHttp {
 struct MultiCarrierUpstream {
     http: Arc<MultiCarrierHttp>,
     cdn_config_calls: AtomicUsize,
+    channels_resolve_calls: AtomicUsize,
+    channels_resolve_delay_ms: AtomicUsize,
+    channels_seen_ticket_lifetimes: Mutex<Vec<Option<u64>>>,
     fail_channels_unavailable: AtomicBool,
 }
 
@@ -460,19 +472,47 @@ impl crate::upstream::Upstream for MultiCarrierUpstream {
 
     fn resolve_channels_media(
         &self,
-        _state: &mut AccountState,
-        _post: &ChannelsPost,
+        state: &mut AccountState,
+        post: &ChannelsPost,
         checkpoint: &mut dyn FnMut() -> Result<()>,
     ) -> Result<ChannelsMedia> {
+        let mut ticket = None;
+        self.resolve_channels_media_with_ticket(state, post, &mut ticket, checkpoint)
+            .map(|(media, _)| media)
+    }
+
+    fn resolve_channels_media_with_ticket(
+        &self,
+        _state: &mut AccountState,
+        _post: &ChannelsPost,
+        cached_ticket: &mut Option<wechat_protocol::ChannelsTicket>,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<(ChannelsMedia, bool)> {
         checkpoint()?;
+        let delay = self.channels_resolve_delay_ms.load(Ordering::SeqCst) as u64;
+        if delay > 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        self.channels_resolve_calls.fetch_add(1, Ordering::SeqCst);
+        self.channels_seen_ticket_lifetimes
+            .lock()
+            .unwrap()
+            .push(cached_ticket.as_ref().and_then(|t| t.lifetime_seconds));
         if self.fail_channels_unavailable.load(Ordering::SeqCst) {
             anyhow::bail!(codes::CHANNELS_POST_UNAVAILABLE);
         }
-        Ok(ChannelsMedia::for_tests(
-            "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=chat-ch",
-            "&token=t1",
-            4242,
-            Some(99 * 1024 * 1024),
+        let refreshed = cached_ticket.is_none();
+        if refreshed {
+            *cached_ticket = Some(wechat_protocol::ChannelsTicket::for_tests(Some(300)));
+        }
+        Ok((
+            ChannelsMedia::for_tests(
+                "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=chat-ch",
+                "&token=t1",
+                4242,
+                Some(99 * 1024 * 1024),
+            ),
+            refreshed,
         ))
     }
 }
@@ -501,12 +541,16 @@ fn setup_core() -> VideoStreamHarness {
         channels_ct,
         reject_out_of_order: AtomicBool::new(false),
         expire_chat_cdn: AtomicBool::new(false),
+        probe_delay_ms: AtomicUsize::new(0),
         cdn_ranges: Mutex::new(Vec::new()),
         http_ranges: Mutex::new(Vec::new()),
     });
     let upstream = Arc::new(MultiCarrierUpstream {
         http: http.clone(),
         cdn_config_calls: AtomicUsize::new(0),
+        channels_resolve_calls: AtomicUsize::new(0),
+        channels_resolve_delay_ms: AtomicUsize::new(0),
+        channels_seen_ticket_lifetimes: Mutex::new(Vec::new()),
         fail_channels_unavailable: AtomicBool::new(false),
     });
 
@@ -1247,4 +1291,167 @@ async fn fallback_download_exits_promptly_on_unsupported_job_and_chat_channels_u
         .expect("unavailable chat Channels video must fail");
     assert!(codes::MEDIA_NOT_AVAILABLE.is(&ch_err), "got {ch_err:#}");
     assert!(!codes::MOMENT_MEDIA_UNAVAILABLE.is(&ch_err));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cold_video_probes_singleflight_and_channels_ticket_reuses_and_clears() {
+    let VideoStreamHarness {
+        _tmp,
+        core,
+        http,
+        upstream,
+        location,
+        keys,
+        aes_plain,
+        ..
+    } = setup_core();
+
+    // 1. Concurrent cold requests for the same Channels video deduplicate
+    //    `resolve_channels_media_with_ticket` and the 128 KiB prefix probe to 1.
+    let ch_msg_1 = project_message(
+        &location,
+        &keys,
+        "7031",
+        (51i64 << 32) | 49,
+        concat!(
+            "<msg><appmsg><type>51</type><title>One</title><finderFeed>",
+            "<objectId>9000000000000001001</objectId>",
+            "<objectNonceId>1111111111_0_38_12_4</objectNonceId>",
+            "<feedType>4</feedType><nickname>Studio</nickname><desc>One</desc>",
+            "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+            "<videoPlayDuration>45</videoPlayDuration></media></mediaList>",
+            "</finderFeed></appmsg></msg>",
+        ),
+    );
+    let ch_msg_2 = project_message(
+        &location,
+        &keys,
+        "7032",
+        (51i64 << 32) | 49,
+        concat!(
+            "<msg><appmsg><type>51</type><title>Two</title><finderFeed>",
+            "<objectId>9000000000000001002</objectId>",
+            "<objectNonceId>2222222222_0_38_12_4</objectNonceId>",
+            "<feedType>4</feedType><nickname>Studio</nickname><desc>Two</desc>",
+            "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+            "<videoPlayDuration>45</videoPlayDuration></media></mediaList>",
+            "</finderFeed></appmsg></msg>",
+        ),
+    );
+    let ch1_id = core.media("one").assets(vec![ch_msg_1]).await.unwrap()[0]
+        .1
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|a| a.kind == crate::MediaKind::Video && a.variant != crate::MediaVariant::Thumbnail)
+        .unwrap()
+        .id
+        .clone();
+    let ch2_id = core.media("one").assets(vec![ch_msg_2]).await.unwrap()[0]
+        .1
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|a| a.kind == crate::MediaKind::Video && a.variant != crate::MediaVariant::Thumbnail)
+        .unwrap()
+        .id
+        .clone();
+
+    upstream
+        .channels_resolve_delay_ms
+        .store(60, Ordering::SeqCst);
+    http.probe_delay_ms.store(40, Ordering::SeqCst);
+    let req_01 = MomentMediaRangeRequest {
+        range: Some("bytes=0-1".into()),
+        ..Default::default()
+    };
+    let (r1, r2, r3) = tokio::join!(
+        core.try_video_asset_stream("one", &ch1_id, req_01.clone()),
+        core.try_video_asset_stream("one", &ch1_id, req_01.clone()),
+        core.try_video_asset_stream("one", &ch1_id, req_01.clone()),
+    );
+    assert!(r1.unwrap().is_some());
+    assert!(r2.unwrap().is_some());
+    assert!(r3.unwrap().is_some());
+    assert_eq!(
+        upstream.channels_resolve_calls.load(Ordering::SeqCst),
+        1,
+        "concurrent cold Channels probes must singleflight to one resolve"
+    );
+    assert_eq!(
+        http.http_ranges.lock().unwrap().len(),
+        1,
+        "concurrent cold Channels probes must issue only one CDN prefix probe"
+    );
+
+    // 2. Resolving a second distinct Channels post reuses the cached ChannelsTicket,
+    //    and clearing account caches drops the cached ticket.
+    upstream
+        .channels_resolve_delay_ms
+        .store(0, Ordering::SeqCst);
+    http.probe_delay_ms.store(0, Ordering::SeqCst);
+    let second = core
+        .try_video_asset_stream("one", &ch2_id, req_01.clone())
+        .await
+        .unwrap();
+    assert!(second.is_some());
+    assert_eq!(
+        upstream
+            .channels_seen_ticket_lifetimes
+            .lock()
+            .unwrap()
+            .as_slice(),
+        &[None, Some(300)]
+    );
+    core.forget_channels_sources("one");
+    let third = core
+        .try_video_asset_stream("one", &ch2_id, req_01.clone())
+        .await
+        .unwrap();
+    assert!(third.is_some());
+    assert_eq!(
+        upstream
+            .channels_seen_ticket_lifetimes
+            .lock()
+            .unwrap()
+            .as_slice(),
+        &[None, Some(300), None]
+    );
+
+    // 3. Concurrent cold requests for the same regular Chat video deduplicate the
+    //    CDN probe (`[0..64KiB)` + EOF block) to a single flight.
+    let reg_msg = project_message(
+        &location,
+        &keys,
+        "7033",
+        43,
+        &format!(
+            "<msg><videomsg cdnvideourl=\"chat-vid-sf\" aeskey=\"{NIST_AES128_KEY_HEX}\" length=\"{}\"/></msg>",
+            aes_plain.len()
+        ),
+    );
+    let reg_id = core.media("one").assets(vec![reg_msg]).await.unwrap()[0]
+        .1
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|a| a.kind == crate::MediaKind::Video && a.variant != crate::MediaVariant::Thumbnail)
+        .unwrap()
+        .id
+        .clone();
+    http.cdn_ranges.lock().unwrap().clear();
+    http.probe_delay_ms.store(50, Ordering::SeqCst);
+    let (v1, v2, v3) = tokio::join!(
+        core.try_video_asset_stream("one", &reg_id, req_01.clone()),
+        core.try_video_asset_stream("one", &reg_id, req_01.clone()),
+        core.try_video_asset_stream("one", &reg_id, req_01),
+    );
+    assert!(v1.unwrap().is_some());
+    assert!(v2.unwrap().is_some());
+    assert!(v3.unwrap().is_some());
+    assert_eq!(
+        http.cdn_ranges.lock().unwrap().len(),
+        2,
+        "concurrent cold regular video probes must issue only one head + EOF probe pair"
+    );
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NATIVE_MAX_SOURCE_BYTES, NativeApiError } from "@agent-wechat/shared";
-import { desktopMediaStreamUrl, isWindowsDesktop } from "../src/desktop.ts";
+import { desktopMediaStreamUrl } from "../src/desktop.ts";
 import {
   downloadAllMomentMedia,
   extensionForContentType,
@@ -24,34 +24,28 @@ import {
 } from "../src/use-media-stream.ts";
 import { mountHook } from "./fixtures/react-dom-harness.mjs";
 
-test("desktopMediaStreamUrl uses wxmedia:// on macOS/Linux and http://wxmedia.localhost on Windows", () => {
-  assert.equal(isWindowsDesktop("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), true);
-  assert.equal(isWindowsDesktop("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"), false);
-  assert.equal(isWindowsDesktop("Mozilla/5.0 (X11; Linux x86_64)"), false);
+const TEST_PROXY_BASE = "http://127.0.0.1:49152/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+test("desktopMediaStreamUrl builds authenticated loopback HTTP URLs and rejects invalid bases or paths", () => {
   const assetPath = mediaContentPath("acc1", { kind: "asset", assetId: "a/1", representation: "original" });
   assert.equal(assetPath, "/v1/accounts/acc1/media/a%2F1/content?representation=original");
   assert.equal(
-    desktopMediaStreamUrl("conn-1", assetPath, { windows: false }),
-    "wxmedia://localhost/v1/accounts/acc1/media/a%2F1/content?representation=original&connectionId=conn-1",
-  );
-  assert.equal(
-    desktopMediaStreamUrl("conn-1", assetPath, { windows: true }),
-    "http://wxmedia.localhost/v1/accounts/acc1/media/a%2F1/content?representation=original&connectionId=conn-1",
+    desktopMediaStreamUrl("conn-1", assetPath, TEST_PROXY_BASE),
+    `${TEST_PROXY_BASE}/v1/accounts/acc1/media/a%2F1/content?representation=original&connectionId=conn-1`,
   );
 
   const momentPath = mediaContentPath("acc1", { kind: "moment", postId: "post_9", index: 0, variant: "full" });
   assert.equal(momentPath, "/v1/accounts/acc1/moments/post_9/media/0/content?variant=full");
   assert.equal(
-    desktopMediaStreamUrl("local", momentPath, { windows: false }),
-    "wxmedia://localhost/v1/accounts/acc1/moments/post_9/media/0/content?variant=full&connectionId=local",
+    desktopMediaStreamUrl("local", momentPath, TEST_PROXY_BASE),
+    `${TEST_PROXY_BASE}/v1/accounts/acc1/moments/post_9/media/0/content?variant=full&connectionId=local`,
   );
 
   const favChannelsPath = mediaContentPath("acc1", { kind: "favorite_channels", favoriteId: 16, variant: "full" });
   assert.equal(favChannelsPath, "/v1/accounts/acc1/favorites/16/channels/content?variant=full");
   assert.equal(
-    desktopMediaStreamUrl("local", favChannelsPath, { windows: false }),
-    "wxmedia://localhost/v1/accounts/acc1/favorites/16/channels/content?variant=full&connectionId=local",
+    desktopMediaStreamUrl("local", favChannelsPath, TEST_PROXY_BASE),
+    `${TEST_PROXY_BASE}/v1/accounts/acc1/favorites/16/channels/content?variant=full&connectionId=local`,
   );
   assert.equal(
     mediaContentPath("acc1", { kind: "favorite_channels", favoriteId: 16, variant: "thumb" }),
@@ -59,8 +53,16 @@ test("desktopMediaStreamUrl uses wxmedia:// on macOS/Linux and http://wxmedia.lo
   );
   assert.throws(() => mediaContentPath("acc1", { kind: "favorite_channels", favoriteId: 0 }), /Invalid Favorites Channels ID/);
 
-  assert.throws(() => desktopMediaStreamUrl("local", "https://evil.example/v1/accounts/a/media/1/content"), /Invalid desktop media content path/);
-  assert.throws(() => desktopMediaStreamUrl("local", "/other/path"), /Invalid desktop media content path/);
+  assert.throws(
+    () => desktopMediaStreamUrl("local", "https://evil.example/v1/accounts/a/media/1/content", TEST_PROXY_BASE),
+    /Invalid desktop media content path/,
+  );
+  assert.throws(() => desktopMediaStreamUrl("local", "/other/path", TEST_PROXY_BASE), /Invalid desktop media content path/);
+  assert.throws(
+    () => desktopMediaStreamUrl("local", assetPath, "https://evil.example:49152/0123456789abcdef0123456789abcdef"),
+    /Invalid desktop media stream base URL/,
+  );
+  assert.throws(() => desktopMediaStreamUrl("local", assetPath, "http://127.0.0.1:49152/short"), /Invalid desktop media stream base URL/);
 });
 
 test("previewMediaUrl and resolveBrowserMediaUrl preserve multi-hub proxy prefixes and reject invalid paths", () => {
@@ -335,15 +337,15 @@ test("downloadAllMomentMedia downloads multi-photo posts sequentially, spaces br
   assert.deepEqual(desktopAttempts, ["moment-m_42-1.jpg", "moment-m_42-2.jpg"]);
 });
 
-test("useMediaStreamUrl resolves desktop wxmedia synchronously, web ticket URLs with retry, and legacy 404 blob fallback with cleanup", async () => {
-  // Desktop synchronous resolution
-  const desktopConn = { desktopId: "conn-mac", session: { client: {} } };
+test("useMediaStreamUrl resolves desktop loopback proxy synchronously, web ticket URLs with retry, and legacy 404 blob fallback with cleanup", async () => {
+  // Desktop synchronous resolution via loopback HTTP streaming proxy
+  const desktopConn = { desktopId: "conn-mac", desktopMediaStreamBaseUrl: TEST_PROXY_BASE, session: { client: {} } };
   const desktopHook = await mountHook(
-    () => useMediaStreamUrl(desktopConn, "acc1", { kind: "moment", postId: "p9", index: 0, variant: "full" }, { isDesktop: true, isWindows: false }),
+    () => useMediaStreamUrl(desktopConn, "acc1", { kind: "moment", postId: "p9", index: 0, variant: "full" }, { isDesktop: true }),
     {},
   );
   assert.equal(desktopHook.current().loading, false);
-  assert.equal(desktopHook.current().url, "wxmedia://localhost/v1/accounts/acc1/moments/p9/media/0/content?variant=full&connectionId=conn-mac");
+  assert.equal(desktopHook.current().url, `${TEST_PROXY_BASE}/v1/accounts/acc1/moments/p9/media/0/content?variant=full&connectionId=conn-mac`);
   await desktopHook.unmount();
 
   // Web ticket URL + retry mints a fresh ticket
@@ -444,6 +446,37 @@ test("useMediaStreamUrl resolves desktop wxmedia synchronously, web ticket URLs 
     () => resolveMediaStreamUrl(unavailConn, "acc1", { kind: "moment", postId: "p9", index: 0, variant: "full" }, { isDesktop: false }),
     (err) => err instanceof NativeApiError && err.code === "moment_media_unavailable",
   );
+
+  // Desktop mode with absent or invalid desktopMediaStreamBaseUrl falls back cleanly to ticketed streaming (never throws in render)
+  for (const badBase of [undefined, "https://evil.example:49152/deadbeef", "not-a-url"]) {
+    let ticketCalls = 0;
+    const desktopFallbackConn = {
+      desktopId: "local",
+      desktopMediaStreamBaseUrl: badBase,
+      endpoint: "http://127.0.0.1:6174",
+      session: {
+        client: {
+          baseUrl: new URL("http://127.0.0.1:6174/"),
+          async createMediaTicket() {
+            ticketCalls += 1;
+            return {
+              ticket: "t_fb",
+              url: "/v1/accounts/acc1/media/v1/content?ticket=t_fb",
+              expiresAt: "2026-12-10T16:00:00Z",
+            };
+          },
+        },
+      },
+    };
+    const resolved = await resolveMediaStreamUrl(desktopFallbackConn, "acc1", { kind: "asset", assetId: "v1" }, { isDesktop: true });
+    assert.equal(resolved.url, "http://127.0.0.1:6174/v1/accounts/acc1/media/v1/content?ticket=t_fb");
+    assert.equal(ticketCalls, 1);
+
+    const hook = await mountHook(() => useMediaStreamUrl(desktopFallbackConn, "acc1", { kind: "asset", assetId: "v1" }, { isDesktop: true }), {});
+    assert.equal(hook.current().url, "http://127.0.0.1:6174/v1/accounts/acc1/media/v1/content?ticket=t_fb");
+    assert.equal(hook.current().error, "");
+    await hook.unmount();
+  }
 });
 
 test("MomentPostCard overflow menu model exposes Download photo, Download video, and Download all consistently in feed and detail", () => {

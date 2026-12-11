@@ -348,6 +348,26 @@ fn channels_stage(error: anyhow::Error, stage: &'static str) -> anyhow::Error {
     }
 }
 
+/// True only when a `channels_media` failure with a cached H5 ticket looks like
+/// an expired/rejected ticket or session auth failure, never on storage/fence
+/// failures or terminal post-level errors (where the ticket was already accepted).
+fn should_refresh_channels_ticket(error: &anyhow::Error) -> bool {
+    if error.is::<wechat_protocol::AccountPersistenceFailed>()
+        || wechat_error::codes::SESSION_SUPERSEDED.is_in(error)
+        || wechat_error::codes::CHANNELS_POST_UNAVAILABLE.is_in(error)
+        || wechat_error::codes::CHANNELS_UNSUPPORTED_MEDIA.is_in(error)
+    {
+        return false;
+    }
+    crate::media::is_media_auth_rejected(error)
+        || wechat_protocol::ServiceRejected::find(error).is_some_and(|rejected| {
+            matches!(
+                rejected.service,
+                wechat_protocol::Service::Channels | wechat_protocol::Service::ChannelsDetail
+            )
+        })
+}
+
 macro_rules! forward {
     ($name:ident($($arg:ident: $ty:ty),*) -> $result:ty => $method:ident) => {
         fn $name(&self, state: &mut AccountState, $($arg: $ty),*) -> Result<$result> {
@@ -650,9 +670,19 @@ impl crate::upstream::Upstream for BoundUpstream {
         post: &wechat_protocol::ChannelsPost,
         checkpoint: &mut dyn FnMut() -> Result<()>,
     ) -> Result<wechat_protocol::ChannelsMedia> {
-        // A fresh page address and ticket per resolution: nothing credential-bearing
-        // is persisted, and the page address comes first with the ticket after it,
-        // matching the accepted native sequence.
+        self.resolve_channels_media_with_ticket(state, post, &mut None, checkpoint)
+            .map(|(media, _)| media)
+    }
+    fn resolve_channels_media_with_ticket(
+        &self,
+        state: &mut AccountState,
+        post: &wechat_protocol::ChannelsPost,
+        cached_ticket: &mut Option<wechat_protocol::ChannelsTicket>,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<(wechat_protocol::ChannelsMedia, bool)> {
+        // Fresh page address per resolution; nothing credential-bearing is persisted.
+        // An ephemeral in-memory H5 ticket is reused within its advertised lifetime
+        // and refreshed automatically once if rejected by `channels_media`.
         let mut renewed = false;
         let page = loop {
             match mirror(&self.client, state, async |request| {
@@ -661,12 +691,32 @@ impl crate::upstream::Upstream for BoundUpstream {
                 Ok(page) => break page,
                 Err(error) if !renewed && crate::media::is_media_auth_rejected(&error) => {
                     *state = self.renew_session(state, "agent-wechat media")?;
+                    *cached_ticket = None;
                     renewed = true;
                 }
                 Err(error) => return Err(channels_stage(error, "channels_page_failed")),
             }
         };
         checkpoint()?;
+        if let Some(ticket) = cached_ticket.clone() {
+            match mirror(&self.client, state, async |request| {
+                request.channels_media(post, &ticket, &page).await
+            }) {
+                Ok(media) => {
+                    drop((ticket, page));
+                    checkpoint()?;
+                    return Ok((media, false));
+                }
+                Err(error) if should_refresh_channels_ticket(&error) => {
+                    *cached_ticket = None;
+                    checkpoint()?;
+                }
+                Err(error) => {
+                    drop((ticket, page));
+                    return Err(channels_stage(error, "channels_detail_failed"));
+                }
+            }
+        }
         let ticket = loop {
             match mirror(&self.client, state, async |request| {
                 request.channels_ticket().await
@@ -684,9 +734,10 @@ impl crate::upstream::Upstream for BoundUpstream {
             request.channels_media(post, &ticket, &page).await
         })
         .map_err(|error| channels_stage(error, "channels_detail_failed"))?;
-        drop((ticket, page));
+        *cached_ticket = Some(ticket);
+        drop(page);
         checkpoint()?;
-        Ok(media)
+        Ok((media, true))
     }
     fn submit_media(
         &self,

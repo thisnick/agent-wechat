@@ -16,8 +16,8 @@ use wechat_protocol::media::{
 use wechat_protocol::transport::{HttpTransport, TransportFuture};
 use wechat_protocol::CdnHttpStatus;
 
-/// Bounded in-flight chunks per active streaming HTTP response (`4 * <= 256 KiB <= 1 MiB`).
-const STREAM_CHANNEL_CAPACITY: usize = 4;
+/// Bounded in-flight chunks per active streaming HTTP response (`8 * <= 256 KiB <= 2 MiB`).
+const STREAM_CHANNEL_CAPACITY: usize = 8;
 /// Maximum bytes skipped when slicing an upstream `200 OK` fallback into a `206` range.
 const MAX_200_FALLBACK_SKIP_BYTES: u64 = 4 * 1024 * 1024;
 

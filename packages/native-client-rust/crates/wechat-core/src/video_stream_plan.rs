@@ -26,7 +26,7 @@ use wechat_protocol::{CdnHttpStatus, Service, ServiceRejected};
 pub(crate) const REGULAR_VIDEO_TTL: Duration = Duration::from_secs(5 * 60);
 pub(crate) const MAX_CACHED_REGULAR_VIDEOS: usize = 32;
 pub(crate) const CDN_RANGE_TIMEOUT: Duration = Duration::from_secs(60);
-pub(crate) const STREAM_CHANNEL_CAPACITY: usize = 4;
+pub(crate) const STREAM_CHANNEL_CAPACITY: usize = 8;
 
 /// Cache key for ephemeral in-memory regular-video range probes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

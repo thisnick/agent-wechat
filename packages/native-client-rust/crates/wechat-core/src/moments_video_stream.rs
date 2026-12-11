@@ -180,6 +180,13 @@ impl Core {
         {
             return Ok((probe, routes, true));
         }
+        let inflight = self.regular_inflight_lock(account, key);
+        let _flight = inflight.lock().await;
+        if let Some(CachedRegularVideo::MomentVideo { probe, routes, .. }) =
+            self.cached_regular_video(account, key, fence)
+        {
+            return Ok((probe, routes, true));
+        }
 
         let mut fresh = false;
         let (probe, routes) = loop {

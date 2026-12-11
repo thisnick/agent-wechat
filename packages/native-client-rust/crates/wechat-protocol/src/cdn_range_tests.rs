@@ -712,3 +712,190 @@ async fn http_400_packed_retcode_applies_only_to_download_paths() {
         Some(400)
     );
 }
+
+/// Build a ~448 KiB synthetic fixture from independent OpenSSL AES-128-ECB
+/// vectors where every 64 KiB slice has a distinct prefix pattern so out-of-
+/// order reassembly bugs fail byte comparison immediately.
+fn multi_slice_openssl_fixture(slices: usize) -> (Vec<u8>, Vec<u8>) {
+    let head = hex(HEAD_32_HEX);
+    let ct_head = hex(CT_HEAD_32_HEX);
+    let mdat = hex(MDAT_BLOCK_16_HEX);
+    let ct_mdat = hex(CT_MDAT_16_HEX);
+    let moov = hex(MOOV_27_HEX);
+    let ct_moov = hex(CT_MOOV_32_HEX);
+    let mut plain = Vec::new();
+    let mut ct = Vec::new();
+    for slice_idx in 0..slices {
+        let head_reps = slice_idx + 1;
+        for _ in 0..head_reps {
+            plain.extend_from_slice(&head);
+            ct.extend_from_slice(&ct_head);
+        }
+        let remaining_blocks = (65_536 - head_reps * head.len()) / 16;
+        for _ in 0..remaining_blocks {
+            plain.extend_from_slice(&mdat);
+            ct.extend_from_slice(&ct_mdat);
+        }
+    }
+    plain.extend_from_slice(&moov);
+    ct.extend_from_slice(&ct_moov);
+    (plain, ct)
+}
+
+struct PipelinedCdnHttp {
+    ct: Vec<u8>,
+    max_chunk_bytes: Option<usize>,
+    in_flight: std::sync::atomic::AtomicUsize,
+    peak_in_flight: std::sync::atomic::AtomicUsize,
+    total_posts: std::sync::atomic::AtomicUsize,
+}
+
+impl HttpTransport for PipelinedCdnHttp {
+    fn send(&self, request: HttpRequest) -> TransportFuture<'_, Result<HttpResponse>> {
+        Box::pin(async move {
+            use std::sync::atomic::Ordering;
+            let cur = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak_in_flight.fetch_max(cur, Ordering::SeqCst);
+            self.total_posts.fetch_add(1, Ordering::SeqCst);
+
+            let fields = unpack_cdn(&request.body)?;
+            let seq = integer(&fields, "seq")?;
+            let start = usize::try_from(integer(&fields, "rangestart")?)?;
+            let req_end = usize::try_from(integer(&fields, "rangeend")?)?;
+            // Delay earlier slices slightly longer than later ones to force
+            // out-of-order completion while all 4 workers are in flight.
+            let slice_num = start / 65_536;
+            let delay_ms = 40u64.saturating_sub((slice_num as u64 % 4) * 8);
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+
+            let mut end = req_end.min(self.ct.len() - 1);
+            if let Some(cap) = self.max_chunk_bytes {
+                end = end.min(start + cap - 1);
+            }
+            let mut reply = CdnFields::new();
+            reply.insert("ver".into(), b"1".to_vec());
+            reply.insert("seq".into(), seq.to_string().into_bytes());
+            reply.insert("retcode".into(), b"0".to_vec());
+            reply.insert("rangestart".into(), start.to_string().into_bytes());
+            reply.insert("rangeend".into(), end.to_string().into_bytes());
+            reply.insert("totalsize".into(), self.ct.len().to_string().into_bytes());
+            reply.insert("filedata".into(), self.ct[start..=end].to_vec());
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn stream_media_and_favorite_ranges_pipeline_concurrently_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (plain, ct) = multi_slice_openssl_fixture(7);
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+
+    // 1. Chat `/download` video (<= 25 MiB, 64 KiB slices) runs 4 concurrent POSTs.
+    let http = Arc::new(PipelinedCdnHttp {
+        ct: ct.clone(),
+        max_chunk_bytes: None,
+        in_flight: AtomicUsize::new(0),
+        peak_in_flight: AtomicUsize::new(0),
+        total_posts: AtomicUsize::new(0),
+    });
+    let desc = video_descriptor(Some(plain.len() as u64), true);
+    let probe = client
+        .probe_media_range_async(&desc, http.as_ref(), &clock)
+        .await
+        .unwrap();
+    http.peak_in_flight.store(0, Ordering::SeqCst);
+    let mut out = Vec::new();
+    let written = client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            0,
+            plain.len() as u64 - 1,
+            http.as_ref(),
+            &clock,
+            &mut out,
+        )
+        .await
+        .unwrap();
+    assert_eq!(written, plain.len() as u64);
+    assert_eq!(out, plain);
+    assert_eq!(
+        http.peak_in_flight.load(Ordering::SeqCst),
+        CDN_DOWNLOAD_CONCURRENCY,
+        "expected full 4-way pipeline concurrency on /download range streaming"
+    );
+
+    // 2. Non-strict short-chunk reply cleanly falls back to sequential and finishes intact.
+    let short_http = Arc::new(PipelinedCdnHttp {
+        ct: ct.clone(),
+        max_chunk_bytes: Some(32 * 1024),
+        in_flight: AtomicUsize::new(0),
+        peak_in_flight: AtomicUsize::new(0),
+        total_posts: AtomicUsize::new(0),
+    });
+    let mut short_out = Vec::new();
+    client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            65_536,
+            plain.len() as u64 - 1,
+            short_http.as_ref(),
+            &clock,
+            &mut short_out,
+        )
+        .await
+        .unwrap();
+    assert_eq!(short_out, &plain[65_536..]);
+
+    // 3. Favorites `/downloadstorage` uses 256 KiB chunks for video: a 1.25 MiB
+    //    fixture spans >4 chunks past the 64 KiB head and fills all 4 slots.
+    let (fav_plain, fav_ct) = multi_slice_openssl_fixture(20);
+    let fav_http = Arc::new(PipelinedCdnHttp {
+        ct: fav_ct,
+        max_chunk_bytes: None,
+        in_flight: AtomicUsize::new(0),
+        peak_in_flight: AtomicUsize::new(0),
+        total_posts: AtomicUsize::new(0),
+    });
+    let fav_desc = FavoriteDownloadDescriptor {
+        file_id: "fav-pipe-vid".into(),
+        file_key: "fav-pipe-key".into(),
+        aes_key: hex(NIST_AES128_KEY_HEX),
+        kind: FavoriteDownloadKind::Video,
+        thumbnail: false,
+        expected_bytes: Some(fav_plain.len() as u64),
+        expected_md5: None,
+    };
+    let fav_probe = client
+        .probe_favorite_range_async(&fav_desc, fav_http.as_ref(), &clock)
+        .await
+        .unwrap();
+    fav_http.peak_in_flight.store(0, Ordering::SeqCst);
+    let mut fav_out = Vec::new();
+    client
+        .stream_favorite_range_async(
+            &fav_desc,
+            &fav_probe,
+            0,
+            fav_plain.len() as u64 - 1,
+            fav_http.as_ref(),
+            &clock,
+            &mut fav_out,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fav_out, fav_plain);
+    assert_eq!(
+        fav_http.peak_in_flight.load(Ordering::SeqCst),
+        CDN_DOWNLOAD_CONCURRENCY,
+        "expected full 4-way pipeline concurrency on /downloadstorage range streaming"
+    );
+}

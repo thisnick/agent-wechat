@@ -56,7 +56,6 @@ export type StreamingVideoProps = {
   formatError?: (error: unknown) => string;
   isRetryable?: (error: unknown) => boolean;
   isDesktop?: boolean;
-  isWindows?: boolean;
   /** Lead time before `expiresAt` to proactively renew idle media tickets (defaults to 2 minutes). */
   ticketRenewLeadMs?: number;
   /** Minimum interval between automatic ticketed playback error recoveries (defaults to 60 seconds). */
@@ -70,7 +69,7 @@ function aspectRatioStyle(aspectRatio?: number): CSSProperties | undefined {
 
 /**
  * Shared HTTP `Range` streaming `<video>` player for Chat, Favorites, Moments, and Channels videos.
- * Never buffers full videos in JS RAM on hubs that support media tickets or Tauri `wxmedia`.
+ * Never buffers full videos in JS RAM on hubs that support media tickets or the desktop loopback HTTP proxy.
  * Proactively renews idle web media tickets before `expiresAt` and auto-recovers once on a
  * ticketed playback error while restoring `currentTime`, playback rate, and play/pause state.
  */
@@ -94,7 +93,6 @@ export function StreamingVideo({
   formatError,
   isRetryable,
   isDesktop,
-  isWindows,
   ticketRenewLeadMs = DEFAULT_TICKET_RENEW_LEAD_MS,
   autoRecoveryCooldownMs = DEFAULT_AUTO_RECOVERY_COOLDOWN_MS,
 }: StreamingVideoProps) {
@@ -103,7 +101,6 @@ export function StreamingVideo({
     formatError,
     isRetryable,
     isDesktop,
-    isWindows,
   });
   const rawTargetKey = targetCacheKey(target);
   const targetKey = rawTargetKey && accountId ? `${accountId}:${rawTargetKey}` : "";
