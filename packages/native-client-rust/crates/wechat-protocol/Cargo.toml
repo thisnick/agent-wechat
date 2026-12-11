@@ -1,6 +1,6 @@
 [package]
 name = "wechat-protocol"
-version = "4.6.0"
+version = "4.6.1"
 edition.workspace = true
 license-file = "LICENSE"
 publish = ["crates-io"]
@@ -28,7 +28,7 @@ voice-silk = ["dep:cc"]
 pure-rust-crypto = []
 
 [dependencies]
-wechat-media = { path = "../wechat-media", version = "=4.6.0" }
+wechat-media = { path = "../wechat-media", version = "=4.6.1" }
 anyhow.workspace = true
 quick-xml.workspace = true
 roxmltree = "0.21"
@@ -60,7 +60,7 @@ zeroize = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wechat-platform = { path = "../wechat-platform", version = "=4.6.0" }
+wechat-platform = { path = "../wechat-platform", version = "=4.6.1" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 # Already built for reqwest: TLS for Moments photo uploads (`connect_tls`).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
