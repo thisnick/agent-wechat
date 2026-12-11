@@ -1045,7 +1045,30 @@ async fn channels_unknown_total_probe_clamps_capped_200_fallback_and_avoids_u64_
     assert_eq!(capped.range, Some((0, 262_143)));
     assert_eq!(drain_stream(capped).await, plain);
 
-    // 3. Re-probe with unknown total and send Range: bytes=0-<u64::MAX>: never overflows.
+    // 3. Re-probe with unknown total and send open-ended bytes=0- and bytes=8- against 200 OK:
+    // both prepend the cached prefix and return 206 Partial Content with exact bytes.
+    for (spec, start) in [("bytes=0-", 0u64), ("bytes=8-", 8u64)] {
+        core.clear_ephemeral_account_caches("one");
+        let open_end = open_channels_target(
+            &core,
+            Some(&tid_str),
+            None,
+            MomentMediaRangeRequest {
+                range: Some(spec.into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(open_end.byte_length, Some(262_144), "{spec}");
+        assert_eq!(open_end.range, Some((start, 262_143)), "{spec}");
+        assert_eq!(
+            drain_stream(open_end).await,
+            plain[start as usize..],
+            "{spec}"
+        );
+    }
+
+    // 4. Re-probe with unknown total and send Range: bytes=0-<u64::MAX>: never overflows.
     core.clear_ephemeral_account_caches("one");
     let huge_end = open_channels_target(
         &core,
