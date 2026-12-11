@@ -23,22 +23,41 @@ export function trackRequests(page) {
 }
 
 /**
- * Whether warmed avatars, group pictures and photos on screen are shown. Runs in the page.
- * An avatar shows initials until its image arrives, a group's own picture an icon, and a
- * photo a spinner or placeholder.
+ * How many warmed avatars, group pictures and photos in view are still pending. An avatar
+ * shows initials until its image arrives, a group's own picture an icon, and a photo a
+ * spinner or placeholder. Uses an IntersectionObserver — matching `useVisible` — so a
+ * placeholder clipped outside a scroll container (such as an older photo scrolled above
+ * `.messages` behind the header), which `useVisible` does not load, isn't counted.
  */
-function picturesShown(initials) {
-  const onScreen = (element) => {
-    const box = element.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
-  };
-  const avatarPending = [...document.querySelectorAll(".avatar")].some(
-    (avatar) => initials.includes(avatar.textContent.trim()) && !avatar.querySelector("img") && onScreen(avatar),
+function picturesPendingInView(page, initials) {
+  return page.evaluate(
+    (initials) =>
+      new Promise((resolve) => {
+        const candidates = [
+          ...new Set([
+            ...[...document.querySelectorAll(".avatar")].filter((avatar) => initials.includes(avatar.textContent.trim()) && !avatar.querySelector("img")),
+            ...[...document.querySelectorAll(".group-avatar:not(.has-members)")].filter((avatar) => !avatar.querySelector("img")),
+            ...document.querySelectorAll(".media-spinner, .media-placeholder, .media-frame.is-loading, .media-frame-spinner"),
+          ]),
+        ];
+        if (!candidates.length) return resolve(0);
+        let settled = false;
+        const finish = (count) => {
+          if (settled) return;
+          settled = true;
+          observer.disconnect();
+          resolve(count);
+        };
+        const observer = new IntersectionObserver((entries) => {
+          finish(entries.filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0).length);
+        });
+        for (const element of candidates) observer.observe(element);
+        // If every observed target unmounts before the first observation frame, Chromium
+        // drops them without invoking the callback.
+        requestAnimationFrame(() => requestAnimationFrame(() => finish(candidates.filter((element) => element.isConnected).length)));
+      }),
+    initials,
   );
-  // A group's own picture shows an icon, not initials, until it arrives.
-  const roomPending = [...document.querySelectorAll(".group-avatar:not(.has-members)")].some((avatar) => !avatar.querySelector("img") && onScreen(avatar));
-  const photoPending = [...document.querySelectorAll(".media-spinner, .media-placeholder, .media-frame.is-loading, .media-frame-spinner")].some(onScreen);
-  return !avatarPending && !roomPending && !photoPending;
 }
 
 /**
@@ -84,13 +103,13 @@ const SETTLE_PASSES = 5;
 export async function settle(page, requests, avatarInitials) {
   for (let pass = 1; ; pass++) {
     await settleOnce(page, requests, avatarInitials);
-    if ((await page.evaluate(picturesShown, avatarInitials)) && !(await stickerPlaceholdersInView(page))) return;
+    if (!(await picturesPendingInView(page, avatarInitials)) && !(await stickerPlaceholdersInView(page))) return;
     if (pass === SETTLE_PASSES) throw new Error(`The page still showed new placeholders after settling ${SETTLE_PASSES} times`);
   }
 }
 
 async function settleOnce(page, requests, avatarInitials) {
-  await page.waitForFunction(picturesShown, avatarInitials);
+  await expect.poll(() => picturesPendingInView(page, avatarInitials), { message: "pictures or placeholders in view still loading" }).toBe(0);
   await expect.poll(() => stickerPlaceholdersInView(page), { message: "stickers in view still loading; a scene shows only stickers that load" }).toBe(0);
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode().catch(() => {}))));
