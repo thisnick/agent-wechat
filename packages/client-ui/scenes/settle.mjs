@@ -53,8 +53,13 @@ function picturesPendingInView(page, initials) {
         });
         for (const element of candidates) observer.observe(element);
         // If every observed target unmounts before the first observation frame, Chromium
-        // drops them without invoking the callback.
-        requestAnimationFrame(() => requestAnimationFrame(() => finish(candidates.filter((element) => element.isConnected).length)));
+        // drops them without invoking the callback. Leave mounted targets to the observer
+        // so clipped placeholders are never counted as pending if the callback arrives late.
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (!candidates.some((element) => element.isConnected)) finish(0);
+          }),
+        );
       }),
     initials,
   );
