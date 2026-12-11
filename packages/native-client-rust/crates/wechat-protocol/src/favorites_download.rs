@@ -531,7 +531,7 @@ impl CdnClient {
         sink: &mut (impl AsyncDownloadSink + ?Sized),
     ) -> Result<u64> {
         use super::cdn_range::{
-            check_cdn_chunk_bounds, decrypt_aligned_slice, validate_requested_range,
+            stream_pipelined_cdn_ranges, validate_requested_range, CdnRangePipelineConfig,
         };
         descriptor.validate()?;
         validate_requested_range(start, end_inclusive, probe.total_plaintext_bytes)?;
@@ -541,59 +541,34 @@ impl CdnClient {
             } else {
                 MAX_LARGE_FILE_BYTES as u64
             };
-        let ciphertext_limit = (plaintext_limit / 16 + 1) * 16;
-        let chunk_bytes = descriptor.chunk_bytes() as u64;
-
-        let mut cursor = start;
-        let mut emitted = 0u64;
-        if cursor < probe.head_bytes.len() as u64 {
-            let take_end = end_inclusive.min(probe.head_bytes.len() as u64 - 1);
-            let slice = &probe.head_bytes[cursor as usize..=take_end as usize];
-            sink.write_all(slice).await?;
-            emitted += slice.len() as u64;
-            cursor = take_end + 1;
-        }
-        if cursor > end_inclusive {
-            sink.flush().await?;
-            return Ok(emitted);
-        }
-
-        let mut session = self.async_session(http, clock);
-        while cursor <= end_inclusive {
-            let cipher_start = cursor & !15;
-            let wanted_cipher_end =
-                ((end_inclusive | 15) + 1).min(probe.total_ciphertext_bytes) - 1;
-            let chunk_cipher_end = (cipher_start + chunk_bytes - 1).min(wanted_cipher_end);
-            let (seq, reply) = self
-                .post_favorite_range_once(descriptor, &mut session, cipher_start, chunk_cipher_end)
-                .await?;
-            let (_, ct) = check_cdn_chunk_bounds(
-                &reply,
-                seq,
-                cipher_start,
-                chunk_cipher_end,
-                ciphertext_limit,
-                Some(probe.total_ciphertext_bytes),
-                false,
-            )?;
-            let plain = decrypt_aligned_slice(
-                &descriptor.aes_key,
-                ct,
-                cipher_start,
-                probe.total_ciphertext_bytes,
-                probe.total_plaintext_bytes,
-            )?;
-            let plain_end = cipher_start + plain.len() as u64;
-            let slice_from = (cursor - cipher_start) as usize;
-            let slice_to = (end_inclusive + 1).min(plain_end) - cipher_start;
-            let out = &plain[slice_from..slice_to as usize];
-            ensure!(!out.is_empty(), "CDN range made no progress");
-            sink.write_all(out).await?;
-            emitted += out.len() as u64;
-            cursor += out.len() as u64;
-        }
-        sink.flush().await?;
-        Ok(emitted)
+        let cfg = CdnRangePipelineConfig {
+            path: descriptor.route_path(),
+            chunk_bytes: descriptor.chunk_bytes() as u64,
+            ciphertext_limit: (plaintext_limit / 16 + 1) * 16,
+            strict_seq: false,
+            aes_key: &descriptor.aes_key,
+        };
+        stream_pipelined_cdn_ranges(
+            self,
+            &cfg,
+            probe,
+            start,
+            end_inclusive,
+            http,
+            clock,
+            sink,
+            |seq, s, e| {
+                Ok(favorite_download_fields(
+                    &self.config,
+                    descriptor,
+                    seq,
+                    usize::try_from(s)?,
+                    usize::try_from(e)?,
+                ))
+            },
+            |_| Ok(()),
+        )
+        .await
     }
 }
 

@@ -347,7 +347,7 @@ test("resolveStreamingVideoState models ticket resolution, buffering overlay, un
 
   assert.deepEqual(
     resolveStreamingVideoState({
-      streamUrl: "wxmedia://localhost/v1/accounts/a/media/v1/content?connectionId=local",
+      streamUrl: "http://127.0.0.1:43210/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/v1/accounts/a/media/v1/content?connectionId=local",
       streamLoading: false,
       streamError: "",
       streamRetryable: true,
@@ -462,8 +462,9 @@ test("MediaFrame and ProgressiveImage render zero visible text while loading, pr
 test("StreamingVideo renders minimal spinner while resolving, Range video element when ready, and Retry on error", async () => {
   const { StreamingVideo } = await import("../src/streaming-video.tsx");
 
-  // 1. Desktop resolves synchronously to wxmedia:// <video> with zero visible text
-  const desktopConn = { desktopId: "local", session: { client: {} } };
+  // 1. Desktop resolves synchronously to the loopback HTTP proxy <video> with zero visible text
+  const proxyBase = "http://127.0.0.1:49152/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  const desktopConn = { desktopId: "local", desktopMediaStreamBaseUrl: proxyBase, session: { client: {} } };
   const view = await renderTree(
     createElement(StreamingVideo, {
       connection: desktopConn,
@@ -471,13 +472,12 @@ test("StreamingVideo renders minimal spinner while resolving, Range video elemen
       target: { kind: "moment", postId: "p1", index: 0, variant: "full" },
       poster: "blob:poster-1",
       isDesktop: true,
-      isWindows: false,
     }),
   );
   assert.equal(collectDomText(view.container).trim(), "");
   const videoEl = findByTag(view.container, "video")[0];
   assert.ok(videoEl);
-  assert.equal(videoEl.getAttribute("src"), "wxmedia://localhost/v1/accounts/acc1/moments/p1/media/0/content?variant=full&connectionId=local");
+  assert.equal(videoEl.getAttribute("src"), `${proxyBase}/v1/accounts/acc1/moments/p1/media/0/content?variant=full&connectionId=local`);
   assert.equal(videoEl.getAttribute("poster"), "blob:poster-1");
   await view.unmount();
 

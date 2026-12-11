@@ -35,6 +35,7 @@ export type ConnectOptions = {
 
 export type Connection = {
   desktopId?: string;
+  desktopMediaStreamBaseUrl?: string;
   session: HubSession;
   cache: BrowserCache;
   clearCache: (account: string) => Promise<void>;

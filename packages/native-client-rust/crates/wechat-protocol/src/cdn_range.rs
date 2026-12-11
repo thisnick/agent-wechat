@@ -19,6 +19,11 @@ use crate::crypto::{aes_128_ecb_decrypt, aes_128_ecb_decrypt_no_pad};
 use crate::favorites::is_favorite_media_expired_code;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[path = "cdn_range_pipeline.rs"]
+mod pipeline;
+
+pub(super) use pipeline::{stream_pipelined_cdn_ranges, CdnRangePipelineConfig};
+
 /// Ciphertext probe prefix size (64 KiB, multiple of 16).
 pub(super) const RANGE_HEAD_PROBE_BYTES: u64 = 64 * 1024;
 /// Standard `/download` range slice size (64 KiB, multiple of 16).
@@ -557,67 +562,28 @@ impl CdnClient {
     ) -> Result<u64> {
         validate_requested_range(start, end_inclusive, probe.total_plaintext_bytes)?;
         let spec = MediaRangeSpec::from_descriptor(descriptor, clock)?;
-
-        let mut cursor = start;
-        let mut emitted = 0u64;
-        if cursor < probe.head_bytes.len() as u64 {
-            let take_end = end_inclusive.min(probe.head_bytes.len() as u64 - 1);
-            let slice = &probe.head_bytes[cursor as usize..=take_end as usize];
-            sink.write_all(slice).await?;
-            emitted += slice.len() as u64;
-            cursor = take_end + 1;
-        }
-        if cursor > end_inclusive {
-            sink.flush().await?;
-            return Ok(emitted);
-        }
-
-        let mut session = self.async_session(http, clock);
-        while cursor <= end_inclusive {
-            let cipher_start = cursor & !15;
-            let wanted_cipher_end =
-                ((end_inclusive | 15) + 1).min(probe.total_ciphertext_bytes) - 1;
-            let chunk_cipher_end = (cipher_start + spec.chunk_bytes - 1).min(wanted_cipher_end);
-            let (seq, reply) = self
-                .post_media_range_once(
-                    descriptor,
-                    &spec,
-                    &mut session,
-                    cipher_start,
-                    chunk_cipher_end,
-                )
-                .await?;
-            let meta = parse_media_reply_meta(descriptor, &spec, &reply)?;
-            check_meta_consistency(probe, &meta)?;
-            let (_, ct) = check_cdn_chunk_bounds(
-                &reply,
-                seq,
-                cipher_start,
-                chunk_cipher_end,
-                spec.ciphertext_limit,
-                Some(probe.total_ciphertext_bytes),
-                spec.strict_transfer,
-            )?;
-            let plain = decrypt_aligned_slice(
-                &descriptor.aes_key,
-                ct,
-                cipher_start,
-                probe.total_ciphertext_bytes,
-                probe.total_plaintext_bytes,
-            )?;
-            let plain_end = cipher_start + plain.len() as u64;
-            let slice_from = (cursor - cipher_start) as usize;
-            let slice_to = (end_inclusive + 1).min(plain_end) - cipher_start;
-            let out = &plain[slice_from..slice_to as usize];
-            if !out.is_empty() {
-                sink.write_all(out).await?;
-                emitted += out.len() as u64;
-                cursor += out.len() as u64;
-            } else {
-                anyhow::bail!("CDN range made no progress");
-            }
-        }
-        sink.flush().await?;
-        Ok(emitted)
+        let cfg = CdnRangePipelineConfig {
+            path: spec.path,
+            chunk_bytes: spec.chunk_bytes,
+            ciphertext_limit: spec.ciphertext_limit,
+            strict_seq: spec.strict_transfer,
+            aes_key: &descriptor.aes_key,
+        };
+        stream_pipelined_cdn_ranges(
+            self,
+            &cfg,
+            probe,
+            start,
+            end_inclusive,
+            http,
+            clock,
+            sink,
+            |seq, s, e| Ok(spec.build_fields(&self.config, descriptor, seq, s, e)),
+            |reply| {
+                let meta = parse_media_reply_meta(descriptor, &spec, reply)?;
+                check_meta_consistency(probe, &meta)
+            },
+        )
+        .await
     }
 }

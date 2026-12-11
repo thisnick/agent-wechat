@@ -31,6 +31,19 @@ use wechat_protocol::ChannelsPost;
 const CHANNELS_SOURCE_TTL: Duration = Duration::from_secs(5 * 60);
 /// Maximum resolved Channels playback sources kept in memory per account.
 const MAX_CACHED_CHANNELS_SOURCES: usize = 16;
+/// Maximum lifetime an ephemeral in-memory Channels H5 ticket is reused.
+const MAX_CHANNELS_TICKET_TTL: Duration = Duration::from_secs(30 * 60);
+/// Fallback lifetime when a `ChannelsTicket` omits `lifetime_seconds`.
+const DEFAULT_CHANNELS_TICKET_TTL: Duration = Duration::from_secs(5 * 60);
+/// Safety margin subtracted from the server-advertised ticket lifetime.
+const CHANNELS_TICKET_SAFETY_MARGIN_SECS: u64 = 60;
+
+#[derive(Clone)]
+struct CachedChannelsTicket {
+    fence: SessionFence,
+    ticket: wechat_protocol::ChannelsTicket,
+    expires_at: Instant,
+}
 
 /// Resolved Channels playback source held strictly in memory for Range streaming.
 /// Never persisted to disk and never logged. Cleared when the account signs out,
@@ -47,10 +60,17 @@ pub(crate) struct CachedChannelsSource {
 }
 
 /// Per-account ephemeral cache of resolved video playback sources (Channels and
-/// regular CDN/Moments videos) kept strictly in memory for Range streaming.
+/// regular CDN/Moments videos), ephemeral Channels H5 tickets, and in-flight
+/// singleflight probe locks kept strictly in memory for Range streaming.
 #[derive(Default)]
 pub(crate) struct ChannelsSourceCache {
     accounts: BTreeMap<String, BTreeMap<u64, CachedChannelsSource>>,
+    tickets: BTreeMap<String, CachedChannelsTicket>,
+    channels_inflight: BTreeMap<(String, u64), std::sync::Weak<tokio::sync::Mutex<()>>>,
+    regular_inflight: BTreeMap<
+        (String, crate::video_stream::RegularVideoKey),
+        std::sync::Weak<tokio::sync::Mutex<()>>,
+    >,
     pub(crate) regular: BTreeMap<
         String,
         BTreeMap<crate::video_stream::RegularVideoKey, crate::video_stream::CachedRegularVideo>,
@@ -60,18 +80,34 @@ pub(crate) struct ChannelsSourceCache {
 impl ChannelsSourceCache {
     pub(crate) fn clear_account(&mut self, account: &str) {
         self.accounts.remove(account);
+        self.tickets.remove(account);
         self.regular.remove(account);
+        self.channels_inflight.retain(|(acc, _), _| acc != account);
+        self.regular_inflight.retain(|(acc, _), _| acc != account);
     }
 
     pub(crate) fn clear_all(&mut self) {
         self.accounts.clear();
+        self.tickets.clear();
         self.regular.clear();
+        self.channels_inflight.clear();
+        self.regular_inflight.clear();
     }
 }
 
 enum AttemptOutcome {
     Done(MomentMediaStream),
     RetryFresh,
+}
+
+fn channels_ticket_ttl(lifetime_seconds: Option<u64>) -> Option<Duration> {
+    match lifetime_seconds {
+        Some(secs) => {
+            let usable = secs.saturating_sub(CHANNELS_TICKET_SAFETY_MARGIN_SECS);
+            (usable > 0).then(|| Duration::from_secs(usable).min(MAX_CHANNELS_TICKET_TTL))
+        }
+        None => Some(DEFAULT_CHANNELS_TICKET_TTL),
+    }
 }
 
 impl Core {
@@ -96,6 +132,104 @@ impl Core {
     pub(crate) fn clear_all_video_caches(&self) {
         if let Ok(mut cache) = self.channels_sources.lock() {
             cache.clear_all();
+        }
+    }
+
+    pub(crate) fn channels_inflight_lock(
+        &self,
+        account: &str,
+        object_id: u64,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        if let Ok(mut cache) = self.channels_sources.lock() {
+            let key = (account.to_owned(), object_id);
+            if let Some(lock) = cache.channels_inflight.get(&key).and_then(|w| w.upgrade()) {
+                return lock;
+            }
+            if cache.channels_inflight.len() >= 64 {
+                cache
+                    .channels_inflight
+                    .retain(|_, weak| weak.strong_count() > 0);
+            }
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            cache.channels_inflight.insert(key, Arc::downgrade(&lock));
+            return lock;
+        }
+        Arc::new(tokio::sync::Mutex::new(()))
+    }
+
+    pub(crate) fn regular_inflight_lock(
+        &self,
+        account: &str,
+        key: &crate::video_stream::RegularVideoKey,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        if let Ok(mut cache) = self.channels_sources.lock() {
+            let map_key = (account.to_owned(), key.clone());
+            if let Some(lock) = cache
+                .regular_inflight
+                .get(&map_key)
+                .and_then(|w| w.upgrade())
+            {
+                return lock;
+            }
+            if cache.regular_inflight.len() >= 64 {
+                cache
+                    .regular_inflight
+                    .retain(|_, weak| weak.strong_count() > 0);
+            }
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            cache
+                .regular_inflight
+                .insert(map_key, Arc::downgrade(&lock));
+            return lock;
+        }
+        Arc::new(tokio::sync::Mutex::new(()))
+    }
+
+    fn cached_channels_ticket(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+    ) -> Option<wechat_protocol::ChannelsTicket> {
+        let now = Instant::now();
+        let mut cache = self.channels_sources.lock().ok()?;
+        let valid = cache
+            .tickets
+            .get(account)
+            .is_some_and(|entry| entry.fence == *fence && now < entry.expires_at);
+        if !valid {
+            cache.tickets.remove(account);
+            return None;
+        }
+        cache.tickets.get(account).map(|entry| entry.ticket.clone())
+    }
+
+    fn remember_channels_ticket(
+        &self,
+        account: &str,
+        fence: &SessionFence,
+        ticket: wechat_protocol::ChannelsTicket,
+    ) {
+        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let Some(ttl) = channels_ticket_ttl(ticket.lifetime_seconds) else {
+            return;
+        };
+        if let Ok(mut cache) = self.channels_sources.lock() {
+            cache.tickets.insert(
+                account.to_owned(),
+                CachedChannelsTicket {
+                    fence: fence.clone(),
+                    ticket,
+                    expires_at: Instant::now() + ttl,
+                },
+            );
+        }
+    }
+
+    fn forget_channels_ticket(&self, account: &str) {
+        if let Ok(mut cache) = self.channels_sources.lock() {
+            cache.tickets.remove(account);
         }
     }
 
@@ -125,7 +259,6 @@ impl Core {
                 .get(&object_id)
                 .is_some_and(|item| item.fence == *fence);
             if !matching {
-                sources.remove(&object_id);
                 return None;
             }
             let entry = sources.get_mut(&object_id)?;
@@ -141,6 +274,9 @@ impl Core {
         object_id: u64,
         source: CachedChannelsSource,
     ) {
+        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         let now = Instant::now();
         self.with_channels_account(account, |sources| {
             sources.retain(|_, item| {
@@ -288,6 +424,7 @@ impl Core {
                 let desired = core.store.runtime(&a, "desired")?;
                 let upstream = core.account_upstream(&a)?;
                 let before = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
+                let mut cached_ticket = core.cached_channels_ticket(&a, &fence_owned);
                 let resolved = permit.transfer(&core, &a, || {
                     let mut checkpoint = || {
                         ensure!(
@@ -298,7 +435,12 @@ impl Core {
                         let _ = core.account_state(&a)?;
                         Ok(())
                     };
-                    upstream.resolve_channels_media(&mut state, &post_owned, &mut checkpoint)
+                    upstream.resolve_channels_media_with_ticket(
+                        &mut state,
+                        &post_owned,
+                        &mut cached_ticket,
+                        &mut checkpoint,
+                    )
                 });
                 let effective_fence = core.reconcile_stream_resolve_state(
                     &a,
@@ -308,8 +450,18 @@ impl Core {
                     before.as_slice(),
                     &mut state,
                 )?;
+                // Update ephemeral ticket cache while `permit` (and `lock_account`) is still
+                // held so a concurrent logout/disconnect cannot race ahead and get repopulated.
+                // Only freshly minted tickets reset `expires_at`; reused tickets keep their TTL.
+                match (&resolved, cached_ticket) {
+                    (Ok((_, true)), Some(ticket)) => {
+                        core.remember_channels_ticket(&a, &effective_fence, ticket);
+                    }
+                    (_, None) => core.forget_channels_ticket(&a),
+                    _ => {}
+                }
                 drop(permit);
-                let media = resolved.map_err(map_channels_common_error)?;
+                let (media, _) = resolved.map_err(map_channels_common_error)?;
                 Ok((media, effective_fence))
             },
         )
@@ -324,6 +476,11 @@ impl Core {
         post: &ChannelsPost,
         http: &dyn HttpTransport,
     ) -> Result<CachedChannelsSource> {
+        let inflight = self.channels_inflight_lock(account, post.object_id);
+        let _flight = inflight.lock().await;
+        if let Some(existing) = self.cached_channels_source(account, post.object_id, fence) {
+            return Ok(existing);
+        }
         let (media, effective_fence) = self
             .resolve_channels_media_locked(account, fence, post)
             .await?;
@@ -379,10 +536,11 @@ impl Core {
                             .await?
                     }
                 };
+                let effective_fence = source.fence.clone();
                 match self
                     .try_open_channels_stream(
                         account,
-                        &fence,
+                        &effective_fence,
                         post.object_id,
                         source,
                         &http,
@@ -499,5 +657,58 @@ impl Core {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod ticket_cache_tests {
+    use super::*;
+    use std::sync::Arc;
+    use wechat_protocol::ChannelsTicket;
+    use wechat_store::Store;
+
+    #[test]
+    fn channels_ticket_ttl_bounds_and_fence_invalidation() {
+        // TTL bounds: <= 60s skipped, > 60s subtracts safety margin, None uses default, cap at 30m.
+        assert_eq!(channels_ticket_ttl(Some(0)), None);
+        assert_eq!(channels_ticket_ttl(Some(60)), None);
+        assert_eq!(channels_ticket_ttl(Some(90)), Some(Duration::from_secs(30)));
+        assert_eq!(channels_ticket_ttl(None), Some(DEFAULT_CHANNELS_TICKET_TTL));
+        assert_eq!(
+            channels_ticket_ttl(Some(7200)),
+            Some(MAX_CHANNELS_TICKET_TTL)
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+        let core = Core::new(store, None).unwrap();
+        let fence_a = SessionFence {
+            authorization: [1u8; 32],
+            logout_epoch: Some(b"epoch-1".to_vec()),
+        };
+        let fence_new_auth = SessionFence {
+            authorization: [2u8; 32],
+            logout_epoch: Some(b"epoch-1".to_vec()),
+        };
+        let fence_new_epoch = SessionFence {
+            authorization: [1u8; 32],
+            logout_epoch: Some(b"epoch-2".to_vec()),
+        };
+
+        // Too-short lifetimes are not stored.
+        core.remember_channels_ticket("one", &fence_a, ChannelsTicket::for_tests(Some(60)));
+        assert!(core.cached_channels_ticket("one", &fence_a).is_none());
+
+        // Valid ticket hits for matching fence and misses on new authorization or logout epoch.
+        core.remember_channels_ticket("one", &fence_a, ChannelsTicket::for_tests(Some(300)));
+        assert!(core.cached_channels_ticket("one", &fence_a).is_some());
+        assert!(core
+            .cached_channels_ticket("one", &fence_new_auth)
+            .is_none());
+
+        core.remember_channels_ticket("one", &fence_a, ChannelsTicket::for_tests(Some(300)));
+        assert!(core
+            .cached_channels_ticket("one", &fence_new_epoch)
+            .is_none());
     }
 }

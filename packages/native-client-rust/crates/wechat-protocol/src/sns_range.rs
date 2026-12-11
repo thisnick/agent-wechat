@@ -26,12 +26,15 @@ use crate::media::{CdnFields, RangeUnsupported};
 use crate::moments::{SnsEncryption, SnsMediaKind, SnsMediaSource, MAX_SNS_VIDEO_BYTES};
 use crate::transport::{
     AsyncByteStream, CertificateNameMismatch, Clock, HttpTransport, StreamTransport,
+    TransportFuture,
 };
+use std::collections::BTreeMap;
 use wechat_media::channels::CHANNELS_PREFIX_BYTES;
 use wechat_media::isaac64::Isaac64Keystream;
 
 const SNS_PREFIX_END: u64 = CHANNELS_PREFIX_BYTES as u64 - 1;
 const SNS_HTTPS_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const SNS_RANGE_CONCURRENCY: usize = 4;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum SnsPinnedCarrier {
@@ -511,6 +514,161 @@ pub async fn probe_sns_video_range_cdn(
     result
 }
 
+type SnsWorkerOutcome<'a> = (SnsRangeSession<'a>, u64, u64, Result<SnsRangeStep>);
+
+async fn run_sns_slice<'a>(
+    mut session: SnsRangeSession<'a>,
+    start: u64,
+    end: u64,
+    clock: &'a dyn Clock,
+) -> SnsWorkerOutcome<'a> {
+    let outcome = session.fetch_range(start, end, clock).await;
+    (session, start, end, outcome)
+}
+
+async fn poll_sns_workers<'a>(
+    in_flight: &mut [TransportFuture<'a, SnsWorkerOutcome<'a>>],
+) -> Vec<(usize, SnsWorkerOutcome<'a>)> {
+    std::future::poll_fn(|cx| {
+        let mut completed = Vec::new();
+        for (index, future) in in_flight.iter_mut().enumerate() {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(cx) {
+                completed.push((index, output));
+            }
+        }
+        if completed.is_empty() {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(completed)
+        }
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_sns_cdn_pipelined(
+    route: &SnsCdnRoute,
+    cdn_url: String,
+    probe: &SnsVideoRangeProbe,
+    mut cursor: u64,
+    end_inclusive: u64,
+    streams: &dyn StreamTransport,
+    clock: &dyn Clock,
+    sink: &mut (impl AsyncDownloadSink + ?Sized),
+) -> Result<u64> {
+    let slices_needed = usize::try_from((end_inclusive - cursor + 1).div_ceil(SLICE_BYTES))
+        .unwrap_or(SNS_RANGE_CONCURRENCY);
+    let mut concurrency = slices_needed.clamp(1, SNS_RANGE_CONCURRENCY);
+    let mut idle_sessions = Vec::with_capacity(concurrency);
+    for _ in 0..concurrency {
+        idle_sessions.push(SnsRangeSession::new(
+            streams,
+            route,
+            cdn_url.clone(),
+            Some(&probe.carrier),
+        )?);
+    }
+
+    let mut emitted = 0u64;
+    let mut next_dispatch = cursor;
+    let mut in_flight: Vec<TransportFuture<'_, SnsWorkerOutcome<'_>>> = Vec::new();
+    let mut ready: BTreeMap<u64, (u64, Result<SnsRangeStep>)> = BTreeMap::new();
+
+    let result: Result<u64> = async {
+        while cursor <= end_inclusive {
+            while next_dispatch <= end_inclusive
+                && in_flight.len() + ready.len() < concurrency
+                && !idle_sessions.is_empty()
+            {
+                let session = idle_sessions.pop().expect("non-empty idle sessions");
+                let slice_end = (next_dispatch + SLICE_BYTES - 1).min(end_inclusive);
+                in_flight.push(Box::pin(run_sns_slice(
+                    session,
+                    next_dispatch,
+                    slice_end,
+                    clock,
+                )));
+                next_dispatch = slice_end + 1;
+            }
+
+            if !ready.contains_key(&cursor) {
+                ensure!(!in_flight.is_empty(), "Moments CDN range made no progress");
+                let completed = poll_sns_workers(&mut in_flight).await;
+                let mut finished = Vec::with_capacity(completed.len());
+                for (done_idx, outcome) in completed.into_iter().rev() {
+                    drop(in_flight.swap_remove(done_idx));
+                    finished.push(outcome);
+                }
+                for (session, slice_start, slice_end, outcome) in finished {
+                    idle_sessions.push(session);
+                    ready.insert(slice_start, (slice_end, outcome));
+                }
+            }
+
+            while cursor <= end_inclusive {
+                let Some((slice_end, outcome)) = ready.remove(&cursor) else {
+                    break;
+                };
+                match outcome? {
+                    SnsRangeStep::HttpsRedirect(_) => {
+                        return Err(RangeUnsupported::new(
+                            "Moments CDN redirected unexpectedly mid-range",
+                        )
+                        .into());
+                    }
+                    SnsRangeStep::Bytes {
+                        total,
+                        bytes,
+                        encryption: enc,
+                    } => {
+                        ensure!(
+                            total == probe.total_bytes,
+                            "Moments CDN representation changed during transfer"
+                        );
+                        if enc != SnsEncryption::None {
+                            return Err(RangeUnsupported::new(format!(
+                                "Moments CDN returned encrypted bytes at offset {cursor}"
+                            ))
+                            .into());
+                        }
+                        ensure!(!bytes.is_empty(), "Moments CDN range made no progress");
+                        let expected_len = slice_end - cursor + 1;
+                        sink.write_all(&bytes).await?;
+                        emitted += bytes.len() as u64;
+                        cursor += bytes.len() as u64;
+                        if (bytes.len() as u64) < expected_len && cursor <= end_inclusive {
+                            // Server returned a shorter slice than requested: drop prefetches
+                            // ahead of `cursor` and continue sequentially.
+                            in_flight.clear();
+                            ready.clear();
+                            concurrency = 1;
+                            if idle_sessions.is_empty() {
+                                idle_sessions.push(SnsRangeSession::new(
+                                    streams,
+                                    route,
+                                    cdn_url.clone(),
+                                    Some(&probe.carrier),
+                                )?);
+                            }
+                            next_dispatch = cursor;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        sink.flush().await?;
+        Ok(emitted)
+    }
+    .await;
+
+    drop(in_flight);
+    for mut session in idle_sessions {
+        session.close().await;
+    }
+    result
+}
+
 /// Stream one inclusive plaintext byte range `[start, end_inclusive]` of a
 /// regular Moments video previously probed by [`probe_sns_video_range_cdn`].
 #[allow(clippy::too_many_arguments)]
@@ -550,44 +708,17 @@ pub async fn stream_sns_video_range_cdn(
     let route = routes
         .download(SnsDownloadTarget::Video)
         .context("No Moments CDN download route")?;
-    let mut session =
-        SnsRangeSession::new(streams, route, source.cdn_url()?, Some(&probe.carrier))?;
-    let result = async {
-        while cursor <= end_inclusive {
-            let slice_end = (cursor + SLICE_BYTES - 1).min(end_inclusive);
-            match session.fetch_range(cursor, slice_end, clock).await? {
-                SnsRangeStep::HttpsRedirect(_) => {
-                    return Err(RangeUnsupported::new(
-                        "Moments CDN redirected unexpectedly mid-range",
-                    )
-                    .into());
-                }
-                SnsRangeStep::Bytes {
-                    total,
-                    bytes,
-                    encryption: enc,
-                } => {
-                    ensure!(
-                        total == probe.total_bytes,
-                        "Moments CDN representation changed during transfer"
-                    );
-                    if enc != SnsEncryption::None {
-                        return Err(RangeUnsupported::new(format!(
-                            "Moments CDN returned encrypted bytes at offset {cursor}"
-                        ))
-                        .into());
-                    }
-                    ensure!(!bytes.is_empty(), "Moments CDN range made no progress");
-                    sink.write_all(&bytes).await?;
-                    emitted += bytes.len() as u64;
-                    cursor += bytes.len() as u64;
-                }
-            }
-        }
-        sink.flush().await?;
-        Ok(emitted)
-    }
-    .await;
-    session.close().await;
-    result.map_err(map_sns_cdn_error)
+    let streamed = stream_sns_cdn_pipelined(
+        route,
+        source.cdn_url()?,
+        probe,
+        cursor,
+        end_inclusive,
+        streams,
+        clock,
+        sink,
+    )
+    .await
+    .map_err(map_sns_cdn_error)?;
+    Ok(emitted + streamed)
 }

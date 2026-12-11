@@ -501,3 +501,616 @@ async fn direct_https_moments_range_avoids_xor_from_0_quirk_and_signals_unsuppor
         "expected RangeUnsupported: {err:#}"
     );
 }
+
+fn large_synthetic_mp4(total_size: usize) -> Vec<u8> {
+    assert!(total_size > CHANNELS_PREFIX_BYTES + 64);
+    let mut out = Vec::with_capacity(total_size);
+    out.extend_from_slice(&24u32.to_be_bytes());
+    out.extend_from_slice(b"ftypisom\0\0\x02\0isommp41");
+    let moov_len = 32usize;
+    let mdat_len = (total_size - 24 - moov_len) as u32;
+    out.extend_from_slice(&mdat_len.to_be_bytes());
+    out.extend_from_slice(b"mdat");
+    for i in 0..(total_size - 32 - moov_len) {
+        out.push(((i.wrapping_mul(131) ^ (i >> 8)) & 0xff) as u8);
+    }
+    out.extend_from_slice(&(moov_len as u32).to_be_bytes());
+    out.extend_from_slice(b"moovmvhd_large_sns_eof_box__");
+    assert_eq!(out.len(), total_size);
+    out
+}
+
+struct DelayedSnsConn {
+    plain: Arc<Vec<u8>>,
+    ks: Arc<Vec<u8>>,
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    peak_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    buf: Vec<u8>,
+    reply: Vec<u8>,
+}
+
+impl AsyncByteStream for DelayedSnsConn {
+    fn write_all<'a>(
+        &'a mut self,
+        buf: &'a [u8],
+        _timeout: Duration,
+    ) -> TransportFuture<'a, Result<()>> {
+        self.buf.extend_from_slice(buf);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn read<'a>(
+        &'a mut self,
+        buf: &'a mut [u8],
+        _timeout: Duration,
+    ) -> TransportFuture<'a, Result<ReadOutcome>> {
+        Box::pin(async move {
+            use std::sync::atomic::Ordering;
+            if self.reply.is_empty() {
+                let total = u32::from_be_bytes(self.buf[1..5].try_into().unwrap()) as usize;
+                let frame: Vec<u8> = self.buf.drain(..total).collect();
+                let fields = parse_request_frame(&frame);
+                let seq = field_bytes(&fields, "seq").unwrap().to_vec();
+                let start: usize = std::str::from_utf8(field_bytes(&fields, "rangestart").unwrap())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let req_end: usize = std::str::from_utf8(field_bytes(&fields, "rangeend").unwrap())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+
+                let cur = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak_in_flight.fetch_max(cur, Ordering::SeqCst);
+                let slice_idx = start / (super::download::SLICE_BYTES as usize);
+                let delay_ms = 40u64.saturating_sub((slice_idx as u64 % 4) * 8);
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+
+                let end = req_end.min(self.plain.len() - 1);
+                let (chunk, enc_len) =
+                    simulate_server_range_bytes(&self.plain, &self.ks, start, end);
+                let total_s = self.plain.len().to_string();
+                let start_s = start.to_string();
+                let end_s = end.to_string();
+                let enclen_s = enc_len.to_string();
+                self.reply = build_reply_frame(
+                    &[
+                        ("retcode", b"0"),
+                        ("seq", &seq),
+                        ("rangestart", start_s.as_bytes()),
+                        ("rangeend", end_s.as_bytes()),
+                        ("totalsize", total_s.as_bytes()),
+                        ("X-encflag", b"1"),
+                        ("X-enclen", enclen_s.as_bytes()),
+                        ("X-snsvideoflag", b"xV1"),
+                        ("X-snsvideoticket", b"synthetic-ticket-pipe"),
+                        ("videoformat", b"1"),
+                    ],
+                    &chunk,
+                );
+            }
+            let n = buf.len().min(self.reply.len());
+            buf[..n].copy_from_slice(&self.reply[..n]);
+            self.reply.drain(..n);
+            Ok(ReadOutcome::Bytes(n))
+        })
+    }
+
+    fn close<'a>(&'a mut self) -> TransportFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct DelayedSnsStreams {
+    plain: Arc<Vec<u8>>,
+    ks: Arc<Vec<u8>>,
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    peak_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    connections_opened: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl StreamTransport for DelayedSnsStreams {
+    fn connect<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        Box::pin(async { anyhow::bail!("TLS required") })
+    }
+
+    fn connect_tls<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: &'a str,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        self.connections_opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let conn: Box<dyn AsyncByteStream> = Box::new(DelayedSnsConn {
+            plain: self.plain.clone(),
+            ks: self.ks.clone(),
+            in_flight: self.in_flight.clone(),
+            peak_in_flight: self.peak_in_flight.clone(),
+            buf: Vec::new(),
+            reply: Vec::new(),
+        });
+        Box::pin(async move { Ok(conn) })
+    }
+}
+
+#[tokio::test]
+async fn cmd10005_multi_slice_stream_pipelines_across_parallel_tls_workers() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // 1.75 MiB (> 6 x 256 KiB slices beyond the 128 KiB prefix) so workers reuse TLS links.
+    let plain = Arc::new(large_synthetic_mp4(1_792 * 1024));
+    let ks = Arc::new(reference_seed1_keystream());
+    let streams = DelayedSnsStreams {
+        plain: plain.clone(),
+        ks,
+        in_flight: Arc::new(AtomicUsize::new(0)),
+        peak_in_flight: Arc::new(AtomicUsize::new(0)),
+        connections_opened: Arc::new(AtomicUsize::new(0)),
+    };
+    let unused_http = FnHttp(Box::new(|_| anyhow::bail!("unexpected HTTPS call")));
+    let routes = test_routes();
+    let source = SnsMediaSource {
+        kind: SnsMediaKind::Video,
+        url: TEST_SNS_URL.into(),
+        key: 0,
+        enc_idx: 0,
+        token: String::new(),
+        enc_key: Some(1),
+        md5: None,
+    };
+
+    let probe = probe_sns_video_range_cdn(&routes, &source, &streams, &unused_http, &FixedClock)
+        .await
+        .unwrap();
+    streams.peak_in_flight.store(0, Ordering::SeqCst);
+    streams.connections_opened.store(0, Ordering::SeqCst);
+
+    let mut out = Vec::new();
+    let written = stream_sns_video_range_cdn(
+        &routes,
+        &source,
+        &probe,
+        0,
+        plain.len() as u64 - 1,
+        &streams,
+        &unused_http,
+        &FixedClock,
+        &mut out,
+    )
+    .await
+    .unwrap();
+    assert_eq!(written, plain.len() as u64);
+    assert_eq!(out, *plain);
+    assert_eq!(
+        streams.peak_in_flight.load(Ordering::SeqCst),
+        super::range::SNS_RANGE_CONCURRENCY,
+        "expected 4 parallel cmd=10005 TLS workers in flight"
+    );
+    assert_eq!(
+        streams.connections_opened.load(Ordering::SeqCst),
+        super::range::SNS_RANGE_CONCURRENCY,
+        "workers must reuse their TLS connections across slices"
+    );
+}
+
+struct StreamingHttpsMock {
+    plain: Vec<u8>,
+    ks: Vec<u8>,
+    stream_calls: Mutex<Vec<String>>,
+    /// 0 = normal 206, 1 = 200 OK, 2 = 404 with large error body, 3 = oversized 206 body.
+    fault_mode: std::sync::atomic::AtomicU8,
+}
+
+impl HttpTransport for StreamingHttpsMock {
+    fn send(&self, request: HttpRequest) -> TransportFuture<'_, Result<HttpResponse>> {
+        let range = request
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("range"))
+            .map(|(_, v)| v.clone())
+            .unwrap();
+        let (s, e) = range
+            .strip_prefix("bytes=")
+            .unwrap()
+            .split_once('-')
+            .unwrap();
+        let start: usize = s.parse().unwrap();
+        let end: usize = e.parse::<usize>().unwrap().min(self.plain.len() - 1);
+        let (chunk, enc_len) = simulate_server_range_bytes(&self.plain, &self.ks, start, end);
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: 206,
+                headers: vec![
+                    (
+                        "content-range".into(),
+                        format!("bytes {start}-{end}/{}", self.plain.len()),
+                    ),
+                    ("x-encflag".into(), "1".into()),
+                    ("x-enclen".into(), enc_len.to_string()),
+                ],
+                body: chunk,
+            })
+        })
+    }
+
+    fn send_streaming_async<'a>(
+        &'a self,
+        request: HttpRequest,
+        sink: &'a mut dyn crate::transport::AsyncHttpBodySink,
+    ) -> TransportFuture<'a, Result<crate::transport::HttpResponseHead>> {
+        Box::pin(async move {
+            let range = request
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("range"))
+                .map(|(_, v)| v.clone())
+                .unwrap();
+            self.stream_calls.lock().unwrap().push(range.clone());
+            let enforce_limit = |len: usize| -> Result<()> {
+                if request.max_response_bytes != usize::MAX && len > request.max_response_bytes {
+                    return Err(anyhow::Error::new(
+                        crate::transport::TransportError::ResponseTooLarge,
+                    ));
+                }
+                Ok(())
+            };
+            match self.fault_mode.load(std::sync::atomic::Ordering::SeqCst) {
+                1 => {
+                    enforce_limit(self.plain.len())?;
+                    let head = crate::transport::HttpResponseHead {
+                        status: 200,
+                        headers: vec![("content-length".into(), self.plain.len().to_string())],
+                    };
+                    sink.head(&head).await?;
+                    return Ok(head);
+                }
+                2 => {
+                    let err_body = vec![b'x'; 2048];
+                    enforce_limit(err_body.len())?;
+                    let head = crate::transport::HttpResponseHead {
+                        status: 404,
+                        headers: vec![("content-length".into(), err_body.len().to_string())],
+                    };
+                    sink.head(&head).await?;
+                    sink.chunk(&err_body).await?;
+                    return Ok(head);
+                }
+                3 => {
+                    let (s, e) = range
+                        .strip_prefix("bytes=")
+                        .unwrap()
+                        .split_once('-')
+                        .unwrap();
+                    let start: usize = s.parse().unwrap();
+                    let end: usize = e.parse::<usize>().unwrap().min(self.plain.len() - 1);
+                    let oversized = vec![0xAA; (end - start + 1) + 64];
+                    enforce_limit(oversized.len())?;
+                    let head = crate::transport::HttpResponseHead {
+                        status: 206,
+                        headers: vec![
+                            (
+                                "content-range".into(),
+                                format!("bytes {start}-{end}/{}", self.plain.len()),
+                            ),
+                            ("x-encflag".into(), "0".into()),
+                            ("x-enclen".into(), "0".into()),
+                        ],
+                    };
+                    sink.head(&head).await?;
+                    sink.chunk(&oversized).await?;
+                    return Ok(head);
+                }
+                _ => {}
+            }
+            let (s, e) = range
+                .strip_prefix("bytes=")
+                .unwrap()
+                .split_once('-')
+                .unwrap();
+            let start: usize = s.parse().unwrap();
+            let end: usize = e.parse::<usize>().unwrap().min(self.plain.len() - 1);
+            let (body, enc_len) = simulate_server_range_bytes(&self.plain, &self.ks, start, end);
+            enforce_limit(body.len())?;
+            let head = crate::transport::HttpResponseHead {
+                status: 206,
+                headers: vec![
+                    (
+                        "content-range".into(),
+                        format!("bytes {start}-{end}/{}", self.plain.len()),
+                    ),
+                    ("content-length".into(), body.len().to_string()),
+                    ("x-encflag".into(), "1".into()),
+                    ("x-enclen".into(), enc_len.to_string()),
+                ],
+            };
+            sink.head(&head).await?;
+            for piece in body.chunks(32 * 1024) {
+                sink.chunk(piece).await?;
+            }
+            Ok(head)
+        })
+    }
+}
+
+#[tokio::test]
+async fn direct_https_moments_range_streams_multi_slice_in_single_get() {
+    let plain = large_synthetic_mp4(1024 * 1024);
+    let http = StreamingHttpsMock {
+        plain: plain.clone(),
+        ks: reference_seed1_keystream(),
+        stream_calls: Mutex::new(Vec::new()),
+        fault_mode: std::sync::atomic::AtomicU8::new(0),
+    };
+    let source = SnsMediaSource {
+        kind: SnsMediaKind::Video,
+        url: TEST_HTTPS_URL.into(),
+        key: 0,
+        enc_idx: 0,
+        token: String::new(),
+        enc_key: Some(1),
+        md5: None,
+    };
+    let probe = probe_sns_video_range_https(&source, &http).await.unwrap();
+    let mut out = Vec::new();
+    let written =
+        stream_sns_video_range_https(&source, &probe, 0, plain.len() as u64 - 1, &http, &mut out)
+            .await
+            .unwrap();
+    assert_eq!(written, plain.len() as u64);
+    assert_eq!(out, plain);
+    // 896 KiB past the 128 KiB prefix streams in ONE HTTP Range GET, not 4 sequential 256 KiB GETs.
+    assert_eq!(
+        http.stream_calls.lock().unwrap().as_slice(),
+        &[format!("bytes=131072-{}", plain.len() - 1)]
+    );
+
+    // Mid-file 200 OK still surfaces RangeUnsupported cleanly.
+    http.fault_mode
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut dummy = Vec::new();
+    let err = stream_sns_video_range_https(&source, &probe, 131_072, 262_143, &http, &mut dummy)
+        .await
+        .unwrap_err();
+    assert!(RangeUnsupported::find(&err).is_some(), "got {err:#}");
+
+    // Small-range HTTP 404 with an error body larger than requested_len must surface
+    // CdnHttpStatus rather than being misclassified as RangeUnsupported.
+    http.fault_mode
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    dummy.clear();
+    let err_404 =
+        stream_sns_video_range_https(&source, &probe, 200_000, 200_031, &http, &mut dummy)
+            .await
+            .unwrap_err();
+    assert!(
+        RangeUnsupported::find(&err_404).is_none(),
+        "got {err_404:#}"
+    );
+    assert_eq!(
+        crate::CdnHttpStatus::find(&err_404).map(|s| s.status),
+        Some(404)
+    );
+
+    // Oversized 206 body must fail with integrity error, not RangeUnsupported.
+    http.fault_mode
+        .store(3, std::sync::atomic::Ordering::SeqCst);
+    dummy.clear();
+    let err_over =
+        stream_sns_video_range_https(&source, &probe, 200_000, 200_031, &http, &mut dummy)
+            .await
+            .unwrap_err();
+    assert!(
+        RangeUnsupported::find(&err_over).is_none(),
+        "got {err_over:#}"
+    );
+    assert!(
+        err_over
+            .to_string()
+            .contains("moments_media_integrity_failed"),
+        "got {err_over:#}"
+    );
+}
+
+struct FaultySnsConn {
+    plain: Arc<Vec<u8>>,
+    ks: Arc<Vec<u8>>,
+    max_slice: Option<usize>,
+    fail_start: Option<usize>,
+    buf: Vec<u8>,
+    reply: Vec<u8>,
+}
+
+impl AsyncByteStream for FaultySnsConn {
+    fn write_all<'a>(&'a mut self, buf: &'a [u8], _: Duration) -> TransportFuture<'a, Result<()>> {
+        self.buf.extend_from_slice(buf);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn read<'a>(
+        &'a mut self,
+        buf: &'a mut [u8],
+        _: Duration,
+    ) -> TransportFuture<'a, Result<ReadOutcome>> {
+        Box::pin(async move {
+            if self.reply.is_empty() {
+                let total = u32::from_be_bytes(self.buf[1..5].try_into().unwrap()) as usize;
+                let frame: Vec<u8> = self.buf.drain(..total).collect();
+                let fields = parse_request_frame(&frame);
+                let seq = field_bytes(&fields, "seq").unwrap().to_vec();
+                let start: usize = std::str::from_utf8(field_bytes(&fields, "rangestart").unwrap())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let req_end: usize = std::str::from_utf8(field_bytes(&fields, "rangeend").unwrap())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                if let Some(fail_at) = self.fail_start {
+                    let delay_ms = if start == fail_at {
+                        35
+                    } else if start < fail_at {
+                        15
+                    } else {
+                        2
+                    };
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    if start == fail_at {
+                        self.reply =
+                            build_reply_frame(&[("retcode", b"-99999"), ("seq", &seq)], &[]);
+                    }
+                }
+                if self.reply.is_empty() {
+                    let mut end = req_end.min(self.plain.len() - 1);
+                    if let Some(cap) = self.max_slice {
+                        if start >= CHANNELS_PREFIX_BYTES {
+                            end = end.min(start + cap - 1);
+                        }
+                    }
+                    let (chunk, enc_len) =
+                        simulate_server_range_bytes(&self.plain, &self.ks, start, end);
+                    let total_s = self.plain.len().to_string();
+                    let start_s = start.to_string();
+                    let end_s = end.to_string();
+                    let enclen_s = enc_len.to_string();
+                    self.reply = build_reply_frame(
+                        &[
+                            ("retcode", b"0"),
+                            ("seq", &seq),
+                            ("rangestart", start_s.as_bytes()),
+                            ("rangeend", end_s.as_bytes()),
+                            ("totalsize", total_s.as_bytes()),
+                            ("X-encflag", b"1"),
+                            ("X-enclen", enclen_s.as_bytes()),
+                            ("X-snsvideoflag", b"xV1"),
+                            ("X-snsvideoticket", b"t-short"),
+                            ("videoformat", b"1"),
+                        ],
+                        &chunk,
+                    );
+                }
+            }
+            let n = buf.len().min(self.reply.len());
+            buf[..n].copy_from_slice(&self.reply[..n]);
+            self.reply.drain(..n);
+            Ok(ReadOutcome::Bytes(n))
+        })
+    }
+
+    fn close<'a>(&'a mut self) -> TransportFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct FaultySnsStreams {
+    plain: Arc<Vec<u8>>,
+    ks: Arc<Vec<u8>>,
+    max_slice: Option<usize>,
+    fail_start: Option<usize>,
+}
+
+impl StreamTransport for FaultySnsStreams {
+    fn connect<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        Box::pin(async { anyhow::bail!("TLS required") })
+    }
+
+    fn connect_tls<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: &'a str,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        let conn: Box<dyn AsyncByteStream> = Box::new(FaultySnsConn {
+            plain: self.plain.clone(),
+            ks: self.ks.clone(),
+            max_slice: self.max_slice,
+            fail_start: self.fail_start,
+            buf: Vec::new(),
+            reply: Vec::new(),
+        });
+        Box::pin(async move { Ok(conn) })
+    }
+}
+
+#[tokio::test]
+async fn cmd10005_short_slice_fallback_and_mid_pipeline_error_stop_cleanly() {
+    let plain = Arc::new(large_synthetic_mp4(1_792 * 1024));
+    let ks = Arc::new(reference_seed1_keystream());
+    let routes = test_routes();
+    let unused_http = FnHttp(Box::new(|_| anyhow::bail!("unexpected HTTPS call")));
+    let source = SnsMediaSource {
+        kind: SnsMediaKind::Video,
+        url: TEST_SNS_URL.into(),
+        key: 0,
+        enc_idx: 0,
+        token: String::new(),
+        enc_key: Some(1),
+        md5: None,
+    };
+
+    // 1. Short-slice replies (128 KiB instead of 256 KiB) fall back cleanly to sequential.
+    let short_streams = FaultySnsStreams {
+        plain: plain.clone(),
+        ks: ks.clone(),
+        max_slice: Some(128 * 1024),
+        fail_start: None,
+    };
+    let probe =
+        probe_sns_video_range_cdn(&routes, &source, &short_streams, &unused_http, &FixedClock)
+            .await
+            .unwrap();
+    let mut short_out = Vec::new();
+    stream_sns_video_range_cdn(
+        &routes,
+        &source,
+        &probe,
+        0,
+        plain.len() as u64 - 1,
+        &short_streams,
+        &unused_http,
+        &FixedClock,
+        &mut short_out,
+    )
+    .await
+    .unwrap();
+    assert_eq!(short_out, *plain);
+
+    // 2. Mid-pipeline refusal on slice 2 (offset 128 KiB + 256 KiB) while later slices
+    //    succeed faster: only slice 1 is emitted before failing with RangeUnsupported.
+    let slice_bytes = super::download::SLICE_BYTES as usize;
+    let fail_at = CHANNELS_PREFIX_BYTES + slice_bytes;
+    let mid_fail_streams = FaultySnsStreams {
+        plain: plain.clone(),
+        ks,
+        max_slice: None,
+        fail_start: Some(fail_at),
+    };
+    let mut partial = Vec::new();
+    let err = stream_sns_video_range_cdn(
+        &routes,
+        &source,
+        &probe,
+        CHANNELS_PREFIX_BYTES as u64,
+        (CHANNELS_PREFIX_BYTES + slice_bytes * 4 - 1) as u64,
+        &mid_fail_streams,
+        &unused_http,
+        &FixedClock,
+        &mut partial,
+    )
+    .await
+    .unwrap_err();
+    assert!(RangeUnsupported::find(&err).is_some(), "got {err:#}");
+    assert_eq!(partial, &plain[CHANNELS_PREFIX_BYTES..fail_at]);
+}

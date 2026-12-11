@@ -97,6 +97,17 @@ impl Clone for ChannelsTicket {
     }
 }
 
+impl ChannelsTicket {
+    /// Synthetic ticket for tests of code that caches or refreshes Channels tickets.
+    #[doc(hidden)]
+    pub fn for_tests(lifetime_seconds: Option<u64>) -> Self {
+        Self {
+            ticket: Zeroizing::new(b"synthetic-channels-ticket".to_vec()),
+            lifetime_seconds,
+        }
+    }
+}
+
 /// The authenticated page address for one post. Credential material, not a share link.
 pub struct ChannelsPage(Zeroizing<Vec<u8>>);
 

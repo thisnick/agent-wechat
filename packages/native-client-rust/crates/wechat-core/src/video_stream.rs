@@ -64,7 +64,6 @@ impl Core {
             });
             let matches = entries.get(key).is_some_and(|item| item.fence() == fence);
             if !matches {
-                entries.remove(key);
                 return None;
             }
             let entry = entries.get_mut(key)?;
@@ -80,6 +79,9 @@ impl Core {
         key: RegularVideoKey,
         entry: CachedRegularVideo,
     ) {
+        if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         let now = Instant::now();
         self.with_regular_video_cache(account, |entries| {
             entries.retain(|_, item| {
@@ -385,6 +387,20 @@ impl Core {
             }
             return Ok((config, probe, descriptor.clone(), fence.clone(), true));
         }
+        let inflight = self.regular_inflight_lock(account, key);
+        let _flight = inflight.lock().await;
+        if let Some(CachedRegularVideo::Cdn {
+            config,
+            probe,
+            effective_quality,
+            ..
+        }) = self.cached_regular_video(account, key, fence)
+        {
+            if let Some(quality) = effective_quality {
+                descriptor.quality = quality;
+            }
+            return Ok((config, probe, descriptor.clone(), fence.clone(), true));
+        }
         let mut fresh = false;
         let mut switched_quality = false;
         let mut active_fence = fence.clone();
@@ -448,6 +464,13 @@ impl Core {
         descriptor: &FavoriteDownloadDescriptor,
         transport: &wechat_protocol::transport::ProtocolTransport,
     ) -> Result<(Arc<CdnConfig>, Arc<CdnRangeProbe>, SessionFence, bool)> {
+        if let Some(CachedRegularVideo::Cdn { config, probe, .. }) =
+            self.cached_regular_video(account, key, fence)
+        {
+            return Ok((config, probe, fence.clone(), true));
+        }
+        let inflight = self.regular_inflight_lock(account, key);
+        let _flight = inflight.lock().await;
         if let Some(CachedRegularVideo::Cdn { config, probe, .. }) =
             self.cached_regular_video(account, key, fence)
         {
@@ -638,33 +661,44 @@ impl Core {
             {
                 probe
             } else {
-                match probe_tp_media_range_async(&descriptor, http.as_ref(), clock.as_ref()).await {
-                    Ok(probed) => {
-                        self.verify_session_fence(account, &fence).await?;
-                        let probe = Arc::new(probed);
-                        let now = Instant::now();
-                        self.remember_regular_video(
-                            account,
-                            key.clone(),
-                            CachedRegularVideo::TpHttp {
-                                fence: fence.clone(),
-                                probe: probe.clone(),
-                                resolved_at: now,
-                                last_used_at: now,
-                            },
-                        );
-                        probe
+                let inflight = self.regular_inflight_lock(account, &key);
+                let _flight = inflight.lock().await;
+                if let Some(CachedRegularVideo::TpHttp { probe, .. }) =
+                    self.cached_regular_video(account, &key, &fence)
+                {
+                    probe
+                } else {
+                    match probe_tp_media_range_async(&descriptor, http.as_ref(), clock.as_ref())
+                        .await
+                    {
+                        Ok(probed) => {
+                            self.verify_session_fence(account, &fence).await?;
+                            let probe = Arc::new(probed);
+                            let now = Instant::now();
+                            self.remember_regular_video(
+                                account,
+                                key.clone(),
+                                CachedRegularVideo::TpHttp {
+                                    fence: fence.clone(),
+                                    probe: probe.clone(),
+                                    resolved_at: now,
+                                    last_used_at: now,
+                                },
+                            );
+                            probe
+                        }
+                        Err(error) if RangeUnsupported::find(&error).is_some() => {
+                            eprintln!(
+                                "[wechat-video-stream] falling back to full download for WeCom tp_media asset {asset_id}: {error}"
+                            );
+                            self.forget_regular_video(account, &key);
+                            drop(_flight);
+                            self.fallback_download_asset_to_cache(account, asset_id)
+                                .await?;
+                            return Ok(None);
+                        }
+                        Err(error) => return Err(map_cdn_stream_error(error)),
                     }
-                    Err(error) if RangeUnsupported::find(&error).is_some() => {
-                        eprintln!(
-                            "[wechat-video-stream] falling back to full download for WeCom tp_media asset {asset_id}: {error}"
-                        );
-                        self.forget_regular_video(account, &key);
-                        self.fallback_download_asset_to_cache(account, asset_id)
-                            .await?;
-                        return Ok(None);
-                    }
-                    Err(error) => return Err(map_cdn_stream_error(error)),
                 }
             };
 

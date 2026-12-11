@@ -493,6 +493,7 @@ mod tests {
             http: crate::hub::http(&connection).unwrap(),
             connection,
             key: Zeroizing::new("fixture-key".into()),
+            stream_cancel: tokio_util::sync::CancellationToken::new(),
         })
     }
 
