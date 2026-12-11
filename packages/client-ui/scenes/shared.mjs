@@ -69,3 +69,33 @@ async function seedStandardWorld(sim) {
 
 /** A row of the chat or contact list, found by the conversation's name rather than its preview text. */
 export const row = (page, name) => page.locator(".chat-row").filter({ has: page.getByText(name, { exact: true }) });
+
+/** Asserts that a 1:1 chat header keeps its actions right-aligned without overlapping the identity button, and optionally checks avatar size. */
+export async function expectDirectHeaderLayout(page, expect, expectedAvatarWidth) {
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector(".chat-header");
+    const actions = header?.querySelector(".header-actions");
+    const identity = header?.querySelector(".chat-header-identity");
+    const wrapper = identity?.querySelector(".conversation-avatar");
+    const avatar = wrapper?.querySelector(".avatar");
+    if (!header || !actions || !identity || !wrapper || !avatar) return null;
+    const headerRect = header.getBoundingClientRect();
+    const actionsRect = actions.getBoundingClientRect();
+    const identityRect = identity.getBoundingClientRect();
+    const paddingRight = Number.parseFloat(getComputedStyle(header).paddingRight) || 0;
+    return {
+      rightOffset: Math.abs(headerRect.right - paddingRight - actionsRect.right),
+      actionsLeft: actionsRect.left,
+      identityRight: identityRect.right,
+      wrapperWidth: Math.round(wrapper.getBoundingClientRect().width),
+      avatarWidth: Math.round(avatar.getBoundingClientRect().width),
+    };
+  });
+  expect(layout).not.toBeNull();
+  expect(layout.rightOffset).toBeLessThanOrEqual(2);
+  expect(layout.actionsLeft).toBeGreaterThanOrEqual(layout.identityRight - 1);
+  if (expectedAvatarWidth !== undefined) {
+    expect(layout.wrapperWidth).toBe(expectedAvatarWidth);
+    expect(layout.avatarWidth).toBe(expectedAvatarWidth);
+  }
+}

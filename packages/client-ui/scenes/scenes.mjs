@@ -34,7 +34,7 @@ import { groupExtrasScenes } from "./group-extras-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
-import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
+import { FIXED_TIME, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
@@ -400,6 +400,7 @@ export const scenes = [
       await expect(page.getByText("Yes, noon works. Where should we meet?")).toBeVisible();
       await expect(page.locator("img.media-preview")).toHaveCount(1);
       await expectScrolledToLatest(page, expect);
+      await expectDirectHeaderLayout(page, expect, page.viewportSize().width <= 720 ? 36 : undefined);
     },
   },
   ...["composer-attachments", "composer-attachments-original"].map((name) => ({

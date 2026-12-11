@@ -468,6 +468,8 @@ h1 {
 .header-actions {
   display: flex;
   gap: 9px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .header-actions .active {
   color: #5e5e60;
