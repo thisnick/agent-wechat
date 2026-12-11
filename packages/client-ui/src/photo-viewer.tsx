@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
+import { ChannelsDownloadButton } from "./channels-card.tsx";
 import type { Connection } from "./connection.ts";
 import { formatLocale, t } from "./i18n.ts";
-import { conversationMedia, downloadAsset, isVideoMessage, standardImage, videoAsset } from "./media-variants.ts";
+import { suggestMediaFilename } from "./media-download.ts";
+import { canStreamVideo, conversationMedia, downloadAsset, isChannelsCard, isVideoMessage, standardImage, videoAsset } from "./media-variants.ts";
 import { mergeMessage } from "./session.ts";
 import { MediaCard, MediaDownload } from "./media.tsx";
 import { useConversationNavigation } from "./conversation-navigation.tsx";
@@ -196,5 +198,24 @@ function PhotoDownload({ message, connection }: { message: NativeMessage; connec
   const videoAssets = video ? state.assets.filter((item) => item.kind === "video") : [];
   const pool = video && videoAssets.length > 0 ? videoAssets : state.assets;
   const displayed = video ? (videoAsset(pool, true) ?? pool[0]) : standardImage(pool);
-  return <MediaDownload model={model} connection={connection} asset={downloadAsset(pool, displayed)} />;
+  const target = downloadAsset(pool, displayed);
+  if (isChannelsCard(message) && target && canStreamVideo(target)) {
+    const filename = suggestMediaFilename({
+      kind: "asset",
+      assetId: target.id,
+      mediaKind: "video",
+      filename: target.filename,
+      contentType: target.contentType,
+      fallbackName: message.link?.description ?? message.link?.title,
+    });
+    return (
+      <ChannelsDownloadButton
+        connection={connection}
+        account={target.accountId}
+        target={{ kind: "asset", assetId: target.id, representation: target.preview ? "preview" : "original" }}
+        filename={filename}
+      />
+    );
+  }
+  return <MediaDownload model={model} connection={connection} asset={target} />;
 }

@@ -917,7 +917,7 @@ impl Core {
         }
         Ok(n)
     }
-    fn spawn_media_worker(self: &Arc<Self>, account: &str, id: &str) {
+    pub(crate) fn spawn_media_worker(self: &Arc<Self>, account: &str, id: &str) {
         let core = self.clone();
         let account = account.to_string();
         let id = id.to_string();

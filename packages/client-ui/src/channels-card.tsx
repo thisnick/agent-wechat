@@ -137,7 +137,7 @@ export function ChannelsLiveCard({ title, hostName, liveStatus }: { title?: stri
   );
 }
 
-function ChannelsDownloadButton({
+export function ChannelsDownloadButton({
   connection,
   account,
   target,

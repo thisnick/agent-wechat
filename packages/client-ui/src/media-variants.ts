@@ -6,6 +6,15 @@ export const cachedVariant = (asset: MediaAsset): boolean => asset.state === "av
 export const cachedOriginal = (assets: MediaAsset[]): MediaAsset | undefined => assets.find((asset) => asset.variant === "original" && cachedVariant(asset));
 export const canRetrieve = (asset: MediaAsset): boolean => asset.retryable && !["available", "expired", "unsupported"].includes(asset.state);
 
+// Videos stream on demand via HTTP Range from `/media/{id}/content` once
+// asset metadata exists, without waiting for a full transfer job, and stay
+// mounted if an explicit download job runs concurrently.
+export const canStreamVideo = (asset: MediaAsset): boolean =>
+  asset.kind === "video" &&
+  asset.variant !== "thumbnail" &&
+  !["expired", "unsupported"].includes(asset.state) &&
+  (cachedVariant(asset) || canRetrieve(asset) || (asset.state === "pending" && Boolean(asset.jobId)));
+
 // Policy comes from the hub; older hubs may only auto-fetch thumbnails and voice.
 export const canAutoRetrieve = (asset: MediaAsset): boolean =>
   asset.autoDownloadAllowed === true ||

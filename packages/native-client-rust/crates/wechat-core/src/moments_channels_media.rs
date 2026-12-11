@@ -1,11 +1,6 @@
-//! On-demand cover and video serving for Moments Channels posts (`ContentObject`
+//! On-demand cover and video helpers for Moments Channels posts (`ContentObject`
 //! types 28 and 36). Neither path writes unknown files into the official
 //! `cache/Sns/` directory.
-#[path = "moments_channels_stream.rs"]
-pub(crate) mod stream;
-pub(crate) use stream::CachedChannelsSource;
-
-use crate::account_network::AccountNetworkPermit;
 use crate::Core;
 use anyhow::{bail, ensure, Context, Result};
 use std::sync::Arc;
@@ -49,7 +44,7 @@ fn map_channels_video_error(error: anyhow::Error) -> anyhow::Error {
     map_channels_common_error(error)
 }
 
-pub(super) fn map_channels_common_error(error: anyhow::Error) -> anyhow::Error {
+pub(crate) fn map_channels_common_error(error: anyhow::Error) -> anyhow::Error {
     if codes::CHANNELS_POST_UNAVAILABLE.is_in(&error)
         || codes::CHANNELS_UNSUPPORTED_MEDIA.is_in(&error)
         || CdnHttpStatus::find(&error).is_some_and(|s| matches!(s.status, 404 | 410))
@@ -124,7 +119,7 @@ impl Core {
         Ok(())
     }
 
-    pub(super) async fn read_moment_channels_post(
+    pub(crate) async fn read_moment_channels_post(
         self: &Arc<Self>,
         account: &str,
         id: u64,
@@ -164,7 +159,7 @@ impl Core {
         }
     }
 
-    pub(super) async fn moment_channels_cover(
+    pub(crate) async fn moment_channels_cover(
         self: &Arc<Self>,
         account: &str,
         raw_url: &str,
@@ -208,85 +203,78 @@ impl Core {
         .await
     }
 
+    pub(crate) async fn simulator_channels_video(
+        self: &Arc<Self>,
+        account: &str,
+        object_id: u64,
+    ) -> Result<wechat_profile::CachedBytes> {
+        self.session_request(account, "channels", |fence| async move {
+            let _permit = self.download_permit(account).await?;
+            let source = SnsMediaSource {
+                kind: SnsMediaKind::Video,
+                url: format!("agentwechat-simulator://moments/video/channels-{object_id}"),
+                key: 0,
+                enc_idx: 0,
+                token: String::new(),
+                enc_key: None,
+                md5: None,
+            };
+            let bytes = self
+                .simulator_moment_media(account, &fence, &source, MomentMediaVariant::Video)
+                .await?
+                .context(codes::UNSUPPORTED_SIMULATOR_OPERATION)?;
+            let a = account.to_owned();
+            self.read(account, move |core| {
+                core.session_state(&a, &fence).map(|_| ())
+            })
+            .await?;
+            tokio::task::spawn_blocking(move || inspect_channels_video(bytes, None))
+                .await
+                .context("media worker stopped")?
+        })
+        .await
+    }
+
     pub(super) async fn moment_channels_video(
         self: &Arc<Self>,
         account: &str,
         video: MomentChannelsVideo,
     ) -> Result<wechat_profile::CachedBytes> {
         self.check_moments_upstream()?;
-        self.session_request(account, "moments", |fence| async move {
+        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+            return self
+                .simulator_channels_video(account, video.object_id)
+                .await;
+        }
+        let http = crate::upstream::public_media_http(&*self.upstream)?;
+        let post = wechat_protocol::ChannelsPost {
+            object_id: video.object_id,
+            nonce: video.object_nonce_id,
+        };
+        self.session_request(account, "channels", |fence| async move {
             let _permit = self.download_permit(account).await?;
-            if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
-                let source = SnsMediaSource {
-                    kind: SnsMediaKind::Video,
-                    url: format!(
-                        "agentwechat-simulator://moments/video/channels-{}",
-                        video.object_id
-                    ),
-                    key: 0,
-                    enc_idx: 0,
-                    token: String::new(),
-                    enc_key: None,
-                    md5: None,
-                };
-                let bytes = self
-                    .simulator_moment_media(account, &fence, &source, MomentMediaVariant::Video)
-                    .await?
-                    .context(codes::UNSUPPORTED_SIMULATOR_OPERATION)?;
-                let a = account.to_owned();
-                self.read(account, move |core| {
-                    core.session_state(&a, &fence).map(|_| ())
-                })
-                .await?;
-                return tokio::task::spawn_blocking(move || inspect_channels_video(bytes, None))
-                    .await
-                    .context("media worker stopped")?;
-            }
-            let post = wechat_protocol::ChannelsPost {
-                object_id: video.object_id,
-                nonce: video.object_nonce_id,
-            };
-            let guard = self.lock_account(account).await?;
-            let core = self.clone();
-            let a = account.to_owned();
-            let runtime = tokio::runtime::Handle::current();
-            tokio::task::spawn_blocking(move || -> Result<wechat_profile::CachedBytes> {
-                let mut permit = AccountNetworkPermit {
-                    guard: Some(guard),
-                    runtime,
-                };
-                let mut state = core.session_state(&a, &fence)?;
-                let upstream = core.account_upstream(&a)?;
-                let before = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
-                let fetched = permit.transfer(&core, &a, || {
-                    let mut checkpoint = || core.session_state(&a, &fence).map(|_| ());
-                    upstream.fetch_channels_video(
-                        &mut state,
-                        &post,
-                        wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES,
-                        &mut checkpoint,
-                        &|_, _| Ok(()),
-                    )
-                });
-                let current = core.session_state(&a, &fence)?;
-                let current_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&current)?);
-                let renewed = crate::runtime::authorization(&state).ok()
-                    != crate::runtime::authorization(&current).ok();
-                // A push may refresh cookies while the transfer is in flight;
-                // keep a session renewal produced by the transfer itself.
-                if !renewed && current_bytes.as_slice() != before.as_slice() {
-                    state = current;
-                }
-                let final_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
-                if final_bytes.as_slice() != current_bytes.as_slice() {
-                    core.save_state(&a, &state)?;
-                }
-                drop(permit);
-                let video = fetched.map_err(map_channels_video_error)?;
-                inspect_channels_video(video.bytes, Some(&video.facts))
-            })
+            let (media, effective_fence) = self
+                .resolve_channels_media_locked(account, &fence, &post)
+                .await
+                .map_err(map_channels_video_error)?;
+            let mut bytes = Vec::new();
+            let facts = crate::channels_stream::download_channels_media_to_writer(
+                &media,
+                wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES as u64,
+                &*http,
+                &|_, _| Ok(()),
+                &mut bytes,
+            )
             .await
-            .context("account worker stopped")?
+            .map_err(map_channels_video_error)?;
+            let a = account.to_owned();
+            self.read(account, move |core| {
+                core.session_state(&a, &effective_fence).map(|_| ())
+            })
+            .await?;
+            tokio::task::spawn_blocking(move || inspect_channels_video(bytes, Some(&facts)))
+                .await
+                .context("media worker stopped")?
         })
         .await
     }

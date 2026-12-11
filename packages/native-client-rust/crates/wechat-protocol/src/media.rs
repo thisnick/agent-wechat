@@ -56,6 +56,15 @@ pub use link_thumbnail::*;
 #[path = "channels_video.rs"]
 mod channels_video;
 pub use channels_video::*;
+#[path = "cdn_range.rs"]
+mod cdn_range;
+pub use cdn_range::*;
+#[path = "tp_media_range.rs"]
+mod tp_media_range;
+pub use tp_media_range::*;
+#[cfg(test)]
+#[path = "cdn_range_tests.rs"]
+mod cdn_range_tests;
 #[path = "sticker.rs"]
 mod sticker;
 #[cfg(not(target_arch = "wasm32"))]
@@ -866,6 +875,16 @@ async fn post_cdn_once(
             })?;
     let status = response.status;
     if status != 200 {
+        if status == 400 && path.starts_with("/download") && !response.body.is_empty() {
+            if let Ok(fields) = unpack_cdn(&response.body) {
+                if integer(&fields, "retcode")
+                    .ok()
+                    .is_some_and(|code| code != 0)
+                {
+                    return Ok(fields);
+                }
+            }
+        }
         let error = anyhow::Error::new(crate::CdnHttpStatus { status });
         return if is_retryable_http_status(status) {
             Err(PostAttemptError::Retryable {

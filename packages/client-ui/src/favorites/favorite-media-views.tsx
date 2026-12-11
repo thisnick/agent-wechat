@@ -7,6 +7,7 @@ import { t } from "../i18n.ts";
 import { MediaDownloadButton } from "../media-download-button.tsx";
 import { saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
 import { MediaFrame, ProgressiveImage } from "../media-frame.tsx";
+import { canStreamVideo } from "../media-variants.ts";
 import { requestVideoFullscreen, StreamingVideo } from "../streaming-video.tsx";
 import {
   classifyFavoriteMediaError,
@@ -410,7 +411,7 @@ function FavoriteVideoPosterStage({
   );
 }
 
-/** 16:9 poster card that auto-loads cover thumbnail only, downloads video on Play, and streams inline via HTTP Range. */
+/** 16:9 poster card that auto-loads cover thumbnail only and streams video inline via HTTP Range on Play. */
 export function FavoriteVideoCard({
   connection,
   account,
@@ -432,6 +433,7 @@ export function FavoriteVideoCard({
   const originalAsset = media.original;
   const posterBlob = useFavoriteAssetBlob(connection.favoriteMedia, media.thumbnail, isFavoriteAssetCached(media.thumbnail));
   const videoReady = isFavoriteAssetCached(originalAsset);
+  const canStream = Boolean(originalAsset && canStreamVideo(originalAsset));
   const label = item.title?.trim() || originalAsset?.filename?.trim() || favoriteTypeLabel(item.type);
   const sizeBytes = media.originalView.byteLength ?? item.size;
   const downloading = media.originalView.kind === "downloading";
@@ -439,26 +441,15 @@ export function FavoriteVideoCard({
     !posterBlob.url &&
     (media.thumbnailView.kind === "loading" || media.thumbnailView.kind === "downloading" || (isFavoriteAssetCached(media.thumbnail) && posterBlob.loading));
 
-  useEffect(() => {
-    if (!wantsPlay || !originalAsset || videoReady) return;
-    if (media.originalView.kind === "pending") {
-      void media.download(originalAsset);
-    }
-  }, [wantsPlay, originalAsset, videoReady, media.originalView.kind, media.download]);
-
   function handlePlayClick() {
     setWantsPlay(true);
-    if (!originalAsset) {
-      if (media.state.error?.retryable) void media.refresh();
-      return;
-    }
-    if (!videoReady && (media.originalView.kind === "pending" || (media.originalView.kind === "failed" && media.originalView.retryable))) {
-      void media.download(originalAsset);
+    if (!originalAsset && media.state.error?.retryable) {
+      void media.refresh();
     }
   }
 
   function handleFullscreenClick() {
-    if (wantsPlay && videoReady && videoRef.current) {
+    if (wantsPlay && canStream && videoRef.current) {
       requestVideoFullscreen(videoRef.current);
       return;
     }
@@ -466,6 +457,7 @@ export function FavoriteVideoCard({
   }
 
   const terminalError: FavoriteAssetView | null =
+    !canStream &&
     !videoReady &&
     (media.originalView.kind === "expired" ||
       media.originalView.kind === "unsupported" ||
@@ -476,7 +468,7 @@ export function FavoriteVideoCard({
 
   return (
     <div className="fav-video-card">
-      {wantsPlay && videoReady && originalAsset ? (
+      {wantsPlay && canStream && originalAsset ? (
         <div className="fav-video-stage">
           <StreamingVideo
             connection={connection}

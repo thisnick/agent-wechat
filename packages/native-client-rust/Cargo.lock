@@ -3562,8 +3562,10 @@ dependencies = [
  "wechat-calls",
  "wechat-core",
  "wechat-error",
+ "wechat-media",
  "wechat-platform",
  "wechat-profile",
+ "wechat-protocol",
  "wechat-store",
 ]
 

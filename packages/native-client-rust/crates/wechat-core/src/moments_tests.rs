@@ -376,7 +376,7 @@ struct MomentsServer {
     album: std::sync::Mutex<Option<wechat_protocol::moments::UserPage>>,
     detail: std::sync::Mutex<Option<SnsObject>>,
     asked: std::sync::Mutex<Vec<crate::moments_upstream::MomentsRequest>>,
-    channels_video: std::sync::Mutex<Option<Vec<u8>>>,
+    channels_video: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     channels_error: std::sync::Mutex<Option<String>>,
     channels_asked: std::sync::Mutex<Vec<(u64, String)>>,
 }
@@ -427,6 +427,84 @@ impl wechat_protocol::transport::HttpTransport for PngServer {
     }
 }
 
+struct MomentsTestHttp {
+    png: Arc<PngServer>,
+    channels_video: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+
+impl wechat_protocol::transport::HttpTransport for MomentsTestHttp {
+    fn send<'a>(
+        &'a self,
+        request: wechat_protocol::transport::HttpRequest,
+    ) -> wechat_protocol::transport::TransportFuture<
+        'a,
+        Result<wechat_protocol::transport::HttpResponse>,
+    > {
+        if matches!(
+            request.url.host_str(),
+            Some("finder.video.qq.com" | "wxapp.tc.qq.com")
+        ) {
+            let mut body = self
+                .channels_video
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_default();
+            let ks = wechat_media::channels::channels_prefix_keystream(0);
+            wechat_media::channels::apply_channels_prefix(&mut body, 0, &ks);
+            return Box::pin(async move {
+                Ok(wechat_protocol::transport::HttpResponse {
+                    status: 200,
+                    headers: vec![
+                        ("content-type".into(), "video/mp4".into()),
+                        ("content-length".into(), body.len().to_string()),
+                    ],
+                    body,
+                })
+            });
+        }
+        self.png.send(request)
+    }
+
+    fn send_streaming_async<'a>(
+        &'a self,
+        request: wechat_protocol::transport::HttpRequest,
+        sink: &'a mut dyn wechat_protocol::transport::AsyncHttpBodySink,
+    ) -> wechat_protocol::transport::TransportFuture<
+        'a,
+        Result<wechat_protocol::transport::HttpResponseHead>,
+    > {
+        if matches!(
+            request.url.host_str(),
+            Some("finder.video.qq.com" | "wxapp.tc.qq.com")
+        ) {
+            let mut body = self
+                .channels_video
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_default();
+            let ks = wechat_media::channels::channels_prefix_keystream(0);
+            wechat_media::channels::apply_channels_prefix(&mut body, 0, &ks);
+            return Box::pin(async move {
+                let head = wechat_protocol::transport::HttpResponseHead {
+                    status: 200,
+                    headers: vec![
+                        ("content-type".into(), "video/mp4".into()),
+                        ("content-length".into(), body.len().to_string()),
+                    ],
+                };
+                sink.head(&head).await?;
+                if !body.is_empty() {
+                    sink.chunk(&body).await?;
+                }
+                Ok(head)
+            });
+        }
+        self.png.send_streaming_async(request, sink)
+    }
+}
+
 impl crate::upstream::Upstream for MomentsServer {
     fn kind(&self) -> crate::upstream::UpstreamKind {
         crate::upstream::UpstreamKind::Native
@@ -460,16 +538,17 @@ impl crate::upstream::Upstream for MomentsServer {
         .into())
     }
     fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
-        Some(self.http.clone())
+        Some(Arc::new(MomentsTestHttp {
+            png: self.http.clone(),
+            channels_video: self.channels_video.clone(),
+        }))
     }
-    fn fetch_channels_video(
+    fn resolve_channels_media(
         &self,
         _state: &mut AccountState,
         post: &wechat_protocol::ChannelsPost,
-        _max_bytes: usize,
         checkpoint: &mut dyn FnMut() -> Result<()>,
-        _progress: crate::upstream::media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
+    ) -> Result<wechat_protocol::ChannelsMedia> {
         checkpoint()?;
         self.channels_asked
             .lock()
@@ -478,16 +557,19 @@ impl crate::upstream::Upstream for MomentsServer {
         if let Some(error) = self.channels_error.lock().unwrap().clone() {
             anyhow::bail!("{error}");
         }
-        let bytes = self
+        let len = self
             .channels_video
             .lock()
             .unwrap()
-            .clone()
-            .context("channels_video_missing")?;
-        Ok(wechat_protocol::media::ChannelsVideo {
-            bytes,
-            facts: wechat_protocol::media::ChannelsDownloadFacts::default(),
-        })
+            .as_ref()
+            .context("channels_video_missing")?
+            .len() as u64;
+        Ok(wechat_protocol::ChannelsMedia::for_tests(
+            "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=moments",
+            "&token=tok",
+            0,
+            Some(len),
+        ))
     }
 }
 

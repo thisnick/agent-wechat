@@ -217,6 +217,14 @@ pub(crate) fn aes_128_ecb_encrypt_no_pad(key: &[u8], blocks: &[u8]) -> Result<Ze
     active::aes_128_ecb_encrypt_no_pad(key, blocks)
 }
 
+pub(crate) fn aes_128_ecb_decrypt_no_pad(key: &[u8], blocks: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    ensure!(
+        key.len() == 16 && blocks.len().is_multiple_of(16),
+        "Invalid CDN ciphertext"
+    );
+    active::aes_128_ecb_decrypt_no_pad(key, blocks)
+}
+
 /// Two-key triple DES (encrypt, decrypt, encrypt) over whole 8-byte blocks in
 /// ECB mode, without padding. WeChat Pay uses it to sign `tenpay` requests.
 pub(crate) fn tdes_ede2_ecb_encrypt_no_pad(key: &[u8; 16], blocks: &[u8]) -> Result<Vec<u8>> {

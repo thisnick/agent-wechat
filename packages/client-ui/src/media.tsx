@@ -13,9 +13,9 @@ import {
   cachedVariant,
   canAutoRetrieve,
   canRetrieve,
+  canStreamVideo,
   downloadAsset,
   imagePreview,
-  isChannelsCard,
   isVideoMessage,
   standardImage,
   videoAsset,
@@ -399,24 +399,20 @@ export function MediaCard({
         : (state.assets.find((item) => item.variant === (voice ? "normal" : "standard")) ?? state.assets[0]);
   const working = !!asset && model.working(asset);
 
-  const channelsCard = isChannelsCard(message);
+  const available = Boolean(asset && cachedVariant(asset));
+  const streamableVideo = Boolean(video && viewer && asset && canStreamVideo(asset));
 
   useEffect(() => {
     if (visible || viewer) void model.load();
   }, [model, visible, viewer]);
 
   useEffect(() => {
-    if ((visual || voice) && !opening && (visible || viewer) && asset && (!video || asset.variant !== "original")) {
+    if ((visual || voice) && !opening && (visible || viewer) && asset && !streamableVideo && (!video || asset.variant !== "original")) {
       model.ensure(asset);
-      if (viewer && channelsCard && asset.kind === "video" && asset.state === "pending" && canRetrieve(asset) && !working) {
-        void model.retrieve(asset);
-      }
       if (image && standard && standard.id !== asset.id) model.ensure(standard);
       if (stickerOriginal && stickerOriginal.id !== asset.id) model.ensure(stickerOriginal);
     }
-  }, [model, asset, standard, stickerOriginal, image, opening, visible, viewer, visual, voice, video, channelsCard, working]);
-
-  const available = Boolean(asset && cachedVariant(asset));
+  }, [model, asset, standard, stickerOriginal, image, opening, visible, viewer, visual, voice, video, streamableVideo]);
   const outbox = connection.mediaOutbox(message.accountId);
   const file = useSyncExternalStore(outbox.subscribe, () => outbox.sentPreview(message.id));
   // A photo just sent from here shows the picked file until its own copy has loaded.
@@ -457,9 +453,9 @@ export function MediaCard({
           compact={previewOnly}
           open={!previewOnly && gallery ? () => gallery.open(message) : undefined}
         />
-      ) : available && asset && (visual || voice) ? (
+      ) : (available || streamableVideo) && asset && (visual || voice) ? (
         <AssetContent
-          key={`${asset.id}:${asset.sha256}`}
+          key={video && viewer ? asset.id : `${asset.id}:${asset.sha256}`}
           asset={asset}
           upgrade={original?.id !== asset.id ? original : undefined}
           posterUrl={video && viewer ? videoPosterPreview.url : undefined}
@@ -469,7 +465,7 @@ export function MediaCard({
         />
       ) : visual || voice ? (
         video && viewer ? (
-          !state.loaded || working || (channelsCard && asset && asset.state === "pending" && canRetrieve(asset)) ? (
+          !state.loaded || working ? (
             <div className="streaming-video-wrap is-resolving is-fill-stage" role="status" aria-label={t("media.loadingVideo")}>
               {videoPosterPreview.url ? (
                 <img className="streaming-video-poster" src={videoPosterPreview.url} alt="" />
@@ -481,13 +477,6 @@ export function MediaCard({
                   <span className="media-frame-spinner" />
                 </span>
               </span>
-            </div>
-          ) : !previewOnly && asset && canRetrieve(asset) && asset.state === "pending" ? (
-            <div className="media-placeholder" role="status" aria-label={t("media.loadingVideo")}>
-              <Icon name="play" />
-              <button type="button" onClick={() => void model.retrieve(asset)}>
-                {t("media.load")}
-              </button>
             </div>
           ) : !previewOnly && asset && canRetrieve(asset) ? (
             <MediaFrame error={t("media.videoPlaybackFailed")} retryable onRetry={() => void model.retrieve(asset)} dark />
@@ -641,7 +630,7 @@ export function AssetContent({
 }) {
   const type = asset.preview?.contentType ?? asset.contentType ?? "";
   const isImage = /^image\/(jpeg|png|gif|webp)$/.test(type);
-  const isVideo = /^video\/(mp4|webm|quicktime)$/.test(type);
+  const isVideo = !isImage && ((asset.kind === "video" && asset.variant !== "thumbnail") || /^video\/(mp4|webm|quicktime)$/.test(type));
   const isAudio = /^audio\/(wav|mpeg|ogg)$/.test(type);
 
   const basePreview = useAssetPreview(connection, asset, isImage || isAudio);

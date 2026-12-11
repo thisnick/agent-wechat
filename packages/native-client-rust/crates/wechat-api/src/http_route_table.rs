@@ -985,7 +985,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Bytes("*/*"),
         status: 200,
         sdk: &[],
-        summary: "Get the cached bytes of a media asset. Supports Range, If-None-Match, optional ?download=1 attachment headers, and a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets. Never starts a download.",
+        summary: "Read cached media asset bytes or stream an uncached video (Channels or regular) on demand with Range, If-Range, and If-None-Match support, optional ?download=1 attachment headers, and a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets. Never persists partial bytes; falls back to a complete verified download only if a carrier rejects byte ranges.",
     },
     Route {
         method: "POST",

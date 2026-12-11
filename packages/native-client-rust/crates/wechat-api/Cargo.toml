@@ -40,3 +40,5 @@ tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tokio-tungstenite = "0.29"
+wechat-media = { path = "../wechat-media" }
+wechat-protocol = { path = "../wechat-protocol" }

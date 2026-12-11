@@ -81,20 +81,20 @@ const SNS_VIDEO_THUMB_APP_TYPE: u32 = 150;
 /// File type of a video post's thumbnail download.
 const SNS_VIDEO_THUMB_FILE_TYPE: u32 = 20205;
 /// Bytes asked for in one range: the official client's default slice.
-const SLICE_BYTES: u64 = 256 * 1024;
+pub(super) const SLICE_BYTES: u64 = 256 * 1024;
 /// A range at or after this offset still asks for a CDN redirect.
-const REDIRECT_ASK_FROM: u64 = 0x20000;
+pub(super) const REDIRECT_ASK_FROM: u64 = 0x20000;
 /// Largest reply frame: one slice and its fields.
 const MAX_FRAME_BYTES: usize = SLICE_BYTES as usize + 64 * 1024;
 /// Times one range is sent again after a retryable refusal or a lost
 /// connection.
-const MAX_RETRIES_PER_RANGE: u32 = 2;
+pub(super) const MAX_RETRIES_PER_RANGE: u32 = 2;
 /// Longest wait a reply's `retrysec` may ask for.
-const MAX_RETRY_WAIT: Duration = Duration::from_secs(10);
+pub(super) const MAX_RETRY_WAIT: Duration = Duration::from_secs(10);
 /// Redirects followed or refused in one download.
-const MAX_REDIRECTS: u32 = 3;
+pub(super) const MAX_REDIRECTS: u32 = 3;
 /// Each read or write may wait this long.
-const IO_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(60);
 /// The route is no longer valid: read `getcdndns` again.
 const ROUTE_INVALID: i64 = -5_103_011;
 /// Codes that move the download elsewhere.
@@ -297,7 +297,7 @@ enum Range {
 }
 
 /// What a reply asks for, in the official client's order of checks.
-enum Verdict {
+pub(super) enum Verdict {
     Success,
     RedirectUrl(String),
     PrivateRedirect(Vec<Ipv4Addr>),
@@ -656,13 +656,13 @@ impl Download<'_> {
     }
 }
 
-fn text(value: impl ToString) -> Vec<u8> {
+pub(super) fn text(value: impl ToString) -> Vec<u8> {
     value.to_string().into_bytes()
 }
 
 /// The encrypted prefix a reply names (`X-encflag` and `X-enclen`): the only
 /// encryption a command 10005 download reads.
-fn encryption(fields: &CdnFields) -> SnsEncryption {
+pub(super) fn encryption(fields: &CdnFields) -> SnsEncryption {
     let number = |key: &str| integer(fields, key).unwrap_or(0);
     let length = number("x-enclen");
     if number("x-encflag") != 0 && length > 0 {
@@ -675,7 +675,7 @@ fn encryption(fields: &CdnFields) -> SnsEncryption {
 /// What a reply asks for: a redirect address first (with any code), then
 /// a PRIVATE redirect, a stale route, success, or a retry the reply's
 /// `isretry` or the official list allows; anything else is a refusal.
-fn verdict(fields: &CdnFields) -> Result<Verdict> {
+pub(super) fn verdict(fields: &CdnFields) -> Result<Verdict> {
     let retcode = integer(fields, "retcode")?;
     let flag = |key: &str| integer(fields, key).unwrap_or(0) != 0;
     let redirect_url = ["redirectcdnurl", "fileurl"]
@@ -715,7 +715,7 @@ fn verdict(fields: &CdnFields) -> Result<Verdict> {
 }
 
 /// Write `frame` and read one reply frame for `sequence`.
-async fn exchange_on(
+pub(super) async fn exchange_on(
     stream: &mut dyn AsyncByteStream,
     frame: &[u8],
     sequence: u32,

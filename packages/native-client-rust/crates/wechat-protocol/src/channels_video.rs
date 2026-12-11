@@ -380,11 +380,15 @@ pub async fn fetch_channels_video_async(
 /// flight, and later bytes pass through unchanged in bounded chunks.
 ///
 /// When `range` is `Some((start, end))`, an HTTP `Range` header is sent
-/// (`bytes={start}-{end}` or `bytes={start}-`). Both `206 Partial Content` and
-/// `200 OK` (when upstream ignores `Range`) are supported; HTTP 404/410 map to
-/// `channels_post_unavailable`. When streaming from offset `0`, the decoded
-/// leading container header is validated before [`ChannelsRangeSink::head`] is
-/// invoked.
+/// (`bytes={start}-{end}` or `bytes={start}-`). Because the Channels CDN only
+/// serves valid XOR-encoded bytes for the 128 KiB prefix when a range starts at
+/// byte `0`, ranges with `0 < start < 131_072` are requested from byte `0`
+/// upstream and the leading `start` decoded bytes are discarded before reaching
+/// `sink` when upstream responds `206 Partial Content`. Both `206 Partial
+/// Content` and `200 OK` (when upstream ignores `Range`) are supported; HTTP
+/// 404/410 map to `channels_post_unavailable`. When streaming from offset `0`,
+/// the decoded leading container header is validated before
+/// [`ChannelsRangeSink::head`] is invoked.
 pub async fn stream_channels_video_range_async(
     media: &crate::ChannelsMedia,
     range: Option<(u64, Option<u64>)>,
@@ -395,21 +399,29 @@ pub async fn stream_channels_video_range_async(
         ensure!(end >= start, "channels_range_not_satisfiable");
     }
     let url = channels_video_url(media)?;
-    let expected_window = match range {
+    let (upstream_range, prefix_skip) = match range {
+        Some((start, end)) if start > 0 && start < CHANNELS_PREFIX_BYTES as u64 => {
+            (Some((0, end)), start)
+        }
+        other => (other, 0),
+    };
+    let expected_window = match upstream_range {
         Some((start, Some(end))) => Some(end.saturating_sub(start).saturating_add(1)),
         _ => media.file_size.or(media.cdn_file_size),
     };
     let request = HttpRequest {
         method: HttpMethod::Get,
         url,
-        headers: channels_request_headers(range),
+        headers: channels_request_headers(upstream_range),
         body: Vec::new(),
         timeout: timeout_for(expected_window),
         max_response_bytes: usize::MAX,
     };
     let mut adapter = ChannelsRangeAdapter {
         media,
-        requested: range,
+        requested: upstream_range,
+        prefix_skip,
+        remaining_skip: 0,
         sink,
         stream: None,
         pending_head: None,
@@ -576,6 +588,8 @@ async fn emit_bounded_chunks(
 struct ChannelsRangeAdapter<'a, S: ChannelsRangeSink + ?Sized> {
     media: &'a crate::ChannelsMedia,
     requested: Option<(u64, Option<u64>)>,
+    prefix_skip: u64,
+    remaining_skip: u64,
     sink: &'a mut S,
     stream: Option<ChannelsPrefixStream>,
     pending_head: Option<ChannelsRangeHead>,
@@ -631,7 +645,8 @@ impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
             status => return Err(CdnHttpStatus { status }.into()),
         }
         let (content_type, content_length) = validate_channels_headers(head)?;
-        let (start, end, total_bytes, expected_bytes) = if head.status == 206 {
+        let (start, end, total_bytes, expected_bytes, head_start, head_len) = if head.status == 206
+        {
             let Some((req_start, req_end)) = self.requested else {
                 anyhow::bail!("channels_download_failed");
             };
@@ -650,12 +665,36 @@ impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
             if let Some(cl) = content_length {
                 ensure!(cl == expected, "channels_download_failed");
             }
-            (r_start, Some(r_end), total, Some(expected))
+            let (head_start, head_len) = if self.prefix_skip > 0 {
+                if r_end < self.prefix_skip {
+                    if total.is_none_or(|t| self.prefix_skip >= t) {
+                        anyhow::bail!("channels_range_not_satisfiable");
+                    }
+                    anyhow::bail!("channels_download_failed");
+                }
+                let visible = r_end
+                    .checked_sub(self.prefix_skip)
+                    .and_then(|d| d.checked_add(1))
+                    .ok_or_else(|| anyhow::anyhow!("channels_download_failed"))?;
+                (self.prefix_skip, Some(visible))
+            } else {
+                (r_start, Some(expected))
+            };
+            (
+                r_start,
+                Some(r_end),
+                total,
+                Some(expected),
+                head_start,
+                head_len,
+            )
         } else {
             (
                 0,
                 content_length.and_then(|n| n.checked_sub(1)),
                 content_length,
+                content_length,
+                0,
                 content_length,
             )
         };
@@ -664,6 +703,11 @@ impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
         self.expected_bytes = expected_bytes;
         self.total_bytes = total_bytes;
         self.raw_content_type = content_type.clone();
+        self.remaining_skip = if head.status == 206 {
+            self.prefix_skip
+        } else {
+            0
+        };
         if expected_bytes == Some(0) {
             return Err(ChannelsDownloadFailure {
                 check: "empty",
@@ -676,13 +720,27 @@ impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
         }
         self.pending_head = Some(ChannelsRangeHead {
             status: head.status,
-            start,
+            start: head_start,
             end,
             total_bytes,
-            content_length: expected_bytes,
+            content_length: head_len,
             content_type: content_type.unwrap_or_else(|| "video/mp4".to_owned()),
         });
         Ok(())
+    }
+
+    async fn emit_after_skip(&mut self, mut data: Vec<u8>) -> Result<()> {
+        if self.remaining_skip > 0 {
+            let drop_len = usize::try_from(self.remaining_skip)
+                .unwrap_or(usize::MAX)
+                .min(data.len());
+            self.remaining_skip -= drop_len as u64;
+            if drop_len == data.len() {
+                return Ok(());
+            }
+            data.drain(..drop_len);
+        }
+        emit_bounded_chunks(self.sink, data).await
     }
 
     async fn flush_validated_leading(&mut self, at_eof: bool) -> Result<()> {
@@ -713,7 +771,7 @@ impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
             self.head_sent = true;
         }
         let buffered = std::mem::take(&mut self.leading_buf);
-        emit_bounded_chunks(self.sink, buffered).await
+        self.emit_after_skip(buffered).await
     }
 
     async fn accept(&mut self, piece: &[u8]) -> Result<()> {
@@ -774,7 +832,7 @@ impl<S: ChannelsRangeSink + ?Sized> ChannelsRangeAdapter<'_, S> {
                 self.head_sent = true;
             }
         }
-        emit_bounded_chunks(self.sink, decoded).await
+        self.emit_after_skip(decoded).await
     }
 
     async fn finish(mut self) -> Result<ChannelsDownloadFacts> {

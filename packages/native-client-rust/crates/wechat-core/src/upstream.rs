@@ -600,6 +600,22 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Fetch a CDN configuration (normal or large-file/large-video route) for
+    /// range-streaming decryption without allocating a transfer transport.
+    fn resolve_cdn_config(
+        &self,
+        _state: &mut AccountState,
+        _route: Option<wechat_protocol::media::LargeCdnRoute>,
+    ) -> Result<wechat_protocol::media::CdnConfig> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
     fn submit_media(
         &self,
         _state: &mut AccountState,
@@ -763,26 +779,6 @@ pub trait Upstream: Send + Sync {
         _post: &wechat_protocol::ChannelsPost,
         _checkpoint: &mut dyn FnMut() -> Result<()>,
     ) -> Result<wechat_protocol::ChannelsMedia> {
-        bail!(
-            "{}",
-            if self.kind() == UpstreamKind::Simulator {
-                "unsupported_simulator_operation"
-            } else {
-                "account_runtime_required"
-            }
-        )
-    }
-    /// Resolve a Channels post's playback material and download its decoded video. Each
-    /// authenticated step is submitted once; `checkpoint` runs between steps and stops the
-    /// transfer when the account or asset is no longer current.
-    fn fetch_channels_video(
-        &self,
-        _state: &mut AccountState,
-        _post: &wechat_protocol::ChannelsPost,
-        _max_bytes: usize,
-        _checkpoint: &mut dyn FnMut() -> Result<()>,
-        _progress: media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
         bail!(
             "{}",
             if self.kind() == UpstreamKind::Simulator {

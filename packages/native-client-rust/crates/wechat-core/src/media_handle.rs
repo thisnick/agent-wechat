@@ -183,6 +183,18 @@ impl MediaAccount {
             })
             .await
     }
+    /// Stream an uncached video asset (Channels, chat CDN, Favorites storage CDN,
+    /// or WeCom `tp_media`) directly on demand without writing unverified bytes to
+    /// disk, or return `Ok(None)` for non-video or already-cached assets.
+    pub async fn try_stream_video(
+        &self,
+        id: &str,
+        range: MomentMediaRangeRequest,
+    ) -> Result<Option<MomentMediaStream>> {
+        self.core
+            .try_video_asset_stream(&self.account, id, range)
+            .await
+    }
     /// One asset's still preview, decoded from its verified bytes on a request
     /// snapshot, with how long the read waited and ran.
     pub async fn preview(&self, id: &str) -> Result<(MediaContent, ReadTimings)> {

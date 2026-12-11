@@ -446,6 +446,7 @@ async fn retry_completed_upload(
 async fn content(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
+    method: axum::http::Method,
     Path((a, id)): Path<(String, String)>,
     Query(query): Query<ContentQuery>,
     headers: HeaderMap,
@@ -475,6 +476,29 @@ async fn content(
             timing,
         ));
     }
+    let range_request = crate::moments::media_range_request(&method, &headers);
+    if let Some(stream) = app
+        .core
+        .media(&a)
+        .try_stream_video(&id, range_request)
+        .await
+        .map_err(ApiError::from)?
+    {
+        let moment_query = crate::moments::MomentMediaQuery {
+            variant: None,
+            ticket: query.ticket.clone(),
+            download: query.download,
+            filename: query.filename.clone(),
+        };
+        return crate::moments::media_stream_response(
+            stream,
+            &headers,
+            method == axum::http::Method::HEAD,
+            &moment_query,
+            &prefix,
+        );
+    }
+    let head_only = method == axum::http::Method::HEAD;
     let wanted = ContentRequest::new(&headers);
     let (media, timing) = app
         .core
@@ -489,7 +513,7 @@ async fn content(
         &media.content_type,
     )?;
     Ok(timed_response(
-        stream_response(media, &headers, disposition.as_deref())?,
+        stream_response(media, &headers, head_only, disposition.as_deref())?,
         timing,
     ))
 }
@@ -518,10 +542,18 @@ impl ContentRequest {
     /// Nothing is read for a request answered with 304 or 416.
     fn range(&self, total: u64, sha256: &str) -> Option<(u64, u64)> {
         let etag = format!("\"{sha256}\"");
-        if self.if_none_match.as_deref() == Some(etag.as_str()) {
+        if self
+            .if_none_match
+            .as_deref()
+            .is_some_and(|v| wechat_core::etag_matches(v, &etag))
+        {
             return None;
         }
-        if self.if_range.as_deref().is_some_and(|value| value != etag) {
+        if self
+            .if_range
+            .as_deref()
+            .is_some_and(|value| value.trim() != etag)
+        {
             return None;
         }
         wechat_core::parse_byte_range_u64(self.range.as_deref()?, total)
@@ -532,6 +564,7 @@ impl ContentRequest {
 fn stream_response(
     media: wechat_core::media_types::MediaContentStream,
     headers: &HeaderMap,
+    head_only: bool,
     disposition: Option<&str>,
 ) -> ApiResult<Response> {
     let total = media.byte_length;
@@ -542,7 +575,8 @@ fn stream_response(
         .header("etag", &etag);
     if headers
         .get("if-none-match")
-        .is_some_and(|v| v.as_bytes() == etag.as_bytes())
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| wechat_core::etag_matches(v, &etag))
     {
         return Ok(response
             .status(StatusCode::NOT_MODIFIED)
@@ -552,7 +586,8 @@ fn stream_response(
     let requested = headers.get("range").is_some()
         && headers
             .get("if-range")
-            .is_none_or(|v| v.as_bytes() == etag.as_bytes());
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|v| v.trim() == etag);
     let (status, length, mut response) = match media.range {
         Some((start, end)) => (
             StatusCode::PARTIAL_CONTENT,
@@ -573,12 +608,17 @@ fn stream_response(
             .header("x-content-type-options", "nosniff")
             .header("content-disposition", disposition);
     }
+    let body = if head_only {
+        axum::body::Body::empty()
+    } else {
+        streaming_body(media.body)
+    };
     // MIME is validated when bytes are cached, and never taken from a URL.
     response
         .header("content-type", media.content_type)
         .header("content-length", length)
         .status(status)
-        .body(streaming_body(media.body))
+        .body(body)
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_media_response"))
 }
 /// A response body read from `body` on a blocking thread, at most a few steps
@@ -848,3 +888,6 @@ pub(super) async fn send(
 #[cfg(test)]
 #[path = "media_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "video_stream_route_tests.rs"]
+mod video_stream_route_tests;

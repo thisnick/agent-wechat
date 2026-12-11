@@ -238,6 +238,7 @@ pub struct CoreShared {
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
     /// Moments page hashes and session, in memory as the official client keeps the hashes.
     pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
+    pub(crate) channels_sources: Mutex<crate::channels_stream::ChannelsSourceCache>,
     /// Favorites sync runs and the latest usage, in memory only.
     pub(crate) favorite_runs: Mutex<favorites::FavoritesMemory>,
     /// Wall clock (Unix seconds) for temporary operational record lifetimes,
@@ -531,6 +532,7 @@ impl Core {
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
                 moments: Mutex::new(Default::default()),
+                channels_sources: Mutex::new(Default::default()),
                 favorite_runs: Mutex::new(Default::default()),
                 clock,
             }),
@@ -2826,7 +2828,7 @@ impl Core {
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.stop_native_accounts();
-
+        self.clear_all_video_caches();
         self.fence_all_call_authorities();
         if let Ok(cancels) = self.cancels.lock() {
             for cancel in cancels.values() {

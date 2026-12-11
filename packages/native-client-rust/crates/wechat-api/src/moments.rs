@@ -302,7 +302,7 @@ pub(crate) fn media_stream_response(
                 prefix,
                 &body.content_type,
             )?;
-            moment_stream_response(body, disposition.as_deref())
+            moment_stream_response(body, head_only, disposition.as_deref())
         }
         wechat_core::MomentMediaStream::NotModified { etag } => Response::builder()
             .status(StatusCode::NOT_MODIFIED)
@@ -398,6 +398,7 @@ fn moment_bytes_response(
 
 fn moment_stream_response(
     stream: wechat_core::MomentStreamBody,
+    head_only: bool,
     disposition: Option<&str>,
 ) -> ApiResult<Response> {
     let mut response = Response::builder()
@@ -407,12 +408,19 @@ fn moment_stream_response(
         .header("content-type", stream.content_type);
     let status = match stream.range {
         Some((start, end)) => {
+            let slice_len = end
+                .checked_sub(start)
+                .and_then(|d| d.checked_add(1))
+                .ok_or(ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "invalid_media_response",
+                ))?;
             let total = stream
                 .byte_length
                 .map_or_else(|| "*".to_owned(), |n| n.to_string());
             response = response
                 .header("content-range", format!("bytes {start}-{end}/{total}"))
-                .header("content-length", end - start + 1);
+                .header("content-length", slice_len);
             StatusCode::PARTIAL_CONTENT
         }
         None => {
@@ -427,12 +435,16 @@ fn moment_stream_response(
             .header("x-content-type-options", "nosniff")
             .header("content-disposition", disposition);
     }
-    let mut rx = stream.rx;
-    let body = axum::body::Body::from_stream(async_stream::stream! {
-        while let Some(piece) = rx.recv().await {
-            yield piece.map(axum::body::Bytes::from);
-        }
-    });
+    let body = if head_only {
+        axum::body::Body::empty()
+    } else {
+        let mut rx = stream.rx;
+        axum::body::Body::from_stream(async_stream::stream! {
+            while let Some(piece) = rx.recv().await {
+                yield piece.map(axum::body::Bytes::from);
+            }
+        })
+    };
     response
         .status(status)
         .body(body)
@@ -592,3 +604,7 @@ async fn uncomment(
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "channels_stream_tests.rs"]
+mod channels_stream_tests;
