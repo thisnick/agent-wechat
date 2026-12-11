@@ -302,7 +302,7 @@ pub(crate) fn media_stream_response(
                 prefix,
                 &body.content_type,
             )?;
-            moment_stream_response(body, disposition.as_deref())
+            moment_stream_response(body, head_only, disposition.as_deref())
         }
         wechat_core::MomentMediaStream::NotModified { etag } => Response::builder()
             .status(StatusCode::NOT_MODIFIED)
@@ -398,6 +398,7 @@ fn moment_bytes_response(
 
 fn moment_stream_response(
     stream: wechat_core::MomentStreamBody,
+    head_only: bool,
     disposition: Option<&str>,
 ) -> ApiResult<Response> {
     let mut response = Response::builder()
@@ -434,12 +435,16 @@ fn moment_stream_response(
             .header("x-content-type-options", "nosniff")
             .header("content-disposition", disposition);
     }
-    let mut rx = stream.rx;
-    let body = axum::body::Body::from_stream(async_stream::stream! {
-        while let Some(piece) = rx.recv().await {
-            yield piece.map(axum::body::Bytes::from);
-        }
-    });
+    let body = if head_only {
+        axum::body::Body::empty()
+    } else {
+        let mut rx = stream.rx;
+        axum::body::Body::from_stream(async_stream::stream! {
+            while let Some(piece) = rx.recv().await {
+                yield piece.map(axum::body::Bytes::from);
+            }
+        })
+    };
     response
         .status(status)
         .body(body)

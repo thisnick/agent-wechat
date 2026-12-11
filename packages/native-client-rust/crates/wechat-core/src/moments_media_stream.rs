@@ -169,6 +169,14 @@ impl Core {
         {
             return Ok(cached);
         }
+        if !thumb
+            && post.media.get(index).is_some_and(|m| m.is_video())
+            && self.upstream.kind() != crate::upstream::UpstreamKind::Simulator
+        {
+            return self
+                .stream_regular_moment_video(account, post, index, range)
+                .await;
+        }
         let downloaded = self
             .download_regular_moment_media(account, post, index, thumb)
             .await?;

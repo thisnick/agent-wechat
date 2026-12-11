@@ -33,6 +33,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 mod download;
 #[path = "sns_link.rs"]
 mod link;
+#[path = "sns_range.rs"]
+mod range;
+#[cfg(test)]
+#[path = "sns_range_tests.rs"]
+mod range_tests;
 #[path = "sns_route.rs"]
 mod route;
 #[path = "sns_wire.rs"]
@@ -41,6 +46,10 @@ use download::DOWNLOAD_OP;
 pub use download::{
     download_sns_video_cdn, sns_download_carrier, SnsCdnDownloadNotes, SnsDownloadCarrier,
     SnsDownloadTarget, SnsRouteStale, SNS_APPROVED_VIDEO_HOSTS,
+};
+pub use range::{
+    probe_sns_video_range_cdn, probe_sns_video_range_https, stream_sns_video_range_cdn,
+    stream_sns_video_range_https, SnsVideoRangeProbe,
 };
 pub use route::{decode_sns_cdn_routes, SnsCdnRoutes};
 use route::{SnsCdnRoute, SNS_BIZ, UPLOAD_OP};

@@ -58,10 +58,6 @@ pub(crate) struct AccountMoments {
     /// The Moments CDN routes video downloads use, for the session they
     /// were read in.
     download_routes: Option<DownloadRoutes>,
-    /// Resolved Channels video playback sources kept briefly in memory for
-    /// Range streaming; cleared when the account signs out, stops or resets.
-    pub(crate) channels_sources:
-        BTreeMap<u64, crate::moments_media::channels::CachedChannelsSource>,
 }
 
 /// `getcdndns` routes kept for downloads: reused for [`ROUTES_FOR`] within
@@ -280,22 +276,12 @@ impl Core {
         }
     }
 
-    pub(crate) fn with_moments_account<R>(
-        &self,
-        account: &str,
-        f: impl FnOnce(&mut AccountMoments) -> R,
-    ) -> Option<R> {
-        self.moments
-            .lock()
-            .ok()
-            .map(|mut memory| f(memory.accounts.entry(account.to_owned()).or_default()))
-    }
-
     /// Forget the account's Moments hashes, session and list ends.
     pub(crate) fn forget_moments(&self, account: &str) {
         if let Ok(mut memory) = self.moments.lock() {
             memory.accounts.remove(account);
         }
+        self.forget_channels_sources(account);
     }
 
     /// Where the server said an album ends; never for the feed.

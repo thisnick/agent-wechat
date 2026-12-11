@@ -95,7 +95,7 @@ impl Core {
             .await
     }
 
-    async fn download_regular_moment_media(
+    pub(crate) async fn download_regular_moment_media(
         self: &Arc<Self>,
         account: &str,
         post: MomentPost,
@@ -113,32 +113,7 @@ impl Core {
         if !thumb {
             self.ensure_full_offered(account, &post).await?;
         }
-        let address = if thumb {
-            // As the official client, a photo with no thumbnail address shows
-            // its full photo instead, a share card's too.
-            let shown = media.thumbs.first().filter(|u| !u.url.is_empty());
-            shown.or_else(|| media.url.as_ref().filter(|_| !media.is_video()))
-        } else {
-            media.url.as_ref()
-        }
-        .filter(|u| !u.url.is_empty())
-        .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let source = SnsMediaSource {
-            kind: if variant == MomentMediaVariant::Video {
-                SnsMediaKind::Video
-            } else {
-                SnsMediaKind::Image
-            },
-            url: address.url.clone(),
-            key: address.key,
-            enc_idx: address.enc_idx,
-            token: address.token.clone(),
-            enc_key: media.enc_key(),
-            // The address MD5 is the plain file's for videos; for photos it
-            // is not established, so it is not checked.
-            md5: (variant == MomentMediaVariant::Video && !address.md5.is_empty())
-                .then(|| address.md5.clone()),
-        };
+        let source = build_sns_media_source(&media, variant, thumb)?;
         if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
             ensure!(
                 self.upstream.answers_moments(),
@@ -161,7 +136,11 @@ impl Core {
 
     /// Refuse the full file of a share card's media, which the official
     /// client never requests (it shows the thumbnail), without asking WeChat.
-    async fn ensure_full_offered(self: &Arc<Self>, account: &str, post: &MomentPost) -> Result<()> {
+    pub(crate) async fn ensure_full_offered(
+        self: &Arc<Self>,
+        account: &str,
+        post: &MomentPost,
+    ) -> Result<()> {
         let a = account.to_owned();
         let post = post.clone();
         let files = self
@@ -284,6 +263,48 @@ fn variant_of(media: &wechat_profile::MomentMedia, thumb: bool) -> MomentMediaVa
         (false, true) => MomentMediaVariant::Video,
         (false, false) => MomentMediaVariant::Full,
     }
+}
+
+fn build_sns_media_source(
+    media: &wechat_profile::MomentMedia,
+    variant: MomentMediaVariant,
+    thumb: bool,
+) -> Result<SnsMediaSource> {
+    let address = if thumb {
+        // As the official client, a photo with no thumbnail address shows
+        // its full photo instead, a share card's too.
+        let shown = media.thumbs.first().filter(|u| !u.url.is_empty());
+        shown.or_else(|| media.url.as_ref().filter(|_| !media.is_video()))
+    } else {
+        media.url.as_ref()
+    }
+    .filter(|u| !u.url.is_empty())
+    .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
+    Ok(SnsMediaSource {
+        kind: if variant == MomentMediaVariant::Video {
+            SnsMediaKind::Video
+        } else {
+            SnsMediaKind::Image
+        },
+        url: address.url.clone(),
+        key: address.key,
+        enc_idx: address.enc_idx,
+        token: address.token.clone(),
+        enc_key: media.enc_key(),
+        // The address MD5 is the plain file's for videos; for photos it
+        // is not established, so it is not checked.
+        md5: (variant == MomentMediaVariant::Video && !address.md5.is_empty())
+            .then(|| address.md5.clone()),
+    })
+}
+
+pub(crate) fn build_sns_video_source(post: &MomentPost, index: usize) -> Result<SnsMediaSource> {
+    let media = post
+        .media
+        .get(index)
+        .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
+    ensure!(media.is_video(), codes::MOMENT_MEDIA_UNAVAILABLE);
+    build_sns_media_source(media, MomentMediaVariant::Video, false)
 }
 
 /// How a Moments file came, for the download log.

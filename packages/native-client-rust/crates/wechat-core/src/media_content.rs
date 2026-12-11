@@ -135,6 +135,92 @@ fn identity_of(
 }
 
 impl Core {
+    /// Resolve an uncached streamable video asset (`Channels`, chat/chat-history
+    /// CDN, Favorites storage CDN, or WeCom `tp_media`).
+    ///
+    /// Returns `Ok(None)` for non-video assets and for any video that already has
+    /// verified bytes cached in the official profile or sidecar store (so cached
+    /// videos are always served from disk without CDN traffic).
+    pub(crate) fn streamable_video_asset(
+        &self,
+        account: &str,
+        id: &str,
+    ) -> Result<Option<crate::video_stream::StreamableVideoAsset>> {
+        let metadata = self.store.media_asset(account, id)?;
+        if metadata.kind != "video" || metadata.plan.is_empty() {
+            return Ok(None);
+        }
+        self.authorize_media_record(account, &metadata)?;
+        let asset: MediaAsset = serde_json::from_value(metadata.metadata.clone())?;
+        if asset.variant == MediaVariant::Thumbnail {
+            return Ok(None);
+        }
+        if asset.state == "available"
+            && (self.store.media_asset_cached(account, id)?
+                || self.store.media_asset_profile_key(account, id)?.is_some())
+        {
+            return Ok(None);
+        }
+        ensure!(asset.state != "expired", codes::MEDIA_EXPIRED);
+        ensure!(
+            asset.state != "unsupported",
+            codes::UNSUPPORTED_MEDIA_TRANSPORT
+        );
+        let content_type = asset
+            .content_type
+            .clone()
+            .filter(|t| !t.is_empty() && t != "application/octet-stream")
+            .unwrap_or_else(|| "video/mp4".into());
+        let plan = self.asset_plan(account, &metadata)?.plan;
+        let streamable = match plan {
+            DownloadPlan::Channels { object_id, nonce } => {
+                crate::video_stream::StreamableVideoAsset::Channels(wechat_protocol::ChannelsPost {
+                    object_id,
+                    nonce,
+                })
+            }
+            DownloadPlan::Cdn { mut descriptor } => {
+                if asset.kind == MediaKind::Video && asset.variant == MediaVariant::Normal {
+                    descriptor.strict_size = false;
+                }
+                crate::video_stream::StreamableVideoAsset::Cdn {
+                    descriptor,
+                    retry: None,
+                    content_type,
+                }
+            }
+            DownloadPlan::ChatHistoryCdn {
+                mut descriptor,
+                retry,
+            } => {
+                if asset.kind == MediaKind::Video && asset.variant == MediaVariant::Normal {
+                    descriptor.strict_size = false;
+                }
+                crate::video_stream::StreamableVideoAsset::Cdn {
+                    descriptor,
+                    retry,
+                    content_type,
+                }
+            }
+            DownloadPlan::FavoriteCdn {
+                descriptor,
+                note_body: false,
+                ..
+            } if !descriptor.thumbnail => crate::video_stream::StreamableVideoAsset::FavoriteCdn {
+                descriptor,
+                content_type,
+            },
+            DownloadPlan::TpHttp { descriptor } => {
+                crate::video_stream::StreamableVideoAsset::TpHttp {
+                    descriptor,
+                    content_type,
+                }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(streamable))
+    }
+
     /// Open one attachment for a content response. `select` receives the
     /// attachment's length and SHA-256 and returns the inclusive byte range to
     /// read, or `None` for all of it. The returned body reads only what was

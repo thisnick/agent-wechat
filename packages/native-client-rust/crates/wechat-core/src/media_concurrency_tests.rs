@@ -10,6 +10,7 @@ pub(super) struct PausedDownloads {
     video_reply: Mutex<Option<Vec<u8>>>,
     channels_count: AtomicUsize,
     channels_replies: Mutex<Vec<std::result::Result<Vec<u8>, String>>>,
+    channels_stream_body: Mutex<Option<Vec<u8>>>,
     /// Open unless a test holds Channels fetches to observe an in-flight job.
     channels_open: (Mutex<bool>, Condvar),
     sticker_count: AtomicUsize,
@@ -32,10 +33,74 @@ impl PausedDownloads {
         self.channels_open.1.notify_all();
     }
 }
+struct PausedChannelsHttp(Arc<PausedDownloads>);
+
+impl wechat_protocol::transport::HttpTransport for PausedChannelsHttp {
+    fn send<'a>(
+        &'a self,
+        _request: wechat_protocol::transport::HttpRequest,
+    ) -> wechat_protocol::transport::TransportFuture<
+        'a,
+        Result<wechat_protocol::transport::HttpResponse>,
+    > {
+        let body = self
+            .0
+            .channels_stream_body
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_default();
+        Box::pin(async move {
+            Ok(wechat_protocol::transport::HttpResponse {
+                status: 200,
+                headers: vec![
+                    ("content-type".into(), "video/mp4".into()),
+                    ("content-length".into(), body.len().to_string()),
+                ],
+                body,
+            })
+        })
+    }
+
+    fn send_streaming_async<'a>(
+        &'a self,
+        _request: wechat_protocol::transport::HttpRequest,
+        sink: &'a mut dyn wechat_protocol::transport::AsyncHttpBodySink,
+    ) -> wechat_protocol::transport::TransportFuture<
+        'a,
+        Result<wechat_protocol::transport::HttpResponseHead>,
+    > {
+        let body = self
+            .0
+            .channels_stream_body
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_default();
+        Box::pin(async move {
+            let head = wechat_protocol::transport::HttpResponseHead {
+                status: 200,
+                headers: vec![
+                    ("content-type".into(), "video/mp4".into()),
+                    ("content-length".into(), body.len().to_string()),
+                ],
+            };
+            sink.head(&head).await?;
+            if !body.is_empty() {
+                sink.chunk(&body).await?;
+            }
+            Ok(head)
+        })
+    }
+}
+
 struct PausedCdn(Arc<PausedDownloads>);
 impl Upstream for Arc<PausedDownloads> {
     fn kind(&self) -> UpstreamKind {
         UpstreamKind::Native
+    }
+    fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {
+        Some(Arc::new(PausedChannelsHttp(self.clone())))
     }
     fn media_transport_route(
         &self,
@@ -44,18 +109,15 @@ impl Upstream for Arc<PausedDownloads> {
     ) -> Result<Box<dyn MediaTransport>> {
         Ok(Box::new(PausedCdn(self.clone())))
     }
-    fn fetch_channels_video(
+    fn resolve_channels_media(
         &self,
         _: &mut wechat_protocol::AccountState,
         post: &wechat_protocol::ChannelsPost,
-        max_bytes: usize,
         checkpoint: &mut dyn FnMut() -> Result<()>,
-        progress: crate::upstream::media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
+    ) -> Result<wechat_protocol::ChannelsMedia> {
         self.channels_count.fetch_add(1, Ordering::SeqCst);
         assert_eq!(post.object_id, 18_446_744_073_709_551_000);
         assert_eq!(post.nonce, "12345678901234567890_0_38_12_4_context");
-        assert_eq!(max_bytes, wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES);
         checkpoint()?;
         // Bounded so a failed assertion while held cannot hang the test run.
         let (open, released) = &self.channels_open;
@@ -70,16 +132,17 @@ impl Upstream for Arc<PausedDownloads> {
             .unwrap()
             .pop()
             .unwrap_or_else(|| Err("no synthetic Channels reply".into()));
-        let bytes = reply.map_err(|code| anyhow::anyhow!(code))?;
-        progress(bytes.len() as u64, Some(bytes.len() as u64))?;
-        Ok(wechat_protocol::media::ChannelsVideo {
-            facts: wechat_protocol::media::ChannelsDownloadFacts {
-                received_bytes: bytes.len() as u64,
-                decoded_box: wechat_protocol::media::channels_box_type(&bytes),
-                ..Default::default()
-            },
-            bytes,
-        })
+        let mut encoded = reply.map_err(|code| anyhow::anyhow!(code))?;
+        let len = encoded.len() as u64;
+        let ks = wechat_media::channels::channels_prefix_keystream(0);
+        wechat_media::channels::apply_channels_prefix(&mut encoded, 0, &ks);
+        *self.channels_stream_body.lock().unwrap() = Some(encoded);
+        Ok(wechat_protocol::ChannelsMedia::for_tests(
+            "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=test",
+            "&token=tok",
+            0,
+            Some(len),
+        ))
     }
     fn download_sticker(
         &self,
@@ -193,6 +256,7 @@ pub(super) fn fixture() -> (
         video_reply: Mutex::new(None),
         channels_count: AtomicUsize::new(0),
         channels_replies: Mutex::new(Vec::new()),
+        channels_stream_body: Mutex::new(None),
         channels_open: (Mutex::new(true), Condvar::new()),
         sticker_count: AtomicUsize::new(0),
         sticker_replies: Mutex::new(Vec::new()),

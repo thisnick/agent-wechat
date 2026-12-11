@@ -1,11 +1,13 @@
 ---
 "@agent-wechat/cli": patch
+"@agent-wechat/client-ui": patch
 "@agent-wechat/desktop": patch
-"@agent-wechat/rust-crates": patch
+"@agent-wechat/rust-crates": minor
 ---
 
-Fix Channels video HTTP Range streaming for Moments and Favorites so macOS WKWebView and range-capable players play Channels videos reliably.
+Stream both Channels and regular (non-Channels) videos on demand over HTTP Range across Chat messages, Moments, and Favorites, with consistent `HEAD`/`GET` metadata and `206 Partial Content` responses for macOS `WKWebView` and range-capable players.
 
-- Probe and cache the verified 128 KiB decoded prefix and authoritative CDN object length before answering `HEAD` or `GET`, keeping `Content-Length`, `Content-Type`, and `ETag` consistent between `HEAD` and `GET` even when detail metadata advertises a larger pre-transcode `file_size`.
-- Return `206 Partial Content` with an accurate `Content-Range` for every satisfiable `Range` request (including open-ended `bytes=0-`, `< 4 MiB` capped desktop slices, and upstream `200 OK` fallbacks) across both `/moments/{id}/media/{index}/content` and `/favorites/{id}/channels/content`.
-- Rewrite non-zero `Range` reads inside the encrypted 128 KiB prefix (`0 < start < 131_072`) to start at byte `0` upstream in `wechat_protocol::media::stream_channels_video_range_async` and serve prefix reads from the cached decoded prefix in `wechat-core`, avoiding corrupted prefix bytes returned by the Channels CDN for non-zero prefix offsets.
+- `wechat-protocol` adds pure-Rust async byte-range readers: block-aligned AES-128-ECB + PKCS#7 range probing and streaming for chat (`/download`, `/downloadbig`), Favorites (`/downloadstorage`, `/downloadstoragev4`), and WeCom (`tp_media`) videos (`media::CdnRangeProbe`, `media::RangeUnsupported`, `media::CdnClient::{probe_media_range_async, stream_media_range_async, probe_favorite_range_async, stream_favorite_range_async}`, `media::{probe_tp_media_range_async, stream_tp_media_range_async}`), plus prefix-cached ISAAC-64 range probing and streaming for regular Moments videos (`moments::SnsVideoRangeProbe`, `moments::{probe_sns_video_range_cdn, stream_sns_video_range_cdn, probe_sns_video_range_https, stream_sns_video_range_https}`).
+- Unify Channels and regular video range planning across `/v1/accounts/{a}/media/{id}/content`, `/v1/accounts/{a}/moments/{id}/media/{index}/content`, and `/v1/accounts/{a}/favorites/{id}/channels/content` so `HEAD` and `GET` always report the same authoritative length, `Content-Type`, and `ETag`, every satisfiable `Range` request (including open-ended `bytes=0-` and non-faststart EOF `moov` seeks) returns `206 Partial Content`, and non-zero reads inside encrypted 128 KiB prefixes are served from the bounded in-memory decrypted prefix cache.
+- Keep verified cached files served directly from disk, never write unverified partial bytes to official profile paths or the sidecar store during streaming, clear ephemeral probe/prefix caches on logout/stop/disconnect, and fall back to a complete verified download when a carrier rejects out-of-order ranges.
+- Update the client UI so Chat regular videos, Chat Channels cards, and Favorites videos stream immediately through `StreamingVideo` without waiting for a full transfer job, while explicit Download actions continue to save complete files cleanly.

@@ -335,7 +335,8 @@ impl Core {
         ))
     }
 
-    /// A Channels post's video, resolved fresh for this transfer.
+    /// A Channels post's video, resolved fresh and streamed directly to a private
+    /// file in O(1) RAM through the shared Channels streamer.
     pub(super) fn download_channels_video(
         &self,
         job: DownloadJob<'_>,
@@ -347,12 +348,12 @@ impl Core {
             account,
             id,
             asset_id,
-            progress,
             ..
         } = job;
         let post = wechat_protocol::ChannelsPost { object_id, nonce };
         let mut state = self.account_state(account)?;
         let upstream = self.account_upstream(account)?;
+        let http = crate::upstream::public_media_http(&*self.upstream)?;
         let fence = permit
             .as_ref()
             .map(|_| self.media_authorization_fence(account))
@@ -364,13 +365,24 @@ impl Core {
                 None => self
                     .authorize_media_record(account, &self.store.media_asset(account, asset_id)?),
             };
-            upstream.fetch_channels_video(
-                &mut state,
-                &post,
-                wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES,
-                &mut checkpoint,
-                progress,
-            )
+            let media = upstream.resolve_channels_media(&mut state, &post, &mut checkpoint)?;
+            let mut facts = None;
+            let file = PlainFile::write_with("wechat-channels-download-", |output| {
+                facts = Some(crate::async_bridge::block_on(
+                    crate::channels_stream::download_channels_media_to_writer(
+                        &media,
+                        wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES as u64,
+                        &*http,
+                        &|done, total| self.progress_media(account, id, done, total),
+                        output,
+                    ),
+                )?);
+                Ok(())
+            })?;
+            Ok((
+                file,
+                facts.context(wechat_error::codes::CHANNELS_DOWNLOAD_FAILED)?,
+            ))
         });
         if let Some(fence) = &fence {
             let current = self.resume_media_state(account, id, fence)?;
@@ -380,18 +392,15 @@ impl Core {
             }
         }
         self.save_state(account, &state)?;
-        let video = fetched?;
-        let (mime, frames) =
-            validate_asset_bytes(MediaKind::Video, MediaVariant::Normal, &video.bytes).map_err(
-                |_| {
-                    anyhow::Error::new(wechat_protocol::media::ChannelsDownloadFailure {
-                        check: "container",
-                        facts: video.facts.clone(),
-                    })
-                },
-            )?;
+        let (file, facts) = fetched?;
+        let (mime, frames) = validate_asset_file(MediaKind::Video, &file).map_err(|_| {
+            anyhow::Error::new(wechat_protocol::media::ChannelsDownloadFailure {
+                check: "container",
+                facts: facts.clone(),
+            })
+        })?;
         Ok((
-            OwnedPayload::Bytes(video.bytes),
+            OwnedPayload::File(file),
             mime,
             Some(MediaVariant::Normal),
             frames,

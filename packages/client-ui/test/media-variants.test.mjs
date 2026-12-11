@@ -97,6 +97,21 @@ test("a received Channels card plays like a video message, other cards do not", 
   }
 });
 
+test("canStreamVideo allows cached, retryable, and actively downloading videos while excluding thumbnails, terminal states, and non-videos", async () => {
+  const { canStreamVideo } = await import("../src/media-variants.ts");
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "pending", retryable: true }), true);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "pending", retryable: false, jobId: "job_1" }), true);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "pending", retryable: false, jobId: null }), false);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: "normal", state: "available", retryable: false }), true);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "failed", retryable: true }), true);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "failed", retryable: false }), false);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "expired", retryable: true }), false);
+  assert.equal(canStreamVideo({ kind: "video", variant: "normal", actualVariant: null, state: "unsupported", retryable: true }), false);
+  assert.equal(canStreamVideo({ kind: "video", variant: "thumbnail", actualVariant: "thumbnail", state: "available", retryable: false }), false);
+  assert.equal(canStreamVideo({ kind: "video", variant: "thumbnail", actualVariant: null, state: "pending", retryable: true }), false);
+  assert.equal(canStreamVideo({ kind: "image", variant: "standard", actualVariant: null, state: "pending", retryable: true }), false);
+});
+
 test("video browsing uses thumbnails while the viewer prefers cached originals or normal playback", async () => {
   const { videoAsset } = await import("../src/media-variants.ts");
   const thumbnail = { id: "thumb", variant: "thumbnail", state: "pending" };

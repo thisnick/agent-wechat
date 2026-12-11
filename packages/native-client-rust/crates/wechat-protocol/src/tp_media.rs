@@ -377,7 +377,7 @@ pub async fn fetch_tp_media_to_async(
     })
 }
 
-fn plaintext_limit(quality: MediaQuality) -> usize {
+pub(super) fn plaintext_limit(quality: MediaQuality) -> usize {
     match quality {
         MediaQuality::LargeFile => MAX_LARGE_FILE_BYTES,
         MediaQuality::Video => MAX_VIDEO_DOWNLOAD_BYTES,
@@ -388,7 +388,7 @@ fn plaintext_limit(quality: MediaQuality) -> usize {
     }
 }
 
-fn parse_content_range(value: &str) -> Result<(usize, usize, usize)> {
+pub(super) fn parse_content_range(value: &str) -> Result<(usize, usize, usize)> {
     let trimmed = value.trim();
     let rest = trimmed
         .as_bytes()

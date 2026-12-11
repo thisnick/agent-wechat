@@ -201,6 +201,7 @@ impl Core {
             cache.clear_account(account);
         }
         self.forget_moments(account);
+        self.forget_channels_sources(account);
         if let Ok(mut reg) = self.message_downloads.lock() {
             reg.clear_account(account);
         }

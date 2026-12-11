@@ -92,7 +92,7 @@ impl Core {
     ) -> Result<AuthorizedPlan> {
         open_asset_plan(&self.vault, account, row)
     }
-    pub(super) fn authorize_media_record(
+    pub(crate) fn authorize_media_record(
         &self,
         account: &str,
         row: &MediaAssetRecord,

@@ -611,25 +611,32 @@ impl crate::upstream::Upstream for BoundUpstream {
         }
         self.client.export_account_state()
     }
-    fn media_transport_route(
+    fn resolve_cdn_config(
         &self,
         state: &mut AccountState,
         route: Option<wechat_protocol::media::LargeCdnRoute>,
-    ) -> Result<Box<dyn crate::upstream::media::MediaTransport>> {
+    ) -> Result<wechat_protocol::media::CdnConfig> {
         let load = |state: &mut AccountState| {
             mirror(&self.client, state, async |request| match route {
                 Some(route) => request.large_cdn_config(route).await,
                 None => request.cdn_config().await,
             })
         };
-        let mut configuration = match load(state) {
-            Ok(value) => value,
+        match load(state) {
+            Ok(value) => Ok(value),
             Err(error) if crate::media::is_media_auth_rejected(&error) => {
                 *state = self.renew_session(state, "agent-wechat media")?;
-                load(state)?
+                load(state)
             }
-            Err(error) => return Err(error),
-        };
+            Err(error) => Err(error),
+        }
+    }
+    fn media_transport_route(
+        &self,
+        state: &mut AccountState,
+        route: Option<wechat_protocol::media::LargeCdnRoute>,
+    ) -> Result<Box<dyn crate::upstream::media::MediaTransport>> {
+        let mut configuration = self.resolve_cdn_config(state, route)?;
         let transport = crate::upstream::media::NativeMediaTransport::new(
             configuration.clone(),
             &self.transport,
@@ -680,22 +687,6 @@ impl crate::upstream::Upstream for BoundUpstream {
         drop((ticket, page));
         checkpoint()?;
         Ok(media)
-    }
-    fn fetch_channels_video(
-        &self,
-        state: &mut AccountState,
-        post: &wechat_protocol::ChannelsPost,
-        max_bytes: usize,
-        checkpoint: &mut dyn FnMut() -> Result<()>,
-        progress: crate::upstream::media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
-        let media = self.resolve_channels_media(state, post, checkpoint)?;
-        block_on(wechat_protocol::media::fetch_channels_video_async(
-            &media,
-            max_bytes,
-            &*self.public_http,
-            progress,
-        ))
     }
     fn submit_media(
         &self,

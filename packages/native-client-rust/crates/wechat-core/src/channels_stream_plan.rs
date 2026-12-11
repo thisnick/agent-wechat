@@ -1,14 +1,17 @@
-//! Pure range planning and streaming sinks for Moments and Favorites Channels videos.
+//! Pure range planning, prefix probing, and streaming sinks for WeChat Channels videos
+//! shared across Chat messages, Moments posts, and Favorites.
 use super::CachedChannelsSource;
 use crate::moments_media::{
     etag_matches, parse_byte_range_u64, parse_open_byte_range_u64, MomentMediaRangeRequest,
 };
 use anyhow::{bail, Result};
+use std::io::Write;
 use std::sync::Arc;
 use wechat_error::codes;
 use wechat_media::channels::CHANNELS_PREFIX_BYTES;
 use wechat_protocol::media::{
-    stream_channels_video_range_async, ChannelsRangeHead, ChannelsRangeSink,
+    channels_box_type, stream_channels_video_range_async, ChannelsDownloadFacts, ChannelsRangeHead,
+    ChannelsRangeSink,
 };
 use wechat_protocol::transport::{HttpTransport, TransportFuture};
 use wechat_protocol::CdnHttpStatus;
@@ -73,6 +76,86 @@ impl ChannelsRangeSink for PrefixProbeSink {
         }
         Box::pin(std::future::ready(Ok(())))
     }
+}
+
+/// Sink that streams a complete decoded Channels video directly into a writer in O(1) RAM
+/// while enforcing a size cap and reporting download progress.
+struct WriterDownloadSink<'w, 'p> {
+    output: &'w mut (dyn Write + Send),
+    progress: &'p (dyn Fn(u64, Option<u64>) -> Result<()> + Sync),
+    max_bytes: u64,
+    content_length: Option<u64>,
+    content_type: Option<String>,
+    received: u64,
+    decoded_head: Vec<u8>,
+}
+
+impl ChannelsRangeSink for WriterDownloadSink<'_, '_> {
+    fn head<'a>(&'a mut self, head: ChannelsRangeHead) -> TransportFuture<'a, Result<()>> {
+        if let Some(len) = head.content_length {
+            if len > self.max_bytes {
+                return Box::pin(std::future::ready(Err(anyhow::anyhow!(
+                    codes::CHANNELS_MEDIA_TOO_LARGE
+                ))));
+            }
+        }
+        self.content_length = head.content_length;
+        self.content_type = Some(head.content_type);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn chunk<'a>(&'a mut self, bytes: Vec<u8>) -> TransportFuture<'a, Result<()>> {
+        let next = self.received.saturating_add(bytes.len() as u64);
+        if next > self.max_bytes {
+            return Box::pin(std::future::ready(Err(anyhow::anyhow!(
+                codes::CHANNELS_MEDIA_TOO_LARGE
+            ))));
+        }
+        if self.decoded_head.len() < 16 {
+            let need = 16 - self.decoded_head.len();
+            self.decoded_head
+                .extend_from_slice(&bytes[..bytes.len().min(need)]);
+        }
+        if let Err(error) = self.output.write_all(&bytes) {
+            return Box::pin(std::future::ready(Err(error.into())));
+        }
+        self.received = next;
+        let result = (self.progress)(self.received, self.content_length);
+        Box::pin(std::future::ready(result))
+    }
+}
+
+/// Stream a complete resolved Channels video through `stream_channels_video_range_async`
+/// directly into `output` in O(1) RAM, enforcing `max_bytes` and reporting `progress`.
+pub(crate) async fn download_channels_media_to_writer(
+    media: &wechat_protocol::ChannelsMedia,
+    max_bytes: u64,
+    http: &dyn HttpTransport,
+    progress: &(dyn Fn(u64, Option<u64>) -> Result<()> + Sync),
+    output: &mut (dyn Write + Send),
+) -> Result<ChannelsDownloadFacts> {
+    let mut sink = WriterDownloadSink {
+        output,
+        progress,
+        max_bytes,
+        content_length: None,
+        content_type: None,
+        received: 0,
+        decoded_head: Vec::new(),
+    };
+    stream_channels_video_range_async(media, None, http, &mut sink).await?;
+    if sink.received == 0 {
+        bail!(codes::CHANNELS_DOWNLOAD_FAILED);
+    }
+    Ok(ChannelsDownloadFacts {
+        advertised_bytes: media.file_size,
+        advertised_cdn_bytes: media.cdn_file_size,
+        content_length: sink.content_length,
+        received_bytes: sink.received,
+        content_type: sink.content_type,
+        encoded_box: None,
+        decoded_box: channels_box_type(&sink.decoded_head),
+    })
 }
 
 #[derive(Default)]

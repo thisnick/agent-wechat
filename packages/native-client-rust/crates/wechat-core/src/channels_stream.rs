@@ -1,23 +1,30 @@
-//! Range-capable streaming and short-lived in-memory source cache for Moments
-//! Channels videos (`ContentObject` types 28 and 36).
-#[path = "moments_channels_plan.rs"]
+//! Source-neutral HTTP Range streaming and ephemeral in-memory source cache for
+//! WeChat Channels videos across Chat messages, Moments posts, and Favorites.
+//!
+//! Playback sources (signed CDN URL, probed total size, and decoded 128 KiB prefix)
+//! are kept strictly in RAM, bounded to at most 16 entries per account with a
+//! 5-minute TTL, and cleared on logout, disconnect, stop, profile rebind, or removal.
+//! No streamed Channels bytes are persisted to the official profile or sidecar store.
+#[path = "channels_stream_plan.rs"]
 mod plan;
 
+pub(crate) use self::plan::download_channels_media_to_writer;
 use self::plan::{
     channels_etag, is_retryable_cached_source_error, open_channels_upstream_stream,
     plan_channels_stream, probe_channels_prefix, resolve_final_range, PlannedChannelsStream,
 };
-use super::map_channels_common_error;
 use crate::account_network::AccountNetworkPermit;
+use crate::moments_media::channels::map_channels_common_error;
 use crate::moments_media::{MomentMediaRangeRequest, MomentMediaStream, MomentStreamBody};
 use crate::runtime::SessionFence;
 use crate::Core;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wechat_error::codes;
-use wechat_profile::MomentChannelsVideo;
 use wechat_protocol::transport::HttpTransport;
+use wechat_protocol::ChannelsPost;
 
 /// How long a resolved Channels playback source stays in memory before a fresh
 /// MMTLS detail lookup is required.
@@ -27,7 +34,7 @@ const MAX_CACHED_CHANNELS_SOURCES: usize = 16;
 
 /// Resolved Channels playback source held strictly in memory for Range streaming.
 /// Never persisted to disk and never logged. Cleared when the account signs out,
-/// disconnects, stops, or is removed.
+/// disconnects, stops, rebinds, or is removed.
 #[derive(Clone)]
 pub(crate) struct CachedChannelsSource {
     pub(crate) fence: SessionFence,
@@ -39,55 +46,116 @@ pub(crate) struct CachedChannelsSource {
     pub(crate) last_used_at: Instant,
 }
 
+/// Per-account ephemeral cache of resolved video playback sources (Channels and
+/// regular CDN/Moments videos) kept strictly in memory for Range streaming.
+#[derive(Default)]
+pub(crate) struct ChannelsSourceCache {
+    accounts: BTreeMap<String, BTreeMap<u64, CachedChannelsSource>>,
+    pub(crate) regular: BTreeMap<
+        String,
+        BTreeMap<crate::video_stream::RegularVideoKey, crate::video_stream::CachedRegularVideo>,
+    >,
+}
+
+impl ChannelsSourceCache {
+    pub(crate) fn clear_account(&mut self, account: &str) {
+        self.accounts.remove(account);
+        self.regular.remove(account);
+    }
+
+    pub(crate) fn clear_all(&mut self) {
+        self.accounts.clear();
+        self.regular.clear();
+    }
+}
+
 enum AttemptOutcome {
     Done(MomentMediaStream),
     RetryFresh,
 }
 
 impl Core {
+    fn check_channels_upstream(&self) -> Result<()> {
+        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
+            ensure!(
+                self.upstream.answers_moments(),
+                codes::UNSUPPORTED_SIMULATOR_OPERATION
+            );
+        } else {
+            crate::upstream::require_native(self.upstream.kind())?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn forget_channels_sources(&self, account: &str) {
+        if let Ok(mut cache) = self.channels_sources.lock() {
+            cache.clear_account(account);
+        }
+    }
+
+    pub(crate) fn clear_all_video_caches(&self) {
+        if let Ok(mut cache) = self.channels_sources.lock() {
+            cache.clear_all();
+        }
+    }
+
+    fn with_channels_account<R>(
+        &self,
+        account: &str,
+        f: impl FnOnce(&mut BTreeMap<u64, CachedChannelsSource>) -> R,
+    ) -> Option<R> {
+        self.channels_sources
+            .lock()
+            .ok()
+            .map(|mut cache| f(cache.accounts.entry(account.to_owned()).or_default()))
+    }
+
     fn cached_channels_source(
         &self,
         account: &str,
-        post_id: u64,
+        object_id: u64,
         fence: &SessionFence,
     ) -> Option<CachedChannelsSource> {
         let now = Instant::now();
-        self.with_moments_account(account, |memory| {
-            memory.channels_sources.retain(|_, item| {
+        self.with_channels_account(account, |sources| {
+            sources.retain(|_, item| {
                 now.saturating_duration_since(item.resolved_at) < CHANNELS_SOURCE_TTL
             });
-            let matching = memory
-                .channels_sources
-                .get(&post_id)
+            let matching = sources
+                .get(&object_id)
                 .is_some_and(|item| item.fence == *fence);
             if !matching {
-                memory.channels_sources.remove(&post_id);
+                sources.remove(&object_id);
                 return None;
             }
-            let entry = memory.channels_sources.get_mut(&post_id)?;
+            let entry = sources.get_mut(&object_id)?;
             entry.last_used_at = now;
             Some(entry.clone())
         })
         .flatten()
     }
 
-    fn remember_channels_source(&self, account: &str, post_id: u64, source: CachedChannelsSource) {
+    fn remember_channels_source(
+        &self,
+        account: &str,
+        object_id: u64,
+        source: CachedChannelsSource,
+    ) {
         let now = Instant::now();
-        self.with_moments_account(account, |memory| {
-            memory.channels_sources.retain(|_, item| {
+        self.with_channels_account(account, |sources| {
+            sources.retain(|_, item| {
                 now.saturating_duration_since(item.resolved_at) < CHANNELS_SOURCE_TTL
             });
-            memory.channels_sources.insert(post_id, source);
-            while memory.channels_sources.len() > MAX_CACHED_CHANNELS_SOURCES {
-                let oldest = memory
-                    .channels_sources
+            sources.insert(object_id, source);
+            while sources.len() > MAX_CACHED_CHANNELS_SOURCES {
+                let oldest = sources
                     .iter()
                     .min_by_key(|(_, item)| item.last_used_at)
                     .map(|(key, _)| *key);
                 let Some(oldest) = oldest else {
                     break;
                 };
-                memory.channels_sources.remove(&oldest);
+                sources.remove(&oldest);
             }
         });
     }
@@ -95,14 +163,14 @@ impl Core {
     fn update_channels_source_meta(
         &self,
         account: &str,
-        post_id: u64,
+        object_id: u64,
         fence: &SessionFence,
         total_bytes: Option<u64>,
         content_type: &str,
     ) {
         let now = Instant::now();
-        self.with_moments_account(account, |memory| {
-            if let Some(entry) = memory.channels_sources.get_mut(&post_id) {
+        self.with_channels_account(account, |sources| {
+            if let Some(entry) = sources.get_mut(&object_id) {
                 if entry.fence == *fence {
                     if entry.total_bytes.is_none() {
                         if let Some(total) = total_bytes.filter(|&n| n > 0) {
@@ -118,14 +186,14 @@ impl Core {
         });
     }
 
-    fn forget_channels_source(&self, account: &str, post_id: u64) {
-        self.with_moments_account(account, |memory| {
-            memory.channels_sources.remove(&post_id);
+    fn forget_channels_source(&self, account: &str, object_id: u64) {
+        self.with_channels_account(account, |sources| {
+            sources.remove(&object_id);
         });
     }
 
-    /// Streaming variant of [`Self::moment_channels_media`] supporting HTTP byte
-    /// ranges and videos larger than `MAX_CHANNELS_VIDEO_BYTES`.
+    /// Moment adapter: read or stream the cover image (`thumb == true`) or video
+    /// (`thumb == false`) of a Moments Channels post (`ContentObject` types 28 and 36).
     pub(crate) async fn moment_channels_media_stream(
         self: &Arc<Self>,
         account: &str,
@@ -143,13 +211,15 @@ impl Core {
         let Some(video) = channels.video else {
             bail!(codes::MOMENT_MEDIA_FULL_NOT_OFFERED);
         };
-        self.moment_channels_video_stream(account, video, range)
-            .await
+        let post = ChannelsPost {
+            object_id: video.object_id,
+            nonce: video.object_nonce_id,
+        };
+        self.channels_video_stream(account, post, range).await
     }
 
-    /// Read or stream the cover image (`thumb == true`) or single video
-    /// (`thumb == false`) of a stored Channels favorite, with HTTP byte-range
-    /// support.
+    /// Favorite adapter: read or stream the cover image (`thumb == true`) or video
+    /// (`thumb == false`) of a stored Channels favorite.
     pub async fn favorite_channels_media_stream(
         self: &Arc<Self>,
         account: &str,
@@ -183,71 +253,94 @@ impl Core {
         let Some(video) = channels.video else {
             bail!(codes::MOMENT_MEDIA_FULL_NOT_OFFERED);
         };
-        self.moment_channels_video_stream(account, video, range)
-            .await
+        let post = ChannelsPost {
+            object_id: video.object_id,
+            nonce: video.object_nonce_id,
+        };
+        self.channels_video_stream(account, post, range).await
     }
 
-    async fn resolve_channels_source(
+    pub(crate) async fn resolve_channels_media_locked(
         self: &Arc<Self>,
         account: &str,
         fence: &SessionFence,
-        video: &MomentChannelsVideo,
-        http: &dyn HttpTransport,
-    ) -> Result<CachedChannelsSource> {
-        let post = wechat_protocol::ChannelsPost {
-            object_id: video.object_id,
-            nonce: video.object_nonce_id.clone(),
-        };
+        post: &ChannelsPost,
+    ) -> Result<(wechat_protocol::ChannelsMedia, SessionFence)> {
         // Hold `lock_account` strictly for MMTLS resolution & state persistence;
         // it is dropped before any Channels CDN HTTP streaming starts.
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let a = account.to_owned();
         let fence_owned = fence.clone();
+        let post_owned = post.clone();
         let runtime = tokio::runtime::Handle::current();
-        let media =
-            tokio::task::spawn_blocking(move || -> Result<wechat_protocol::ChannelsMedia> {
+        tokio::task::spawn_blocking(
+            move || -> Result<(wechat_protocol::ChannelsMedia, SessionFence)> {
                 let mut permit = AccountNetworkPermit {
                     guard: Some(guard),
                     runtime,
                 };
                 let mut state = core.session_state(&a, &fence_owned)?;
+                let expected = core
+                    .store
+                    .runtime(&a, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?;
+                let desired = core.store.runtime(&a, "desired")?;
                 let upstream = core.account_upstream(&a)?;
                 let before = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
                 let resolved = permit.transfer(&core, &a, || {
-                    let mut checkpoint = || core.session_state(&a, &fence_owned).map(|_| ());
-                    upstream.resolve_channels_media(&mut state, &post, &mut checkpoint)
+                    let mut checkpoint = || {
+                        ensure!(
+                            core.store.runtime(&a, "logout-epoch")? == fence_owned.logout_epoch
+                                && core.store.runtime(&a, "logged-out")?.is_none(),
+                            codes::SESSION_SUPERSEDED
+                        );
+                        let _ = core.account_state(&a)?;
+                        Ok(())
+                    };
+                    upstream.resolve_channels_media(&mut state, &post_owned, &mut checkpoint)
                 });
-                let current = core.session_state(&a, &fence_owned)?;
-                let current_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&current)?);
-                let renewed = crate::runtime::authorization(&state).ok()
-                    != crate::runtime::authorization(&current).ok();
-                if !renewed && current_bytes.as_slice() != before.as_slice() {
-                    state = current;
-                }
-                let final_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
-                if final_bytes.as_slice() != current_bytes.as_slice() {
-                    core.save_state(&a, &state)?;
-                }
+                let effective_fence = core.reconcile_stream_resolve_state(
+                    &a,
+                    &fence_owned,
+                    &expected,
+                    desired.as_deref(),
+                    before.as_slice(),
+                    &mut state,
+                )?;
                 drop(permit);
-                resolved.map_err(map_channels_common_error)
-            })
-            .await
-            .context("account worker stopped")??;
+                let media = resolved.map_err(map_channels_common_error)?;
+                Ok((media, effective_fence))
+            },
+        )
+        .await
+        .context("account worker stopped")?
+    }
+
+    async fn resolve_channels_source(
+        self: &Arc<Self>,
+        account: &str,
+        fence: &SessionFence,
+        post: &ChannelsPost,
+        http: &dyn HttpTransport,
+    ) -> Result<CachedChannelsSource> {
+        let (media, effective_fence) = self
+            .resolve_channels_media_locked(account, fence, post)
+            .await?;
         let probed = probe_channels_prefix(&media, http)
             .await
             .map_err(map_channels_common_error)?;
         // Re-verify the session fence after the unlocked CDN probe so a logout
         // or account stop during the probe never repopulates ephemeral caches.
         let a = account.to_owned();
-        let fence_check = fence.clone();
+        let fence_check = effective_fence.clone();
         self.read(account, move |core| {
             core.session_state(&a, &fence_check).map(|_| ())
         })
         .await?;
         let now = Instant::now();
         let source = CachedChannelsSource {
-            fence: fence.clone(),
+            fence: effective_fence,
             media: Arc::new(media),
             total_bytes: probed.total_bytes,
             content_type: probed.content_type,
@@ -255,30 +348,34 @@ impl Core {
             resolved_at: now,
             last_used_at: now,
         };
-        self.remember_channels_source(account, video.object_id, source.clone());
+        self.remember_channels_source(account, post.object_id, source.clone());
         Ok(source)
     }
 
-    async fn moment_channels_video_stream(
+    /// Stream any Channels video (`Chat`, `Moments`, or `Favorites`) with HTTP
+    /// byte-range support, consistent `HEAD`/`GET` metadata, and no full-file size cap.
+    pub(crate) async fn channels_video_stream(
         self: &Arc<Self>,
         account: &str,
-        video: MomentChannelsVideo,
+        post: ChannelsPost,
         request: MomentMediaRangeRequest,
     ) -> Result<MomentMediaStream> {
-        self.check_moments_upstream()?;
+        self.check_channels_upstream()?;
         if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
-            let bytes = self.moment_channels_video(account, video).await?;
+            let bytes = self
+                .simulator_channels_video(account, post.object_id)
+                .await?;
             return Ok(MomentMediaStream::Bytes(bytes));
         }
         let http = crate::upstream::public_media_http(&*self.upstream)?;
-        self.session_request(account, "moments", |fence| async move {
-            let mut cached = self.cached_channels_source(account, video.object_id, &fence);
+        self.session_request(account, "channels", |fence| async move {
+            let mut cached = self.cached_channels_source(account, post.object_id, &fence);
             let mut can_retry = cached.is_some();
             for _ in 0..2 {
                 let source = match cached.take() {
                     Some(source) => source,
                     None => {
-                        self.resolve_channels_source(account, &fence, &video, &*http)
+                        self.resolve_channels_source(account, &fence, &post, &*http)
                             .await?
                     }
                 };
@@ -286,7 +383,7 @@ impl Core {
                     .try_open_channels_stream(
                         account,
                         &fence,
-                        video.object_id,
+                        post.object_id,
                         source,
                         &http,
                         &request,
@@ -296,7 +393,7 @@ impl Core {
                 {
                     AttemptOutcome::Done(stream) => return Ok(stream),
                     AttemptOutcome::RetryFresh => {
-                        self.forget_channels_source(account, video.object_id);
+                        self.forget_channels_source(account, post.object_id);
                         can_retry = false;
                     }
                 }
