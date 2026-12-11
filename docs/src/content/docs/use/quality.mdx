@@ -16,7 +16,7 @@ Images send at **standard** quality by default, and videos at **normal** quality
 | Video, `normal` (default) | Prepared playback copy and thumbnail |
 | Video, `original` | Playback copy and thumbnail, plus the unchanged original |
 
-**Images:** `original` keeps JPEG source bytes. PNG, GIF and WebP sources become full-resolution JPEGs. Generated standard and thumbnail copies start at 640 and 160 pixels on the longest edge, and are reduced until each fits the size WeChat accepts. Small images are never enlarged. Image sources can be up to 26,214,383 bytes; JPEGs up to 64 million pixels and 8,192 pixels per edge, other formats up to 16,777,216 pixels. For larger images or unchanged non-JPEG bytes, send a file attachment.
+**Images:** `original` keeps JPEG source bytes. PNG, GIF and WebP sources become full-resolution JPEGs. Generated standard and thumbnail copies start at 640 and 160 pixels on the longest edge, and are reduced until each fits the size WeChat accepts. Small images are never enlarged. Image sources can be up to 26,214,383 bytes and 32,768 pixels per edge; JPEGs up to 64 million pixels, other formats up to 16,777,216 pixels. For larger images or unchanged non-JPEG bytes, send a file attachment.
 
 **Videos:** MOV, MP4, 3GP, 3G2 and MJ2 files up to 512 MiB are accepted. The playback copy uses H.264 at up to 720 pixels and 30 frames per second. Videos are never shortened. Playback copies must fit in 25 MiB, which allows video with audio up to about 29 minutes. Preparation times out after five minutes.
 

@@ -40,6 +40,11 @@ mod discovery;
 use discovery::discover;
 #[path = "media_download.rs"]
 mod download;
+#[path = "media_image.rs"]
+pub(crate) mod images;
+#[cfg(test)]
+use images::{decode_send_image, image_decode_error};
+pub(crate) use images::{fit_jpeg, image_variants};
 #[path = "media_identity.rs"]
 mod identity;
 #[path = "media_listing.rs"]
@@ -2887,178 +2892,6 @@ impl Core {
 pub(crate) fn hex_string(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-pub(crate) fn image_variants(
-    bytes: &[u8],
-    standard: Option<Vec<u8>>,
-    thumbnail: Option<Vec<u8>>,
-    sizing: ImageVariantSizing,
-    quality: ImageSendQuality,
-) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let decoded = decode_send_image(bytes)?;
-    let (original, original_image) = match quality {
-        ImageSendQuality::Original => {
-            let original = original_image_variant(bytes, &decoded)?;
-            // The previews come from the decoded source, which a large photo has
-            // already reduced, and are drawn upright because the unchanged
-            // original keeps its EXIF orientation.
-            let mut upright = decoded;
-            upright.apply_orientation(source_orientation(bytes));
-            (original, upright)
-        }
-        ImageSendQuality::Standard => {
-            let original = if bytes.len() <= 65520
-                && image::guess_format(bytes)? == image::ImageFormat::Jpeg
-                && wechat_protocol::media::inspect_image(bytes).is_ok()
-            {
-                bytes.to_vec()
-            } else {
-                fit_jpeg(&decoded, 1280, 65520, sizing)?
-            };
-            let original_image = image::load_from_memory(&original)?;
-            (original, original_image)
-        }
-    };
-    let supplied_jpeg = |raw: Vec<u8>| -> Result<Vec<u8>> {
-        ensure!(
-            raw.len() <= 65520 && image::guess_format(&raw)? == image::ImageFormat::Jpeg,
-            codes::UNSUPPORTED_IMAGE_VARIANT
-        );
-        wechat_protocol::media::inspect_image(&raw)?;
-        Ok(raw)
-    };
-    let standard = match standard {
-        Some(s) => supplied_jpeg(s)?,
-        None => fit_jpeg(&original_image, 640, 65520, sizing)?,
-    };
-    let standard_image = image::load_from_memory(&standard)?;
-    let thumbnail = match thumbnail {
-        Some(s) => supplied_jpeg(s)?,
-        None => fit_jpeg(&standard_image, 160, 65520, sizing)?,
-    };
-    Ok((original, standard, thumbnail))
-}
-
-/// The original copy of an `original` image send. A JPEG source is sent
-/// unchanged, whatever its resolution. Another format has no JPEG to keep, so
-/// it is converted once at its full resolution.
-fn original_image_variant(bytes: &[u8], decoded: &image::DynamicImage) -> Result<Vec<u8>> {
-    if image::guess_format(bytes)? == image::ImageFormat::Jpeg {
-        return Ok(bytes.to_vec());
-    }
-    let pixels = decoded.to_rgb8();
-    for quality in [95, 90, 85, 75] {
-        let mut out = vec![];
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
-            .encode_image(&pixels)?;
-        if out.len() <= wechat_protocol::media::MAX_NATIVE_UPLOAD_BYTES {
-            return Ok(out);
-        }
-    }
-    bail!(codes::UNSUPPORTED_IMAGE_SIZE)
-}
-/// EXIF orientation of the source, or upright when it records none.
-fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
-    use image::ImageDecoder;
-    image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|reader| reader.into_decoder().ok())
-        .and_then(|mut decoder| decoder.orientation().ok())
-        .unwrap_or(image::metadata::Orientation::NoTransforms)
-}
-fn image_decode_error(error: image::ImageError) -> anyhow::Error {
-    anyhow::anyhow!(match error {
-        image::ImageError::Limits(_) => "image_decode_limit",
-        image::ImageError::Unsupported(_) => "unsupported_media",
-        _ => "image_decode_failed",
-    })
-}
-
-fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= MAX_ORDINARY_SOURCE_BYTES,
-        codes::SOURCE_SIZE_LIMIT
-    );
-    let format = image::guess_format(bytes).map_err(image_decode_error)?;
-    let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
-        .into_dimensions()
-        .map_err(image_decode_error)?;
-    let pixels = u64::from(width) * u64::from(height);
-    ensure!(
-        width > 0 && height > 0 && width <= 8192 && height <= 8192,
-        codes::IMAGE_DECODE_LIMIT
-    );
-    if format == image::ImageFormat::Jpeg && pixels > 16_777_216 {
-        // Bound source/coefficient work separately from the reduced pixel buffer.
-        // JPEG IDCT scaling avoids allocating a full 50 MP RGB image just to
-        // resize it to the existing 1280-pixel send representation.
-        ensure!(pixels <= 64_000_000, codes::IMAGE_DECODE_LIMIT);
-        return decode_large_send_jpeg(bytes);
-    }
-    ensure!(pixels <= 16_777_216, codes::IMAGE_DECODE_LIMIT);
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode().map_err(image_decode_error)
-}
-
-fn decode_large_send_jpeg(bytes: &[u8]) -> Result<image::DynamicImage> {
-    use jpeg_decoder::PixelFormat;
-
-    let failure = |_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED);
-    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_max_decoding_buffer_size(128 * 1024 * 1024);
-    decoder.read_info().map_err(failure)?;
-    let info = decoder.info().context(codes::IMAGE_DECODE_FAILED)?;
-    ensure!(
-        matches!(info.pixel_format, PixelFormat::L8 | PixelFormat::RGB24),
-        codes::UNSUPPORTED_MEDIA
-    );
-    let (width, height) = decoder.scale(1280, 1280).map_err(failure)?;
-    let (width, height) = (u32::from(width), u32::from(height));
-    ensure!(
-        u64::from(width) * u64::from(height) <= 16_777_216,
-        codes::IMAGE_DECODE_LIMIT
-    );
-    let pixels = decoder.decode().map_err(failure)?;
-    match info.pixel_format {
-        PixelFormat::L8 => {
-            image::GrayImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageLuma8)
-        }
-        PixelFormat::RGB24 => {
-            image::RgbImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageRgb8)
-        }
-        _ => unreachable!(),
-    }
-    .context(codes::IMAGE_DECODE_FAILED)
-}
-pub(crate) fn fit_jpeg(
-    image: &image::DynamicImage,
-    max_edge: u32,
-    max_bytes: usize,
-    sizing: ImageVariantSizing,
-) -> Result<Vec<u8>> {
-    let input_edge = match sizing {
-        ImageVariantSizing::Legacy => u32::MAX,
-        ImageVariantSizing::DownscaleOnly => image.width().max(image.height()),
-    };
-    for edge in [max_edge, max_edge / 2, max_edge / 4, max_edge / 8] {
-        let edge = edge.max(1).min(input_edge);
-        let resized = image.thumbnail(edge, edge).to_rgb8();
-        for quality in [85, 70, 55, 40] {
-            let mut bytes = vec![];
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
-                .encode_image(&resized)?;
-            if bytes.len() <= max_bytes {
-                return Ok(bytes);
-            }
-        }
-    }
-    bail!(codes::UNSUPPORTED_IMAGE_SIZE)
-}
 fn run_ffmpeg(
     input: &[u8],
     output: &str,
@@ -5694,7 +5527,7 @@ mod tests {
         )
         .unwrap();
         let marker = source.windows(2).position(|b| b == [0xff, 0xc0]).unwrap();
-        for (width, height) in [(8192u16, 8192u16), (8193, 100)] {
+        for (width, height) in [(8192u16, 8192u16), (32_769, 100)] {
             let mut oversized = source.clone();
             oversized[marker + 5..marker + 7].copy_from_slice(&height.to_be_bytes());
             oversized[marker + 7..marker + 9].copy_from_slice(&width.to_be_bytes());
