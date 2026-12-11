@@ -408,6 +408,7 @@ impl HttpTransport for MultiCarrierHttp {
 struct MultiCarrierUpstream {
     http: Arc<MultiCarrierHttp>,
     cdn_config_calls: AtomicUsize,
+    fail_channels_unavailable: AtomicBool,
 }
 
 impl crate::upstream::Upstream for MultiCarrierUpstream {
@@ -464,6 +465,9 @@ impl crate::upstream::Upstream for MultiCarrierUpstream {
         checkpoint: &mut dyn FnMut() -> Result<()>,
     ) -> Result<ChannelsMedia> {
         checkpoint()?;
+        if self.fail_channels_unavailable.load(Ordering::SeqCst) {
+            anyhow::bail!(codes::CHANNELS_POST_UNAVAILABLE);
+        }
         Ok(ChannelsMedia::for_tests(
             "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=chat-ch",
             "&token=t1",
@@ -503,6 +507,7 @@ fn setup_core() -> VideoStreamHarness {
     let upstream = Arc::new(MultiCarrierUpstream {
         http: http.clone(),
         cdn_config_calls: AtomicUsize::new(0),
+        fail_channels_unavailable: AtomicBool::new(false),
     });
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1144,4 +1149,102 @@ async fn moments_regular_video_streams_with_isaac_prefix_and_falls_back_on_range
         MomentMediaStream::Bytes(bytes) => assert_eq!(bytes.bytes, sns_plain),
         _ => panic!("expected complete Bytes fallback on Moments RangeUnsupported"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fallback_download_exits_promptly_on_unsupported_job_and_chat_channels_uses_media_errors() {
+    let VideoStreamHarness {
+        _tmp,
+        core,
+        upstream,
+        location,
+        keys,
+        aes_plain: plain,
+        ..
+    } = setup_core();
+
+    // 1. A fallback download job that finishes in state "unsupported" must return
+    //    UNSUPPORTED_MEDIA_TRANSPORT promptly instead of polling forever.
+    let msg_id = project_message(
+        &location,
+        &keys,
+        "7015",
+        43,
+        &format!(
+            "<msg><videomsg cdnvideourl=\"chat-vid-unsup\" aeskey=\"{NIST_AES128_KEY_HEX}\" length=\"{}\"/></msg>",
+            plain.len()
+        ),
+    );
+    let assets = core.media("one").assets(vec![msg_id]).await.unwrap();
+    let asset_id = assets[0]
+        .1
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|a| a.kind == crate::MediaKind::Video && a.variant != crate::MediaVariant::Thumbnail)
+        .unwrap()
+        .id
+        .clone();
+    let (mut job_row, _) = core
+        .store
+        .create_media_job(
+            "one",
+            "job_unsup_1",
+            &format!("download:{asset_id}"),
+            &crate::media::digest(asset_id.as_bytes()),
+            "download",
+            &serde_json::json!({"assetId": asset_id}),
+            b"",
+        )
+        .unwrap();
+    job_row.state = "unsupported".into();
+    job_row.error_code = Some("unsupported_media_transport".into());
+    core.store.save_media_job("one", &job_row).unwrap();
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(2),
+        core.fallback_download_asset_to_cache("one", &asset_id),
+    )
+    .await
+    .expect("unsupported fallback job must not hang")
+    .unwrap_err();
+    assert!(codes::UNSUPPORTED_MEDIA_TRANSPORT.is(&err), "got {err:#}");
+
+    // 2. Chat Channels errors on /media/{id}/content map to the media error family,
+    //    never leaking moment_media_* or moments_media_* codes.
+    let ch_msg = project_message(
+        &location,
+        &keys,
+        "7016",
+        (51i64 << 32) | 49,
+        concat!(
+            "<msg><appmsg><type>51</type><title>Gone</title><finderFeed>",
+            "<objectId>9000000000000000999</objectId>",
+            "<objectNonceId>5555555555_0_38_12_4</objectNonceId>",
+            "<feedType>4</feedType><nickname>Studio</nickname><desc>Gone</desc>",
+            "<mediaCount>1</mediaCount><mediaList><media><mediaType>4</mediaType>",
+            "<videoPlayDuration>60</videoPlayDuration></media></mediaList>",
+            "</finderFeed></appmsg></msg>",
+        ),
+    );
+    let ch_assets = core.media("one").assets(vec![ch_msg]).await.unwrap();
+    let ch_video_id = ch_assets[0]
+        .1
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|a| a.kind == crate::MediaKind::Video && a.variant != crate::MediaVariant::Thumbnail)
+        .unwrap()
+        .id
+        .clone();
+    upstream
+        .fail_channels_unavailable
+        .store(true, Ordering::SeqCst);
+    let ch_err = core
+        .try_video_asset_stream("one", &ch_video_id, MomentMediaRangeRequest::default())
+        .await
+        .err()
+        .expect("unavailable chat Channels video must fail");
+    assert!(codes::MEDIA_NOT_AVAILABLE.is(&ch_err), "got {ch_err:#}");
+    assert!(!codes::MOMENT_MEDIA_UNAVAILABLE.is(&ch_err));
 }

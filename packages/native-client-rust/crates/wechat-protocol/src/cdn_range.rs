@@ -375,8 +375,13 @@ pub(super) fn validate_requested_range(
 fn check_meta_consistency(probe: &CdnRangeProbe, meta: &ParsedCdnMeta) -> Result<()> {
     ensure!(
         probe.server_selected == meta.server_selected
-            && probe.substituted_filetype == meta.substituted_filetype
-            && probe.server_md5 == meta.server_md5,
+            && meta
+                .substituted_filetype
+                .is_none_or(|v| probe.substituted_filetype.is_none_or(|p| p == v))
+            && meta
+                .server_md5
+                .as_deref()
+                .is_none_or(|v| probe.server_md5.as_deref().is_none_or(|p| p == v)),
         "CDN representation changed during transfer"
     );
     Ok(())
@@ -481,8 +486,13 @@ impl CdnClient {
                 let meta1 = parse_media_reply_meta(descriptor, &spec, &reply1)?;
                 ensure!(
                     meta1.server_selected == meta.server_selected
-                        && meta1.substituted_filetype == meta.substituted_filetype
-                        && meta1.server_md5 == meta.server_md5,
+                        && meta1
+                            .substituted_filetype
+                            .is_none_or(|v| meta.substituted_filetype.is_none_or(|p| p == v))
+                        && meta1
+                            .server_md5
+                            .as_deref()
+                            .is_none_or(|v| meta.server_md5.as_deref().is_none_or(|p| p == v)),
                     "CDN representation changed during transfer"
                 );
                 let (_, eof_ct) = check_cdn_chunk_bounds(

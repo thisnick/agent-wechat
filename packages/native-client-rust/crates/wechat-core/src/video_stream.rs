@@ -201,6 +201,7 @@ impl Core {
             StreamableVideoAsset::Channels(post) => self
                 .channels_video_stream(account, post, range)
                 .await
+                .map_err(map_chat_channels_error)
                 .map(Some),
             StreamableVideoAsset::Cdn {
                 descriptor,

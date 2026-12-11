@@ -875,7 +875,7 @@ async fn post_cdn_once(
             })?;
     let status = response.status;
     if status != 200 {
-        if status == 400 && !response.body.is_empty() {
+        if status == 400 && path.starts_with("/download") && !response.body.is_empty() {
             if let Ok(fields) = unpack_cdn(&response.body) {
                 if integer(&fields, "retcode")
                     .ok()

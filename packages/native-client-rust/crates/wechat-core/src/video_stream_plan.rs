@@ -394,6 +394,24 @@ pub(crate) fn map_cdn_stream_error(error: anyhow::Error) -> anyhow::Error {
     error
 }
 
+/// Translate Channels streaming errors emitted for `/v1/accounts/{a}/media/{id}/content`
+/// out of the `moments_media_*` error family into the `media_*` / `channels_*` family.
+pub(crate) fn map_chat_channels_error(error: anyhow::Error) -> anyhow::Error {
+    if codes::CHANNELS_UNSUPPORTED_MEDIA.is_in(&error) {
+        return error.context(codes::CHANNELS_UNSUPPORTED_MEDIA);
+    }
+    if codes::MOMENT_MEDIA_UNAVAILABLE.is(&error) {
+        return error.context(codes::MEDIA_NOT_AVAILABLE);
+    }
+    if codes::MOMENTS_MEDIA_INTEGRITY_FAILED.is(&error) {
+        return error.context(codes::MEDIA_INTEGRITY_FAILED);
+    }
+    if codes::MOMENTS_MEDIA_DOWNLOAD_FAILED.is(&error) {
+        return error.context(codes::TRANSPORT_UNAVAILABLE);
+    }
+    error
+}
+
 pub(crate) fn is_stale_cdn_config_error(error: &anyhow::Error) -> bool {
     if let Some(rejected) = ServiceRejected::find(error) {
         if is_favorite_media_expired_code(i64::from(rejected.code)) {
@@ -500,8 +518,10 @@ impl Core {
     }
 
     /// Fallback when a carrier rejects out-of-order ranges: join or start the
-    /// existing O(1)-RAM, MD5-verified full download worker and await its
-    /// completion so this and every subsequent range request serves from disk.
+    /// existing O(1)-RAM, MD5-verified full download worker through the normal
+    /// per-source entry point (`start_favorite_media_transfer` or
+    /// `start_media_transfer_owned`) and await its completion so this and every
+    /// subsequent range request serves from disk.
     pub(crate) async fn fallback_download_asset_to_cache(
         self: &Arc<Self>,
         account: &str,
@@ -522,50 +542,37 @@ impl Core {
                 {
                     return Ok(None);
                 }
-                let mut key = format!("download:{id}");
-                while let Ok(previous) = core.store.media_job_by_key(&a, &key) {
-                    let renewable = match previous.state.as_str() {
-                        "available" => {
-                            asset.state != "available"
-                                || (!core.store.media_asset_cached(&a, &id)?
-                                    && core.store.media_asset_profile_key(&a, &id)?.is_none())
-                        }
-                        "failed" | "cancelled" | "expired" => true,
-                        _ => false,
-                    };
-                    if !renewable {
-                        break;
-                    }
-                    key = format!("download:{id}:after:{}", previous.id);
-                }
-                let job_id = format!("job_{}", uuid::Uuid::new_v4());
-                let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
-                let (row, created) = core.store.create_media_job(
-                    &a,
-                    &job_id,
-                    &key,
-                    &hash,
-                    "download",
-                    &serde_json::json!({"assetId": id, "completedBytes": 0}),
-                    b"",
-                )?;
-                if created {
-                    let mut updated = asset;
-                    updated.state = "pending".into();
-                    updated.reason = None;
-                    updated.retryable = false;
-                    updated.job_id = Some(row.id.clone());
-                    core.store.save_media_asset(
+                let job = match (
+                    asset.favorite_id,
+                    asset.item_id.as_deref(),
+                    asset.message_id.as_deref(),
+                ) {
+                    (Some(favorite_id), Some(data_id), _) => core.start_favorite_media_transfer(
                         &a,
-                        &updated.id,
-                        &serde_json::to_value(&updated)?,
-                        None,
-                    )?;
+                        favorite_id,
+                        data_id,
+                        crate::media_types::FavoriteMediaTransferRequest {
+                            asset_id: Some(id.clone()),
+                            quality: crate::media_types::MediaVariant::Best,
+                        },
+                    )?,
+                    (_, _, Some(message_id)) => {
+                        core.start_media_transfer_owned(
+                            &a,
+                            crate::media_types::MediaTransferRequest {
+                                message_id: message_id.to_owned(),
+                                asset_id: Some(id.clone()),
+                                quality: crate::media_types::MediaVariant::Best,
+                            },
+                        )?
+                        .0
+                    }
+                    _ => bail!(codes::UNSUPPORTED_MEDIA_TRANSPORT),
+                };
+                if job.state == "available" {
+                    return Ok(None);
                 }
-                if row.state == "queued" {
-                    core.spawn_media_worker(&a, &row.id);
-                }
-                Ok(Some(row.id))
+                Ok(Some(job.id))
             })
             .await
             .context("account worker stopped")??
@@ -584,16 +591,22 @@ impl Core {
                 .read(account, move |core| core.store.media_job(&a, &jid))
                 .await?;
             match row.state.as_str() {
+                "queued" | "running" => tokio::time::sleep(Duration::from_millis(25)).await,
                 "available" => return Ok(()),
-                "failed" => {
+                "unsupported" => {
+                    if let Some(code) = row.error_code {
+                        bail!("{code}");
+                    }
+                    bail!(codes::UNSUPPORTED_MEDIA_TRANSPORT);
+                }
+                "expired" => bail!(codes::MEDIA_EXPIRED),
+                "cancelled" => bail!(codes::MEDIA_NOT_AVAILABLE),
+                _ => {
                     if let Some(code) = row.error_code {
                         bail!("{code}");
                     }
                     bail!(codes::MEDIA_NOT_AVAILABLE);
                 }
-                "expired" => bail!(codes::MEDIA_EXPIRED),
-                "cancelled" => bail!(codes::MEDIA_NOT_AVAILABLE),
-                _ => tokio::time::sleep(Duration::from_millis(25)).await,
             }
         }
     }

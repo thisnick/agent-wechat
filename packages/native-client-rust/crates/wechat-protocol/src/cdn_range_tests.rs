@@ -556,3 +556,159 @@ async fn tp_media_range_streams_206_and_signals_range_unsupported_on_200() {
         "expected RangeUnsupported: {err:#}"
     );
 }
+
+#[tokio::test]
+async fn chunk_omitting_optional_metadata_succeeds_while_conflict_is_rejected() {
+    let (plain, ct) = large_nonfaststart_fixture(false);
+    let md5_a = "0123456789abcdef0123456789abcdef";
+    let md5_b = "fedcba9876543210fedcba9876543210";
+    let ct_omit = ct.clone();
+    let http_omit = Arc::new(ScriptedHttp {
+        ranges: Mutex::new(Vec::new()),
+        handler: Box::new(move |req| {
+            let fields = unpack_cdn(&req.body)?;
+            let seq = integer(&fields, "seq")?;
+            let start = u64::try_from(integer(&fields, "rangestart")?)?;
+            let end = u64::try_from(integer(&fields, "rangeend")?)?.min(ct_omit.len() as u64 - 1);
+            let mut reply = CdnFields::new();
+            reply.insert("ver".into(), b"1".to_vec());
+            reply.insert("seq".into(), seq.to_string().into_bytes());
+            reply.insert("retcode".into(), b"0".to_vec());
+            reply.insert("rangestart".into(), start.to_string().into_bytes());
+            reply.insert("rangeend".into(), end.to_string().into_bytes());
+            reply.insert("totalsize".into(), ct_omit.len().to_string().into_bytes());
+            if start == 0 {
+                reply.insert("rawfilemd5".into(), md5_a.as_bytes().to_vec());
+                reply.insert("substituteftype".into(), b"4".to_vec());
+            }
+            reply.insert(
+                "filedata".into(),
+                ct_omit[start as usize..=end as usize].to_vec(),
+            );
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        }),
+    });
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+    let desc = MediaDescriptor {
+        file_id: "meta-omit-vid".into(),
+        aes_key: hex(NIST_AES128_KEY_HEX),
+        quality: MediaQuality::Video,
+        expected_bytes: Some(plain.len() as u64),
+        expected_md5: None,
+        strict_size: false,
+        expires_at: None,
+    };
+    let probe = client
+        .probe_media_range_async(&desc, http_omit.as_ref(), &clock)
+        .await
+        .unwrap();
+    assert_eq!(probe.server_md5.as_deref(), Some(md5_a));
+    assert_eq!(probe.substituted_filetype, Some(4));
+
+    let moov_start = (32 + LARGE_MDAT_BLOCKS * 16) as u64;
+    let mut out = Vec::new();
+    client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            moov_start,
+            plain.len() as u64 - 1,
+            http_omit.as_ref(),
+            &clock,
+            &mut out,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, &plain[moov_start as usize..]);
+
+    // A later chunk carrying a conflicting rawfilemd5 is still rejected.
+    let ct_conflict = ct.clone();
+    let http_conflict = Arc::new(ScriptedHttp {
+        ranges: Mutex::new(Vec::new()),
+        handler: Box::new(move |req| {
+            let fields = unpack_cdn(&req.body)?;
+            let seq = integer(&fields, "seq")?;
+            let start = u64::try_from(integer(&fields, "rangestart")?)?;
+            let end =
+                u64::try_from(integer(&fields, "rangeend")?)?.min(ct_conflict.len() as u64 - 1);
+            let mut reply = CdnFields::new();
+            reply.insert("ver".into(), b"1".to_vec());
+            reply.insert("seq".into(), seq.to_string().into_bytes());
+            reply.insert("retcode".into(), b"0".to_vec());
+            reply.insert("rangestart".into(), start.to_string().into_bytes());
+            reply.insert("rangeend".into(), end.to_string().into_bytes());
+            reply.insert(
+                "totalsize".into(),
+                ct_conflict.len().to_string().into_bytes(),
+            );
+            reply.insert("rawfilemd5".into(), md5_b.as_bytes().to_vec());
+            reply.insert(
+                "filedata".into(),
+                ct_conflict[start as usize..=end as usize].to_vec(),
+            );
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        }),
+    });
+    let mut conflict_out = Vec::new();
+    let err = client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            moov_start,
+            plain.len() as u64 - 1,
+            http_conflict.as_ref(),
+            &clock,
+            &mut conflict_out,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("CDN representation changed during transfer"),
+        "got {err:#}"
+    );
+}
+
+#[tokio::test]
+async fn http_400_packed_retcode_applies_only_to_download_paths() {
+    let mut expired = CdnFields::new();
+    expired.insert("ver".into(), b"1".to_vec());
+    expired.insert("retcode".into(), b"-5103017".to_vec());
+    let body = pack_cdn(&expired).unwrap();
+    let body_clone = body.clone();
+    let http = Arc::new(ScriptedHttp {
+        ranges: Mutex::new(Vec::new()),
+        handler: Box::new(move |_| {
+            Ok(HttpResponse {
+                status: 400,
+                headers: vec![],
+                body: body_clone.clone(),
+            })
+        }),
+    });
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+    let mut session = client.async_session(http.as_ref(), &clock);
+    let mut req = CdnFields::new();
+    req.insert("seq".into(), b"1".to_vec());
+    let dl = session.post("/download", &req, || Ok(())).await.unwrap();
+    assert_eq!(integer(&dl, "retcode").unwrap(), -5_103_017);
+
+    let ul_err = session
+        .post("/uploadv3", &req, || Ok(()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        crate::CdnHttpStatus::find(&ul_err).map(|s| s.status),
+        Some(400)
+    );
+}
