@@ -305,6 +305,46 @@ test("resolveProgressiveImageState transitions cleanly through shimmer, blurred 
     }),
     { kind: "error", message: IMAGE_DECODE_FAILED_SENTINEL },
   );
+
+  // 8. When decodedPreviewSrc is tracked, an undecoded preview stays in loading until decoded
+  //    so intrinsic bubbles never collapse to 0px before the thumbnail finishes decoding.
+  assert.deepEqual(
+    resolveProgressiveImageState({
+      src: "",
+      previewSrc: "blob:thumb-decoding",
+      decodedSrc: "",
+      decodedPreviewSrc: "",
+      failedSrc: "",
+      brokenPreviewSrc: "",
+      loading: false,
+    }),
+    { kind: "loading" },
+  );
+  assert.deepEqual(
+    resolveProgressiveImageState({
+      src: "",
+      previewSrc: "blob:thumb-decoding",
+      decodedSrc: "",
+      decodedPreviewSrc: "blob:thumb-decoding",
+      failedSrc: "",
+      brokenPreviewSrc: "",
+      loading: true,
+    }),
+    { kind: "preview", displayUrl: "blob:thumb-decoding", blurred: true, showSpinner: true, upgradeError: "" },
+  );
+  // 9. When previewSrc was the only image and fails to decode, surface an error instead of an empty 0x0 frame.
+  assert.deepEqual(
+    resolveProgressiveImageState({
+      src: "",
+      previewSrc: "blob:thumb-only-broken",
+      decodedSrc: "",
+      decodedPreviewSrc: "",
+      failedSrc: "",
+      brokenPreviewSrc: "blob:thumb-only-broken",
+      loading: false,
+    }),
+    { kind: "error", message: IMAGE_DECODE_FAILED_SENTINEL },
+  );
 });
 
 test("resolveStreamingVideoState models ticket resolution, buffering overlay, unavailable video, and retryable errors", () => {
@@ -372,15 +412,22 @@ test("MediaFrame and ProgressiveImage render zero visible text while loading, pr
   assert.equal(frameEl.getAttribute("aria-label"), "Loading image");
   await loadingView.unmount();
 
-  // 2. ProgressiveImage shows preview immediately with blur + spinner overlay (zero visible text), then swaps after decode()
-  let triggerLoad;
+  // 2. ProgressiveImage keeps loading skeleton until previewSrc decodes (zero 0px collapse),
+  //    then shows blurred preview + spinner overlay, then swaps cleanly when full src decodes.
+  const triggers = new Map();
   const originalImage = globalThis.Image;
   globalThis.Image = class FakeBrowserImage {
     constructor() {
-      this.src = "";
+      this._src = "";
       this.onload = null;
       this.onerror = null;
-      triggerLoad = () => this.onload?.();
+    }
+    set src(value) {
+      this._src = value;
+      triggers.set(value, { load: () => this.onload?.(), error: () => this.onerror?.() });
+    }
+    get src() {
+      return this._src;
     }
     decode() {
       return Promise.resolve();
@@ -395,8 +442,16 @@ test("MediaFrame and ProgressiveImage render zero visible text while loading, pr
         alt: "Sunset",
       }),
     );
-    // Before full image decodes: preview is displayed blurred with spinner overlay and ZERO visible text
+    // Before previewSrc finishes decoding: stays on shimmer loading skeleton (no <img> yet).
     assert.equal(collectDomText(view.container).trim(), "");
+    assert.equal(findByTag(view.container, "img").length, 0);
+    assert.equal(findByClass(view.container, "media-frame-shimmer").length, 1);
+
+    // Finish decoding previewSrc -> preview is displayed blurred with spinner overlay.
+    await view.flush(async () => {
+      triggers.get("blob:thumb-preview-1").load();
+      await Promise.resolve();
+    });
     const previewImg = findByTag(view.container, "img")[0];
     assert.equal(previewImg.getAttribute("src"), "blob:thumb-preview-1");
     assert.ok(previewImg.getAttribute("class").includes("is-preview-blur"));
@@ -404,7 +459,7 @@ test("MediaFrame and ProgressiveImage render zero visible text while loading, pr
 
     // Finish decoding full image -> swaps cleanly to full image without blur or spinner
     await view.flush(async () => {
-      triggerLoad();
+      triggers.get("blob:full-decoded-1").load();
       await Promise.resolve();
     });
     const fullImg = findByTag(view.container, "img")[0];
@@ -412,6 +467,45 @@ test("MediaFrame and ProgressiveImage render zero visible text while loading, pr
     assert.ok(!fullImg.getAttribute("class").includes("is-preview-blur"));
     assert.equal(findByClass(view.container, "media-frame-spinner-overlay").length, 0);
     await view.unmount();
+
+    // If previewSrc fails to decode while full src succeeds, it still swaps to full cleanly.
+    const fallbackView = await renderTree(
+      createElement(ProgressiveImage, {
+        src: "blob:full-decoded-2",
+        previewSrc: "blob:thumb-broken-2",
+        loading: false,
+        alt: "Harbor",
+      }),
+    );
+    await fallbackView.flush(async () => {
+      triggers.get("blob:thumb-broken-2").error();
+      await Promise.resolve();
+    });
+    assert.equal(findByTag(fallbackView.container, "img").length, 0);
+    assert.equal(findByClass(fallbackView.container, "media-frame-shimmer").length, 1);
+    await fallbackView.flush(async () => {
+      triggers.get("blob:full-decoded-2").load();
+      await Promise.resolve();
+    });
+    assert.equal(findByTag(fallbackView.container, "img")[0].getAttribute("src"), "blob:full-decoded-2");
+    await fallbackView.unmount();
+
+    // If previewSrc is the only image and fails to decode, ProgressiveImage renders error UI (not empty 0x0).
+    const brokenOnlyView = await renderTree(
+      createElement(ProgressiveImage, {
+        src: "",
+        previewSrc: "blob:thumb-only-broken-render",
+        loading: false,
+        alt: "Broken",
+      }),
+    );
+    await brokenOnlyView.flush(async () => {
+      triggers.get("blob:thumb-only-broken-render").error();
+      await Promise.resolve();
+    });
+    assert.equal(findByClass(brokenOnlyView.container, "media-frame-error").length, 1);
+    assert.equal(findByTag(brokenOnlyView.container, "img").length, 0);
+    await brokenOnlyView.unmount();
   } finally {
     globalThis.Image = originalImage;
   }
@@ -1134,4 +1228,115 @@ test("useDismissableLayer closes app menus on capture pointerdown outside, Escap
     globalThis.window.removeEventListener = prevWinRemove;
     globalThis.window.CloseWatcher = prevCloseWatcher;
   }
+});
+
+test("MediaCard avoids error flash when unpeeked cached image asset becomes available and clears errors on Retry", async () => {
+  clearDecodedImageCache();
+  const { WECHAT_MESSAGE_TYPE } = await import("@agent-wechat/shared");
+  const { MediaCard } = await import("../src/media.tsx");
+
+  const asset = {
+    id: "img-asset-1",
+    accountId: "acc1",
+    messageId: "msg-img-1",
+    kind: "image",
+    variant: "standard",
+    actualVariant: "standard",
+    state: "available",
+    contentType: "image/jpeg",
+    byteLength: 4096,
+    sha256: "sha-img-1",
+    filename: "photo.jpg",
+    retryable: true,
+    autoDownloadAllowed: true,
+    jobId: null,
+  };
+  let snapshot = { loaded: false, assets: [], jobs: {}, error: "" };
+  const listeners = new Set();
+  const emit = (next) => {
+    snapshot = next;
+    for (const fn of listeners) fn();
+  };
+  const pendingAcquires = [];
+  let cached;
+  const sessionSnapshot = { opening: false };
+  const model = {
+    subscribe: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    snapshot: () => snapshot,
+    load: async () => {},
+    ensure: () => {},
+    working: () => false,
+    retrieve: async () => {},
+  };
+  const connection = {
+    session: { subscribe: () => () => {}, snapshot: () => sessionSnapshot },
+    incomingMedia: {
+      get: () => model,
+      previews: {
+        peek: () => cached,
+        acquire: () => {
+          let resolve;
+          let reject;
+          const ready = new Promise((res, rej) => {
+            resolve = res;
+            reject = rej;
+          });
+          pendingAcquires.push({ resolve, reject });
+          return { ready, release() {} };
+        },
+      },
+    },
+    mediaOutbox: () => ({ subscribe: () => () => {}, sentPreview: () => undefined }),
+  };
+  const message = {
+    id: "msg-img-1",
+    accountId: "acc1",
+    threadId: "sim_mei",
+    type: WECHAT_MESSAGE_TYPE.IMAGE,
+    appMessageType: null,
+  };
+
+  const view = await renderTree(createElement(MediaCard, { message, connection }));
+  assert.equal(findByClass(view.container, "media-frame-error").length, 0);
+  assert.equal(findByClass(view.container, "is-loading").length, 1);
+
+  // Assets finish loading on the hub, but preview blob is still unpeeked and in-flight:
+  // must remain in loading state with zero transient error flash.
+  await view.flush(async () => {
+    emit({ loaded: true, assets: [asset], jobs: {}, error: "" });
+  });
+  assert.equal(pendingAcquires.length, 1);
+  assert.equal(findByClass(view.container, "media-frame-error").length, 0);
+  assert.equal(findByClass(view.container, "is-loading").length, 1);
+
+  // Acquire fails -> shows error with Retry button.
+  await view.flush(async () => {
+    pendingAcquires[0].reject(new Error("preview fetch failed"));
+    await Promise.resolve();
+  });
+  assert.equal(findByClass(view.container, "media-frame-error").length, 1);
+  const retryBtn = findByClass(view.container, "media-frame-retry")[0];
+  assert.ok(retryBtn);
+
+  // Clicking Retry immediately clears error back to loading while the second acquire is pending.
+  await view.flush(async () => {
+    clickNode(retryBtn);
+  });
+  assert.equal(pendingAcquires.length, 2);
+  assert.equal(findByClass(view.container, "media-frame-error").length, 0);
+  assert.equal(findByClass(view.container, "is-loading").length, 1);
+
+  // Second acquire resolves -> renders the image.
+  await view.flush(async () => {
+    cached = { url: "blob:retried-photo-1" };
+    pendingAcquires[1].resolve(cached);
+    await Promise.resolve();
+  });
+  const img = findByTag(view.container, "img")[0];
+  assert.ok(img);
+  assert.equal(img.getAttribute("src"), "blob:retried-photo-1");
+  await view.unmount();
 });
