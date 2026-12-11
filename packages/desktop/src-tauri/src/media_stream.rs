@@ -546,30 +546,36 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let etag = "\"channels-900-2000\"";
+        let full_payload: Vec<u8> = (0..2000).map(|i| (i % 251) as u8).collect();
+        let server_payload = full_payload.clone();
         let server = tokio::spawn(async move {
-            let responses: [(&str, &str, &str); 4] = [
+            let responses: [(&str, &str, &str, Vec<u8>); 4] = [
                 (
                     "head ",
                     "",
                     "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Length: 2000\r\nConnection: close\r\n\r\n",
+                    Vec::new(),
                 ),
                 (
                     "get ",
                     "range: bytes=0-1",
-                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 0-1/2000\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 0-1/2000\r\nContent-Length: 2\r\nConnection: close\r\n\r\n",
+                    server_payload[..2].to_vec(),
                 ),
                 (
                     "get ",
                     "range: bytes=8-27",
-                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 8-27/2000\r\nContent-Length: 20\r\nConnection: close\r\n\r\n0123456789abcdefghij",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 8-27/2000\r\nContent-Length: 20\r\nConnection: close\r\n\r\n",
+                    server_payload[8..=27].to_vec(),
                 ),
                 (
                     "get ",
                     "range: bytes=0-4194303",
-                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 0-1999/2000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfull",
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nETag: \"channels-900-2000\"\r\nContent-Range: bytes 0-1999/2000\r\nContent-Length: 2000\r\nConnection: close\r\n\r\n",
+                    server_payload,
                 ),
             ];
-            for (method_prefix, range_expect, wire) in responses {
+            for (method_prefix, range_expect, head, body) in responses {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = [0u8; 2048];
                 let n = socket.read(&mut buf).await.unwrap();
@@ -579,7 +585,8 @@ mod tests {
                     assert!(text.contains(range_expect), "{text}");
                     assert!(text.contains("if-range: \"channels-900-2000\""), "{text}");
                 }
-                socket.write_all(wire.as_bytes()).await.unwrap();
+                socket.write_all(head.as_bytes()).await.unwrap();
+                socket.write_all(&body).await.unwrap();
                 let _ = socket.shutdown().await;
             }
         });
@@ -606,14 +613,10 @@ mod tests {
         assert!(head.body().is_empty());
 
         for (range, expected_cr, expected_body) in [
-            ("bytes=0-1", "bytes 0-1/2000", &b"ab"[..]),
-            (
-                "bytes=8-27",
-                "bytes 8-27/2000",
-                &b"0123456789abcdefghij"[..],
-            ),
+            ("bytes=0-1", "bytes 0-1/2000", &full_payload[..2]),
+            ("bytes=8-27", "bytes 8-27/2000", &full_payload[8..=27]),
             // Explicit open-ended Range on a < 4 MiB video must stay 206, never promote to 200.
-            ("bytes=0-", "bytes 0-1999/2000", &b"full"[..]),
+            ("bytes=0-", "bytes 0-1999/2000", &full_payload[..]),
         ] {
             let resp = fetch_media_slice(
                 &client,
@@ -631,6 +634,13 @@ mod tests {
                     .get("content-range")
                     .and_then(|v| v.to_str().ok()),
                 Some(expected_cr),
+                "{range}"
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok()),
+                Some(expected_body.len().to_string().as_str()),
                 "{range}"
             );
             assert_eq!(

@@ -580,6 +580,7 @@ impl HttpTransport for RealisticChannelsCdn {
 
 struct RealisticChannelsUpstream {
     http: Arc<RealisticChannelsCdn>,
+    resolve_count: AtomicUsize,
     advertised_size: Option<u64>,
     decode_key: u64,
 }
@@ -600,6 +601,7 @@ impl crate::upstream::Upstream for RealisticChannelsUpstream {
         checkpoint: &mut dyn FnMut() -> Result<()>,
     ) -> Result<ChannelsMedia> {
         checkpoint()?;
+        self.resolve_count.fetch_add(1, Ordering::AcqRel);
         Ok(ChannelsMedia::for_tests(
             "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=real",
             "&token=t1",
@@ -619,6 +621,7 @@ fn setup_realistic_core(
     tempfile::TempDir,
     Arc<Core>,
     Arc<RealisticChannelsCdn>,
+    Arc<RealisticChannelsUpstream>,
     Vec<u8>,
 ) {
     let plain = huge_mp4_head(plain_len as u64, plain_len);
@@ -632,13 +635,14 @@ fn setup_realistic_core(
     });
     let upstream = Arc::new(RealisticChannelsUpstream {
         http: cdn.clone(),
+        resolve_count: AtomicUsize::new(0),
         advertised_size,
         decode_key: DECODE_KEY,
     });
     let tmp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
     store.create_account("one").unwrap();
-    let core = Core::with_upstream(store.clone(), None, upstream).unwrap();
+    let core = Core::with_upstream(store.clone(), None, upstream.clone()).unwrap();
     core.test_managed_profile("one", &login_state()).unwrap();
     store.put_runtime("one", "desired", b"connected").unwrap();
     store
@@ -715,7 +719,7 @@ fn setup_realistic_core(
         &options,
     )
     .unwrap();
-    (tmp, core, cdn, plain)
+    (tmp, core, cdn, upstream, plain)
 }
 
 async fn open_channels_target(
@@ -846,7 +850,7 @@ async fn assert_channels_range_matrix(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn channels_moments_and_favorites_stay_consistent_across_head_full_ranges_and_prefix_reads() {
     let tid = BIG + 910;
-    let (_tmp, core, cdn, plain) =
+    let (_tmp, core, cdn, _upstream, plain) =
         setup_realistic_core(262_144, Some(122 * 1024 * 1024), false, tid, 91);
     let tid_str = tid.to_string();
     assert_channels_range_matrix(&core, &cdn, &plain, Some(&tid_str), None).await;
@@ -857,14 +861,14 @@ async fn channels_moments_and_favorites_stay_consistent_across_head_full_ranges_
 async fn channels_stream_slices_always_200_cdn_and_serves_small_video_from_prefix() {
     // 1. Upstream that ignores Range on every request (always returns 200 OK).
     let tid = BIG + 911;
-    let (_tmp, core, cdn, plain) =
+    let (_tmp, core, cdn, _upstream, plain) =
         setup_realistic_core(262_144, Some(99 * 1024 * 1024), true, tid, 92);
     let tid_str = tid.to_string();
     assert_channels_range_matrix(&core, &cdn, &plain, Some(&tid_str), None).await;
 
     // 2. Small video <= 128 KiB is served completely from cached prefix after the single probe.
     let small_tid = BIG + 912;
-    let (_tmp2, core2, cdn2, small_plain) =
+    let (_tmp2, core2, cdn2, _upstream2, small_plain) =
         setup_realistic_core(65_536, Some(99 * 1024 * 1024), false, small_tid, 93);
     let small_str = small_tid.to_string();
     let total = small_plain.len() as u64;
@@ -908,6 +912,65 @@ async fn channels_stream_slices_always_200_cdn_and_serves_small_video_from_prefi
         assert_eq!(drain_stream(body).await, expected_slice);
     }
     assert_eq!(cdn2.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn channels_200_fallback_past_skip_cap_fails_without_retrying_or_evicting_cache() {
+    let tid = BIG + 914;
+    let total = 5 * 1024 * 1024;
+    let (_tmp, core, cdn, upstream, plain) =
+        setup_realistic_core(total, Some(total as u64), true, tid, 94);
+    let tid_str = tid.to_string();
+
+    // Populate the cache with a cold HEAD (1 MMTLS resolve + 1 prefix probe).
+    let head = open_channels_target(
+        &core,
+        Some(&tid_str),
+        None,
+        MomentMediaRangeRequest {
+            head_only: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(head.byte_length, Some(total as u64));
+    assert_eq!(upstream.resolve_count.load(Ordering::Acquire), 1);
+    assert_eq!(cdn.requests.lock().unwrap().len(), 1);
+
+    // Seeking past the 4 MiB 200-OK skip cap on an always-200 CDN fails immediately
+    // without evicting the cached source or re-resolving MMTLS.
+    let err = core
+        .moment_media_stream(
+            "one",
+            &tid_str,
+            0,
+            false,
+            MomentMediaRangeRequest {
+                range: Some("bytes=5000000-5000099".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::MOMENTS_MEDIA_DOWNLOAD_FAILED.is(&err), "{err:#}");
+    assert_eq!(upstream.resolve_count.load(Ordering::Acquire), 1);
+    assert_eq!(cdn.requests.lock().unwrap().len(), 2);
+
+    // Cached prefix stays intact: a subsequent prefix read uses 0 additional CDN calls.
+    let probe = open_channels_target(
+        &core,
+        Some(&tid_str),
+        None,
+        MomentMediaRangeRequest {
+            range: Some("bytes=0-1".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(drain_stream(probe).await, &plain[..2]);
+    assert_eq!(upstream.resolve_count.load(Ordering::Acquire), 1);
+    assert_eq!(cdn.requests.lock().unwrap().len(), 2);
 }
 
 /// Probe requests (`bytes=0-131071`) return `206` with unknown total (`/*`).

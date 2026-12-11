@@ -96,13 +96,15 @@ impl ChannelsRangeSink for MpscRangeSink {
         if head.status == 200 {
             if let Some((skip, take_opt)) = self.slice_if_200 {
                 if skip > MAX_200_FALLBACK_SKIP_BYTES {
+                    // Retrying MMTLS resolution will not make an upstream `200 OK`
+                    // fallback sliceable past the skip cap, so avoid `RetryFresh`.
                     return Box::pin(std::future::ready(Err(anyhow::anyhow!(
-                        codes::CHANNELS_DOWNLOAD_FAILED
+                        codes::MOMENTS_MEDIA_DOWNLOAD_FAILED
                     ))));
                 }
                 let Some(cl) = head.content_length else {
                     return Box::pin(std::future::ready(Err(anyhow::anyhow!(
-                        codes::CHANNELS_DOWNLOAD_FAILED
+                        codes::MOMENTS_MEDIA_DOWNLOAD_FAILED
                     ))));
                 };
                 if cl <= skip {
