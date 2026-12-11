@@ -14,6 +14,11 @@ use std::{
     path::{Component, Path},
 };
 
+const MAX_JPEG_BYTES: usize = 25 * 1024 * 1024 - 17;
+const MAX_STILL_EDGE: u32 = 32_768;
+const MAX_JPEG_PIXELS: u64 = 64_000_000;
+const MAX_PNG_PIXELS: u64 = 16_777_216;
+
 pub(crate) fn validate_image(bytes: &[u8]) -> Result<(String, u32, u32)> {
     if bytes.starts_with(b"wxgf")
         || bytes.starts_with(b"GIF8")
@@ -23,22 +28,50 @@ pub(crate) fn validate_image(bytes: &[u8]) -> Result<(String, u32, u32)> {
             wechat_media::inspect_image(bytes).map_err(|_| ProfileError::InvalidMetadata)?;
         return Ok((inspection.content_type, inspection.width, inspection.height));
     }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
+    let dim_reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| ProfileError::InvalidMetadata)?;
-    let format = reader.format().ok_or(ProfileError::InvalidMetadata)?;
-    let mime = match format {
-        ImageFormat::Jpeg => "image/jpeg",
-        ImageFormat::Png => "image/png",
+    let format = dim_reader.format().ok_or(ProfileError::InvalidMetadata)?;
+    let (mime, max_bytes, max_pixels) = match format {
+        ImageFormat::Jpeg => ("image/jpeg", MAX_JPEG_BYTES, MAX_JPEG_PIXELS),
+        ImageFormat::Png => ("image/png", wechat_media::MAX_IMAGE_BYTES, MAX_PNG_PIXELS),
         _ => return Err(ProfileError::InvalidMetadata),
     };
+    if bytes.len() <= max_bytes {
+        let inspection =
+            wechat_media::inspect_image(bytes).map_err(|_| ProfileError::InvalidMetadata)?;
+        if inspection.content_type != mime {
+            return Err(ProfileError::InvalidMetadata);
+        }
+        return Ok((inspection.content_type, inspection.width, inspection.height));
+    }
+    // Legacy oversize `.dat` payloads (>25 MiB JPEG / >16 MiB PNG) fall back to
+    // bounded full-image decoding while enforcing the same edge and pixel caps.
     let mut limits = Limits::default();
-    limits.max_image_width = Some(20000);
-    limits.max_image_height = Some(20000);
+    limits.max_image_width = Some(MAX_STILL_EDGE);
+    limits.max_image_height = Some(MAX_STILL_EDGE);
     limits.max_alloc = Some(128 * 1024 * 1024);
+    let mut dim_reader = dim_reader;
+    dim_reader.limits(limits.clone());
+    let (width, height) = dim_reader
+        .into_dimensions()
+        .map_err(|_| ProfileError::InvalidMetadata)?;
+    let pixels = u64::from(width) * u64::from(height);
+    if width == 0
+        || height == 0
+        || width > MAX_STILL_EDGE
+        || height > MAX_STILL_EDGE
+        || pixels > max_pixels
+    {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|_| ProfileError::InvalidMetadata)?;
-    Ok((mime.into(), decoded.width(), decoded.height()))
+    if (decoded.width(), decoded.height()) != (width, height) {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    Ok((mime.into(), width, height))
 }
 fn component(s: &str) -> bool {
     !s.is_empty()
@@ -431,5 +464,67 @@ mod codec_tests {
             validate_image(wxgf).unwrap(),
             ("image/x-wxgf".into(), 32, 24)
         );
+    }
+
+    #[test]
+    fn tall_jpeg_and_png_images_pass_profile_validation_and_bounds_hold() {
+        let encode_rgb = |width, height, format| {
+            let mut encoded = Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(width, height)
+                .write_to(&mut encoded, format)
+                .unwrap();
+            encoded.into_inner()
+        };
+
+        for (format, mime) in [
+            (ImageFormat::Jpeg, "image/jpeg"),
+            (ImageFormat::Png, "image/png"),
+        ] {
+            let tall = encode_rgb(16, 32_768, format);
+            assert_eq!(validate_image(&tall).unwrap(), (mime.into(), 16, 32_768));
+            let too_wide = encode_rgb(32_769, 16, format);
+            assert!(matches!(
+                validate_image(&too_wide),
+                Err(ProfileError::InvalidMetadata)
+            ));
+        }
+
+        let extra_tall_jpeg = encode_rgb(1080, 20_000, ImageFormat::Jpeg);
+        assert_eq!(
+            validate_image(&extra_tall_jpeg).unwrap(),
+            ("image/jpeg".into(), 1080, 20_000)
+        );
+        // A 50 MP RGB8 JPEG (150 MB full RGB8 decode > 128 MiB max_alloc) still passes
+        // profile validation via reduced-resolution inspection in wechat-media.
+        let fifty_mp_jpeg = encode_rgb(2_500, 20_000, ImageFormat::Jpeg);
+        assert_eq!(
+            validate_image(&fifty_mp_jpeg).unwrap(),
+            ("image/jpeg".into(), 2_500, 20_000)
+        );
+
+        let encode_luma = |width, height, format| {
+            let mut encoded = Cursor::new(Vec::new());
+            image::DynamicImage::new_luma8(width, height)
+                .write_to(&mut encoded, format)
+                .unwrap();
+            encoded.into_inner()
+        };
+        assert!(matches!(
+            validate_image(&encode_luma(32_768, 2_000, ImageFormat::Jpeg)),
+            Err(ProfileError::InvalidMetadata)
+        ));
+        assert!(matches!(
+            validate_image(&encode_luma(1080, 16_000, ImageFormat::Png)),
+            Err(ProfileError::InvalidMetadata)
+        ));
+
+        for format in [ImageFormat::Jpeg, ImageFormat::Png] {
+            let mut truncated = encode_rgb(16, 16, format);
+            truncated.truncate(truncated.len() - 2);
+            assert!(matches!(
+                validate_image(&truncated),
+                Err(ProfileError::InvalidMetadata)
+            ));
+        }
     }
 }

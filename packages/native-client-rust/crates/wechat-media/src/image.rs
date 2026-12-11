@@ -148,11 +148,15 @@ fn png_has_end_chunk(bytes: &[u8]) -> bool {
 const MAX_JPEG_BYTES: usize = 25 * 1024 * 1024 - 17;
 /// JPEGs above this many pixels are checked with a reduced-resolution decode.
 const FULL_DECODE_PIXELS: u64 = 16_777_216;
+/// Maximum edge accepted for still JPEG and PNG inspection; total pixel and
+/// allocation bounds remain the primary memory guards so tall scrolling
+/// screenshots (e.g. 1080x15000) are not rejected on height alone.
+const MAX_STILL_EDGE: u32 = 32_768;
 
-/// Inspect a still JPEG of up to 8,192 pixels per edge and 64 million pixels,
-/// the size of an unchanged camera original. Every scan is decoded; photos
-/// above [`FULL_DECODE_PIXELS`] decode at one-eighth scale so checking one does
-/// not allocate the full pixel buffer.
+/// Inspect a still JPEG of up to 32,768 pixels per edge and 64 million pixels,
+/// covering both unchanged camera originals and tall scrolling screenshots.
+/// Every scan is decoded; images above [`FULL_DECODE_PIXELS`] decode at
+/// one-eighth scale so checking one does not allocate the full pixel buffer.
 fn inspect_jpeg(bytes: &[u8]) -> Result<ImageInspection> {
     ensure!(bytes.len() <= MAX_JPEG_BYTES, "image_size_limit");
     ensure!(jpeg_has_end_marker(bytes), "jpeg_trailer_missing");
@@ -163,18 +167,25 @@ fn inspect_jpeg(bytes: &[u8]) -> Result<ImageInspection> {
             .map_err(|_| failed())?;
     let pixels = u64::from(width) * u64::from(height);
     ensure!(
-        width > 0 && height > 0 && width <= 8192 && height <= 8192 && pixels <= 64_000_000,
+        width > 0
+            && height > 0
+            && width <= MAX_STILL_EDGE
+            && height <= MAX_STILL_EDGE
+            && pixels <= 64_000_000,
         "image_decode_limit"
     );
     if pixels <= FULL_DECODE_PIXELS {
         let mut reader =
             image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Jpeg);
         let mut limits = image::Limits::default();
-        limits.max_image_width = Some(8192);
-        limits.max_image_height = Some(8192);
+        limits.max_image_width = Some(MAX_STILL_EDGE);
+        limits.max_image_height = Some(MAX_STILL_EDGE);
         limits.max_alloc = Some(64 * 1024 * 1024);
         reader.limits(limits);
-        let decoded = reader.decode().map_err(|_| failed())?;
+        let decoded = reader.decode().map_err(|error| match error {
+            image::ImageError::Limits(_) => anyhow::anyhow!("image_decode_limit"),
+            _ => failed(),
+        })?;
         ensure!(
             (decoded.width(), decoded.height()) == (width, height),
             "image_decode_failed"
@@ -207,6 +218,45 @@ fn inspect_jpeg(bytes: &[u8]) -> Result<ImageInspection> {
     })
 }
 
+fn inspect_png(bytes: &[u8]) -> Result<ImageInspection> {
+    ensure!(png_has_end_chunk(bytes), "png_trailer_missing");
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_STILL_EDGE);
+    limits.max_image_height = Some(MAX_STILL_EDGE);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    let map_decode_error = |error: image::ImageError| match error {
+        image::ImageError::Limits(_) => anyhow::anyhow!("image_decode_limit"),
+        _ => anyhow::anyhow!("image_decode_failed"),
+    };
+    let mut dim_reader =
+        image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
+    dim_reader.limits(limits.clone());
+    let (width, height) = dim_reader.into_dimensions().map_err(map_decode_error)?;
+    let pixels = u64::from(width) * u64::from(height);
+    ensure!(
+        width > 0
+            && height > 0
+            && width <= MAX_STILL_EDGE
+            && height <= MAX_STILL_EDGE
+            && pixels <= FULL_DECODE_PIXELS,
+        "image_decode_limit"
+    );
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(map_decode_error)?;
+    ensure!(
+        (decoded.width(), decoded.height()) == (width, height),
+        "image_decode_failed"
+    );
+    Ok(ImageInspection {
+        content_type: "image/png".into(),
+        width,
+        height,
+        frames: 1,
+        animation_preserved: false,
+    })
+}
+
 pub(crate) fn inspect_standard_image(bytes: &[u8]) -> Result<ImageInspection> {
     ensure!(!bytes.is_empty(), "image_size_limit");
     let format =
@@ -215,6 +265,9 @@ pub(crate) fn inspect_standard_image(bytes: &[u8]) -> Result<ImageInspection> {
         return inspect_jpeg(bytes);
     }
     ensure!(bytes.len() <= 16 * 1024 * 1024, "image_size_limit");
+    if format == image::ImageFormat::Png {
+        return inspect_png(bytes);
+    }
     let limits = || {
         let mut l = image::Limits::default();
         l.max_image_width = Some(4096);
@@ -280,22 +333,6 @@ pub(crate) fn inspect_standard_image(bytes: &[u8]) -> Result<ImageInspection> {
                 frames = 1;
             }
             "image/webp"
-        }
-        image::ImageFormat::Png => {
-            ensure!(png_has_end_chunk(bytes), "png_trailer_missing");
-            let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-            reader.limits(limits());
-            let decoded = reader
-                .decode()
-                .map_err(|_| anyhow::anyhow!("image_decode_failed"))?;
-            width = decoded.width();
-            height = decoded.height();
-            ensure!(
-                width > 0 && height > 0 && width as u64 * height as u64 <= 16_777_216,
-                "image_decode_limit"
-            );
-            frames = 1;
-            "image/png"
         }
         _ => anyhow::bail!("image_format_unsupported"),
     };
@@ -436,12 +473,79 @@ mod tests {
             assert_eq!((inspection.width, inspection.height), (width, height));
             assert_eq!(inspection.content_type, "image/jpeg");
         }
-        let too_wide = encode(8193, 16, image::ImageFormat::Jpeg);
-        assert!(inspect_image(&too_wide).is_err());
+        let too_wide = encode(32_769, 16, image::ImageFormat::Jpeg);
+        assert_eq!(
+            inspect_image(&too_wide).unwrap_err().to_string(),
+            "image_decode_limit"
+        );
         let mut truncated = encode(8192, 2064, image::ImageFormat::Jpeg);
         truncated.truncate(truncated.len() / 2);
         assert!(inspect_image(&truncated).is_err());
-        assert!(inspect_image(&encode(5000, 16, image::ImageFormat::Png)).is_err());
+        assert!(inspect_image(&encode(4097, 16, image::ImageFormat::WebP)).is_err());
+    }
+
+    #[test]
+    fn tall_jpeg_and_png_screenshots_within_pixel_budget_are_inspected() {
+        let encode = |width, height, format| {
+            let mut bytes = Cursor::new(vec![]);
+            image::DynamicImage::new_rgb8(width, height)
+                .write_to(&mut bytes, format)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let encode_luma = |width, height, format| {
+            let mut bytes = Cursor::new(vec![]);
+            image::DynamicImage::new_luma8(width, height)
+                .write_to(&mut bytes, format)
+                .unwrap();
+            bytes.into_inner()
+        };
+        for (width, height) in [(1080, 12_000), (1080, 20_000), (16, 32_768), (32_768, 16)] {
+            let inspection = inspect_image(&encode(width, height, image::ImageFormat::Jpeg))
+                .unwrap_or_else(|err| panic!("JPEG {width}x{height} failed: {err}"));
+            assert_eq!((inspection.width, inspection.height), (width, height));
+            assert_eq!(inspection.content_type, "image/jpeg");
+        }
+        for (width, height) in [
+            (5_000, 16),
+            (1080, 5_000),
+            (1080, 12_000),
+            (16, 32_768),
+            (32_768, 16),
+        ] {
+            let inspection = inspect_image(&encode(width, height, image::ImageFormat::Png))
+                .unwrap_or_else(|err| panic!("PNG {width}x{height} failed: {err}"));
+            assert_eq!((inspection.width, inspection.height), (width, height));
+            assert_eq!(inspection.content_type, "image/png");
+        }
+
+        // Still reject dimensions above MAX_STILL_EDGE or existing total pixel budgets.
+        for (width, height) in [(32_769, 16), (16, 32_769)] {
+            assert_eq!(
+                inspect_image(&encode(width, height, image::ImageFormat::Jpeg))
+                    .unwrap_err()
+                    .to_string(),
+                "image_decode_limit"
+            );
+            assert_eq!(
+                inspect_image(&encode(width, height, image::ImageFormat::Png))
+                    .unwrap_err()
+                    .to_string(),
+                "image_decode_limit"
+            );
+        }
+        assert_eq!(
+            inspect_image(&encode_luma(32_768, 2_000, image::ImageFormat::Jpeg))
+                .unwrap_err()
+                .to_string(),
+            "image_decode_limit"
+        );
+        assert_eq!(
+            inspect_image(&encode_luma(1080, 16_000, image::ImageFormat::Png))
+                .unwrap_err()
+                .to_string(),
+            "image_decode_limit"
+        );
     }
 
     #[test]
