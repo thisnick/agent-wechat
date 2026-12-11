@@ -69,10 +69,19 @@ fn source_orientation_file(file: &PlainFile) -> image::metadata::Orientation {
     let Ok(raw) = file.open() else {
         return image::metadata::Orientation::NoTransforms;
     };
-    image::ImageReader::new(BufReader::new(raw))
-        .with_guessed_format()
+    let Ok(mut reader) = image::ImageReader::new(BufReader::new(raw)).with_guessed_format() else {
+        return image::metadata::Orientation::NoTransforms;
+    };
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(crate::media::MAX_SEND_IMAGE_EDGE);
+    limits.max_image_height = Some(crate::media::MAX_SEND_IMAGE_EDGE);
+    if reader.format() != Some(image::ImageFormat::Jpeg) {
+        limits.max_alloc = Some(128 * 1024 * 1024);
+    }
+    reader.limits(limits);
+    reader
+        .into_decoder()
         .ok()
-        .and_then(|reader| reader.into_decoder().ok())
         .and_then(|mut decoder| decoder.orientation().ok())
         .unwrap_or(image::metadata::Orientation::NoTransforms)
 }
@@ -112,16 +121,32 @@ fn decode_large_jpeg_file(file: &PlainFile) -> Result<image::DynamicImage> {
 
 /// Decode an image file (up to 200 MiB) from disk without buffering the raw
 /// file in memory, keeping the same dimension and pixel-buffer limits as
-/// `crate::media::decode_send_image`.
+/// `media_image.rs`'s `decode_send_image`.
 fn decode_image_file(file: &PlainFile) -> Result<image::DynamicImage> {
     let format =
         guess_image_file_format(file).ok_or_else(|| anyhow::anyhow!(codes::UNSUPPORTED_MEDIA))?;
-    let (width, height) = image::ImageReader::with_format(BufReader::new(file.open()?), format)
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(crate::media::MAX_SEND_IMAGE_EDGE);
+    limits.max_image_height = Some(crate::media::MAX_SEND_IMAGE_EDGE);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    let mut dim_reader = image::ImageReader::with_format(BufReader::new(file.open()?), format);
+    if format == image::ImageFormat::Jpeg {
+        let mut jpeg_dim_limits = image::Limits::default();
+        jpeg_dim_limits.max_image_width = Some(crate::media::MAX_SEND_IMAGE_EDGE);
+        jpeg_dim_limits.max_image_height = Some(crate::media::MAX_SEND_IMAGE_EDGE);
+        dim_reader.limits(jpeg_dim_limits);
+    } else {
+        dim_reader.limits(limits.clone());
+    }
+    let (width, height) = dim_reader
         .into_dimensions()
-        .map_err(|_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED))?;
+        .map_err(crate::media::image_decode_error)?;
     let pixels = u64::from(width) * u64::from(height);
     ensure!(
-        width > 0 && height > 0 && width <= 8192 && height <= 8192,
+        width > 0
+            && height > 0
+            && width <= crate::media::MAX_SEND_IMAGE_EDGE
+            && height <= crate::media::MAX_SEND_IMAGE_EDGE,
         codes::IMAGE_DECODE_LIMIT
     );
     if format == image::ImageFormat::Jpeg && pixels > 16_777_216 {
@@ -130,14 +155,8 @@ fn decode_image_file(file: &PlainFile) -> Result<image::DynamicImage> {
     }
     ensure!(pixels <= 16_777_216, codes::IMAGE_DECODE_LIMIT);
     let mut reader = image::ImageReader::with_format(BufReader::new(file.open()?), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    reader
-        .decode()
-        .map_err(|_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED))
+    reader.decode().map_err(crate::media::image_decode_error)
 }
 
 /// Build an upright JPEG thumbnail (at most 240 px on the longest side and
@@ -697,5 +716,71 @@ mod tests {
         )
         .unwrap();
         assert_eq!(converted_wxgf_format(&jpg), "jpg");
+    }
+
+    fn plain_image(bytes: &[u8]) -> PlainFile {
+        PlainFile::write_with("wechat-note-img-test-", |output| {
+            output.write_all(bytes)?;
+            Ok(())
+        })
+        .unwrap()
+    }
+
+    fn encode_image(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(width, height)
+            .write_to(&mut bytes, format)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    fn encode_luma_image(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_luma8(width, height)
+            .write_to(&mut bytes, format)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn tall_jpeg_and_png_note_thumbnails_succeed_within_limits() {
+        for (width, height, format) in [
+            (1080u32, 12_000u32, image::ImageFormat::Jpeg),
+            (1080, 20_000, image::ImageFormat::Jpeg),
+            (16, 32_768, image::ImageFormat::Jpeg),
+            (1080, 5_000, image::ImageFormat::Png),
+            (1080, 12_000, image::ImageFormat::Png),
+        ] {
+            let file = plain_image(&encode_image(width, height, format));
+            let pixels = u64::from(width) * u64::from(height);
+            if format == image::ImageFormat::Jpeg && pixels > 16_777_216 {
+                let decoded = decode_image_file(&file).unwrap();
+                assert_eq!((decoded.width(), decoded.height()), (135, 2500));
+            }
+            let thumb = image_thumbnail_file(&file).unwrap();
+            assert!(thumb.len() <= IMAGE_THUMB_MAX_BYTES);
+            let inspected = wechat_protocol::media::inspect_image(&thumb).unwrap();
+            assert!(inspected.width >= 1 && inspected.height >= 1);
+            assert!(inspected.width <= IMAGE_THUMB_MAX_EDGE);
+            assert!(inspected.height <= IMAGE_THUMB_MAX_EDGE);
+        }
+    }
+
+    #[test]
+    fn note_image_decode_still_rejects_above_max_edge_and_pixel_budgets() {
+        for (width, height) in [(32_769, 16), (16, 32_769)] {
+            for format in [image::ImageFormat::Jpeg, image::ImageFormat::Png] {
+                let file = plain_image(&encode_image(width, height, format));
+                let error = decode_image_file(&file).unwrap_err();
+                assert!(codes::IMAGE_DECODE_LIMIT.is(&error));
+            }
+        }
+        let over_jpeg_pixels =
+            plain_image(&encode_luma_image(32_768, 2_000, image::ImageFormat::Jpeg));
+        assert!(codes::IMAGE_DECODE_LIMIT.is(&decode_image_file(&over_jpeg_pixels).unwrap_err()));
+
+        let over_png_pixels =
+            plain_image(&encode_luma_image(1080, 16_000, image::ImageFormat::Png));
+        assert!(codes::IMAGE_DECODE_LIMIT.is(&decode_image_file(&over_png_pixels).unwrap_err()));
     }
 }
