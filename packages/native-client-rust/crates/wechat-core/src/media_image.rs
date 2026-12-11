@@ -10,6 +10,25 @@ use wechat_error::codes;
 /// allocation bounds remain the primary memory guards.
 pub(crate) const MAX_SEND_IMAGE_EDGE: u32 = 32_768;
 
+/// Maximum decode buffer allocation for outbound images and Favorites note pictures.
+pub(crate) const MAX_SEND_IMAGE_ALLOC: u64 = 128 * 1024 * 1024;
+
+/// Decode limits shared by outbound chat images and Favorites note pictures.
+/// Header-only reads omit `max_alloc` for JPEGs so valid >16.77 MP camera
+/// JPEGs still reach the IDCT-scaling path.
+pub(crate) fn send_image_limits(
+    format: Option<image::ImageFormat>,
+    header_only: bool,
+) -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SEND_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_SEND_IMAGE_EDGE);
+    if !(header_only && format == Some(image::ImageFormat::Jpeg)) {
+        limits.max_alloc = Some(MAX_SEND_IMAGE_ALLOC);
+    }
+    limits
+}
+
 /// Build the `(original, standard, thumbnail)` JPEG variants for an outbound image.
 pub(crate) fn image_variants(
     bytes: &[u8],
@@ -93,12 +112,7 @@ fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
     else {
         return image::metadata::Orientation::NoTransforms;
     };
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SEND_IMAGE_EDGE);
-    limits.max_image_height = Some(MAX_SEND_IMAGE_EDGE);
-    if reader.format() != Some(image::ImageFormat::Jpeg) {
-        limits.max_alloc = Some(128 * 1024 * 1024);
-    }
+    let limits = send_image_limits(reader.format(), true);
     reader.limits(limits);
     reader
         .into_decoder()
@@ -121,19 +135,8 @@ pub(super) fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
         codes::SOURCE_SIZE_LIMIT
     );
     let format = image::guess_format(bytes).map_err(image_decode_error)?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SEND_IMAGE_EDGE);
-    limits.max_image_height = Some(MAX_SEND_IMAGE_EDGE);
-    limits.max_alloc = Some(128 * 1024 * 1024);
     let mut dim_reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    if format == image::ImageFormat::Jpeg {
-        let mut jpeg_dim_limits = image::Limits::default();
-        jpeg_dim_limits.max_image_width = Some(MAX_SEND_IMAGE_EDGE);
-        jpeg_dim_limits.max_image_height = Some(MAX_SEND_IMAGE_EDGE);
-        dim_reader.limits(jpeg_dim_limits);
-    } else {
-        dim_reader.limits(limits.clone());
-    }
+    dim_reader.limits(send_image_limits(Some(format), true));
     let (width, height) = dim_reader.into_dimensions().map_err(image_decode_error)?;
     let pixels = u64::from(width) * u64::from(height);
     ensure!(
@@ -149,7 +152,7 @@ pub(super) fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
     }
     ensure!(pixels <= 16_777_216, codes::IMAGE_DECODE_LIMIT);
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    reader.limits(limits);
+    reader.limits(send_image_limits(Some(format), false));
     reader.decode().map_err(image_decode_error)
 }
 
@@ -158,7 +161,7 @@ fn decode_large_send_jpeg(bytes: &[u8]) -> Result<image::DynamicImage> {
 
     let failure = |_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED);
     let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_max_decoding_buffer_size(128 * 1024 * 1024);
+    decoder.set_max_decoding_buffer_size(MAX_SEND_IMAGE_ALLOC as usize);
     decoder.read_info().map_err(failure)?;
     let info = decoder.info().context(codes::IMAGE_DECODE_FAILED)?;
     ensure!(

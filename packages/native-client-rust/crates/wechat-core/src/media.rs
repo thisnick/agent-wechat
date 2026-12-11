@@ -41,10 +41,10 @@ use discovery::discover;
 #[path = "media_download.rs"]
 mod download;
 #[path = "media_image.rs"]
-mod images;
+pub(crate) mod images;
 #[cfg(test)]
-use images::decode_send_image;
-pub(crate) use images::{fit_jpeg, image_decode_error, image_variants, MAX_SEND_IMAGE_EDGE};
+use images::{decode_send_image, image_decode_error};
+pub(crate) use images::{fit_jpeg, image_variants};
 #[path = "media_identity.rs"]
 mod identity;
 #[path = "media_listing.rs"]

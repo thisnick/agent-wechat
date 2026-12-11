@@ -72,12 +72,7 @@ fn source_orientation_file(file: &PlainFile) -> image::metadata::Orientation {
     let Ok(mut reader) = image::ImageReader::new(BufReader::new(raw)).with_guessed_format() else {
         return image::metadata::Orientation::NoTransforms;
     };
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(crate::media::MAX_SEND_IMAGE_EDGE);
-    limits.max_image_height = Some(crate::media::MAX_SEND_IMAGE_EDGE);
-    if reader.format() != Some(image::ImageFormat::Jpeg) {
-        limits.max_alloc = Some(128 * 1024 * 1024);
-    }
+    let limits = crate::media::images::send_image_limits(reader.format(), true);
     reader.limits(limits);
     reader
         .into_decoder()
@@ -93,7 +88,7 @@ fn decode_large_jpeg_file(file: &PlainFile) -> Result<image::DynamicImage> {
 
     let failure = |_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED);
     let mut decoder = jpeg_decoder::Decoder::new(BufReader::new(file.open()?));
-    decoder.set_max_decoding_buffer_size(128 * 1024 * 1024);
+    decoder.set_max_decoding_buffer_size(crate::media::images::MAX_SEND_IMAGE_ALLOC as usize);
     decoder.read_info().map_err(failure)?;
     let info = decoder.info().context(codes::IMAGE_DECODE_FAILED)?;
     ensure!(
@@ -125,28 +120,17 @@ fn decode_large_jpeg_file(file: &PlainFile) -> Result<image::DynamicImage> {
 fn decode_image_file(file: &PlainFile) -> Result<image::DynamicImage> {
     let format =
         guess_image_file_format(file).ok_or_else(|| anyhow::anyhow!(codes::UNSUPPORTED_MEDIA))?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(crate::media::MAX_SEND_IMAGE_EDGE);
-    limits.max_image_height = Some(crate::media::MAX_SEND_IMAGE_EDGE);
-    limits.max_alloc = Some(128 * 1024 * 1024);
     let mut dim_reader = image::ImageReader::with_format(BufReader::new(file.open()?), format);
-    if format == image::ImageFormat::Jpeg {
-        let mut jpeg_dim_limits = image::Limits::default();
-        jpeg_dim_limits.max_image_width = Some(crate::media::MAX_SEND_IMAGE_EDGE);
-        jpeg_dim_limits.max_image_height = Some(crate::media::MAX_SEND_IMAGE_EDGE);
-        dim_reader.limits(jpeg_dim_limits);
-    } else {
-        dim_reader.limits(limits.clone());
-    }
+    dim_reader.limits(crate::media::images::send_image_limits(Some(format), true));
     let (width, height) = dim_reader
         .into_dimensions()
-        .map_err(crate::media::image_decode_error)?;
+        .map_err(crate::media::images::image_decode_error)?;
     let pixels = u64::from(width) * u64::from(height);
     ensure!(
         width > 0
             && height > 0
-            && width <= crate::media::MAX_SEND_IMAGE_EDGE
-            && height <= crate::media::MAX_SEND_IMAGE_EDGE,
+            && width <= crate::media::images::MAX_SEND_IMAGE_EDGE
+            && height <= crate::media::images::MAX_SEND_IMAGE_EDGE,
         codes::IMAGE_DECODE_LIMIT
     );
     if format == image::ImageFormat::Jpeg && pixels > 16_777_216 {
@@ -155,8 +139,10 @@ fn decode_image_file(file: &PlainFile) -> Result<image::DynamicImage> {
     }
     ensure!(pixels <= 16_777_216, codes::IMAGE_DECODE_LIMIT);
     let mut reader = image::ImageReader::with_format(BufReader::new(file.open()?), format);
-    reader.limits(limits);
-    reader.decode().map_err(crate::media::image_decode_error)
+    reader.limits(crate::media::images::send_image_limits(Some(format), false));
+    reader
+        .decode()
+        .map_err(crate::media::images::image_decode_error)
 }
 
 /// Build an upright JPEG thumbnail (at most 240 px on the longest side and
