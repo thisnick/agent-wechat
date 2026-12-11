@@ -61,7 +61,11 @@ impl<'a> PipelineWindow<'a> {
         }
     }
 
-    fn dispatch_due_retries(&mut self, cfg: &CdnRangePipelineConfig<'_>, session: &AsyncCdnSession<'a>) {
+    fn dispatch_due_retries(
+        &mut self,
+        cfg: &CdnRangePipelineConfig<'_>,
+        session: &AsyncCdnSession<'a>,
+    ) {
         let mut idx = 0;
         while idx < self.pending.len() {
             if self.pending[idx].remaining.is_zero() {
@@ -166,8 +170,11 @@ impl<'a> PipelineWindow<'a> {
                 prefer_failover,
             }) => {
                 if let Some(delay) = session.backoff(job.attempt) {
-                    job.ip_index =
-                        session.choose_retry_ip(job.ip_index, prefer_failover, &mut job.retried_same_ip);
+                    job.ip_index = session.choose_retry_ip(
+                        job.ip_index,
+                        prefer_failover,
+                        &mut job.retried_same_ip,
+                    );
                     job.attempt += 1;
                     job.close_connection = true;
                     self.pending.push(PendingRangeJob {

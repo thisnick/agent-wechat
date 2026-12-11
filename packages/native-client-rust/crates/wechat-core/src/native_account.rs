@@ -368,6 +368,45 @@ fn should_refresh_channels_ticket(error: &anyhow::Error) -> bool {
         })
 }
 
+/// Shared ticket-reuse and one-time refresh control flow for Channels media
+/// resolution. Reuses `cached_ticket` when present, refreshes once via
+/// `fetch_ticket` only on ticket/auth rejections, and propagates terminal post
+/// or persistence errors without evicting a valid cached ticket.
+fn resolve_channels_media_flow<C, P, T: Clone>(
+    ctx: &mut C,
+    cached_ticket: &mut Option<T>,
+    page: P,
+    mut fetch_media: impl FnMut(&mut C, &T, &P) -> Result<wechat_protocol::ChannelsMedia>,
+    mut fetch_ticket: impl FnMut(&mut C) -> Result<T>,
+    checkpoint: &mut dyn FnMut() -> Result<()>,
+) -> Result<(wechat_protocol::ChannelsMedia, bool)> {
+    if let Some(ticket) = cached_ticket.clone() {
+        match fetch_media(ctx, &ticket, &page) {
+            Ok(media) => {
+                drop((ticket, page));
+                checkpoint()?;
+                return Ok((media, false));
+            }
+            Err(error) if should_refresh_channels_ticket(&error) => {
+                *cached_ticket = None;
+                checkpoint()?;
+            }
+            Err(error) => {
+                drop((ticket, page));
+                return Err(channels_stage(error, "channels_detail_failed"));
+            }
+        }
+    }
+    let ticket = fetch_ticket(ctx)?;
+    checkpoint()?;
+    let media = fetch_media(ctx, &ticket, &page)
+        .map_err(|error| channels_stage(error, "channels_detail_failed"))?;
+    *cached_ticket = Some(ticket);
+    drop(page);
+    checkpoint()?;
+    Ok((media, true))
+}
+
 macro_rules! forward {
     ($name:ident($($arg:ident: $ty:ty),*) -> $result:ty => $method:ident) => {
         fn $name(&self, state: &mut AccountState, $($arg: $ty),*) -> Result<$result> {
@@ -698,46 +737,29 @@ impl crate::upstream::Upstream for BoundUpstream {
             }
         };
         checkpoint()?;
-        if let Some(ticket) = cached_ticket.clone() {
-            match mirror(&self.client, state, async |request| {
-                request.channels_media(post, &ticket, &page).await
-            }) {
-                Ok(media) => {
-                    drop((ticket, page));
-                    checkpoint()?;
-                    return Ok((media, false));
+        resolve_channels_media_flow(
+            state,
+            cached_ticket,
+            page,
+            |state, ticket, page| {
+                mirror(&self.client, state, async |request| {
+                    request.channels_media(post, ticket, page).await
+                })
+            },
+            |state| loop {
+                match mirror(&self.client, state, async |request| {
+                    request.channels_ticket().await
+                }) {
+                    Ok(ticket) => return Ok(ticket),
+                    Err(error) if !renewed && crate::media::is_media_auth_rejected(&error) => {
+                        *state = self.renew_session(state, "agent-wechat media")?;
+                        renewed = true;
+                    }
+                    Err(error) => return Err(channels_stage(error, "channels_ticket_failed")),
                 }
-                Err(error) if should_refresh_channels_ticket(&error) => {
-                    *cached_ticket = None;
-                    checkpoint()?;
-                }
-                Err(error) => {
-                    drop((ticket, page));
-                    return Err(channels_stage(error, "channels_detail_failed"));
-                }
-            }
-        }
-        let ticket = loop {
-            match mirror(&self.client, state, async |request| {
-                request.channels_ticket().await
-            }) {
-                Ok(ticket) => break ticket,
-                Err(error) if !renewed && crate::media::is_media_auth_rejected(&error) => {
-                    *state = self.renew_session(state, "agent-wechat media")?;
-                    renewed = true;
-                }
-                Err(error) => return Err(channels_stage(error, "channels_ticket_failed")),
-            }
-        };
-        checkpoint()?;
-        let media = mirror(&self.client, state, async |request| {
-            request.channels_media(post, &ticket, &page).await
-        })
-        .map_err(|error| channels_stage(error, "channels_detail_failed"))?;
-        *cached_ticket = Some(ticket);
-        drop(page);
-        checkpoint()?;
-        Ok((media, true))
+            },
+            checkpoint,
+        )
     }
     fn submit_media(
         &self,
@@ -1079,5 +1101,123 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         panic!("cancelled native logout did not finish");
+    }
+
+    #[test]
+    fn channels_ticket_refresh_classifier_and_flow_handle_reuse_refresh_and_terminal_errors() {
+        use wechat_protocol::{AccountPersistenceFailed, ChannelsMedia, Service, ServiceRejected};
+
+        let sample_media = || {
+            ChannelsMedia::for_tests(
+                "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=k",
+                "&token=t",
+                7,
+                Some(1024),
+            )
+        };
+
+        // Classifier: ticket/auth rejections refresh; persistence/fence/post errors do not.
+        assert!(should_refresh_channels_ticket(&anyhow::Error::new(
+            ServiceRejected::new(Service::Channels, -1)
+        )));
+        assert!(should_refresh_channels_ticket(&anyhow::Error::new(
+            ServiceRejected::new(Service::ChannelsDetail, -100)
+        )));
+        assert!(should_refresh_channels_ticket(&anyhow::Error::new(
+            ServiceRejected::new(Service::NativeEnvelope, -13)
+        )));
+        assert!(!should_refresh_channels_ticket(&anyhow::Error::new(
+            ServiceRejected::new(Service::Sync, -1)
+        )));
+        assert!(!should_refresh_channels_ticket(&anyhow::Error::new(
+            AccountPersistenceFailed
+        )));
+        assert!(!should_refresh_channels_ticket(&anyhow::anyhow!(
+            wechat_error::codes::SESSION_SUPERSEDED
+        )));
+        assert!(!should_refresh_channels_ticket(&anyhow::anyhow!(
+            wechat_error::codes::CHANNELS_POST_UNAVAILABLE
+        )));
+        assert!(!should_refresh_channels_ticket(&anyhow::anyhow!(
+            wechat_error::codes::CHANNELS_UNSUPPORTED_MEDIA
+        )));
+        assert!(!should_refresh_channels_ticket(&anyhow::anyhow!(
+            "transient transport timeout"
+        )));
+
+        // 1. Valid cached ticket is reused without fetching a new ticket (`refreshed == false`).
+        let mut ticket = Some("cached-t1");
+        let mut ticket_fetches = 0usize;
+        let (_, refreshed) = resolve_channels_media_flow(
+            &mut (),
+            &mut ticket,
+            "page-1",
+            |_, t, _| {
+                assert_eq!(*t, "cached-t1");
+                Ok(sample_media())
+            },
+            |_| {
+                ticket_fetches += 1;
+                Ok("fresh-t2")
+            },
+            &mut || Ok(()),
+        )
+        .unwrap();
+        assert!(!refreshed);
+        assert_eq!(ticket_fetches, 0);
+        assert_eq!(ticket, Some("cached-t1"));
+
+        // 2. Rejected cached ticket refreshes exactly once (`refreshed == true`).
+        let mut ticket = Some("stale-t1");
+        let mut ticket_fetches = 0usize;
+        let (_, refreshed) = resolve_channels_media_flow(
+            &mut (),
+            &mut ticket,
+            "page-2",
+            |_, t, _| {
+                if *t == "stale-t1" {
+                    Err(anyhow::Error::new(ServiceRejected::new(
+                        Service::ChannelsDetail,
+                        -1,
+                    )))
+                } else {
+                    assert_eq!(*t, "fresh-t2");
+                    Ok(sample_media())
+                }
+            },
+            |_| {
+                ticket_fetches += 1;
+                Ok("fresh-t2")
+            },
+            &mut || Ok(()),
+        )
+        .unwrap();
+        assert!(refreshed);
+        assert_eq!(ticket_fetches, 1);
+        assert_eq!(ticket, Some("fresh-t2"));
+
+        // 3. Terminal post/fence/persistence errors propagate without refreshing or evicting ticket.
+        for make_err in [
+            || anyhow::anyhow!(wechat_error::codes::CHANNELS_POST_UNAVAILABLE),
+            || anyhow::anyhow!(wechat_error::codes::SESSION_SUPERSEDED),
+            || anyhow::Error::new(AccountPersistenceFailed),
+        ] {
+            let mut ticket = Some("good-t1");
+            let mut ticket_fetches = 0usize;
+            let err = resolve_channels_media_flow(
+                &mut (),
+                &mut ticket,
+                "page-3",
+                |_, _, _| Err(make_err()),
+                |_| {
+                    ticket_fetches += 1;
+                    Ok("unused")
+                },
+                &mut || Ok(()),
+            )
+            .unwrap_err();
+            assert_eq!(ticket_fetches, 0, "must not refresh on {err:#}");
+            assert_eq!(ticket, Some("good-t1"), "must keep valid ticket on {err:#}");
+        }
     }
 }

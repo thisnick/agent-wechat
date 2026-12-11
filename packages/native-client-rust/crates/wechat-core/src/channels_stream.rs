@@ -100,6 +100,16 @@ enum AttemptOutcome {
     RetryFresh,
 }
 
+fn channels_ticket_ttl(lifetime_seconds: Option<u64>) -> Option<Duration> {
+    match lifetime_seconds {
+        Some(secs) => {
+            let usable = secs.saturating_sub(CHANNELS_TICKET_SAFETY_MARGIN_SECS);
+            (usable > 0).then(|| Duration::from_secs(usable).min(MAX_CHANNELS_TICKET_TTL))
+        }
+        None => Some(DEFAULT_CHANNELS_TICKET_TTL),
+    }
+}
+
 impl Core {
     fn check_channels_upstream(&self) -> Result<()> {
         if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {
@@ -202,15 +212,8 @@ impl Core {
         if self.stopping.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        let ttl = match ticket.lifetime_seconds {
-            Some(secs) => {
-                let usable = secs.saturating_sub(CHANNELS_TICKET_SAFETY_MARGIN_SECS);
-                if usable == 0 {
-                    return;
-                }
-                Duration::from_secs(usable).min(MAX_CHANNELS_TICKET_TTL)
-            }
-            None => DEFAULT_CHANNELS_TICKET_TTL,
+        let Some(ttl) = channels_ticket_ttl(ticket.lifetime_seconds) else {
+            return;
         };
         if let Ok(mut cache) = self.channels_sources.lock() {
             cache.tickets.insert(
@@ -654,5 +657,58 @@ impl Core {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod ticket_cache_tests {
+    use super::*;
+    use std::sync::Arc;
+    use wechat_protocol::ChannelsTicket;
+    use wechat_store::Store;
+
+    #[test]
+    fn channels_ticket_ttl_bounds_and_fence_invalidation() {
+        // TTL bounds: <= 60s skipped, > 60s subtracts safety margin, None uses default, cap at 30m.
+        assert_eq!(channels_ticket_ttl(Some(0)), None);
+        assert_eq!(channels_ticket_ttl(Some(60)), None);
+        assert_eq!(channels_ticket_ttl(Some(90)), Some(Duration::from_secs(30)));
+        assert_eq!(channels_ticket_ttl(None), Some(DEFAULT_CHANNELS_TICKET_TTL));
+        assert_eq!(
+            channels_ticket_ttl(Some(7200)),
+            Some(MAX_CHANNELS_TICKET_TTL)
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+        let core = Core::new(store, None).unwrap();
+        let fence_a = SessionFence {
+            authorization: [1u8; 32],
+            logout_epoch: Some(b"epoch-1".to_vec()),
+        };
+        let fence_new_auth = SessionFence {
+            authorization: [2u8; 32],
+            logout_epoch: Some(b"epoch-1".to_vec()),
+        };
+        let fence_new_epoch = SessionFence {
+            authorization: [1u8; 32],
+            logout_epoch: Some(b"epoch-2".to_vec()),
+        };
+
+        // Too-short lifetimes are not stored.
+        core.remember_channels_ticket("one", &fence_a, ChannelsTicket::for_tests(Some(60)));
+        assert!(core.cached_channels_ticket("one", &fence_a).is_none());
+
+        // Valid ticket hits for matching fence and misses on new authorization or logout epoch.
+        core.remember_channels_ticket("one", &fence_a, ChannelsTicket::for_tests(Some(300)));
+        assert!(core.cached_channels_ticket("one", &fence_a).is_some());
+        assert!(core
+            .cached_channels_ticket("one", &fence_new_auth)
+            .is_none());
+
+        core.remember_channels_ticket("one", &fence_a, ChannelsTicket::for_tests(Some(300)));
+        assert!(core
+            .cached_channels_ticket("one", &fence_new_epoch)
+            .is_none());
     }
 }

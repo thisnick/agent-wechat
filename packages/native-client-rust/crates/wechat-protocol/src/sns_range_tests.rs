@@ -917,3 +917,200 @@ async fn direct_https_moments_range_streams_multi_slice_in_single_get() {
         "got {err_over:#}"
     );
 }
+
+struct FaultySnsConn {
+    plain: Arc<Vec<u8>>,
+    ks: Arc<Vec<u8>>,
+    max_slice: Option<usize>,
+    fail_start: Option<usize>,
+    buf: Vec<u8>,
+    reply: Vec<u8>,
+}
+
+impl AsyncByteStream for FaultySnsConn {
+    fn write_all<'a>(&'a mut self, buf: &'a [u8], _: Duration) -> TransportFuture<'a, Result<()>> {
+        self.buf.extend_from_slice(buf);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn read<'a>(
+        &'a mut self,
+        buf: &'a mut [u8],
+        _: Duration,
+    ) -> TransportFuture<'a, Result<ReadOutcome>> {
+        Box::pin(async move {
+            if self.reply.is_empty() {
+                let total = u32::from_be_bytes(self.buf[1..5].try_into().unwrap()) as usize;
+                let frame: Vec<u8> = self.buf.drain(..total).collect();
+                let fields = parse_request_frame(&frame);
+                let seq = field_bytes(&fields, "seq").unwrap().to_vec();
+                let start: usize = std::str::from_utf8(field_bytes(&fields, "rangestart").unwrap())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let req_end: usize = std::str::from_utf8(field_bytes(&fields, "rangeend").unwrap())
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                if let Some(fail_at) = self.fail_start {
+                    let delay_ms = if start == fail_at {
+                        35
+                    } else if start < fail_at {
+                        15
+                    } else {
+                        2
+                    };
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    if start == fail_at {
+                        self.reply =
+                            build_reply_frame(&[("retcode", b"-99999"), ("seq", &seq)], &[]);
+                    }
+                }
+                if self.reply.is_empty() {
+                    let mut end = req_end.min(self.plain.len() - 1);
+                    if let Some(cap) = self.max_slice {
+                        if start >= CHANNELS_PREFIX_BYTES {
+                            end = end.min(start + cap - 1);
+                        }
+                    }
+                    let (chunk, enc_len) =
+                        simulate_server_range_bytes(&self.plain, &self.ks, start, end);
+                    let total_s = self.plain.len().to_string();
+                    let start_s = start.to_string();
+                    let end_s = end.to_string();
+                    let enclen_s = enc_len.to_string();
+                    self.reply = build_reply_frame(
+                        &[
+                            ("retcode", b"0"),
+                            ("seq", &seq),
+                            ("rangestart", start_s.as_bytes()),
+                            ("rangeend", end_s.as_bytes()),
+                            ("totalsize", total_s.as_bytes()),
+                            ("X-encflag", b"1"),
+                            ("X-enclen", enclen_s.as_bytes()),
+                            ("X-snsvideoflag", b"xV1"),
+                            ("X-snsvideoticket", b"t-short"),
+                            ("videoformat", b"1"),
+                        ],
+                        &chunk,
+                    );
+                }
+            }
+            let n = buf.len().min(self.reply.len());
+            buf[..n].copy_from_slice(&self.reply[..n]);
+            self.reply.drain(..n);
+            Ok(ReadOutcome::Bytes(n))
+        })
+    }
+
+    fn close<'a>(&'a mut self) -> TransportFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct FaultySnsStreams {
+    plain: Arc<Vec<u8>>,
+    ks: Arc<Vec<u8>>,
+    max_slice: Option<usize>,
+    fail_start: Option<usize>,
+}
+
+impl StreamTransport for FaultySnsStreams {
+    fn connect<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        Box::pin(async { anyhow::bail!("TLS required") })
+    }
+
+    fn connect_tls<'a>(
+        &'a self,
+        _: &'a str,
+        _: u16,
+        _: &'a str,
+        _: Duration,
+    ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+        let conn: Box<dyn AsyncByteStream> = Box::new(FaultySnsConn {
+            plain: self.plain.clone(),
+            ks: self.ks.clone(),
+            max_slice: self.max_slice,
+            fail_start: self.fail_start,
+            buf: Vec::new(),
+            reply: Vec::new(),
+        });
+        Box::pin(async move { Ok(conn) })
+    }
+}
+
+#[tokio::test]
+async fn cmd10005_short_slice_fallback_and_mid_pipeline_error_stop_cleanly() {
+    let plain = Arc::new(large_synthetic_mp4(1_792 * 1024));
+    let ks = Arc::new(reference_seed1_keystream());
+    let routes = test_routes();
+    let unused_http = FnHttp(Box::new(|_| anyhow::bail!("unexpected HTTPS call")));
+    let source = SnsMediaSource {
+        kind: SnsMediaKind::Video,
+        url: TEST_SNS_URL.into(),
+        key: 0,
+        enc_idx: 0,
+        token: String::new(),
+        enc_key: Some(1),
+        md5: None,
+    };
+
+    // 1. Short-slice replies (128 KiB instead of 256 KiB) fall back cleanly to sequential.
+    let short_streams = FaultySnsStreams {
+        plain: plain.clone(),
+        ks: ks.clone(),
+        max_slice: Some(128 * 1024),
+        fail_start: None,
+    };
+    let probe =
+        probe_sns_video_range_cdn(&routes, &source, &short_streams, &unused_http, &FixedClock)
+            .await
+            .unwrap();
+    let mut short_out = Vec::new();
+    stream_sns_video_range_cdn(
+        &routes,
+        &source,
+        &probe,
+        0,
+        plain.len() as u64 - 1,
+        &short_streams,
+        &unused_http,
+        &FixedClock,
+        &mut short_out,
+    )
+    .await
+    .unwrap();
+    assert_eq!(short_out, *plain);
+
+    // 2. Mid-pipeline refusal on slice 2 (offset 128 KiB + 256 KiB) while later slices
+    //    succeed faster: only slice 1 is emitted before failing with RangeUnsupported.
+    let slice_bytes = super::download::SLICE_BYTES as usize;
+    let fail_at = CHANNELS_PREFIX_BYTES + slice_bytes;
+    let mid_fail_streams = FaultySnsStreams {
+        plain: plain.clone(),
+        ks,
+        max_slice: None,
+        fail_start: Some(fail_at),
+    };
+    let mut partial = Vec::new();
+    let err = stream_sns_video_range_cdn(
+        &routes,
+        &source,
+        &probe,
+        CHANNELS_PREFIX_BYTES as u64,
+        (CHANNELS_PREFIX_BYTES + slice_bytes * 4 - 1) as u64,
+        &mid_fail_streams,
+        &unused_http,
+        &FixedClock,
+        &mut partial,
+    )
+    .await
+    .unwrap_err();
+    assert!(RangeUnsupported::find(&err).is_some(), "got {err:#}");
+    assert_eq!(partial, &plain[CHANNELS_PREFIX_BYTES..fail_at]);
+}

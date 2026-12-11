@@ -899,3 +899,105 @@ async fn stream_media_and_favorite_ranges_pipeline_concurrently_in_order() {
         "expected full 4-way pipeline concurrency on /downloadstorage range streaming"
     );
 }
+
+#[tokio::test]
+async fn stream_media_range_unaligned_start_and_mid_pipeline_error_fail_closed() {
+    use std::sync::atomic::AtomicUsize;
+    let (plain, ct) = multi_slice_openssl_fixture(7);
+    let client = test_cdn_client();
+    let clock = FixedClock(1_700_000_000);
+    let desc = video_descriptor(Some(plain.len() as u64), true);
+
+    // 1. Unaligned start past the 64 KiB head slice streams accurately across 4-way pipeline.
+    let http = Arc::new(PipelinedCdnHttp {
+        ct: ct.clone(),
+        max_chunk_bytes: None,
+        in_flight: AtomicUsize::new(0),
+        peak_in_flight: AtomicUsize::new(0),
+        total_posts: AtomicUsize::new(0),
+    });
+    let probe = client
+        .probe_media_range_async(&desc, http.as_ref(), &clock)
+        .await
+        .unwrap();
+    let start = 65_536u64 + 7;
+    let end = 65_536u64 * 5 + 13;
+    let mut unaligned_out = Vec::new();
+    let written = client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            start,
+            end,
+            http.as_ref(),
+            &clock,
+            &mut unaligned_out,
+        )
+        .await
+        .unwrap();
+    assert_eq!(written, end - start + 1);
+    assert_eq!(unaligned_out, &plain[start as usize..=end as usize]);
+
+    // 2. Mid-pipeline error on slice 2 while slices 3 and 4 succeed faster: only slice 1 is
+    //    written and nothing past the failing slice is ever emitted.
+    struct MidFailHttp {
+        ct: Vec<u8>,
+        fail_offset: usize,
+    }
+    impl HttpTransport for MidFailHttp {
+        fn send(&self, request: HttpRequest) -> TransportFuture<'_, Result<HttpResponse>> {
+            Box::pin(async move {
+                let fields = unpack_cdn(&request.body)?;
+                let seq = integer(&fields, "seq")?;
+                let start = usize::try_from(integer(&fields, "rangestart")?)?;
+                let req_end = usize::try_from(integer(&fields, "rangeend")?)?;
+                let delay_ms = if start == self.fail_offset {
+                    35
+                } else if start < self.fail_offset {
+                    15
+                } else {
+                    2
+                };
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                let mut reply = CdnFields::new();
+                reply.insert("ver".into(), b"1".to_vec());
+                reply.insert("seq".into(), seq.to_string().into_bytes());
+                if start == self.fail_offset {
+                    reply.insert("retcode".into(), b"-99999".to_vec());
+                } else {
+                    let end = req_end.min(self.ct.len() - 1);
+                    reply.insert("retcode".into(), b"0".to_vec());
+                    reply.insert("rangestart".into(), start.to_string().into_bytes());
+                    reply.insert("rangeend".into(), end.to_string().into_bytes());
+                    reply.insert("totalsize".into(), self.ct.len().to_string().into_bytes());
+                    reply.insert("filedata".into(), self.ct[start..=end].to_vec());
+                }
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: pack_cdn(&reply)?,
+                })
+            })
+        }
+    }
+
+    let mid_fail = MidFailHttp {
+        ct,
+        fail_offset: 65_536 * 2,
+    };
+    let mut partial_out = Vec::new();
+    let err = client
+        .stream_media_range_async(
+            &desc,
+            &probe,
+            65_536,
+            65_536 * 5 - 1,
+            &mid_fail,
+            &clock,
+            &mut partial_out,
+        )
+        .await
+        .unwrap_err();
+    assert!(RangeUnsupported::find(&err).is_some(), "got {err:#}");
+    assert_eq!(partial_out, &plain[65_536..65_536 * 2]);
+}
