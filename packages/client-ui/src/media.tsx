@@ -2,6 +2,7 @@ import { WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type MediaAsset, type NativeMe
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MediaDownload } from "./chat-media-download.tsx";
 import type { Connection } from "./connection.ts";
+import { ConversationItem } from "./conversation-scroll.tsx";
 import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { MediaFrame, ProgressiveImage } from "./media-frame.tsx";
@@ -37,11 +38,13 @@ export function PendingAttachments({
   account,
   threadId,
   messages,
+  empty,
 }: {
   connection: Connection;
   account: string;
   threadId: string | null;
   messages: NativeMessage[];
+  empty?: ReactNode;
 }) {
   const outbox = connection.mediaOutbox(account);
   const pending = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
@@ -49,13 +52,15 @@ export function PendingAttachments({
   useEffect(() => {
     if (newest && threadId) outbox.refresh(threadId);
   }, [outbox, newest, threadId]);
+  const visible = pending.filter((item) => item.threadId === threadId && !committed(item, messages));
+  if (visible.length === 0) return <>{empty}</>;
   return (
     <>
-      {pending
-        .filter((item) => item.threadId === threadId && !committed(item, messages))
-        .map((item) => (
-          <PendingAttachment key={item.key} item={item} outbox={outbox} />
-        ))}
+      {visible.map((item) => (
+        <ConversationItem key={item.key} messageId={`pending-media:${item.key}`}>
+          <PendingAttachment item={item} outbox={outbox} />
+        </ConversationItem>
+      ))}
     </>
   );
 }
@@ -198,43 +203,38 @@ function useAssetPreview(connection: Connection, asset: MediaAsset | undefined, 
   const assetRef = useRef(readyAsset);
   assetRef.current = readyAsset;
   const peeked = readyAsset ? cache.peek(readyAsset) : undefined;
-  const [url, setUrl] = useState(peeked?.url ?? "");
-  const [loading, setLoading] = useState(Boolean(readyAsset && !peeked));
-  const [error, setError] = useState("");
+  const [state, setState] = useState<{ key: string; url: string; loading: boolean; error: string }>(() => ({
+    key: loadKey,
+    url: peeked?.url ?? "",
+    loading: Boolean(readyAsset && !peeked),
+    error: "",
+  }));
 
   useEffect(() => {
+    const update = (next: { key: string; url: string; loading: boolean; error: string }) =>
+      setState((prev) => (prev.key === next.key && prev.url === next.url && prev.loading === next.loading && prev.error === next.error ? prev : next));
     const target = loadKey ? assetRef.current : undefined;
     if (!target) {
-      setUrl("");
-      setLoading(false);
-      setError("");
+      update({ key: "", url: "", loading: false, error: "" });
       return;
     }
     const current = cache.peek(target);
     if (current) {
-      setUrl(current.url);
-      setLoading(false);
-      setError("");
+      update({ key: loadKey, url: current.url, loading: false, error: "" });
     } else {
-      setUrl("");
-      setLoading(true);
-      setError("");
+      update({ key: loadKey, url: "", loading: true, error: "" });
     }
     let active = true;
     const lease = cache.acquire(target);
     void lease.ready
       .then((content) => {
         if (!active) return;
-        setUrl(content.url);
-        setLoading(false);
-        setError("");
+        update({ key: loadKey, url: content.url, loading: false, error: "" });
       })
       .catch((err) => {
         if (!active) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setUrl("");
-        setLoading(false);
-        setError(readableError(err));
+        update({ key: loadKey, url: "", loading: false, error: readableError(err) });
       });
     return () => {
       active = false;
@@ -246,10 +246,15 @@ function useAssetPreview(connection: Connection, asset: MediaAsset | undefined, 
     setRetryNonce((current) => current + 1);
   }, []);
 
+  const matched = state.key === loadKey;
+  const resolvedUrl = readyAsset ? (matched ? state.url : "") || peeked?.url || "" : "";
+  const resolvedError = readyAsset && matched ? state.error : "";
+  const resolvedLoading = Boolean(readyAsset && !resolvedUrl && !resolvedError && (!matched || state.loading));
+
   return {
-    url: readyAsset ? url || peeked?.url || "" : "",
-    loading: Boolean(readyAsset && !url && !peeked && loading && !error),
-    error: readyAsset ? error : "",
+    url: resolvedUrl,
+    loading: resolvedLoading,
+    error: resolvedError,
     retry,
   };
 }

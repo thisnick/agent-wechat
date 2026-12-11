@@ -106,6 +106,28 @@ async function sendComposerFile(page, expect, name) {
   await page.locator("button.send-btn").click();
   await expect(page.locator("[data-media-state]")).toHaveCount(before + 1);
 }
+async function expectScrolledToLatest(page, expect) {
+  await expect(page.locator(".messages .media-frame.is-loading, .messages .media-frame-spinner")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const imgs = [...document.querySelectorAll(".messages img")];
+        return imgs.every((img) => img.complete && img.naturalWidth > 0);
+      }),
+    )
+    .toBe(true);
+  await expect(page.locator(".jump-to-latest")).toHaveAttribute("data-active", "false");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const el = document.querySelector(".messages");
+        if (!el) return Number.POSITIVE_INFINITY;
+        return el.scrollHeight - el.scrollTop - el.clientHeight;
+      }),
+    )
+    .toBeLessThanOrEqual(8);
+}
+
 async function sendComposerText(page, expect, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
   await page.locator("button.send-btn").click();
@@ -377,6 +399,7 @@ export const scenes = [
       await expect(page.getByText("I booked the place near the station")).toBeVisible();
       await expect(page.getByText("Yes, noon works. Where should we meet?")).toBeVisible();
       await expect(page.locator("img.media-preview")).toHaveCount(1);
+      await expectScrolledToLatest(page, expect);
     },
   },
   ...["composer-attachments", "composer-attachments-original"].map((name) => ({
@@ -429,6 +452,7 @@ export const scenes = [
       await sendComposerFile(page, expect, "afternoon-walk.jpg");
       await expect(page.locator(".message.own").getByRole("button", { name: "Cancel" })).toHaveCount(3);
       await expect(page.getByRole("progressbar", { name: "Sending" }).last()).toHaveAttribute("aria-valuenow", "65");
+      await expectScrolledToLatest(page, expect);
     },
   },
   {
@@ -449,6 +473,7 @@ export const scenes = [
       await sendComposerFile(page, expect, "afternoon-walk.jpg");
       await expect(page.getByText("Check the conversation before sending again")).toHaveCount(2);
       await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(1);
+      await expectScrolledToLatest(page, expect);
     },
   },
   {

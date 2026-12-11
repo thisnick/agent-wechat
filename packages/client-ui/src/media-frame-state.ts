@@ -123,6 +123,7 @@ export type ProgressiveImageInput = {
   src?: string;
   previewSrc?: string;
   decodedSrc: string;
+  decodedPreviewSrc?: string;
   failedSrc: string;
   brokenPreviewSrc: string;
   loading?: boolean;
@@ -141,8 +142,10 @@ export type ProgressiveImageViewState =
 /**
  * Pure state machine for `ProgressiveImage`:
  * - Once `src` is decoded, swaps cleanly to `src` (`ready`, no blur, no spinner).
- * - While `src` is loading or decoding and `previewSrc` is available, shows `previewSrc`
- *   immediately (with subtle blur unless `blurPreview === false`) and a minimal spinner overlay.
+ * - While `src` is loading or decoding and `previewSrc` is decoded (or callers do not track
+ *   `decodedPreviewSrc`), shows `previewSrc` with subtle blur + minimal spinner overlay.
+ * - While `previewSrc` itself is still decoding (when `decodedPreviewSrc` is tracked), keeps the
+ *   loading skeleton visible so an intrinsic bubble never collapses to 0px before decode finishes.
  * - If `previewSrc` is visible and the full-res upgrade fails, keeps `previewSrc` visible
  *   crisp with a compact retry overlay rather than hiding the preview.
  * - If no `previewSrc` is available, shows shimmer + spinner while loading, or clear failed state on error.
@@ -154,6 +157,11 @@ export function resolveProgressiveImageState(input: ProgressiveImageInput): Prog
   const srcReady = Boolean(src && (input.decodedSrc === src || isImageDecoded(src)));
   const srcFailed = Boolean(src && input.failedSrc === src);
   const srcDecoding = Boolean(src && !srcReady && !srcFailed);
+  const previewFailed = Boolean(previewSrc && input.brokenPreviewSrc === previewSrc);
+  const previewReady = Boolean(
+    validPreview && (input.decodedPreviewSrc === undefined || input.decodedPreviewSrc === validPreview || isImageDecoded(validPreview)),
+  );
+  const previewDecoding = Boolean(validPreview && !previewReady);
 
   if (srcReady) {
     return {
@@ -165,7 +173,7 @@ export function resolveProgressiveImageState(input: ProgressiveImageInput): Prog
     };
   }
 
-  if (validPreview) {
+  if (previewReady) {
     const isUpgrading = Boolean(input.loading || input.upgrading || srcDecoding);
     const upgradeError = !isUpgrading ? input.error || (srcFailed ? IMAGE_DECODE_FAILED_SENTINEL : "") : "";
     return {
@@ -177,11 +185,11 @@ export function resolveProgressiveImageState(input: ProgressiveImageInput): Prog
     };
   }
 
-  if (input.loading || srcDecoding) {
+  if (input.loading || srcDecoding || previewDecoding) {
     return { kind: "loading" };
   }
 
-  if (input.error || srcFailed) {
+  if (input.error || srcFailed || previewFailed) {
     return { kind: "error", message: input.error || IMAGE_DECODE_FAILED_SENTINEL };
   }
 
