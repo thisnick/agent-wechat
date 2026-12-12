@@ -3,7 +3,7 @@ members = ["crates/wechat-error", "crates/wechat-audio", "crates/wechat-calls", 
 resolver = "2"
 
 [workspace.package]
-version = "4.6.1"
+version = "4.6.2"
 edition = "2021"
 license = "MIT"
 rust-version = "1.93.1"
