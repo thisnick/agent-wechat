@@ -34,6 +34,12 @@ export type DesktopSettings = {
   notificationsEnabled: boolean;
   notificationSoundEnabled: boolean;
   notificationStatus: string;
+  /** Whether live incoming messages are POSTed to `webhookUrl`. */
+  webhookEnabled: boolean;
+  /** HTTP(S) address that receives JSON message posts while the app runs. */
+  webhookUrl: string | null;
+  /** Latest webhook delivery status from the desktop host. */
+  webhookStatus: string;
   /** Whether this device's hub keeps running while another hub is selected. */
   keepLocalHubRunning: boolean;
   /** Why this device's hub last failed to start, until it starts. */

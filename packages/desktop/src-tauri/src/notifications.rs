@@ -1046,7 +1046,10 @@ async fn coordinate(app: tauri::AppHandle) {
         }
         let (active, enabled) = {
             let inner = desktop.inner.lock().await;
-            (inner.active.clone(), inner.config.notifications_enabled)
+            (
+                inner.active.clone(),
+                inner.config.notifications_enabled || inner.config.webhook_active(),
+            )
         };
         let active = if enabled { active } else { None };
         let unchanged = match (&current, &active) {
@@ -1138,8 +1141,12 @@ async fn coordinate(app: tauri::AppHandle) {
             }
             check_at = tokio::time::Instant::now() + Duration::from_secs(15);
         } else if current.is_none() {
-            *desktop.notifications.status.lock().await = if enabled {
-                "Connect to a hub to receive notifications"
+            let listening = {
+                let inner = desktop.inner.lock().await;
+                inner.config.notifications_enabled || inner.config.webhook_active()
+            };
+            *desktop.notifications.status.lock().await = if listening {
+                "Connect to a hub to receive messages"
             } else {
                 "Notifications off"
             }
@@ -1284,6 +1291,8 @@ async fn alert(
     if message["id"] != id || message["accountId"] != account || message["threadId"] != thread_id {
         bail!("Notification message identity mismatch");
     }
+    // Webhooks are independent of mute/focus and OS notification preferences.
+    crate::webhooks::enqueue(app, active, account, event, &message).await;
     let language = crate::i18n::language();
     let Some(body) = preview_in(&message, language) else {
         return Ok(());

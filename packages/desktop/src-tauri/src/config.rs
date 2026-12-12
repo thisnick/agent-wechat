@@ -37,6 +37,12 @@ pub struct Config {
     pub notification_disabled_accounts: Vec<NotificationAccount>,
     #[serde(default = "enabled")]
     pub notification_sound_enabled: bool,
+    /// When on, the desktop app POSTs live incoming messages to `webhook_url`.
+    #[serde(default)]
+    pub webhook_enabled: bool,
+    /// HTTP(S) endpoint that receives JSON message posts while the app runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_url: Option<String>,
     #[serde(default = "enabled")]
     pub automatic_updates: bool,
     #[serde(default)]
@@ -66,6 +72,8 @@ impl Default for Config {
             notifications_enabled: true,
             notification_disabled_accounts: Vec::new(),
             notification_sound_enabled: true,
+            webhook_enabled: false,
+            webhook_url: None,
             automatic_updates: true,
             update_prereleases: None,
             language: None,
@@ -82,6 +90,14 @@ impl Config {
     }
     pub fn notifications_for(&self, server: &str, account: &str) -> bool {
         self.notifications_enabled && self.account_notifications_enabled(server, account)
+    }
+    /// Whether live messages should be POSTed to the configured webhook URL.
+    pub fn webhook_active(&self) -> bool {
+        self.webhook_enabled
+            && self
+                .webhook_url
+                .as_ref()
+                .is_some_and(|url| !url.trim().is_empty())
     }
     pub fn set_account_notifications(
         &mut self,
@@ -174,6 +190,16 @@ impl Config {
                 bail!("Unsupported display language");
             }
         }
+        match &self.webhook_url {
+            Some(url) if !url.trim().is_empty() => {
+                webhook_endpoint(url)?;
+            }
+            Some(_) => bail!("Enter a webhook address"),
+            None if self.webhook_enabled => {
+                bail!("Enter a webhook address before turning webhooks on")
+            }
+            None => {}
+        }
         Ok(())
     }
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -217,6 +243,20 @@ pub fn endpoint(value: &str) -> Result<reqwest::Url> {
         || !(url.scheme() == "https" || url.scheme() == "http" && loopback)
     {
         bail!("Use an HTTPS hub address, or HTTP on localhost, without a path or credentials");
+    }
+    Ok(url)
+}
+/// Accepts an HTTP or HTTPS webhook endpoint, including path and query.
+pub fn webhook_endpoint(value: &str) -> Result<reqwest::Url> {
+    if value.len() > 2048 || value.chars().any(char::is_control) {
+        bail!("Enter a webhook address of at most 2048 characters");
+    }
+    let url = reqwest::Url::parse(value).context("Enter a valid webhook address")?;
+    if url.host_str().is_none() || !(url.scheme() == "http" || url.scheme() == "https") {
+        bail!("Use an HTTP or HTTPS webhook address");
+    }
+    if url.fragment().is_some() {
+        bail!("Webhook address must not include a fragment");
     }
     Ok(url)
 }
@@ -328,5 +368,28 @@ mod tests {
         config.notifications_enabled = true;
         assert!(config.notifications_for("hub-a", "account-a"));
         assert!(config.notification_disabled_accounts.is_empty());
+    }
+    #[test]
+    fn webhook_settings_require_http_url_and_survive_reload() {
+        assert!(webhook_endpoint("https://hooks.example/wechat?token=abc").is_ok());
+        assert!(webhook_endpoint("http://127.0.0.1:9000/hook").is_ok());
+        assert!(webhook_endpoint("ftp://example.com/hook").is_err());
+        assert!(webhook_endpoint("https://example.com/hook#frag").is_err());
+        let mut config = Config::default();
+        assert!(!config.webhook_active());
+        config.webhook_enabled = true;
+        assert!(config.validate().is_err());
+        config.webhook_url = Some("https://hooks.example/wechat".into());
+        config.validate().unwrap();
+        assert!(config.webhook_active());
+        let directory = wechat_platform::private_tempdir("desktop-webhook-").unwrap();
+        let path = directory.path().join("desktop.json");
+        config.save(&path).unwrap();
+        let loaded = Config::load(&path).unwrap();
+        assert!(loaded.webhook_enabled);
+        assert_eq!(
+            loaded.webhook_url.as_deref(),
+            Some("https://hooks.example/wechat")
+        );
     }
 }

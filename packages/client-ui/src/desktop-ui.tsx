@@ -102,7 +102,8 @@ function translateNotificationStatus(status?: string): string {
     case "Waiting for the hub":
       return t("desktopUi.waitingHub");
     case "Connect to a hub to receive notifications":
-      return t("desktopUi.connectHubReceiveNotifications");
+    case "Connect to a hub to receive messages":
+      return t("desktopUi.connectHubReceiveMessages");
     case "Notifications off":
       return t("desktopUi.notificationsOff");
     default:
@@ -353,7 +354,8 @@ export function DesktopPreferences({
     [network, setNetwork] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null),
     [showCertificate, setShowCertificate] = useState(false),
-    [autostart, setAutostart] = useState(false);
+    [autostart, setAutostart] = useState(false),
+    [webhookUrl, setWebhookUrl] = useState("");
   const troubleshootRef = useRef<HTMLElement | null>(null);
   const fallbackIssueUrl = useSupportIssueUrl(null);
   const issueUrl = suppliedIssueUrl ?? fallbackIssueUrl;
@@ -364,6 +366,7 @@ export function DesktopPreferences({
     setLocalPort(value.localPort);
     setNetworkPort(value.networkPort);
     setNetwork(value.networkEnabled);
+    setWebhookUrl(value.webhookUrl ?? "");
   }
   useEffect(() => {
     void refresh().catch((error) => setError(message(error)));
@@ -528,6 +531,78 @@ export function DesktopPreferences({
           }}
         />
       </div>
+      <form
+        className="webhook-setting"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy || !settings) return;
+          void action(async () => {
+            await desktopInvoke("webhook_settings", {
+              enabled: settings.webhookEnabled,
+              url: webhookUrl,
+            });
+            await refresh();
+            setNotice(t("desktopUi.saved"));
+          });
+        }}
+      >
+        <div className="setting">
+          <span>
+            {t("desktopUi.messageWebhook")}
+            <small>{t("desktopUi.messageWebhookHelp")}</small>
+            {settings?.webhookStatus ? (
+              <small role="status">{settings.webhookStatus}</small>
+            ) : null}
+          </span>
+          <input
+            type="checkbox"
+            aria-label={t("desktopUi.messageWebhook")}
+            checked={settings?.webhookEnabled ?? false}
+            disabled={
+              busy ||
+              !settings ||
+              (!settings.webhookEnabled && !webhookUrl.trim())
+            }
+            onChange={(event) => {
+              const enabled = event.target.checked;
+              void action(async () => {
+                await desktopInvoke("webhook_settings", {
+                  enabled,
+                  url: webhookUrl,
+                });
+                await refresh();
+              });
+            }}
+          />
+        </div>
+        <label>
+          {t("desktopUi.webhookUrl")}
+          <input
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://example.com/hooks/wechat"
+            value={webhookUrl}
+            disabled={busy || !settings}
+            onChange={(event) => setWebhookUrl(event.target.value)}
+            aria-describedby="desktop-webhook-help"
+          />
+        </label>
+        <div className="webhook-setting-actions">
+          <small id="desktop-webhook-help">{t("desktopUi.webhookUrlHelp")}</small>
+          <button
+            className="secondary"
+            disabled={
+              busy ||
+              !settings ||
+              webhookUrl.trim() === (settings.webhookUrl ?? "")
+            }
+          >
+            {t("desktopUi.save")}
+          </button>
+        </div>
+      </form>
       <div className="setting">
         <span>{t("desktopUi.openLogin")}</span>
         <input

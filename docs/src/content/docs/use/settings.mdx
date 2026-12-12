@@ -12,6 +12,7 @@ Open **Settings** in the app. Settings apply to the device, the desktop app or t
 | Appearance, language and temporary storage | This device |
 | Local hub, network access and opening at login | Desktop app |
 | Message notifications and notification sound | Desktop app |
+| Message webhook | Desktop app |
 | Desktop connection keys | System keyring |
 | Automatic downloads | Selected account on the hub |
 
@@ -40,6 +41,17 @@ Turn **Notification sound** on or off independently. macOS and Linux use the
 bundled Soft pair chime; Windows uses its native system notification sound.
 **Preview** sends a test notification with sound. System notification and quiet
 settings still apply. Message bursts request at most one sound every three seconds.
+
+## Message webhook
+
+Desktop **Message webhook** POSTs each new live incoming message to an HTTP or
+HTTPS address you set, while the app is running. Save a webhook URL in Desktop
+settings, then turn the switch on. Delivery is independent of OS notifications
+and muted chats: the app sends JSON with `type: "message.committed"` and the
+message body. Failed posts retry a few times and show their latest status in
+Settings. Successful deliveries are recorded on this device so duplicates are
+suppressed. History replay and outgoing messages are not sent. The webhook does
+not run after you quit the app.
 
 ## Automatic downloads
 

@@ -83,6 +83,15 @@ Clicking a message notification opens its chat at that message. On macOS:
 
 If no notifications appear, allow AgentWechat in **System Settings → Notifications**.
 
+## Message webhook
+
+In **Settings → Desktop settings**, save an `http://` or `https://` URL, then
+turn on **Message webhook**. While AgentWechat is running, each new live
+incoming message is POSTed there as JSON (`type: "message.committed"` plus the
+message). Delivery retries briefly on failure and shows status in Settings. This
+is separate from OS notifications and keeps working when notifications are off.
+See [Settings](/use/settings/#message-webhook).
+
 <Aside title="Good to know">
 Quitting does not sign out of WeChat or delete profiles. Linux desktops need an unlocked Secret Service keyring. A separately installed CLI does not read the desktop keyring; export a key for it or create a separate [API token](/reference/tokens/).
 </Aside>

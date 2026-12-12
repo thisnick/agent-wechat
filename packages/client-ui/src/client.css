@@ -1939,6 +1939,34 @@ input:focus-visible {
   flex: none;
 }
 
+.webhook-setting {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.webhook-setting > .setting {
+  padding: 8px 0;
+  border-bottom: 0;
+}
+.webhook-setting label {
+  display: grid;
+  gap: 8px;
+}
+.webhook-setting-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.webhook-setting-actions small {
+  flex: 1;
+  color: var(--muted);
+}
+.webhook-setting-actions button {
+  flex: none;
+  margin-left: auto;
+}
+
 .desktop-choices, .desktop-form, .desktop-connection-details { display: grid; gap: 16px; }
 .desktop-choices > button { width: 100%; }
 .desktop-choices small { display: block; margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
