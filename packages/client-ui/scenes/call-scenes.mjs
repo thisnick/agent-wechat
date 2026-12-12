@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { ACCOUNT } from "./accounts.mjs";
-import { standardWorld } from "./shared.mjs";
+import { expectDirectHeaderLayout, standardWorld } from "./shared.mjs";
 
 // Synthetic Calls Protocol v3 scenes using page.route + page.routeWebSocket so
 // every scene exercises NativeCallsClient, CallController and the real UI offline.
@@ -296,6 +296,7 @@ async function expectConsistentHeaderActionGaps(page, expect) {
   expect(gaps).toHaveLength(3);
   expect(gaps[0]).toBeGreaterThan(0);
   expect(gaps).toEqual([gaps[2], gaps[2], gaps[2]]);
+  await expectDirectHeaderLayout(page, expect);
 }
 
 export const callScenes = [
@@ -492,6 +493,7 @@ export const callScenes = [
       await stage.getByRole("button", { name: "Chat" }).click();
       await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Close chat" })).toBeVisible();
+      await expectDirectHeaderLayout(page, expect, 32);
     },
   },
   {
@@ -549,6 +551,7 @@ export const callScenes = [
       await expect(popout).toBeVisible();
       await expect.poll(() => popout.locator("canvas.call-video-canvas").evaluate((el) => el.width)).toBeGreaterThan(0);
       await expect(page.getByRole("button", { name: /Mei Chen ·/ })).toBeVisible();
+      await expectDirectHeaderLayout(page, expect, page.viewportSize().width <= 720 ? 30 : undefined);
     },
   },
   {

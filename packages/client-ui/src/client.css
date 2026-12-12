@@ -439,11 +439,13 @@ input:focus-visible {
   outline-offset: 2px;
 }
 @media (max-width: 720px) {
-  .chat-header > .conversation-avatar {
+  .chat-header > .conversation-avatar,
+  .chat-header > .chat-header-identity > .conversation-avatar {
     width: 36px;
     height: 36px;
   }
-  .chat-header > .conversation-avatar:not(.group-avatar) > .avatar {
+  .chat-header > .conversation-avatar:not(.group-avatar) > .avatar,
+  .chat-header > .chat-header-identity > .conversation-avatar:not(.group-avatar) > .avatar {
     width: 100%;
     height: 100%;
   }

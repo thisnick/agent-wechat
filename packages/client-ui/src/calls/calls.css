@@ -862,8 +862,10 @@ dialog.call-picker-dialog::backdrop {
   gap: 10px;
 }
 
-.shell.call-stage-open.call-split-open .chat-header .avatar,
-.shell.call-stage-open.call-split-open .chat-header > .conversation-avatar {
+.shell.call-stage-open.call-split-open .chat-header > .conversation-avatar,
+.shell.call-stage-open.call-split-open .chat-header > .chat-header-identity > .conversation-avatar,
+.shell.call-stage-open.call-split-open .chat-header > .conversation-avatar:not(.group-avatar) > .avatar,
+.shell.call-stage-open.call-split-open .chat-header > .chat-header-identity > .conversation-avatar:not(.group-avatar) > .avatar {
   width: 32px;
   height: 32px;
   border-radius: 9px;
@@ -1838,8 +1840,10 @@ dialog.call-picker-dialog::backdrop {
     height: 30px;
   }
 
-  .chat-header:has(.call-return-chip) .avatar,
-  .chat-header:has(.call-return-chip) > .conversation-avatar {
+  .chat-header:has(.call-return-chip) > .conversation-avatar,
+  .chat-header:has(.call-return-chip) > .chat-header-identity > .conversation-avatar,
+  .chat-header:has(.call-return-chip) > .conversation-avatar:not(.group-avatar) > .avatar,
+  .chat-header:has(.call-return-chip) > .chat-header-identity > .conversation-avatar:not(.group-avatar) > .avatar {
     width: 30px;
     height: 30px;
     border-radius: 9px;
