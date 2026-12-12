@@ -1,6 +1,6 @@
 {
   "name": "@agent-wechat/rust-crates",
-  "version": "4.6.1",
+  "version": "4.6.2",
   "private": true,
   "license": "MIT",
   "description": "Changesets version and changelog for the five published Rust libraries"
