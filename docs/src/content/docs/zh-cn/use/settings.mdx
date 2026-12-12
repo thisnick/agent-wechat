@@ -1,7 +1,7 @@
 ---
 title: 设置
 description: 配置桌面端、本地存储与账号附件自动下载策略。
-sourceHash: 972e3aaa471d
+sourceHash: "0d2c6af13178"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -13,6 +13,7 @@ import { Aside } from '@astrojs/starlight/components';
 | 外观、语言与临时存储 | 当前设备 |
 | 本地 Hub、网络访问与开机自启 | 桌面端应用 |
 | 消息通知与提示音 | 桌面端应用 |
+| 消息 Webhook | 桌面端应用 |
 | 桌面端连接密钥 | 系统密钥环 |
 | 附件自动下载 | Hub 上所选的微信账号 |
 
@@ -34,6 +35,10 @@ import { Aside } from '@astrojs/starlight/components';
 桌面端的 **消息通知** 在窗口最小化或隐藏时依然有效。已开启免打扰的会话、当前正在浏览的会话，以及历史旧消息或重复消息均不会弹出通知。
 
 **通知提示音** 可独立开启或关闭。macOS 与 Linux 使用内置的柔和双音提示；Windows 使用系统原生通知音。点击 **预览** 可发送带声音的测试通知。系统全局通知与免打扰设置依然生效。密集连发的消息在 3 秒内最多触发一次提示音。
+
+## 消息 Webhook \{#message-webhook}
+
+桌面端的 **消息 Webhook** 会在应用运行期间，将每条新的实时入站消息 POST 到你设置的 HTTP 或 HTTPS 地址。在桌面设置中先保存 Webhook 地址，再打开开关。投递与系统通知、免打扰会话无关：应用会发送包含 `type: "message.committed"` 与消息正文的 JSON。投递失败会重试几次，并在设置中显示最新状态。成功投递会在本机记录，以避免重复发送。不会发送历史回放或发出的消息。退出应用后 Webhook 停止运行。
 
 ## 附件自动下载 \{#automatic-downloads}
 

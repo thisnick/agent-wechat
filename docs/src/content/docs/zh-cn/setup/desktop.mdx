@@ -1,7 +1,7 @@
 ---
 title: 桌面应用
 description: 使用本地 agent-wechat Hub 或将桌面端连接到其他 Hub 节点。
-sourceHash: "cf4328ef53d5"
+sourceHash: "85e6b732ac08"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -83,6 +83,10 @@ Web 客户端为每个视图提供了独立的 URL 路径，因此刷新、后�
 - 应用重启后，点击通知仍可正常打开对应的会话。
 
 若未弹出通知，请前往 **系统设置 → 通知** 中允许 AgentWechat 发送通知。
+
+## 消息 Webhook \{#message-webhook}
+
+在 **设置 → 桌面设置** 中先保存 `http://` 或 `https://` 地址，再打开 **消息 Webhook**。AgentWechat 运行期间，每条新的实时入站消息都会以 JSON（`type: "message.committed"` 加上消息正文）POST 到该地址。投递失败会短暂重试，并在设置中显示状态。该功能与系统通知互相独立，即使关闭通知也仍然有效。详见[设置](/use/settings/#message-webhook)。
 
 <Aside title="使用提示">
 退出程序不会导致微信退出登录或删除 Profile。Linux 桌面端需要运行未锁定的 Secret Service 密钥环。单独安装的 CLI 无法直接读取桌面密钥环，需导出密钥文件或创建独立的 [API 令牌](/reference/tokens/)。
