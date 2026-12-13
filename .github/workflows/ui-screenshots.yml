@@ -297,10 +297,12 @@ jobs:
         run: |
           pnpm --filter @agent-wechat/client-ui scenes --shard=${{ matrix.shard }}/4
           # A quarter made only of scenes that take no screenshot (coveredBy) leaves none.
-          mkdir -p "$RUNNER_TEMP/shots/head"
+          mkdir -p "$RUNNER_TEMP/shots/head" "$RUNNER_TEMP/shots/invariants"
           if [ -d packages/client-ui/.scenes/screenshots ]; then cp -r packages/client-ui/.scenes/screenshots/. "$RUNNER_TEMP/shots/head/"; fi
+          if [ -d packages/client-ui/.scenes/invariants ]; then cp -r packages/client-ui/.scenes/invariants/. "$RUNNER_TEMP/shots/invariants/"; fi
         env:
           WX_DEV_BINARY: ${{ runner.temp }}/simulator/head/wx-dev
+          SCENES_COLLECT_INVARIANTS: "1"
       - name: Keep the Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
@@ -326,6 +328,7 @@ jobs:
           if [ -d packages/client-ui/.scenes/screenshots ]; then cp -r packages/client-ui/.scenes/screenshots/. "$RUNNER_TEMP/shots/base/"; fi
         env:
           WX_DEV_BINARY: ${{ runner.temp }}/simulator/base/wx-dev
+          SCENES_COLLECT_INVARIANTS: "1"
       - uses: actions/upload-artifact@v7
         with:
           name: ui-shots-${{ matrix.shard }}
@@ -377,6 +380,7 @@ jobs:
           if [ "$FOUND" = true ]; then before="$RUNNER_TEMP/ui-before"; source=baseline; base="$BASELINE_SHA"
           else before="$RUNNER_TEMP/shots/base"; source=captured; base=$(git rev-parse HEAD^1); fi
           node scripts/compare-screenshots.mjs "$before" "$RUNNER_TEMP/shots/head" .scenes/review \
+            --invariants-dir "$RUNNER_TEMP/shots/invariants" \
             --base-sha "$base" --base-source "$source" --head-sha "$HEAD_SHA"
         env:
           FOUND: ${{ needs.plan.outputs.baseline-found }}
@@ -387,7 +391,7 @@ jobs:
         if: github.event_name == 'push'
         # Every screenshot as "added" against nothing, with the scene descriptions.
         working-directory: packages/client-ui
-        run: node scripts/compare-screenshots.mjs "$RUNNER_TEMP/no-baseline" "$RUNNER_TEMP/shots/head" .scenes/review
+        run: node scripts/compare-screenshots.mjs "$RUNNER_TEMP/no-baseline" "$RUNNER_TEMP/shots/head" .scenes/review --invariants-dir "$RUNNER_TEMP/shots/invariants"
       - name: Keep the screenshot review
         id: review
         if: steps.compare.outcome == 'success' || steps.prepare.outcome == 'success'
@@ -397,6 +401,26 @@ jobs:
           path: packages/client-ui/.scenes/review
           include-hidden-files: true
           retention-days: 14
+      - name: Verify UI invariants
+        if: steps.review.outcome == 'success'
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync("packages/client-ui/.scenes/review/report.json", "utf8"));
+            const inv = report.invariants;
+            if (!inv || !Number.isInteger(inv.scenes) || inv.scenes <= 0 || !Number.isInteger(inv.total) || inv.total <= 0) {
+              console.error("::error title=UI invariants missing::report.json contains no UI invariant results.");
+              process.exit(1);
+            }
+            const failures = inv.failures ?? [];
+            if (!failures.length) process.exit(0);
+            const esc = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+            for (const f of failures) {
+              console.error(`::error title=UI invariant failed (${esc(f.rule)})::${esc(f.name)}: ${esc(f.detail)}`);
+            }
+            console.error(`${failures.length} UI invariant failure(s) found.`);
+            process.exit(1);
+          '
 
   journeys:
     name: UI journeys
@@ -476,11 +500,15 @@ jobs:
   review:
     name: UI screenshot review
     needs: compare
-    # Main pushes, and pull requests from branches of this repository: publishing
-    # pushes refs, comments and sets a status, which a fork's token can't.
+    # Main pushes publish baselines only when invariants pass. Pull requests from branches
+    # of this repository still post the screenshot review comment when compare failed only
+    # on UI invariants, while keeping the compare job red.
     if: >-
       !cancelled() && needs.compare.outputs.review == 'true' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      ((github.event_name == 'push' && needs.compare.result == 'success') ||
+       (github.event_name == 'pull_request' &&
+        (needs.compare.result == 'success' || needs.compare.result == 'failure') &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

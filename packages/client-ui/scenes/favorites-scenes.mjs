@@ -1,6 +1,6 @@
 import { ACCOUNT } from "./accounts.mjs";
 import { ARTICLE_TITLE, serveArticlePictures } from "./article-scenes.mjs";
-import { standardWorld } from "./shared.mjs";
+import { assertLightboxCentered, standardWorld } from "./shared.mjs";
 
 async function favoritesWorld(sim) {
   return sim.snapshot("favorites", async () => {
@@ -241,6 +241,7 @@ export const favoritesScenes = [
       await waitForLoadedImages(page, "dialog.photo-viewer .photo-viewer-body img.media-preview", 1, expect);
       await expect(viewer.locator(".photo-thumbnails")).toHaveCount(0);
       await expect(viewer.locator(".photo-previous, .photo-next")).toHaveCount(0);
+      await assertLightboxCentered(viewer, viewer.locator(".photo-viewer-body img.media-preview"), expect);
     },
   },
   {

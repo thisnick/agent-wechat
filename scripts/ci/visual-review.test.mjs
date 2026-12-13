@@ -320,3 +320,76 @@ test("possible duplicates are checked, listed in the comment and audited in the 
   ])
     assert.throws(() => readReport(report(entries, { duplicates: bad })), /duplicate/i, JSON.stringify(bad));
 });
+
+test("invariants summary renders cleanly in the PR comment without adding extra sections or failure details", () => {
+  const entries = [added("moments-viewer-carousel@desktop"), unchanged("chat-list@desktop")];
+  const passing = {
+    scenes: 2,
+    total: 4,
+    passed: 4,
+    failed: 0,
+    skipped: 1,
+    rules: [
+      { id: "no-horizontal-overflow", scope: "Every screen", checked: 2, passed: 2, failed: 0, skipped: 0, skippedScenes: [] },
+      { id: "loaded-images", scope: "Visible images", checked: 1, passed: 1, failed: 0, skipped: 1, skippedScenes: ["channels-cover-failed"] },
+      { id: "lightbox-layout", scope: "Open photo viewer", checked: 1, passed: 1, failed: 0, skipped: 0, skippedScenes: [] },
+    ],
+  };
+  const urls = reviewUrls({ repository: "o/r", commits: { before: "a".repeat(40), after: "b".repeat(40), review: "c".repeat(40) } });
+  const okBody = commentBody({ report: readReport(report(entries, { invariants: passing })), urls, runUrl: "https://run/1" });
+  assert.match(okBody, /\*\*Invariants: 3 rules · 4 checks passed\*\* across 2 scenes · 1 skipped\./);
+  assert.match(okBody, /<summary>Invariant summary \(3 rules, all passing\)<\/summary>/);
+  assert.match(okBody, /\| `loaded-images` \| Visible images \| 1 \| 1 \(`channels-cover-failed`\) \|/);
+  assert.doesNotMatch(okBody, /#### Invariant/);
+
+  // Pipe characters in scope are escaped and >4 skippedScenes are truncated.
+  const manySkipped = {
+    scenes: 6,
+    total: 1,
+    passed: 1,
+    failed: 0,
+    skipped: 5,
+    rules: [
+      {
+        id: "loaded-images",
+        scope: "A | B",
+        checked: 1,
+        passed: 1,
+        failed: 0,
+        skipped: 5,
+        skippedScenes: ["scene-a", "scene-b", "scene-c", "scene-d", "scene-e"],
+      },
+    ],
+  };
+  const truncBody = commentBody({ report: readReport(report(entries, { invariants: manySkipped })), urls, runUrl: "https://run/1" });
+  assert.match(truncBody, /\| `loaded-images` \| A \\\| B \| 1 \| 5 \(`scene-a`, `scene-b`, `scene-c`, `scene-d`, …\) \|/);
+
+  // Failures still keep the comment compact (summary + workflow run link, no failure section).
+  const failing = {
+    scenes: 2,
+    total: 3,
+    passed: 2,
+    failed: 1,
+    skipped: 0,
+    rules: [
+      { id: "no-horizontal-overflow", scope: "Every screen", checked: 2, passed: 2, failed: 0, skipped: 0, skippedScenes: [] },
+      { id: "lightbox-layout", scope: "Open photo viewer", checked: 1, passed: 0, failed: 1, skipped: 0, skippedScenes: [] },
+    ],
+  };
+  const failBody = commentBody({ report: readReport(report([unchanged("chat-list@desktop")], { invariants: failing })), urls: null, runUrl: "https://run/2" });
+  assert.match(failBody, /\*\*Invariants: 1 failed\*\* · 2 passed across 2 scenes \(details in \[workflow run\]\(https:\/\/run\/2\)\)\./);
+  assert.match(failBody, /<summary>Invariant summary \(2 rules, 1 failed\)<\/summary>/);
+  assert.doesNotMatch(failBody, /#### Invariant/);
+
+  // Malformed invariant summaries are rejected.
+  for (const bad of [
+    { ...passing, total: 99 },
+    { ...passing, rules: [{ ...passing.rules[0], id: "Bad_Rule" }] },
+    { ...passing, rules: [{ ...passing.rules[0], id: 123 }] },
+    { ...passing, rules: [{ ...passing.rules[0], skippedScenes: ["../escape"] }] },
+    { ...passing, rules: [{ ...passing.rules[0], skippedScenes: [123] }] },
+    { ...passing, rules: [{ ...passing.rules[0], skippedScenes: ["dup", "dup"] }] },
+  ]) {
+    assert.throws(() => readReport(report(entries, { invariants: bad })), /invariant/i);
+  }
+});
