@@ -244,6 +244,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // account received.
     ("transfer_status_unavailable", StatusCode::BAD_GATEWAY),
     ("transfer_target_unavailable", StatusCode::CONFLICT),
+    // Inspecting or opening a red packet: WeChat not answering the cover or
+    // detail query, or a message that isn't an eligible ordinary red packet.
+    ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
+    ("red_packet_target_unavailable", StatusCode::CONFLICT),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata

@@ -420,6 +420,110 @@ pub fn apply_red_packet_update(
         ..old
     }))
 }
+/// Save a red packet status returned by `receivewxhb`, `openwxhb` or
+/// `qrydetailwxhb` in `general.db`'s `redEnvelopeTable`, inserting the
+/// message's row if it was not yet recorded.
+///
+/// Follows the official client's CGI writeback merge while guarding against
+/// partial replies that omit status fields: a direct (`kind == 0`) red packet
+/// sent by `own` records `receive_status = 1`, a stored `receive_status == 2`
+/// (claimed) is never downgraded, a non-zero stored `receive_status` is not
+/// overwritten by `0`, a positive stored `status` or `kind` is not cleared by
+/// `0`, and a stored `status == 4` (all claimed) stays `4`. Replaying the same
+/// update is idempotent in one transaction. The caller holds exclusive write
+/// access to the profile and supplies the verified message metadata.
+pub fn apply_red_packet_action_update(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &RedPacketRecord,
+    own: &str,
+    options: &WriteOptions,
+) -> Result<RedPacketRecord> {
+    private_id(&input.send_id)?;
+    crate::projection::identity(&input.session)?;
+    if input.message_server_id == 0 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction()?;
+    let existing = tx
+        .query_row(
+            &format!("{RED_PACKET_SELECT}message_server_id=?1"),
+            [input.message_server_id as i64],
+            red_packet_row,
+        )
+        .optional()?;
+    let saved = match existing {
+        Some(old) => {
+            let sender = if old.sender.is_empty() {
+                input.sender.as_str()
+            } else {
+                old.sender.as_str()
+            };
+            let kind = if input.kind > 0 { input.kind } else { old.kind };
+            let status = if old.status == 4 {
+                4
+            } else if input.status > 0 {
+                input.status
+            } else {
+                old.status
+            };
+            let receive = if old.receive_status == 2 {
+                2
+            } else {
+                let mut value = input.receive_status;
+                if kind == 0 && sender == own {
+                    value = 1;
+                }
+                if value == 0 {
+                    old.receive_status
+                } else {
+                    value
+                }
+            };
+            tx.execute(
+                "UPDATE redEnvelopeTable SET hb_status=?2,hb_type=?3,receive_status=?4 \
+                 WHERE message_server_id=?1",
+                params![old.message_server_id as i64, status, kind, receive],
+            )?;
+            RedPacketRecord {
+                status,
+                kind,
+                receive_status: receive,
+                ..old
+            }
+        }
+        None => {
+            let mut receive = input.receive_status;
+            if input.kind == 0 && input.sender == own {
+                receive = 1;
+            }
+            tx.execute(
+                "INSERT INTO redEnvelopeTable(\
+                 message_server_id,session_name,sender_user_name,native_url,\
+                 send_id,scene_id,hb_status,hb_type,receive_status) \
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![
+                    input.message_server_id as i64,
+                    input.session,
+                    input.sender,
+                    input.native_url,
+                    input.send_id,
+                    input.scene,
+                    input.status,
+                    input.kind,
+                    receive
+                ],
+            )?;
+            RedPacketRecord {
+                receive_status: receive,
+                ..input.clone()
+            }
+        }
+    };
+    tx.commit()?;
+    Ok(saved)
+}
 /// Replace a stored payment notice's text with a later one that arrived under
 /// the same server ID, keeping the row's identity, time and position. The
 /// official client refuses the later notice instead.
@@ -822,5 +926,125 @@ mod tests {
             Err(ProfileError::UnsupportedSchema(_))
         ));
         assert!(reader().transfer_record("tr1").is_err());
+    }
+
+    #[test]
+    fn red_packet_action_update_inserts_merges_and_preserves_own_group_claim() {
+        let temporary = tempfile::tempdir().unwrap();
+        let (location, keys, _) =
+            crate::initialize_profile(temporary.path().join("account"), &[7; 32]).unwrap();
+        let options = WriteOptions {
+            exclusive_ownership_confirmed: true,
+            allow_plaintext: false,
+            durable_intent_id: "test".into(),
+        };
+        let reader = || {
+            ProfileReader::open(
+                location.clone(),
+                keys.clone(),
+                crate::ReadOptions {
+                    stopped_or_consistent_snapshot: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        // Pre-existing group red packet sent by self (initial row has kind=0).
+        apply_red_packet_record(
+            &location,
+            &keys,
+            &RedPacketRecord {
+                message_server_id: 21,
+                session: "room@chatroom".into(),
+                sender: "self".into(),
+                native_url: "wxpay://synthetic?sendid=g1&channelid=1".into(),
+                send_id: "g1".into(),
+                scene: 1002,
+                status: 1,
+                kind: 0,
+                receive_status: 0,
+            },
+            &options,
+        )
+        .unwrap();
+        // Self opening own group lucky-draw (kind=1) must keep receive_status=2.
+        let claimed = apply_red_packet_action_update(
+            &location,
+            &keys,
+            &RedPacketRecord {
+                message_server_id: 21,
+                session: "room@chatroom".into(),
+                sender: "self".into(),
+                native_url: "wxpay://synthetic?sendid=g1&channelid=1".into(),
+                send_id: "g1".into(),
+                scene: 1002,
+                status: 4,
+                kind: 1,
+                receive_status: 2,
+            },
+            "self",
+            &options,
+        )
+        .unwrap();
+        assert_eq!(
+            (claimed.status, claimed.kind, claimed.receive_status),
+            (4, 1, 2)
+        );
+        // A later update with status=3 and receive_status=0 preserves sticky 4 and 2.
+        let merged = apply_red_packet_action_update(
+            &location,
+            &keys,
+            &RedPacketRecord {
+                status: 3,
+                receive_status: 0,
+                ..claimed.clone()
+            },
+            "self",
+            &options,
+        )
+        .unwrap();
+        assert_eq!((merged.status, merged.receive_status), (4, 2));
+        // Missing direct red packet sent by self inserts and forces receive_status=1.
+        let direct = apply_red_packet_action_update(
+            &location,
+            &keys,
+            &RedPacketRecord {
+                message_server_id: 22,
+                session: "peer".into(),
+                sender: "self".into(),
+                native_url: "wxpay://synthetic?sendid=d1&channelid=1".into(),
+                send_id: "d1".into(),
+                scene: 1002,
+                status: 2,
+                kind: 0,
+                receive_status: 0,
+            },
+            "self",
+            &options,
+        )
+        .unwrap();
+        assert_eq!(
+            (direct.status, direct.kind, direct.receive_status),
+            (2, 0, 1)
+        );
+        assert_eq!(reader().red_packet_record(22).unwrap().unwrap(), direct);
+        // Partial detail reply omitting status/kind (0, 0, 1) never clobbers a claimed group row.
+        let partial = apply_red_packet_action_update(
+            &location,
+            &keys,
+            &RedPacketRecord {
+                status: 0,
+                kind: 0,
+                receive_status: 1,
+                ..claimed.clone()
+            },
+            "self",
+            &options,
+        )
+        .unwrap();
+        assert_eq!(
+            (partial.status, partial.kind, partial.receive_status),
+            (4, 1, 2)
+        );
     }
 }

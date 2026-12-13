@@ -423,6 +423,7 @@ async fn messages(
                 .await?
         }
         MessageCommand::Transfer(command) => transfer_commands::run(r, command).await?,
+        MessageCommand::RedPacket(command) => red_packet_commands::run(r, command).await?,
         MessageCommand::Watch { after, cursor_file } => {
             events::watch(r, after, cursor_file, true, output.is_json()).await?;
             return Ok(None);

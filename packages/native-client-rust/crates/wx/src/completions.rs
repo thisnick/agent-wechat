@@ -135,9 +135,9 @@ mod tests {
                 "(completions)",
                 &[
                     "(threads)",
+                    "_wx__subcmd__chats__subcmd__open",
                     "_wx__subcmd__contacts__subcmd__members",
                     "_wx__subcmd__groups__subcmd__avatar",
-                    "'open:",
                 ],
             ),
             (
@@ -146,7 +146,7 @@ mod tests {
                 "-a \"completions\"",
                 &[
                     "-a \"threads\"",
-                    "-a \"open\"",
+                    "-n \"__fish_wx_using_subcommand chats\" -f -a \"open\"",
                     "-n \"__fish_wx_using_subcommand contacts\" -f -a \"members\"",
                     "-n \"__fish_wx_using_subcommand groups\" -f -a \"avatar\"",
                 ],

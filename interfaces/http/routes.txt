@@ -355,6 +355,11 @@ request PatSendRequest.threadId | string, required | ID of the chat.
 request PatSendRequest.userId | string, required | Account ID of the member to pat. Your own ID pats yourself.
 request QrQuery | object, rejects unknown fields | Options for fetching a login QR code.
 request QrQuery.generation | integer, nullable, min 0, format uint64 | Only return the QR code if it is still this generation. A newer code fails with `login_challenge_superseded`.
+request RedPacketQuery | object, rejects unknown fields | Query parameters for `GET /v1/accounts/{a}/messages/{id}/red-packet`.
+request RedPacketQuery.beforeTimestamp | string, nullable, default null | Opaque server timestamp from the previous page's `beforeTimestamp`, required when `offset` is set.
+request RedPacketQuery.detail | boolean, nullable, default null | When true, fetch receipt details (`qrydetailwxhb`) instead of stopping at the cover check.
+request RedPacketQuery.limit | integer, nullable, min 0, format uint32, default null | Maximum number of claim records to request (1 to 50; defaults to 11).
+request RedPacketQuery.offset | integer, nullable, min 0, format uint32, default null | Record offset for loading another page of claim records.
 request RefreshAvatarRequest | object, rejects unknown fields | Optional group context for an OpenIM member's avatar lookup.
 request RefreshAvatarRequest.roomId | string, nullable | Group containing this known member, when context is required by WeChat.
 request RoomQuery | object, rejects unknown fields | Options for looking up one group.
@@ -2530,6 +2535,69 @@ response OwnedMediaSource.id | string, required | Source ID. Pass it as `sourceI
 response OwnedMediaSource.mediaType | string, required | MIME type given at upload.
 response OwnedMediaSource.name | string, required | File name given at upload.
 response OwnedMediaSource.sha256 | string, required | SHA-256 of the file's bytes, as lowercase hex.
+response RedPacketOpenResult | object | The result of attempting to open a red packet.
+response RedPacketOpenResult.detail | object, nullable | Receipt totals and claim records when available.
+response RedPacketOpenResult.detail.amountCents | integer, required, format int64 | Amount received by this account in fen (1/100 yuan), or 0 if not claimed.
+response RedPacketOpenResult.detail.beforeTimestamp | string, nullable | Opaque server timestamp to send with `nextOffset` to load more records.
+response RedPacketOpenResult.detail.changeWording | string, nullable | Deposit destination wording returned by WeChat, when present.
+response RedPacketOpenResult.detail.headTitle | string, nullable | Summary heading returned by WeChat, when present.
+response RedPacketOpenResult.detail.nextOffset | integer, nullable, min 0, format uint32 | Next record offset when more claim records can be loaded.
+response RedPacketOpenResult.detail.receivedAmountCents | integer, required, format int64 | Total amount claimed so far in fen (1/100 yuan).
+response RedPacketOpenResult.detail.receivedCount | integer, required, format int32 | Number of red packets claimed so far.
+response RedPacketOpenResult.detail.records | array of object, required | Claim records on this page.
+response RedPacketOpenResult.detail.records[] | object | One recipient's claim entry in a red packet's receipt details.
+response RedPacketOpenResult.detail.records[].amountCents | integer, required, format int64 | Claimed amount in fen (1/100 yuan).
+response RedPacketOpenResult.detail.records[].answer | string, nullable | Optional greeting answer when present.
+response RedPacketOpenResult.detail.records[].gameTips | string, nullable | Server badge text such as luckiest draw when present.
+response RedPacketOpenResult.detail.records[].receivedAtText | string, nullable | Claim timestamp text returned by WeChat.
+response RedPacketOpenResult.detail.records[].recipientName | string, required | Recipient display name returned by WeChat.
+response RedPacketOpenResult.detail.records[].recipientUsername | string, nullable | Recipient WeChat username when supplied by WeChat.
+response RedPacketOpenResult.detail.totalAmountCents | integer, required, format int64 | Total red packet amount in fen (1/100 yuan), or 0 when hidden.
+response RedPacketOpenResult.detail.totalCount | integer, required, format int32 | Total number of red packets in this envelope.
+response RedPacketOpenResult.errorMessage | string, nullable | WeChat's refusal message, in the account's language, when present.
+response RedPacketOpenResult.kind | string, nullable, values direct|lucky_draw|exclusive|other | Red packet kind when known.
+response RedPacketOpenResult.messageId | string, required | The red packet message ID.
+response RedPacketOpenResult.outcome | string, required, values done|settled|refused|unknown | How the open attempt ended.
+response RedPacketOpenResult.redPacketStatus | string, nullable, values unopened|opened|all_opened|expired|unknown | Red packet status from WeChat's latest answer, when known.
+response RedPacketOpenResult.refusal | string, nullable, values real_name_required|intercepted|phone_required|other | Why WeChat refused, for a `refused` outcome.
+response RedPacketOpenResult.retcode | integer, nullable, format int32 | Inner WeChat Pay `retcode` when non-zero.
+response RedPacketOpenResult.senderName | string, nullable | Sender display name when present.
+response RedPacketOpenResult.senderUsername | string, nullable | Sender WeChat username when present.
+response RedPacketOpenResult.sent | boolean, required | Whether `openwxhb` was actually sent to WeChat.
+response RedPacketOpenResult.serviceCode | integer, nullable, format int32 | Outer WeChat service code when non-zero.
+response RedPacketOpenResult.statusMessage | string, nullable | Server status message when present.
+response RedPacketOpenResult.systemMessage | string, nullable | Plain-text system notice returned by WeChat after claiming, when present.
+response RedPacketOpenResult.wishing | string, nullable | Red packet greeting when present.
+response RedPacketView | object | The cover state and optional receipt details of a red packet.
+response RedPacketView.canOpen | boolean, required | Whether this account can currently open the red packet.
+response RedPacketView.canViewDetails | boolean, required | Whether receipt details can be viewed for this red packet.
+response RedPacketView.detail | object, nullable | Receipt totals and claim records when details were requested or the cover was skipped (for example already opened or own direct red packet).
+response RedPacketView.detail.amountCents | integer, required, format int64 | Amount received by this account in fen (1/100 yuan), or 0 if not claimed.
+response RedPacketView.detail.beforeTimestamp | string, nullable | Opaque server timestamp to send with `nextOffset` to load more records.
+response RedPacketView.detail.changeWording | string, nullable | Deposit destination wording returned by WeChat, when present.
+response RedPacketView.detail.headTitle | string, nullable | Summary heading returned by WeChat, when present.
+response RedPacketView.detail.nextOffset | integer, nullable, min 0, format uint32 | Next record offset when more claim records can be loaded.
+response RedPacketView.detail.receivedAmountCents | integer, required, format int64 | Total amount claimed so far in fen (1/100 yuan).
+response RedPacketView.detail.receivedCount | integer, required, format int32 | Number of red packets claimed so far.
+response RedPacketView.detail.records | array of object, required | Claim records on this page.
+response RedPacketView.detail.records[] | object | One recipient's claim entry in a red packet's receipt details.
+response RedPacketView.detail.records[].amountCents | integer, required, format int64 | Claimed amount in fen (1/100 yuan).
+response RedPacketView.detail.records[].answer | string, nullable | Optional greeting answer when present.
+response RedPacketView.detail.records[].gameTips | string, nullable | Server badge text such as luckiest draw when present.
+response RedPacketView.detail.records[].receivedAtText | string, nullable | Claim timestamp text returned by WeChat.
+response RedPacketView.detail.records[].recipientName | string, required | Recipient display name returned by WeChat.
+response RedPacketView.detail.records[].recipientUsername | string, nullable | Recipient WeChat username when supplied by WeChat.
+response RedPacketView.detail.totalAmountCents | integer, required, format int64 | Total red packet amount in fen (1/100 yuan), or 0 when hidden.
+response RedPacketView.detail.totalCount | integer, required, format int32 | Total number of red packets in this envelope.
+response RedPacketView.extraMessage | string, nullable | Extra cover wording returned by WeChat, when present.
+response RedPacketView.isSender | boolean, required | Whether this account sent the red packet.
+response RedPacketView.kind | string, required, values direct|lucky_draw|exclusive|other | Red packet kind (`direct`, `lucky_draw`, `exclusive`, or `other`).
+response RedPacketView.messageId | string, required | The red packet message ID.
+response RedPacketView.redPacketStatus | string, required, values unopened|opened|all_opened|expired|unknown | Current display status derived from WeChat's reply.
+response RedPacketView.senderName | string, nullable | Sender display name returned by WeChat, when present.
+response RedPacketView.senderUsername | string, nullable | Sender WeChat username when supplied by WeChat.
+response RedPacketView.statusMessage | string, nullable | Server status wording shown on the cover, when present.
+response RedPacketView.wishing | string, nullable | Red packet greeting, when present.
 response StickerCollections | object | All current account-added picker collections, independent of catalog coverage.
 response StickerCollections.items | array of object, required | Saved followed by canonical added packs.
 response StickerCollections.items[] | object | A derived composer collection; only Saved supports individual mutations.
@@ -2920,6 +2988,7 @@ route GET /v1/accounts/{a}/messages/{id}/card-avatar | scope media, response ima
 route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, response image/* | Get a saved image message at the requested quality.
 route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
 route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.
+route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacketQuery, response RedPacketView, sdk response RedPacketView | Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`) without opening it. Moves no money and updates the official profile's red-packet status.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
 route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
@@ -2994,6 +3063,7 @@ route POST /v1/accounts/{a}/media/lookup | scope media, request NativeMediaBatch
 route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope media, request MediaTransferRequest, response MediaJob, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request MediaTransferRequest, response untyped, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one media file of a message. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
+route POST /v1/accounts/{a}/messages/{id}/red-packet/open | scope admin, response RedPacketOpenResult, sdk response RedPacketOpenResult | Open an eligible ordinary red packet. The daemon inspects it first (`receivewxhb`), sends `openwxhb` at most once when openable, updates the official profile's red-packet status, and reports how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/accept | scope admin, response TransferActionResult, sdk response TransferActionResult | Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/messages/{id}/transfer/refuse | scope admin, response TransferActionResult, sdk response TransferActionResult | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.
 route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response MomentNoticesRead, sdk response MomentNoticesRead | Mark stored Moments notices read in the profile and notify other devices when notices exist. Takes no idempotency key: repeating it leaves the same state.

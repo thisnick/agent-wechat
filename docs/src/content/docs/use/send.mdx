@@ -280,6 +280,56 @@ The result's `outcome` says how it ended:
 
 `wx` exits with 8 when the outcome is `unknown` and 9 when WeChat refused.
 
+## Inspect or open a red packet
+
+Inspect an ordinary (non-WeCom) red packet in a one-to-one or group chat, view receipt details, or open it. Opening a red packet claims real money.
+
+<Tabs syncKey="client">
+<TabItem label="Desktop app">
+
+Select an ordinary **Red Packet** card in the chat to inspect it. If it can be opened, select **Open** on the cover to claim it and view the receipt details and claim list. Opened red packets skip the cover and open directly to receipt details.
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+# Inspect cover status (or receipt details directly with --detail)
+wx messages red-packet show MESSAGE_ID
+wx messages red-packet show MESSAGE_ID --detail
+
+# Open an eligible red packet
+wx messages red-packet open MESSAGE_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+# Inspect cover status (add ?detail=true for receipt details)
+curl -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/red-packet"
+
+# Open the red packet (requires admin scope)
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/red-packet/open"
+```
+
+Inspecting needs `read` scope; opening needs `admin` scope.
+
+</TabItem>
+</Tabs>
+
+The open result's `outcome` says how it ended:
+
+| `outcome` | Meaning |
+| --- | --- |
+| `done` | This account opened the red packet. `detail` carries the claimed amount (in fen) and claim records. |
+| `settled` | The red packet was already opened, all claimed, expired, refunded or not openable by this account, so nothing was claimed. |
+| `refused` | WeChat refused. `refusal` is `real_name_required`, `intercepted`, `phone_required` or `other`; `errorMessage` gives WeChat's text when present. |
+| `unknown` | The open request was sent, its reply was lost, and the follow-up status check could not confirm the result. Check it in WeChat on your phone before trying again. |
+
+`wx` exits with 8 when the outcome is `unknown` and 9 when WeChat refused.
+
 ## Recall a message
 
 Recall a message you sent. You need its full `id` and `serverId`, which you can get from `wx messages list CHAT_ID --json`.
@@ -308,6 +358,7 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 <Aside title="Good to know">
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
+- **Red packet limits.** Direct one-to-one red packet inspection, opening and receipt details have been verified live; group lucky-draw packets and refusal replies are covered by unit and simulator tests only. Enterprise/WeCom red packets and split bills remain read-only.
 </Aside>
 
 ## Post to Moments

@@ -730,6 +730,15 @@ wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key 
 wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
+wx messages red-packet | - | Inspect or open an ordinary red packet
+wx messages red-packet open | - | Open an eligible ordinary red packet. The daemon inspects it first, sends openwxhb at most once when openable, and reports how it ended
+wx messages red-packet open <ID> | position 1, required | Message ID of the red packet, from wx messages list --json (the id field)
+wx messages red-packet show | - | Inspect an ordinary red packet's cover status or receipt details without opening it
+wx messages red-packet show --before-timestamp | takes <BEFORE_TIMESTAMP> | Opaque server timestamp from the previous page's beforeTimestamp, required with --offset
+wx messages red-packet show --detail | switch | Fetch receipt totals and claim records directly instead of stopping at the cover check
+wx messages red-packet show --limit | takes <LIMIT> | Maximum number of claim records to request (1 to 50; defaults to 11)
+wx messages red-packet show --offset | takes <OFFSET> | Record offset for loading another page of claim records
+wx messages red-packet show <ID> | position 1, required | Message ID of the red packet, from wx messages list --json (the id field)
 wx messages send | - | Send text, a URL share, a music card, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
 wx messages send --album | takes <ALBUM> | Album name carried on the music card
 wx messages send --app-id | takes <APP_ID> | App ID whose registered icon and name WeChat shows below the music card

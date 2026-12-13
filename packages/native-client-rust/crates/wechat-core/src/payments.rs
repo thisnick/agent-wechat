@@ -138,7 +138,7 @@ pub(crate) fn notice_row(text: &str) -> Option<String> {
     )
 }
 /// A notice's plain text, without the link and icon tags WeChat puts in notices.
-fn notice_text(text: &str) -> Option<String> {
+pub(crate) fn notice_text(text: &str) -> Option<String> {
     let mut plain = String::new();
     let mut rest = text;
     while let Some(start) = rest.find('<') {
@@ -179,10 +179,11 @@ pub(crate) struct TransferFields {
     pub(crate) attach: String,
 }
 #[derive(Debug)]
-struct RedPacketFields {
-    native_url: String,
-    send_id: String,
-    scene: i64,
+pub(crate) struct RedPacketFields {
+    pub(crate) native_url: String,
+    pub(crate) send_id: String,
+    pub(crate) channel_id: String,
+    pub(crate) scene: i64,
 }
 #[derive(Debug)]
 enum PaymentFields {
@@ -220,15 +221,20 @@ fn payment_fields(body: &str) -> Option<PaymentFields> {
         }
         "2001" => {
             let native_url = text("nativeurl")?;
-            let send_id = native_url
-                .split_once('?')?
-                .1
+            let query = native_url.split_once('?')?.1;
+            let send_id = query
                 .split('&')
                 .find_map(|pair| pair.strip_prefix("sendid="))
                 .filter(|id| !id.is_empty())?
                 .to_owned();
+            let channel_id = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("channelid="))
+                .unwrap_or_default()
+                .to_owned();
             Some(PaymentFields::RedPacket(RedPacketFields {
                 send_id,
+                channel_id,
                 scene: number(pay, "sceneid")?,
                 native_url,
             }))
@@ -419,6 +425,17 @@ pub(crate) fn stored_transfer(message: &Message) -> Option<TransferFields> {
     match payment_fields(message_body(message)?)? {
         PaymentFields::Transfer(fields) => Some(fields),
         PaymentFields::RedPacket(_) => None,
+    }
+}
+/// The red packet a stored `49/2001` message carries.
+pub(crate) fn stored_red_packet(message: &Message) -> Option<RedPacketFields> {
+    if message.message_type != MSG_TYPE_APP || message.local_type.parse::<u64>().ok()? >> 32 != 2001
+    {
+        return None;
+    }
+    match payment_fields(message_body(message)?)? {
+        PaymentFields::RedPacket(fields) => Some(fields),
+        PaymentFields::Transfer(_) => None,
     }
 }
 /// Whether a message row is a transfer or red packet.
@@ -835,7 +852,7 @@ impl Core {
         }
         Ok(())
     }
-    fn announce_payment(
+    pub(crate) fn announce_payment(
         &self,
         account: &str,
         session: &str,

@@ -16,6 +16,9 @@ import type {
   MomentsQuery,
   NativeContactLabelList,
   NativeOperation,
+  RedPacketOpenResult,
+  RedPacketQuery,
+  RedPacketView,
 } from "./native.generated.js";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
 import type { NativeBinaryContent } from "./native-images.ts";
@@ -24,6 +27,8 @@ import { id } from "./native-transport.ts";
 
 /** How long an article read may take: up to four page loads, each authorized by WeChat first. */
 const ARTICLE_TIMEOUT_MS = 180_000;
+/** How long a red packet open may take across receive, open and detail/reconcile round trips. */
+const RED_PACKET_OPEN_TIMEOUT_MS = 400_000;
 
 /** Contact labels (tags), Moments and Official Account articles. */
 export class NativeSocialMethods extends NativeImageMethods {
@@ -181,6 +186,30 @@ export class NativeSocialMethods extends NativeImageMethods {
     // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
     const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
     return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
+  }
+  /**
+   * Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`)
+   * without opening it. Moves no money and updates the official profile's red-packet status.
+   */
+  async redPacket(accountId: string, messageId: string, query: RedPacketQuery = {}, signal?: AbortSignal): Promise<RedPacketView> {
+    const params = new URLSearchParams();
+    if (query.detail) params.set("detail", "true");
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    if (query.beforeTimestamp !== undefined) params.set("beforeTimestamp", query.beforeTimestamp);
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/red-packet${params.size ? `?${params}` : ""}`;
+    const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 2 * 1024 * 1024))) as RedPacketView;
+  }
+  /**
+   * Open an eligible ordinary red packet. The daemon inspects it first (`receivewxhb`), sends `openwxhb`
+   * at most once when openable, updates the official profile's red-packet status, and reports how it ended.
+   * Calling it again is safe: it checks the red packet first.
+   */
+  async openRedPacket(accountId: string, messageId: string, signal?: AbortSignal): Promise<RedPacketOpenResult> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/red-packet/open`;
+    const response = await this.response(path, { method: "POST", signal }, false, Math.max(this.timeoutMs, RED_PACKET_OPEN_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response, 2 * 1024 * 1024))) as RedPacketOpenResult;
   }
 }
 

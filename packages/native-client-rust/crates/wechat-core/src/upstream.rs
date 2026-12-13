@@ -572,6 +572,30 @@ pub trait Upstream: Send + Sync {
             codes::ACCOUNT_RUNTIME_REQUIRED
         })
     }
+    /// Inspect a red packet's cover status (`receivewxhb`, CGI 1581).
+    fn receive_red_packet(
+        &self,
+        _state: &mut AccountState,
+        _red_packet: &wechat_protocol::red_packets::RedPacketRef,
+    ) -> Result<wechat_protocol::red_packets::RedPacketReceiveReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Open a red packet (`openwxhb`, CGI 1685). Sent at most once.
+    fn open_red_packet(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::red_packets::RedPacketOpenRequest,
+    ) -> Result<wechat_protocol::red_packets::RedPacketOpenReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585).
+    fn query_red_packet_detail(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::red_packets::RedPacketDetailRequest,
+    ) -> Result<wechat_protocol::red_packets::RedPacketDetailReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn send_app_msg(
         &self,
         _state: &mut AccountState,

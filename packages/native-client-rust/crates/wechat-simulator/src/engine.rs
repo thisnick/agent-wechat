@@ -26,6 +26,8 @@ mod media;
 mod moments;
 #[path = "pat_engine.rs"]
 mod pats;
+#[path = "red_packet_engine.rs"]
+mod red_packets;
 
 /// This database is synthetic remote state, never the hub's registry/profile.
 pub struct Engine {
@@ -93,6 +95,7 @@ impl Engine {
         moments::create(&db)?;
         contacts::openim::create(&db)?;
         favorites::create(&db)?;
+        red_packets::init(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -593,6 +596,9 @@ impl Engine {
                 patted,
                 client_id,
             } => pats::send(&mut db, &session, &chat, &patted, &client_id),
+            Request::RedPacket { session, request } => {
+                red_packets::handle(&mut db, &session, request)
+            }
             Request::SendAppMsg {
                 session,
                 destination,

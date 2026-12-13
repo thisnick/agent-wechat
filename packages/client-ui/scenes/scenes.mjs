@@ -30,6 +30,7 @@ import { contactDetailsScenes } from "./contact-details-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
+import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
@@ -1357,4 +1358,5 @@ export const scenes = [
   ...patScenes,
   ...contactDetailsScenes,
   ...favoritesScenes,
+  ...redPacketScenes,
 ];

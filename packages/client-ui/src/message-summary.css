@@ -13,14 +13,19 @@
   text-align: left;
   font: inherit;
 }
-button.bubble.summary-contact-card.is-interactive {
+button.bubble.summary-contact-card.is-interactive,
+button.bubble.summary-redpacket.is-interactive {
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 button.bubble.summary-contact-card.is-interactive:hover {
   border-color: color-mix(in srgb, var(--accent-ink, var(--ink)) 40%, var(--line));
 }
-button.bubble.summary-contact-card.is-interactive:focus-visible {
+button.bubble.summary-redpacket.is-interactive:hover {
+  border-color: rgba(214, 62, 62, 0.72);
+}
+button.bubble.summary-contact-card.is-interactive:focus-visible,
+button.bubble.summary-redpacket.is-interactive:focus-visible {
   outline: 2px solid var(--accent-ink, var(--ink));
   outline-offset: 2px;
 }
@@ -132,6 +137,11 @@ button.bubble.summary-contact-card.is-interactive:focus-visible {
   border-top: 1px solid var(--line);
   font-size: 11px;
   color: var(--muted);
+}
+.summary-card-foot-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .summary-badge {
   display: inline-flex;

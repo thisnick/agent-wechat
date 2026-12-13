@@ -91,6 +91,11 @@ pub use wechat_protocol::favorites::NOTE_FILE_SIZE_LIMIT as FAVORITE_NOTE_FILE_S
 pub use wechat_protocol::payments::TransferAction;
 mod transfer_result;
 pub use transfer_result::{TransferActionOutcome, TransferActionResult, TransferRefusal};
+mod red_packet_result;
+pub use red_packet_result::{
+    RedPacketClaimRecord, RedPacketDetail, RedPacketKind, RedPacketOpenOutcome,
+    RedPacketOpenResult, RedPacketQuery, RedPacketRefusal, RedPacketView,
+};
 pub mod media_types;
 #[cfg(test)]
 mod native_compat_tests;

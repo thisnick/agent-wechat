@@ -110,6 +110,7 @@ pub mod protobuf;
 pub mod push;
 pub mod quote_send;
 pub mod read_control;
+pub mod red_packets;
 pub mod silk;
 pub mod transport;
 pub mod webview_a8key;

@@ -142,6 +142,8 @@ const wechat_protocol::push::OPENIM_CONTACT_NOTICE | u32 | The `command` reporte
 const wechat_protocol::push::SYNC_NOTIFY_COMMAND | u32 | Push command announcing sync work, with a four-byte big-endian selector.
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
+const wechat_protocol::red_packets::DEFAULT_DETAIL_LIMIT | u32 | The default page size official Linux sends for `qrydetailwxhb`.
+const wechat_protocol::red_packets::MAX_DETAIL_LIMIT | u32 | The largest detail page size accepted by [`RedPacketDetailRequest::validate`].
 const wechat_protocol::silk::BIT_RATE | u32 | Target bit rate of the single bundled encoder profile (`silk_bridge.c`). SILK's wideband range tops out here; the previous 16 kbit/s profile was audibly destructive for anything richer than speech, and the rate control is soft, so the actual stream lands well under this ceiling.
 const wechat_protocol::silk::FRAME_MS | u32 | Duration of one encoded SILK packet in the bundled profile.
 const wechat_protocol::silk::MAX_NOTE_BYTES | usize | Encoded-size bound for one maximum-length note from the bundled profile: the 10-byte header plus, per 20 ms packet, a 2-byte length prefix and the 40 kbit/s payload budget (100 bytes) with 1.5x headroom. SILK rate control is soft, so single packets may exceed the budget; the observed 60-second worst case (full-scale white noise) averages about 2.2 KB/s, or 131 KB.
@@ -1760,6 +1762,78 @@ field wechat_protocol::quote_send::QuoteReference::server_id | alloc::string::St
 field wechat_protocol::read_control::RemoteMomentNoticesRead::up_to | core::option::Option<u32> | Read-through cutoff in Unix seconds from `<arg>`, or `None` when `<arg>` is empty or `0` (meaning mark all unread notices read).
 field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
 field wechat_protocol::read_control::RemoteThreadRead::through_time | i64 | Read-through cutoff in Unix seconds. The official handler uses the AddMsg notification time as its local clear cutoff; the JSON last-message time is not that cutoff.
+field wechat_protocol::red_packets::HongBaoResult::retcode | i32 | Inner `RetText.retcode`; `0` when absent, as the official client reads it.
+field wechat_protocol::red_packets::HongBaoResult::retmsg | alloc::string::String | Inner `RetText.retmsg`, shown when the service refuses.
+field wechat_protocol::red_packets::HongBaoResult::service_code | i32 | Outer `BaseResponse` result; `0` when the service handled the request.
+field wechat_protocol::red_packets::RedPacketBase::expression_md5 | alloc::string::String | Optional attached sticker MD5 (`expressionMd5`).
+field wechat_protocol::red_packets::RedPacketBase::hb_status | i32 | Server red packet status (`hbStatus`, default `0`).
+field wechat_protocol::red_packets::RedPacketBase::hb_type | i32 | Red packet kind (`hbType`: `0` direct, `1` group lucky draw, `3` exclusive).
+field wechat_protocol::red_packets::RedPacketBase::is_sender | bool | Whether the signed-in account sent this red packet (`isSender != 0`).
+field wechat_protocol::red_packets::RedPacketBase::receive_status | i32 | Account's receive status (`receiveStatus`, default `1` when omitted).
+field wechat_protocol::red_packets::RedPacketBase::result | wechat_protocol::red_packets::HongBaoResult | Outer and inner return status.
+field wechat_protocol::red_packets::RedPacketBase::send_id | alloc::string::String | Red packet `sendId`.
+field wechat_protocol::red_packets::RedPacketBase::sender_username | alloc::string::String | Sender WeChat username (`sendUserName`).
+field wechat_protocol::red_packets::RedPacketBase::status_message | alloc::string::String | Localized status line returned by WeChat (`statusMess`).
+field wechat_protocol::red_packets::RedPacketBase::wishing | alloc::string::String | Sender's greeting (`wishing`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::amount | i64 | Claimed amount in fen/cents (`receiveAmount`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::answer | alloc::string::String | Optional answer text (`answer`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::game_tips | alloc::string::String | Optional server badge text such as luckiest draw (`gameTips`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::receive_avatar_url | alloc::string::String | Recipient avatar URL (`receiveHeadImg`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::receive_id | alloc::string::String | Claim record ID (`receiveId`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::receive_name | alloc::string::String | Recipient display name (`receiveName`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::receive_open_id | alloc::string::String | Claim recipient open ID (`receiveOpenId`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::receive_time | alloc::string::String | Claim timestamp string returned by WeChat (`receiveTime`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::state | i32 | Claim record state (`state`).
+field wechat_protocol::red_packets::RedPacketClaimRecord::username | alloc::string::String | Recipient WeChat username (`userName`).
+field wechat_protocol::red_packets::RedPacketDetailData::amount | i64 | Amount received by the signed-in account, in fen/cents (`amount`).
+field wechat_protocol::red_packets::RedPacketDetailData::change_wording | alloc::string::String | Deposit wording such as Balance note (`changeWording`).
+field wechat_protocol::red_packets::RedPacketDetailData::has_write_answer | bool | Whether the sender/receiver wrote an answer (`hasWriteAnswer`).
+field wechat_protocol::red_packets::RedPacketDetailData::head_title | alloc::string::String | Summary heading returned by WeChat (`headTitle`).
+field wechat_protocol::red_packets::RedPacketDetailData::receive_id | alloc::string::String | Receiver's own claim ID (`receiveId`).
+field wechat_protocol::red_packets::RedPacketDetailData::received_amount | i64 | Total amount claimed so far, in fen/cents (`recAmount`).
+field wechat_protocol::red_packets::RedPacketDetailData::received_count | i32 | Number of packets claimed so far (`recNum`).
+field wechat_protocol::red_packets::RedPacketDetailData::records | alloc::vec::Vec<wechat_protocol::red_packets::RedPacketClaimRecord> | Claim records (`record[]`).
+field wechat_protocol::red_packets::RedPacketDetailData::sender_avatar_url | alloc::string::String | Sender avatar URL when present (`sendHeadImg`).
+field wechat_protocol::red_packets::RedPacketDetailData::sender_nickname | alloc::string::String | Sender display name when present (`sendNick`).
+field wechat_protocol::red_packets::RedPacketDetailData::total_amount | i64 | Total red packet amount, in fen/cents (`totalAmount`).
+field wechat_protocol::red_packets::RedPacketDetailData::total_count | i32 | Total number of packets (`totalNum`).
+field wechat_protocol::red_packets::RedPacketDetailPage::before_timestamp | alloc::string::String | Server timestamp of the last seen record, sent as `befortTimestamp`.
+field wechat_protocol::red_packets::RedPacketDetailPage::offset | u32 | Record offset to continue from.
+field wechat_protocol::red_packets::RedPacketDetailReply::base | wechat_protocol::red_packets::RedPacketBase | Common red packet status fields.
+field wechat_protocol::red_packets::RedPacketDetailReply::detail | wechat_protocol::red_packets::RedPacketDetailData | Claim totals and records for the requested page.
+field wechat_protocol::red_packets::RedPacketDetailRequest::limit | u32 | Maximum number of claim records requested (`1..=50`; official default is 11).
+field wechat_protocol::red_packets::RedPacketDetailRequest::page | core::option::Option<wechat_protocol::red_packets::RedPacketDetailPage> | Optional pagination cursor (`QueryHBDetailByOffset`).
+field wechat_protocol::red_packets::RedPacketDetailRequest::red_packet | wechat_protocol::red_packets::RedPacketRef | Target red packet from the message XML.
+field wechat_protocol::red_packets::RedPacketIntercept::win_type | i32 | Non-zero when WeChat intercepted the claim (`win_type`).
+field wechat_protocol::red_packets::RedPacketIntercept::wording | alloc::string::String | Server-supplied explanation (`wording`).
+field wechat_protocol::red_packets::RedPacketJumpRemind::is_pop_up_windows | bool | Whether the official client pops up a dialog (`is_pop_up_windows`).
+field wechat_protocol::red_packets::RedPacketJumpRemind::jump_type | i32 | Server jump type (`jump_type`).
+field wechat_protocol::red_packets::RedPacketJumpRemind::title | alloc::string::String | Dialog title (`title`).
+field wechat_protocol::red_packets::RedPacketJumpRemind::wording | alloc::string::String | Server-supplied message (`wording`).
+field wechat_protocol::red_packets::RedPacketOpenReply::base | wechat_protocol::red_packets::RedPacketBase | Common red packet status fields.
+field wechat_protocol::red_packets::RedPacketOpenReply::detail | wechat_protocol::red_packets::RedPacketDetailData | Claim totals and records returned directly by `openwxhb`.
+field wechat_protocol::red_packets::RedPacketOpenReply::intercept | core::option::Option<wechat_protocol::red_packets::RedPacketIntercept> | Risk-control / intercept dialog when present (`intercept_win`).
+field wechat_protocol::red_packets::RedPacketOpenReply::jump_remind | core::option::Option<wechat_protocol::red_packets::RedPacketJumpRemind> | Phone jump reminder when present (`jumpRemind`).
+field wechat_protocol::red_packets::RedPacketOpenReply::real_name_info | core::option::Option<wechat_protocol::red_packets::RedPacketRealNameInfo> | Real-name verification guidance when present (`real_name_info`).
+field wechat_protocol::red_packets::RedPacketOpenReply::session_username | alloc::string::String | Conversation username returned by WeChat (`sessionUserName`).
+field wechat_protocol::red_packets::RedPacketOpenReply::system_message | alloc::string::String | Local system notice content (`SystemMsgContext`) returned on claim.
+field wechat_protocol::red_packets::RedPacketOpenRequest::nickname | core::option::Option<alloc::string::String> | Self display name, omitted from the form when empty or `None`.
+field wechat_protocol::red_packets::RedPacketOpenRequest::red_packet | wechat_protocol::red_packets::RedPacketRef | Target red packet from the message XML.
+field wechat_protocol::red_packets::RedPacketOpenRequest::timing_identifier | alloc::string::String | `timingIdentifier` returned by the preceding `receivewxhb` call.
+field wechat_protocol::red_packets::RedPacketRealNameInfo::guide_flag | i32 | `1` when real-name registration is missing, `2` when an ID upload guide is returned.
+field wechat_protocol::red_packets::RedPacketRealNameInfo::guide_wording | alloc::string::String | Server-supplied real-name message (`guide_wording`).
+field wechat_protocol::red_packets::RedPacketRealNameInfo::left_button_wording | alloc::string::String | Left button wording (`left_button_wording`).
+field wechat_protocol::red_packets::RedPacketRealNameInfo::right_button_wording | alloc::string::String | Right button wording (`right_button_wording`).
+field wechat_protocol::red_packets::RedPacketRealNameInfo::upload_credit_url | alloc::string::String | Optional ID upload URL (`upload_credit_url`).
+field wechat_protocol::red_packets::RedPacketReceiveReply::base | wechat_protocol::red_packets::RedPacketBase | Common red packet status fields.
+field wechat_protocol::red_packets::RedPacketReceiveReply::extra_message | alloc::string::String | Additional cover note (`externMess`).
+field wechat_protocol::red_packets::RedPacketReceiveReply::sender_avatar_url | alloc::string::String | Sender avatar URL (`sendHeadImg`).
+field wechat_protocol::red_packets::RedPacketReceiveReply::sender_nickname | alloc::string::String | Sender display name (`sendNick`).
+field wechat_protocol::red_packets::RedPacketReceiveReply::timing_identifier | alloc::string::String | Server token passed to `openwxhb` (`timingIdentifier`).
+field wechat_protocol::red_packets::RedPacketRef::channel_id | alloc::string::String | Query parameter `channelid` from `<nativeurl>`.
+field wechat_protocol::red_packets::RedPacketRef::chat | alloc::string::String | Conversation username: the peer in a direct chat or `@chatroom` in a group.
+field wechat_protocol::red_packets::RedPacketRef::native_url | alloc::string::String | Full `<wcpayinfo><nativeurl>` string.
+field wechat_protocol::red_packets::RedPacketRef::send_id | alloc::string::String | Query parameter `sendid` from `<nativeurl>`.
 field wechat_protocol::sticker_packs::StickerPackCaption::captions | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Official language/text pairs; empty values are omitted.
 field wechat_protocol::sticker_packs::StickerPackCaption::id | alloc::string::String | Content MD5 used to join the row to an item.
 field wechat_protocol::sticker_packs::StickerPackCaptions::items | alloc::vec::Vec<wechat_protocol::sticker_packs::StickerPackCaption> | Caption rows in service order.
@@ -1971,8 +2045,11 @@ fn wechat_protocol::AsyncAccountRequest::moments_user_page | async fn(&mut self,
 fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved membership/placement intent and return the raw reply.
 fn wechat_protocol::AsyncAccountRequest::notify_moment_notices_read | async fn(&mut self, request: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices were read.
 fn wechat_protocol::AsyncAccountRequest::notify_read_session | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the server a conversation was read.
+fn wechat_protocol::AsyncAccountRequest::open_red_packet | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`). Never resend it after an error.
+fn wechat_protocol::AsyncAccountRequest::query_red_packet_detail | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`).
 fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask for a received transfer's status. It moves no money.
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
+fn wechat_protocol::AsyncAccountRequest::receive_red_packet | async fn(&mut self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`). Moves no money.
 fn wechat_protocol::AsyncAccountRequest::remove_contact | async fn(&mut self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's contact relationship once.
 fn wechat_protocol::AsyncAccountRequest::reserve_file_upload | async fn(&mut self, destination: &str, client_id: &str, name: &str, length: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Reserve a file upload before sending a large file.
 fn wechat_protocol::AsyncAccountRequest::resolve_web_a8key | async fn(&mut self, request: &wechat_protocol::webview_a8key::WebA8KeyRequest) -> anyhow::Result<wechat_protocol::webview_a8key::WebA8KeyResponse> | Ask WeChat to authorize an http or https address for the signed-in account (`geta8key` family).
@@ -2090,12 +2167,15 @@ fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &s
 fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
+fn wechat_protocol::NativeClient::open_red_packet | async fn(&self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`, CGI 1685). This claims money and carries no client request ID: after any error the outcome is uncertain. Never resend automatically; call [`Self::receive_red_packet`] instead.
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
+fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
+fn wechat_protocol::NativeClient::receive_red_packet | async fn(&self, red_packet: &wechat_protocol::red_packets::RedPacketRef) -> anyhow::Result<wechat_protocol::red_packets::RedPacketReceiveReply> | Inspect a red packet's cover status (`receivewxhb`, CGI 1581). It moves no money and returns the `timingIdentifier` needed to open it.
 fn wechat_protocol::NativeClient::refresh_qr_login_async | async fn(&self, attempt: &wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginAttempt> | Asynchronously replace an expired, unscanned QR challenge while preserving installation key-info.
 fn wechat_protocol::NativeClient::remove_contact | async fn(&self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's relationship, preserving remote and local chat history.
 fn wechat_protocol::NativeClient::renew_session | async fn(&self, computer_name: &str) -> anyhow::Result<()> | Explicitly renew this account once. Concurrent requests from the prior credential generation cannot submit or adopt responses after acceptance. There is no QR fallback and no retry after an uncertain auth outcome.
@@ -2795,6 +2875,13 @@ fn wechat_protocol::read_control::parse_remote_moment_notices_read | fn(message:
 fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending.
 fn wechat_protocol::read_control::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Opcode 5 includes a bounded unread-clear side effect, plus distinct session exit behavior. Parsing this form does not mark its complete control applied.
 fn wechat_protocol::read_control::parse_remote_thread_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Return only the observed own-account -> peer opcode 1 lastMessage form. Missing, ambiguous, foreign-account and other opcode controls remain blocked by the caller; opcodes 2 and 5 are not aliases for opcode 1.
+fn wechat_protocol::red_packets::HongBaoResult::succeeded | fn(&self) -> bool | Whether the outer service response and inner JSON both succeeded.
+fn wechat_protocol::red_packets::RedPacketDetailRequest::validate | fn(&self) -> anyhow::Result<()> | Check the detail query parameters before sending.
+fn wechat_protocol::red_packets::RedPacketOpenRequest::validate | fn(&self) -> anyhow::Result<()> | Check the open parameters before sending.
+fn wechat_protocol::red_packets::RedPacketReceiveReply::can_open | fn(&self) -> bool | Whether the official client enables the Open button and has a `timingIdentifier` to submit to `openwxhb`.
+fn wechat_protocol::red_packets::RedPacketReceiveReply::skips_cover | fn(&self) -> bool | Whether the official client skips the cover screen and loads receipt details directly (`qrydetailwxhb`).
+fn wechat_protocol::red_packets::RedPacketRef::is_group | fn(&self) -> bool | Whether this red packet belongs to an ordinary group chat (`@chatroom`).
+fn wechat_protocol::red_packets::RedPacketRef::validate | fn(&self) -> anyhow::Result<()> | Check that all required identifiers are bounded and free of control or whitespace characters, and that the conversation is an ordinary 1:1 or `@chatroom` chat.
 fn wechat_protocol::remove_contact_request | fn(username: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare account-scoped contact removal; preserves the other account's relationship.
 fn wechat_protocol::send_contact_request_rpc | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare operation 2 using the discovery ticket; no automatic fallback or retry.
 fn wechat_protocol::silk::decode | #[cfg(feature = \"voice-silk\")] fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<i16>> | Decode a validated `#!SILK_V3` voice note into mono 16 kHz signed 16-bit PCM using the bundled SILK C decoder. Requires the `voice-silk` feature.
@@ -3185,6 +3272,20 @@ impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketDetailPage | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketDetailRequest | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketOpenRequest | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::clone::Clone for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackDetail | impl | -
@@ -3426,6 +3527,20 @@ impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketDetailPage | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketDetailRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketOpenRequest | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
@@ -3647,6 +3762,20 @@ impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketDetailPage | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketDetailRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketOpenRequest | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -3722,6 +3851,16 @@ impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::default::Default for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
@@ -3968,6 +4107,20 @@ impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketDetailPage | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketDetailRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketOpenRequest | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::CertificateNameMismatch | impl | -
@@ -4311,6 +4464,20 @@ impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification |
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteMomentNoticesRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketDetailPage | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketDetailRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketOpenRequest | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -4485,6 +4652,20 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImWording
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferAction | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferRef | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::QuoteReference | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::HongBaoResult | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketBase | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketClaimRecord | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketDetailData | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketDetailPage | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketDetailReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketDetailRequest | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketIntercept | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketJumpRemind | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketOpenReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketOpenRequest | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketRealNameInfo | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketReceiveReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::red_packets::RedPacketRef | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackCaption | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackCaptions | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackDetail | impl<'de> | -
@@ -4646,6 +4827,20 @@ impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImWording | imp
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferAction | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferRef | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::QuoteReference | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::HongBaoResult | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketBase | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketClaimRecord | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketDetailData | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketDetailPage | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketDetailReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketDetailRequest | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketIntercept | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketJumpRemind | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketOpenReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketOpenRequest | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackDetail | impl | -
@@ -4716,6 +4911,7 @@ mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknow
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
 mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML): conversation reads (opcodes 1, 2 and 5, `lastMessage`) and Moments notice reads (opcode 7, `MomentsUnreadMsgStatus`). Every other control returns `None` so the caller can keep it opaque.
+mod wechat_protocol::red_packets | - | WeChat Pay red packets (HongBao): inspect cover (`receivewxhb`), open (`openwxhb`) and query receipt details (`qrydetailwxhb`).
 mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public source/license pins are under vendor/silk; no WeChat codec library is linked or loaded.
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
@@ -5004,6 +5200,20 @@ struct wechat_protocol::push::Notification | struct { public fields } | MISSING 
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
 struct wechat_protocol::read_control::RemoteMomentNoticesRead | struct { public fields } | Cross-device Moments notice read notification (`AddMsg` type 51, opcode 7, function `MomentsUnreadMsgStatus`).
 struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.
+struct wechat_protocol::red_packets::HongBaoResult | struct { public fields } | Service and JSON return status carried by every HongBao reply.
+struct wechat_protocol::red_packets::RedPacketBase | struct { public fields } | Common fields parsed from `RetText` across `receivewxhb`, `openwxhb` and `qrydetailwxhb`.
+struct wechat_protocol::red_packets::RedPacketClaimRecord | struct { public fields } | One recipient's claim record from `openwxhb` or `qrydetailwxhb`.
+struct wechat_protocol::red_packets::RedPacketDetailData | struct { public fields } | Receipt detail fields shared by `openwxhb` and `qrydetailwxhb`.
+struct wechat_protocol::red_packets::RedPacketDetailPage | struct { public fields } | Pagination cursor for loading more claim records from `qrydetailwxhb`.
+struct wechat_protocol::red_packets::RedPacketDetailReply | struct { public fields } | Reply to `qrydetailwxhb` (CGI 1585).
+struct wechat_protocol::red_packets::RedPacketDetailRequest | struct { public fields } | Parameters for querying red packet receipt details (`qrydetailwxhb`, CGI 1585).
+struct wechat_protocol::red_packets::RedPacketIntercept | struct { public fields } | Risk-control or intercept dialog returned by `openwxhb` (`intercept_win`).
+struct wechat_protocol::red_packets::RedPacketJumpRemind | struct { public fields } | Phone handoff / jump reminder returned by `openwxhb` (`jumpRemind`).
+struct wechat_protocol::red_packets::RedPacketOpenReply | struct { public fields } | Reply to `openwxhb` (CGI 1685).
+struct wechat_protocol::red_packets::RedPacketOpenRequest | struct { public fields } | Parameters for opening a red packet (`openwxhb`, CGI 1685).
+struct wechat_protocol::red_packets::RedPacketRealNameInfo | struct { public fields } | Real-name verification guidance returned by `openwxhb` (`real_name_info`).
+struct wechat_protocol::red_packets::RedPacketReceiveReply | struct { public fields } | Reply to `receivewxhb` (CGI 1581).
+struct wechat_protocol::red_packets::RedPacketRef | struct { public fields } | An eligible ordinary red packet, as its `49/2001` (`sceneid=1002`) message names it in `<wcpayinfo><nativeurl>`.
 struct wechat_protocol::sticker_packs::StickerPackCaption | struct { public fields } | Localized captions supplied for one pack item.
 struct wechat_protocol::sticker_packs::StickerPackCaptions | struct { public fields } | Caption response retained separately from pack content readiness.
 struct wechat_protocol::sticker_packs::StickerPackDetail | struct { public fields } | Pack detail, independent of account membership and downloaded content.
