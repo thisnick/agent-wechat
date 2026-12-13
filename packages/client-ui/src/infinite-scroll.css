@@ -26,28 +26,6 @@
   gap: 8px;
 }
 
-.infinite-scroll-spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid color-mix(in srgb, var(--muted) 28%, transparent);
-  border-top-color: var(--muted);
-  border-radius: 50%;
-  animation: infinite-scroll-spin 0.85s linear infinite;
-  flex-shrink: 0;
-}
-
-.infinite-scroll-row.is-compact .infinite-scroll-spinner {
-  width: 14px;
-  height: 14px;
-  border-width: 1.75px;
-}
-
-@keyframes infinite-scroll-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .infinite-scroll-error-text {
   min-width: 0;
   text-align: center;
@@ -70,10 +48,4 @@
 
 .infinite-scroll-retry:hover {
   border-color: var(--accent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .infinite-scroll-spinner {
-    animation: none;
-  }
 }

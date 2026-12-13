@@ -37,7 +37,9 @@ function picturesPendingInView(page, initials) {
           ...new Set([
             ...[...document.querySelectorAll(".avatar")].filter((avatar) => initials.includes(avatar.textContent.trim()) && !avatar.querySelector("img")),
             ...[...document.querySelectorAll(".group-avatar:not(.has-members)")].filter((avatar) => !avatar.querySelector("img")),
-            ...document.querySelectorAll(".media-spinner, .media-placeholder, .media-frame.is-loading, .media-frame-spinner"),
+            ...document.querySelectorAll(
+              ".media-placeholder, .media-frame.is-loading, .media-frame-spinner, .chat-history-file-status .ui-spinner, .chat-history-large-status .ui-spinner, .fav-file-actions .ui-spinner, .fav-video-loading .ui-spinner, .article-status .ui-spinner, .red-packet-status .ui-spinner",
+            ),
           ]),
         ];
         if (!candidates.length) return resolve(0);

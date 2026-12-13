@@ -1,6 +1,7 @@
 import { ArrowLeft, Plus, RefreshCw } from "lucide-react";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import "../primitives/spinner.css";
 import { formatNoticeBadgeCount } from "./moment-notices-store.ts";
 
 export type MomentsTopbarMode =

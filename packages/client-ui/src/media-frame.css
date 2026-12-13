@@ -82,29 +82,6 @@
 .media-frame-spinner {
   position: relative;
   z-index: 1;
-  width: 18px;
-  height: 18px;
-  border: 2px solid color-mix(in srgb, var(--muted) 30%, transparent);
-  border-top-color: var(--muted);
-  border-radius: 50%;
-  animation: media-frame-spin 0.85s linear infinite;
-}
-
-.media-frame.is-compact .media-frame-spinner {
-  width: 13px;
-  height: 13px;
-  border-width: 1.75px;
-}
-
-.media-frame.is-dark .media-frame-spinner {
-  border-color: rgba(255, 255, 255, 0.24);
-  border-top-color: rgba(255, 255, 255, 0.88);
-}
-
-@keyframes media-frame-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .media-frame-img {
@@ -230,13 +207,6 @@
 .media-frame.is-compact .media-frame-spinner-pill {
   width: 22px;
   height: 22px;
-}
-
-.media-frame-spinner-pill .media-frame-spinner {
-  width: 16px;
-  height: 16px;
-  border-color: rgba(255, 255, 255, 0.28);
-  border-top-color: rgba(255, 255, 255, 0.92);
 }
 
 .media-frame.is-compact .media-frame-spinner-pill .media-frame-spinner {
@@ -386,8 +356,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .media-frame-shimmer,
-  .media-frame-spinner {
+  .media-frame-shimmer {
     animation: none;
   }
 

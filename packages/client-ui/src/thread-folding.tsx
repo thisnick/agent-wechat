@@ -2,6 +2,7 @@ import { useId, useRef, useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { InfoPopover, type InfoPopoverHandle } from "./info-popover.tsx";
+import { Spinner } from "./primitives/spinner.tsx";
 import { foldDisabledReasonText, type ThreadFolding } from "./thread-folding.ts";
 import { Icon, Notice, NoticeAction, NoticeDescription } from "./ui.tsx";
 import { isWeComGroupId } from "./wecom.ts";
@@ -171,7 +172,7 @@ export function ThreadFoldSwitch({ connection, account, threadId }: { connection
       </div>
       {state.saving && (
         <div className="fold-saving-status">
-          <span className="pin-spinner" aria-hidden="true" />
+          <Spinner size="xs" />
           <span>{savingLabel}</span>
         </div>
       )}

@@ -1,6 +1,7 @@
 import { RotateCw } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 
 export type MediaDownloadButtonState = "ready" | "pending" | "downloading" | "saving" | "unavailable" | "failed";
@@ -68,7 +69,7 @@ export function MediaDownloadButton({
         onClick={onClick}
       >
         {busy ? (
-          <span className="media-spinner" aria-hidden="true" />
+          <Spinner size="xs" />
         ) : resolvedIcon === "retry" ? (
           <RotateCw size={14} strokeWidth={1.8} className="icon" aria-hidden="true" />
         ) : (

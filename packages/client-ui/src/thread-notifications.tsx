@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { Icon } from "./ui.tsx";
 export function ThreadNotifications({ connection, account, threadId }: { connection: Connection; account: string; threadId: string }) {
@@ -21,7 +22,7 @@ export function ThreadNotifications({ connection, account, threadId }: { connect
           onClick={() => void model.toggle()}
         >
           <span>{t("threadNotifications.muteNotifications")}</span>
-          {state.saving && <span className="pin-spinner" aria-hidden="true" />}
+          {state.saving && <Spinner size="xs" />}
           <span className={`toggle-track ${state.muted ? "on" : ""} ${known ? "" : "unknown"}`} aria-hidden="true">
             {known ? <i /> : <span>−</span>}
           </span>

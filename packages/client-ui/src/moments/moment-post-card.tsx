@@ -5,6 +5,7 @@ import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import { Spinner } from "../primitives/spinner.tsx";
 import {
   downloadAllMomentMedia,
   momentMediaDownloadVariant,
@@ -224,7 +225,7 @@ export function MomentPostCard({
               aria-busy={downloadingMedia || undefined}
               onClick={() => setMenuOpen((open) => !open)}
             >
-              {downloadingMedia ? <span className="media-spinner" aria-hidden="true" /> : <MoreHorizontal size={18} strokeWidth={1.8} />}
+              {downloadingMedia ? <Spinner size="xs" /> : <MoreHorizontal size={18} strokeWidth={1.8} />}
             </button>
             {menuOpen && (
               <div className="moments-card-menu" role="menu">

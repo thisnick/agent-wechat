@@ -4,6 +4,7 @@ import { isNativeTombstone } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { HubAvatar } from "./avatars.tsx";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 import { readableError } from "./session.ts";
 import { mentionQuery, validMentionTokens, type MentionToken } from "./mentions.ts";
@@ -524,7 +525,7 @@ export function MentionEditor({
             ))}
             {loading && (
               <span className="mention-loading" role="status">
-                <Icon name="refresh" />
+                <Spinner size="sm" />
                 <span className="sr-only">{t("mentionEditor.loadingGroupMembers")}</span>
               </span>
             )}
