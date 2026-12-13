@@ -1,39 +1,36 @@
-"""Frame decoding helpers for the recorded demo."""
-from PIL import Image
+"""Input media locations and FFmpeg duration helper for the v4.6.2 demo edit."""
+from pathlib import Path
 import subprocess
-from config import MEDIA, OUTPUT, FFMPEG
 
-F=FFMPEG
-E=OUTPUT
-R=MEDIA
-P0=MEDIA/'phone-message.mp4'
-P1=MEDIA/'phone-voice.mp4'
-WIN=MEDIA/'windows.mp4'
-CLAW=MEDIA/'openclaw.webm'
-CLI=MEDIA/'terminal.webm'
-FPS=30
+from config import FFMPEG, MEDIA
 
-def smooth(t):
- p=max(0,min(1,t))
- return p*p*(3-2*p)
+IPAD_A = MEDIA / "ipad-a.mp4"
+AGENT_A = MEDIA / "agent-a.webm"
+IPAD_B = MEDIA / "ipad-b.mp4"
+AGENT_B = MEDIA / "agent-b.webm"
+AGENT_C = MEDIA / "agent-c.webm"
+AGENT_C2 = MEDIA / "agent-c2.webm"
 
-def lerp(a,b,t):return a+(b-a)*t
+VOICE_REPLY = MEDIA / "voice-haogang.wav"
+CALL_REMOTE = MEDIA / "call-haogang.wav"
+CALL_LOCAL = MEDIA / "call-haobot.wav"
 
-def frames(path,start,dur,speed,size):
- count=round(dur*FPS)
- if path is None:
-  for _ in range(count):yield None
-  return
- w,h=size
- args=[F,'-v','error','-threads','2','-ss',str(start),'-i',str(path),'-an','-vf',f'setpts=(PTS-STARTPTS)/{speed},fps={FPS},scale={w}:{h}', '-frames:v',str(count),'-pix_fmt','rgb24','-f','rawvideo','pipe:1']
- proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
- last=None
- try:
-  for i in range(count):
-   data=proc.stdout.read(w*h*3)
-   if len(data)!=w*h*3:
-    if last is None:raise RuntimeError(f'No frame: {path}: '+proc.stderr.read().decode())
-    yield last;continue
-   last=Image.frombytes('RGB',(w,h),data);yield last
- finally:
-  proc.stdout.close();proc.terminate();proc.wait()
+REQUIRED_INPUTS = [
+    IPAD_A,
+    AGENT_A,
+    IPAD_B,
+    AGENT_B,
+    AGENT_C,
+    AGENT_C2,
+    VOICE_REPLY,
+    CALL_REMOTE,
+    CALL_LOCAL,
+]
+
+
+def ffprobe_duration(path: Path) -> float:
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        text=True,
+    )
+    return float(out.strip())
