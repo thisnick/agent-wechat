@@ -304,10 +304,6 @@ button.bubble.chat-history-card:focus-visible {
   color: #fff;
   font-size: 12px;
 }
-.chat-history-large-status .media-spinner {
-  width: 12px;
-  height: 12px;
-}
 .chat-history-large-foot {
   display: flex;
   flex: none;

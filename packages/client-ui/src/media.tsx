@@ -23,6 +23,7 @@ import {
 } from "./media-variants.ts";
 import { useMediaViewer } from "./media-viewer-context.ts";
 import { messageTime } from "./message-time.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { readableError } from "./session.ts";
 import { StreamingVideo } from "./streaming-video.tsx";
@@ -479,7 +480,7 @@ export function MediaCard({
               )}
               <span className="media-frame-spinner-overlay" aria-hidden="true">
                 <span className="media-frame-spinner-pill">
-                  <span className="media-frame-spinner" />
+                  <Spinner size="sm" tone="light" className="media-frame-spinner" />
                 </span>
               </span>
             </div>
@@ -508,7 +509,7 @@ export function MediaCard({
           >
             <Icon name={voice || video ? "play" : "image-off"} />
             {!state.loaded || working ? (
-              <span className="media-spinner" />
+              <Spinner size="sm" />
             ) : !previewOnly && asset && canRetrieve(asset) ? (
               <button type="button" onClick={() => void model.retrieve(asset)}>
                 {asset.state === "pending" ? t("media.load") : t("media.retry")}
@@ -706,7 +707,7 @@ export function AssetContent({
     if (!basePreview.url) {
       return (
         <div className="media-placeholder" role="status" aria-label={t("media.loadingMedia")}>
-          <span className="media-spinner" />
+          <Spinner size="sm" />
         </div>
       );
     }

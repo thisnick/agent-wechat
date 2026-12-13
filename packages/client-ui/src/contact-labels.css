@@ -238,7 +238,7 @@
   white-space: nowrap;
 }
 .contact-spin-icon {
-  animation: contact-save-spin 0.9s linear infinite;
+  animation: ui-spinner-rotate 0.9s linear infinite;
 }
 
 @media (max-width: 720px) {

@@ -486,19 +486,6 @@
   color: var(--muted);
 }
 
-.fav-spin {
-  animation: fav-rotate 0.9s linear infinite;
-}
-
-@keyframes fav-rotate {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .dark .fav-row-thumb {
   background: #343436;
 }
@@ -526,10 +513,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fav-spin {
-    animation: none;
-  }
-
   .fav-video-play-btn {
     transition: none;
   }

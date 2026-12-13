@@ -2,6 +2,7 @@ import { AlertCircle, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import { t } from "./i18n.ts";
 import { shouldTriggerInfiniteLoad } from "./infinite-scroll-state.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import "./infinite-scroll.css";
 
 const DEFAULT_ROOT_MARGIN = "0px 0px 320px 0px";
@@ -163,7 +164,7 @@ export function InfiniteScrollSentinel({
     <div ref={sentinelRef} className={`infinite-scroll-sentinel${className ? ` ${className}` : ""}`}>
       {loading ? (
         <div className={`infinite-scroll-row is-loading${compact ? " is-compact" : ""}`} role="status" aria-label={loadingLabel || t("moments.loadingOlder")}>
-          <span className="infinite-scroll-spinner" aria-hidden="true" />
+          <Spinner size={compact ? "xs" : "sm"} className="infinite-scroll-spinner" />
         </div>
       ) : error ? (
         <div className={`infinite-scroll-row is-error${compact ? " is-compact" : ""}`} role="alert">
