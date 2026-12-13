@@ -6,25 +6,32 @@
 //! Settled status is saved only in `redEnvelopeTable` in `general.db`.
 use super::super::*;
 use crate::{
-    RedPacketClaimRecord, RedPacketDetail, RedPacketKind, RedPacketOpenOutcome,
-    RedPacketOpenResult, RedPacketQuery, RedPacketRefusal, RedPacketStatus, RedPacketView,
+    RedPacketDetail, RedPacketOpenOutcome, RedPacketOpenResult, RedPacketQuery, RedPacketRefusal,
+    RedPacketView,
 };
-use anyhow::ensure;
-use wechat_error::{codes, ErrorCode};
+use wechat_error::codes;
 use wechat_protocol::red_packets::{
-    RedPacketBase, RedPacketDetailData, RedPacketDetailPage, RedPacketDetailReply,
-    RedPacketDetailRequest, RedPacketOpenReply, RedPacketOpenRequest, RedPacketReceiveReply,
-    RedPacketRef, DEFAULT_DETAIL_LIMIT, MAX_DETAIL_LIMIT,
+    RedPacketBase, RedPacketDetailPage, RedPacketDetailReply, RedPacketDetailRequest,
+    RedPacketOpenReply, RedPacketOpenRequest, RedPacketReceiveReply, RedPacketRef,
+    DEFAULT_DETAIL_LIMIT,
 };
 
-struct Target {
-    message_id: String,
-    server_id: u64,
-    thread: String,
-    sender: String,
-    own: String,
-    scene: i64,
-    red_packet: RedPacketRef,
+#[path = "red_packet_view.rs"]
+mod view;
+use view::{
+    apply_base_to_result, build_detail, build_view, classify_open_refusal, clean_system_message,
+    empty_open_result, has_detail_data, map_status_error, non_empty, resolve_sender_name,
+    validate_query,
+};
+
+pub(super) struct Target {
+    pub(super) message_id: String,
+    pub(super) server_id: u64,
+    pub(super) thread: String,
+    pub(super) sender: String,
+    pub(super) own: String,
+    pub(super) scene: i64,
+    pub(super) red_packet: RedPacketRef,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,254 +45,6 @@ enum Remote {
     Receive(RedPacketReceiveReply),
     Open(Box<RedPacketOpenReply>),
     Detail(RedPacketDetailReply),
-}
-
-struct OpenRefusal {
-    refusal: RedPacketRefusal,
-    service_code: Option<i32>,
-    retcode: Option<i32>,
-    error_message: Option<String>,
-}
-
-fn non_empty(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-fn clean_system_message(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    crate::payments::notice_text(trimmed)
-        .or_else(|| (!trimmed.contains('<')).then(|| trimmed.to_owned()))
-}
-
-fn live_status(hb_status: i32, receive_status: i32, group: bool, own: bool) -> RedPacketStatus {
-    let received = receive_status == 2;
-    match hb_status {
-        6 => RedPacketStatus::Expired,
-        5 if !received => RedPacketStatus::Expired,
-        3 | 5 if received => RedPacketStatus::Opened,
-        4 if received || (!group && !own) => RedPacketStatus::Opened,
-        4 => RedPacketStatus::AllOpened,
-        2 | 3 => RedPacketStatus::Unopened,
-        _ => RedPacketStatus::Unknown,
-    }
-}
-
-fn can_view_details(base: &RedPacketBase) -> bool {
-    base.receive_status == 2
-        || base.is_sender
-        || base.hb_type == 1
-        || (base.hb_type == 3 && base.hb_status == 4)
-}
-
-fn valid_timestamp_token(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
-}
-
-fn has_detail_data(detail: &RedPacketDetailData) -> bool {
-    detail.amount > 0
-        || detail.received_count > 0
-        || detail.total_count > 0
-        || !detail.records.is_empty()
-        || !detail.head_title.trim().is_empty()
-}
-
-fn build_detail(data: &RedPacketDetailData, offset: u32) -> RedPacketDetail {
-    let records: Vec<RedPacketClaimRecord> = data
-        .records
-        .iter()
-        .map(|item| RedPacketClaimRecord {
-            recipient_name: item.receive_name.clone(),
-            recipient_username: non_empty(&item.username),
-            amount_cents: item.amount,
-            received_at_text: non_empty(&item.receive_time),
-            game_tips: non_empty(&item.game_tips),
-            answer: non_empty(&item.answer),
-        })
-        .collect();
-    let loaded = offset.saturating_add(u32::try_from(records.len()).unwrap_or(0));
-    let total = u32::try_from(data.received_count).unwrap_or(0);
-    let last_timestamp = data
-        .records
-        .last()
-        .map(|item| item.receive_time.trim())
-        .filter(|ts| valid_timestamp_token(ts))
-        .map(str::to_owned);
-    let (next_offset, before_timestamp) = if !records.is_empty() && loaded < total {
-        match last_timestamp {
-            Some(ts) => (Some(loaded), Some(ts)),
-            None => (None, None),
-        }
-    } else {
-        (None, None)
-    };
-    RedPacketDetail {
-        amount_cents: data.amount,
-        received_count: data.received_count,
-        received_amount_cents: data.received_amount,
-        total_count: data.total_count,
-        total_amount_cents: data.total_amount,
-        head_title: non_empty(&data.head_title),
-        change_wording: non_empty(&data.change_wording),
-        records,
-        next_offset,
-        before_timestamp,
-    }
-}
-
-/// Official Linux 4.1.13.26 `openwxhb` refusal precedence (`0x55c23a0`).
-fn classify_open_refusal(reply: &RedPacketOpenReply) -> Option<OpenRefusal> {
-    if !reply.base.result.succeeded() {
-        return Some(OpenRefusal {
-            refusal: RedPacketRefusal::Other,
-            service_code: (reply.base.result.service_code != 0)
-                .then_some(reply.base.result.service_code),
-            retcode: (reply.base.result.retcode != 0).then_some(reply.base.result.retcode),
-            error_message: non_empty(&reply.base.result.retmsg),
-        });
-    }
-    if let Some(info) = &reply.real_name_info {
-        if matches!(info.guide_flag, 1 | 2) {
-            return Some(OpenRefusal {
-                refusal: RedPacketRefusal::RealNameRequired,
-                service_code: None,
-                retcode: None,
-                error_message: non_empty(&info.guide_wording),
-            });
-        }
-    }
-    if let Some(intercept) = &reply.intercept {
-        if intercept.win_type != 0 {
-            return Some(OpenRefusal {
-                refusal: RedPacketRefusal::Intercepted,
-                service_code: None,
-                retcode: None,
-                error_message: non_empty(&intercept.wording),
-            });
-        }
-    }
-    if let Some(jump) = &reply.jump_remind {
-        if let Some(wording) = non_empty(&jump.wording) {
-            return Some(OpenRefusal {
-                refusal: RedPacketRefusal::PhoneRequired,
-                service_code: None,
-                retcode: None,
-                error_message: Some(wording),
-            });
-        }
-    }
-    None
-}
-
-fn map_status_error(error: anyhow::Error) -> anyhow::Error {
-    if ErrorCode::of(&error).is_some() || wechat_protocol::is_session_rejected(&error) {
-        error
-    } else {
-        error.context(codes::RED_PACKET_STATUS_UNAVAILABLE)
-    }
-}
-
-fn validate_query(query: &RedPacketQuery) -> Result<(u32, Option<RedPacketDetailPage>, bool)> {
-    let limit = query.limit.unwrap_or(DEFAULT_DETAIL_LIMIT);
-    ensure!(
-        (1..=MAX_DETAIL_LIMIT).contains(&limit),
-        codes::INVALID_REQUEST
-    );
-    let ts = query
-        .before_timestamp
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    if query.detail == Some(false) && (query.offset.is_some() || ts.is_some()) {
-        bail!(codes::INVALID_REQUEST);
-    }
-    let page = match (query.offset, ts) {
-        (None, None) => None,
-        (Some(0), None) => None,
-        (Some(offset), Some(ts)) => {
-            ensure!(valid_timestamp_token(ts), codes::INVALID_REQUEST);
-            Some(RedPacketDetailPage {
-                offset,
-                before_timestamp: ts.to_owned(),
-            })
-        }
-        (Some(_), None) | (None, Some(_)) => bail!(codes::INVALID_REQUEST),
-    };
-    let want_detail = query.detail == Some(true) || query.offset.is_some() || page.is_some();
-    Ok((limit, page, want_detail))
-}
-
-fn build_view(
-    target: &Target,
-    base: &RedPacketBase,
-    sender_name: Option<String>,
-    extra_message: Option<String>,
-    can_open: bool,
-    detail: Option<RedPacketDetail>,
-) -> RedPacketView {
-    let group = target.red_packet.is_group();
-    let own = base.is_sender || target.sender == target.own;
-    RedPacketView {
-        message_id: target.message_id.clone(),
-        kind: RedPacketKind::from_wire(base.hb_type),
-        red_packet_status: live_status(base.hb_status, base.receive_status, group, own),
-        can_open,
-        can_view_details: can_view_details(base),
-        is_sender: base.is_sender,
-        sender_name,
-        sender_username: non_empty(&base.sender_username),
-        wishing: non_empty(&base.wishing),
-        status_message: non_empty(&base.status_message),
-        extra_message,
-        detail,
-    }
-}
-
-fn empty_open_result(message_id: &str) -> RedPacketOpenResult {
-    RedPacketOpenResult {
-        message_id: message_id.to_owned(),
-        outcome: RedPacketOpenOutcome::Unknown,
-        sent: false,
-        kind: None,
-        red_packet_status: None,
-        sender_name: None,
-        sender_username: None,
-        wishing: None,
-        status_message: None,
-        system_message: None,
-        detail: None,
-        refusal: None,
-        service_code: None,
-        retcode: None,
-        error_message: None,
-    }
-}
-
-fn apply_base_to_result(
-    result: &mut RedPacketOpenResult,
-    target: &Target,
-    base: &RedPacketBase,
-    sender_name: Option<String>,
-) {
-    let group = target.red_packet.is_group();
-    let own = base.is_sender || target.sender == target.own;
-    result.kind = Some(RedPacketKind::from_wire(base.hb_type));
-    result.red_packet_status = Some(live_status(base.hb_status, base.receive_status, group, own));
-    if sender_name.is_some() {
-        result.sender_name = sender_name;
-    }
-    if let Some(username) = non_empty(&base.sender_username) {
-        result.sender_username = Some(username);
-    }
-    if let Some(wishing) = non_empty(&base.wishing) {
-        result.wishing = Some(wishing);
-    }
-    result.status_message = non_empty(&base.status_message);
 }
 
 impl Core {
@@ -533,11 +292,18 @@ impl Core {
                 bail!(codes::RED_PACKET_STATUS_UNAVAILABLE);
             }
             self.save_red_packet_status(account, target, fence, &reply.base);
-            let detail = build_detail(&reply.detail, offset);
+            let reader = self.profile_reader(account).ok();
+            let detail = build_detail(&reply.detail, offset, reader.as_ref(), &target.thread);
+            let sender_name = resolve_sender_name(
+                reader.as_ref(),
+                target,
+                &reply.base,
+                &reply.detail.sender_nickname,
+            );
             return Ok(build_view(
                 target,
                 &reply.base,
-                non_empty(&reply.detail.sender_nickname),
+                sender_name,
                 None,
                 false,
                 Some(detail),
@@ -555,7 +321,7 @@ impl Core {
         self.save_red_packet_status(account, target, fence, &receive.base);
         let mut detail = None;
         let mut base = receive.base.clone();
-        let mut sender_name = non_empty(&receive.sender_nickname);
+        let mut wire_sender = non_empty(&receive.sender_nickname);
         if receive.skips_cover() {
             let req = RedPacketDetailRequest {
                 red_packet: target.red_packet.clone(),
@@ -565,14 +331,27 @@ impl Core {
             if let Ok(Remote::Detail(reply)) = remote(Call::Detail(req)) {
                 if reply.base.result.succeeded() {
                     self.save_red_packet_status(account, target, fence, &reply.base);
-                    sender_name = non_empty(&reply.detail.sender_nickname).or(sender_name);
+                    wire_sender = non_empty(&reply.detail.sender_nickname).or(wire_sender);
                     if base.wishing.is_empty() && !reply.base.wishing.is_empty() {
                         base.wishing = reply.base.wishing.clone();
                     }
-                    detail = Some(build_detail(&reply.detail, 0));
+                    let reader = self.profile_reader(account).ok();
+                    detail = Some(build_detail(
+                        &reply.detail,
+                        0,
+                        reader.as_ref(),
+                        &target.thread,
+                    ));
                 }
             }
         }
+        let reader = self.profile_reader(account).ok();
+        let sender_name = resolve_sender_name(
+            reader.as_ref(),
+            target,
+            &base,
+            wire_sender.as_deref().unwrap_or(""),
+        );
         Ok(build_view(
             target,
             &base,
@@ -608,12 +387,14 @@ impl Core {
             return Ok(result);
         }
         self.save_red_packet_status(account, target, fence, &receive.base);
-        apply_base_to_result(
-            &mut result,
+        let reader = self.profile_reader(account).ok();
+        let receive_sender = resolve_sender_name(
+            reader.as_ref(),
             target,
             &receive.base,
-            non_empty(&receive.sender_nickname),
+            &receive.sender_nickname,
         );
+        apply_base_to_result(&mut result, target, &receive.base, receive_sender);
         if !receive.can_open() {
             result.outcome = RedPacketOpenOutcome::Settled;
             if receive.skips_cover() {
@@ -644,18 +425,31 @@ impl Core {
                     return Ok(result);
                 }
                 self.save_red_packet_status(account, target, fence, &open.base);
-                apply_base_to_result(
-                    &mut result,
+                let reader = self.profile_reader(account).ok();
+                let sender_name = resolve_sender_name(
+                    reader.as_ref(),
                     target,
                     &open.base,
-                    non_empty(&open.detail.sender_nickname),
+                    &open.detail.sender_nickname,
                 );
+                apply_base_to_result(&mut result, target, &open.base, sender_name);
                 result.detail = if open.base.receive_status == 2 || has_detail_data(&open.detail) {
-                    Some(build_detail(&open.detail, 0))
+                    Some(build_detail(
+                        &open.detail,
+                        0,
+                        reader.as_ref(),
+                        &target.thread,
+                    ))
                 } else {
                     None
                 };
-                result.system_message = clean_system_message(&open.system_message);
+                result.system_message = clean_system_message(
+                    &open.system_message,
+                    reader.as_ref(),
+                    target,
+                    &open.base,
+                    result.sender_name.as_deref(),
+                );
                 result.outcome = if open.base.receive_status == 2 {
                     RedPacketOpenOutcome::Done
                 } else {
@@ -693,7 +487,13 @@ impl Core {
         if let Ok(Remote::Detail(reply)) = remote(Call::Detail(req)) {
             if reply.base.result.succeeded() {
                 self.save_red_packet_status(account, target, fence, &reply.base);
-                return Some(build_detail(&reply.detail, 0));
+                let reader = self.profile_reader(account).ok();
+                return Some(build_detail(
+                    &reply.detail,
+                    0,
+                    reader.as_ref(),
+                    &target.thread,
+                ));
             }
         }
         None
@@ -716,12 +516,10 @@ impl Core {
             return;
         }
         self.save_red_packet_status(account, target, fence, &after.base);
-        apply_base_to_result(
-            result,
-            target,
-            &after.base,
-            non_empty(&after.sender_nickname),
-        );
+        let reader = self.profile_reader(account).ok();
+        let sender_name =
+            resolve_sender_name(reader.as_ref(), target, &after.base, &after.sender_nickname);
+        apply_base_to_result(result, target, &after.base, sender_name);
         if after.base.receive_status == 2 {
             result.detail = self.fetch_detail_best_effort(account, target, fence, remote);
             result.outcome = RedPacketOpenOutcome::Done;

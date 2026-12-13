@@ -1,6 +1,7 @@
 //! Synthetic red packets, inspected and opened with a scripted network.
 use super::super::super::sync_projection::encrypted_roundtrip::{add, state};
 use super::*;
+use crate::RedPacketStatus;
 use std::collections::VecDeque;
 use wechat_protocol::red_packets::{
     HongBaoResult, RedPacketBase, RedPacketClaimRecord as WireClaim, RedPacketDetailData,
@@ -667,4 +668,101 @@ async fn dropping_open_future_mid_rpc_keeps_turn_until_blocking_task_finishes() 
     assert_eq!(result.outcome, RedPacketOpenOutcome::Settled);
     assert!(!result.sent);
     assert_eq!(upstream.open_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn live_empty_names_and_dollar_system_message_resolve_from_contacts() {
+    let (_dir, _store, core) = fixture();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", "seed-contacts").unwrap();
+    for (username, remark, nick) in [
+        ("wxid_sender_live", Some("Mei Remark"), "Mei"),
+        (ME, None, "Alex Morgan"),
+    ] {
+        let mut fields = wechat_profile::RawFields::new();
+        fields.insert(
+            "nick_name".into(),
+            wechat_profile::SqlValue::Text(nick.into()),
+        );
+        if let Some(remark) = remark {
+            fields.insert(
+                "remark".into(),
+                wechat_profile::SqlValue::Text(remark.into()),
+            );
+        }
+        wechat_profile::apply_contact_patch(
+            &location,
+            &keys,
+            &wechat_profile::ContactProjection {
+                username: username.into(),
+                fields,
+            },
+            &options,
+        )
+        .unwrap();
+    }
+
+    let id = red_packet(&core, "wxid_sender_live", ME, "rp_live", 1002, 613);
+    let mut recv_base = ok_base(0, 2, 0, false);
+    recv_base.sender_username = "wxid_sender_live".into();
+    let recv = Ok(Remote::Receive(RedPacketReceiveReply {
+        base: recv_base.clone(),
+        sender_nickname: String::new(),
+        timing_identifier: "T_LIVE".into(),
+        ..Default::default()
+    }));
+    let mut open_base = ok_base(0, 4, 2, false);
+    open_base.sender_username = "wxid_sender_live".into();
+    let open = Ok(Remote::Open(Box::new(RedPacketOpenReply {
+        base: open_base,
+        detail: RedPacketDetailData {
+            amount: 1,
+            received_count: 1,
+            received_amount: 1,
+            total_count: 1,
+            total_amount: 1,
+            change_wording: "Red Packet transferred to Wallet".into(),
+            sender_nickname: String::new(),
+            records: vec![WireClaim {
+                receive_name: String::new(),
+                amount: 1,
+                receive_time: "1797132880".into(),
+                username: ME.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        system_message: "Opened Red Packet from $wxid_sender_live$ (not $5 and $10).".into(),
+        ..Default::default()
+    })));
+
+    // Inspect resolves empty sendNick from contact.db remark.
+    let (inspected, _) = run_inspect(
+        &core,
+        &id,
+        RedPacketQuery::default(),
+        vec![Ok(Remote::Receive(RedPacketReceiveReply {
+            base: recv_base,
+            sender_nickname: String::new(),
+            timing_identifier: "T_LIVE".into(),
+            ..Default::default()
+        }))],
+    );
+    assert_eq!(
+        inspected.unwrap().sender_name.as_deref(),
+        Some("Mei Remark")
+    );
+
+    // Open resolves empty sendNick, empty record.receiveName, and $username$ in systemMessage.
+    let (opened, _) = run_open(&core, &id, vec![recv, open]);
+    let opened = opened.unwrap();
+    assert_eq!(opened.sender_name.as_deref(), Some("Mei Remark"));
+    assert_eq!(
+        opened.detail.as_ref().unwrap().records[0].recipient_name,
+        "Alex Morgan"
+    );
+    assert_eq!(
+        opened.system_message.as_deref(),
+        Some("Opened Red Packet from Mei Remark (not $5 and $10).")
+    );
 }

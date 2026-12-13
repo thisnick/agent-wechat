@@ -12,4 +12,4 @@ Add ordinary WeChat Red Packet inspection and opening across protocol, daemon HT
 - **CLI**: Add `wx messages red-packet show` and `wx messages red-packet open`.
 - **Desktop & web UI**: Make ordinary Red Packet message bubbles interactive with a cover and receipt-details modal (including Open action, refusal/uncertain notices, claim records, and pagination), backed by stateful simulator fixtures.
 
-Note: Implemented from static analysis of the official Linux client and verified with unit, API, and simulator tests; live WeChat Pay server acceptance on Linux has not been verified yet.
+Verified live against WeChat Pay servers on Linux for direct one-to-one red packets (`receivewxhb`, `openwxhb`, `qrydetailwxhb`, repeat-open settlement, and `redEnvelopeTable` writeback); group lucky-draw and refusal paths are covered by unit and simulator tests.
