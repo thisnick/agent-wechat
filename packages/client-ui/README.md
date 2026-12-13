@@ -222,8 +222,7 @@ change the official profile or the browser's separate temporary-storage budget.
 Incoming images show a thumbnail while a permitted standard version downloads,
 then use standard quality once verified. Clicking a photo or video opens a
 shared viewer with previous/next controls, a thumbnail strip, and **Show message**.
-Images zoom and pan on the full viewer canvas, behind the fixed navigation arrows
-and thumbnail tray. Animated zoom, drag panning, wheel and pinch gestures use
+Images zoom and pan between the fixed navigation arrows and above the thumbnail tray. Animated zoom, drag panning, wheel and pinch gestures use
 `react-zoom-pan-pinch`; **Reset zoom** returns to the centered fit view. A single image
 click toggles zoom; dragging pans without toggling. Enter or Space on the image canvas
 also toggles zoom, and `+`, `-`, and `0` zoom in, out, and reset. Reduced-motion preferences

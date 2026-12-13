@@ -1765,7 +1765,10 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
 }
-.photo-viewer-body.has-arrows .photo-stage {
+/* Keep arrow-clearance padding on .photo-viewer-body, never on .photo-stage:
+   react-zoom-pan-pinch computes center/bounds from wrapper.clientWidth vs
+   content.offsetWidth and assumes zero wrapper padding. */
+.photo-viewer-body.has-arrows {
   padding: 0 76px;
 }
 .photo-image-stage {
@@ -1938,7 +1941,7 @@ input:focus-visible {
   .photo-thumbnails {
     padding: 8px 10px 12px;
   }
-  .photo-viewer-body.has-arrows .photo-stage {
+  .photo-viewer-body.has-arrows {
     padding: 0 46px;
   }
 }
@@ -1955,7 +1958,7 @@ input:focus-visible {
   }
 }
 @media (pointer: coarse) {
-  .photo-viewer-body.has-arrows .photo-stage {
+  .photo-viewer-body.has-arrows {
     padding: 0;
   }
   .photo-viewer-body > .photo-previous,
