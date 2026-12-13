@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { CallParticipant, CallVideoTrack } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
-import { Icon } from "../ui.tsx";
+import { CloseButton, Icon } from "../ui.tsx";
 import { isSelfParticipant, type CallController, type CallView } from "./call-controller.ts";
 import {
   computePortraitStageFrame,
@@ -663,15 +663,14 @@ export function CallStage({
             label={t("calls.selfView")}
             onDimensionsChange={setLocalVideoDims}
           />
-          <button
-            type="button"
+          <CloseButton
+            size="sm"
+            shape="circle"
+            variant="overlay"
             className="call-self-hide"
-            aria-label={t("calls.hideSelfView")}
-            title={t("calls.hideSelfView")}
+            label={t("calls.hideSelfView")}
             onClick={() => setSelfHidden(true)}
-          >
-            <Icon name="close" />
-          </button>
+          />
           <span className="call-self-label">{callState.localMuted ? `${t("calls.you")} · ${t("calls.muted")}` : t("calls.you")}</span>
         </div>
       )}

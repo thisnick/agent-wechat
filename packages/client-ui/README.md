@@ -96,7 +96,10 @@ state. To keep a named synthetic workspace:
 
 ```sh
 pnpm client:dev --data-dir /path/to/new-simulator-data
+pnpm client:dev --seed
 ```
+
+`--seed` signs in a synthetic account and pre-populates direct and group chats, photos, a video, Favorites and Moments for interactive previewing.
 
 For tests, `WX_DEV_BINARY` selects an already built `wx-dev`. `CLIENT_UI_PORT`
 selects the local Vite port. `CLIENT_UI_ORIGIN` can declare an HTTPS reverse-proxy

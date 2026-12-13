@@ -133,7 +133,7 @@ body {
 .chat-time {
   color: #82848a;
 }
-.icon-btn:hover {
+.icon-btn:hover:where(:not(:disabled)) {
   color: var(--ink);
   background: #ededeb;
 }
@@ -898,7 +898,7 @@ body {
   color: var(--accent-ink);
 }
 .dark .chat-row:hover,
-.dark .icon-btn:hover {
+.dark .icon-btn:hover:where(:not(:disabled)) {
   background: #3a3c38;
   color: var(--ink);
 }

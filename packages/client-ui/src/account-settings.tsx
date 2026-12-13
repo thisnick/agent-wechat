@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { NativeApiError } from "@agent-wechat/shared";
 import { MediaDownloadSettings } from "./media-download-settings.tsx";
 import { AccountNotifications } from "./account-notifications.tsx";
-import { Icon } from "./ui.tsx";
+import { CloseButton } from "./ui.tsx";
 import { canRemoveProfile, profileRemovalName } from "./profile-removal.ts";
 import type { Connection } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
@@ -275,9 +275,7 @@ export function ProfileDialog({
           <h2 id={title}>{profileRemovalName(account)}</h2>
           <p>{account.authenticated ? t("accountSettings.signed") : t("accountSettings.signedOut")}</p>
         </div>
-        <button autoFocus className="profile-close" aria-label={t("accountSettings.closeProfileSettings")} onClick={close}>
-          <Icon name="close" />
-        </button>
+        <CloseButton autoFocus size="lg" className="profile-close" label={t("accountSettings.closeProfileSettings")} title={false} onClick={close} />
       </header>
       <AccountSettings connection={connection} account={account} signedOut={signedOut} removed={removed} signedIn={signedIn} />
     </dialog>,

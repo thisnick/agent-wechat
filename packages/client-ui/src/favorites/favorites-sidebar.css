@@ -20,6 +20,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   width: 28px;
   height: 28px;
   border-radius: 7px;
@@ -48,19 +49,17 @@
   display: none;
 }
 
-.fav-search-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
+.fav-search-clear.icon-btn {
   color: var(--muted);
-  flex-shrink: 0;
 }
 
-.fav-search-clear:hover {
+.fav-search-clear.icon-btn:hover:not(:disabled) {
   background: #dedee0;
+  color: var(--ink);
+}
+
+.dark .fav-search-clear.icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
   color: var(--ink);
 }
 
@@ -111,6 +110,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   width: 26px;
   height: 26px;
   border-radius: 6px;
@@ -199,6 +199,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   width: 24px;
   height: 24px;
   border-radius: 6px;

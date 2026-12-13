@@ -104,6 +104,7 @@
 }
 
 .moments-prompt-icon-btn {
+  padding: 0;
   width: 34px;
   height: 34px;
   border-radius: 10px;
@@ -281,20 +282,18 @@
   display: block;
 }
 
-.moments-photo-thumb-remove {
+.moments-photo-thumb-remove.icon-btn {
   position: absolute;
   top: 4px;
   right: 4px;
   width: 22px;
   height: 22px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
   background: rgba(18, 19, 22, 0.72);
   color: #ffffff;
 }
 
-.moments-photo-thumb-remove:hover:not(:disabled) {
+.moments-photo-thumb-remove.icon-btn:hover:not(:disabled),
+.dark .moments-photo-thumb-remove.icon-btn:hover:not(:disabled) {
   background: rgba(18, 19, 22, 0.9);
 }
 

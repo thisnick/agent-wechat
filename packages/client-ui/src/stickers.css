@@ -19,7 +19,8 @@
 .sticker-tray footer button:last-child { color: #19734e; font-weight: 600; }
 .sticker-modal footer button.sticker-add-submit { margin-left: auto; background: var(--accent, #19734e); color: #fff; font-weight: 600; padding: 9px 18px; }
 .sticker-modal footer button.sticker-add-submit:hover:not(:disabled) { background: var(--accent-hover, #166742); }
-.sticker-remove { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; border: 1px solid var(--line, #dbe4df); border-radius: 50%; width: 22px; height: 22px; background: var(--surface, white); color: #b64e4e; cursor: pointer; font-size: 18px; }
+.sticker-remove.icon-btn { position: absolute; top: -5px; right: -5px; width: 22px; height: 22px; color: #b64e4e; }
+.sticker-remove.icon-btn:hover:not(:disabled) { color: #9c3838; }
 .is-editing .sticker-tile { border-color: #e2e9e4; cursor: grab; touch-action: none; user-select: none; }
 .is-drag-source .sticker-tile { opacity: .3; cursor: grabbing; }
 .sticker-cell[data-drop-side]::after { content: ""; position: absolute; pointer-events: none; top: 0; bottom: 18px; left: -5px; width: 3px; border-radius: 3px; background: var(--accent, #19734e); }

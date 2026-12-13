@@ -38,6 +38,10 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
+import { CloseButton, IconButton } from "./primitives/icon-button.tsx";
+import { ProgressRing } from "./primitives/progress-ring.tsx";
+
+export { CloseButton, IconButton, ProgressRing };
 const icons: Record<string, string> = {
   chat: "M21 11.5a8.4 8.4 0 0 1-9 8.5 10 10 0 0 1-4-.8L3 21l1.6-4.5A8.3 8.3 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5ZM8 11h.01M12 11h.01M16 11h.01",
   people: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
@@ -199,11 +203,7 @@ export function Button({
   disabled?: boolean;
   title?: string;
 }) {
-  return (
-    <button type="button" className={`icon-btn ${className}`} aria-label={label} title={title} onClick={onClick} disabled={disabled}>
-      <Icon name={icon} />
-    </button>
-  );
+  return <IconButton icon={icon} label={label} title={title} onClick={onClick} className={className} disabled={disabled} />;
 }
 function AppIllustration() {
   return (

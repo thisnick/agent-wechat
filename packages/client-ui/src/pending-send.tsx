@@ -1,6 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { t } from "./i18n.ts";
-import { Avatar, Icon } from "./ui.tsx";
+import { Avatar, Icon, ProgressRing } from "./ui.tsx";
 
 /** What a message that isn't in the conversation's history yet shows beside its bubble. */
 export type PendingStatus =
@@ -55,14 +55,6 @@ function PendingSlot({ status }: { status: PendingStatus }) {
       </span>
     );
   const { progress, cancel, cancelling } = status;
-  const ring = (
-    <span
-      className={`pending-ring${progress === undefined ? " indeterminate" : ""}`}
-      style={progress === undefined ? undefined : ({ "--progress": `${progress}%` } as CSSProperties)}
-    >
-      <span>{cancel && <Icon name="close" />}</span>
-    </span>
-  );
   const label = cancelling ? t("media.cancelling") : cancel ? t("media.cancel") : t("media.sending");
   return (
     <span className="pending-slot">
@@ -75,7 +67,9 @@ function PendingSlot({ status }: { status: PendingStatus }) {
         aria-disabled={!cancel || cancelling}
         onClick={cancelling ? undefined : cancel}
       >
-        {ring}
+        <ProgressRing className="pending-ring" progress={progress}>
+          {cancel && <Icon name="close" />}
+        </ProgressRing>
       </button>
     </span>
   );

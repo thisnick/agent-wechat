@@ -375,17 +375,6 @@
   font-size: 12px;
 }
 
-.fav-lightbox-cancel {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
-}
-
 .fav-lightbox-tool-error {
   font-size: 12px;
   color: #f3a699;

@@ -193,6 +193,11 @@ async function launcherCheck() {
     });
     assert.equal(response.status, 200);
     assert.match(response.headers.get("set-cookie"), /HttpOnly; SameSite=Strict/);
+    const withHubQuery = await fetch(`${ready.endpoint}/__dev/session?hub=stale-preview`, {
+      headers: authorization,
+    });
+    assert.equal(withHubQuery.status, 200);
+    assert.equal((await withHubQuery.json()).simulator, true);
     const configuration = await response.json();
     const clockUrl = ready.endpoint + "/__dev/state";
     assert.equal((await fetch(clockUrl)).status, 403);

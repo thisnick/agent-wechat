@@ -86,25 +86,15 @@
   color: var(--muted);
 }
 
-.support-prompt-close {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+.support-prompt-close.icon-btn {
   color: var(--muted);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
   margin: -2px -4px 0 0;
 }
 
-.support-prompt-close:hover {
+.support-prompt-close.icon-btn:hover:not(:disabled),
+.dark .support-prompt-close.icon-btn:hover:not(:disabled) {
   background: var(--canvas);
   color: var(--ink);
-}
-
-.support-prompt-close .icon {
-  width: 15px;
-  height: 15px;
 }
 
 .support-prompt-actions {

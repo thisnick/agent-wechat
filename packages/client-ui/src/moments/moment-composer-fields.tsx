@@ -1,6 +1,7 @@
-import { AlertCircle, ChevronDown, ChevronRight, Film, ImagePlus, Plus, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronRight, Film, ImagePlus, Plus, Trash2, Upload } from "lucide-react";
 import { useRef } from "react";
 import { t } from "../i18n.ts";
+import { CloseButton } from "../ui.tsx";
 import {
   MAX_MOMENT_PHOTOS,
   parseAdvancedMomentPayload,
@@ -41,15 +42,16 @@ export function MomentPhotoStrip({
         {photos.map((photo) => (
           <div key={photo.id} className="moments-photo-thumb">
             <img src={photo.previewUrl} alt={photo.name} />
-            <button
-              type="button"
+            <CloseButton
+              size="xs"
+              shape="circle"
+              variant="overlay"
               className="moments-photo-thumb-remove"
-              aria-label={t("moments.composerRemovePhoto")}
+              label={t("moments.composerRemovePhoto")}
+              title={false}
               disabled={disabled}
               onClick={() => onRemove(photo.id)}
-            >
-              <X size={12} strokeWidth={2.4} aria-hidden="true" />
-            </button>
+            />
           </div>
         ))}
         {photos.length < MAX_MOMENT_PHOTOS && (

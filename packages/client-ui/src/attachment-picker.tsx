@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Connection } from "./connection.ts";
 import type { AttachmentDraft } from "./attachment-drafts.ts";
 import { t } from "./i18n.ts";
-import { Button, Icon } from "./ui.tsx";
+import { Button, CloseButton, Icon } from "./ui.tsx";
 import { bindComposerAttachments, accountAttachmentLimits, type ReviewedAttachment } from "./composer-attachments.ts";
 import { ComposerHelp } from "./composer-help.tsx";
 
@@ -90,7 +90,12 @@ export function AttachmentTray({ draft, remove, quality }: { draft: AttachmentDr
         {draft.files.map((item) => (
           <li key={item.id} className="composer-attachment">
             <AttachmentPreview item={item} />
-            <Button icon="close" label={t("attachmentPicker.remove", { name: item.file.name })} disabled={!!draft.submission} onClick={() => remove(item.id)} />
+            <CloseButton
+              size="sm"
+              label={t("attachmentPicker.remove", { name: item.file.name })}
+              disabled={!!draft.submission}
+              onClick={() => remove(item.id)}
+            />
           </li>
         ))}
       </ul>

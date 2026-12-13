@@ -6,6 +6,7 @@ import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import type { Account } from "../session.ts";
+import { CloseButton } from "../ui.tsx";
 import { MomentCommentController, type MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { momentErrorMessage } from "./moment-errors.ts";
 import { formatMomentTime, resolveMomentAuthor } from "./moment-helpers.ts";
@@ -279,9 +280,7 @@ export function MomentCommentBar({
         <div className="moments-inline-error" role="alert">
           <AlertCircle size={14} aria-hidden="true" />
           <span>{state.error}</span>
-          <button type="button" className="moments-inline-error-close" aria-label={t("moments.dismiss")} onClick={() => controller.clearError()}>
-            <X size={13} aria-hidden="true" />
-          </button>
+          <CloseButton size="sm" className="moments-inline-error-close" label={t("moments.dismiss")} title={false} onClick={() => controller.clearError()} />
         </div>
       )}
 

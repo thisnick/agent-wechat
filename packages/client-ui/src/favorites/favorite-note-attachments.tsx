@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, Paperclip, X } from "lucide-react";
+import { ImagePlus, Paperclip } from "lucide-react";
 import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
 import { t } from "../i18n.ts";
+import { CloseButton } from "../ui.tsx";
 import { selectNoteFilesToAdd, type NoteDraftAttachment } from "./favorite-note-helpers.ts";
 import { FavoriteAttachmentThumb } from "./favorite-sidebar-thumb.tsx";
 import { NOTE_MEDIA_LIMIT, favoriteTypeLabel } from "./favorites-helpers.ts";
@@ -150,15 +151,14 @@ export function FavoriteNoteAttachments({
                     <strong className="fav-meta-name">{label}</strong>
                     {meta && <span className="fav-meta-sub">{meta}</span>}
                   </span>
-                  <button
-                    type="button"
+                  <CloseButton
+                    size="sm"
                     className="fav-note-att-remove"
-                    aria-label={t("favorites.removeAttachment", { name: label })}
+                    label={t("favorites.removeAttachment", { name: label })}
+                    title={false}
                     disabled={disabled}
                     onClick={() => onRemove(att.key)}
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
+                  />
                 </div>
               );
             }
@@ -178,15 +178,14 @@ export function FavoriteNoteAttachments({
                   <strong className="fav-meta-name">{att.name}</strong>
                   <span className="fav-meta-sub">{fileSize(att.size)}</span>
                 </span>
-                <button
-                  type="button"
+                <CloseButton
+                  size="sm"
                   className="fav-note-att-remove"
-                  aria-label={t("favorites.removeAttachment", { name: att.name })}
+                  label={t("favorites.removeAttachment", { name: att.name })}
+                  title={false}
                   disabled={disabled}
                   onClick={() => onRemove(att.key)}
-                >
-                  <X size={13} aria-hidden="true" />
-                </button>
+                />
               </div>
             );
           })}
