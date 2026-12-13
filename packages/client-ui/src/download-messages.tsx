@@ -20,6 +20,7 @@ import {
 } from "./download-helpers.ts";
 import { t } from "./i18n.ts";
 import { Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./download-messages.css";
 
 type Phase = "preview" | "preparing" | "saving" | "ready";
@@ -287,12 +288,7 @@ export function DownloadMessagesDialog({
         cancelAndClose();
       }}
     >
-      <div className="contact-request-heading">
-        <h2>{single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}</h2>
-        <button type="button" aria-label={t("contactsUi.close")} onClick={cancelAndClose}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader title={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")} onClose={cancelAndClose} closeLabel={t("contactsUi.close")} />
 
       {loadingPreview && !preview && <p className="download-muted-text">{t("download.loadingPreview")}</p>}
 

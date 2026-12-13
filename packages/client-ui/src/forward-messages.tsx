@@ -15,6 +15,7 @@ import {
 import { canDownloadMessage } from "./download-helpers.ts";
 import { isShareableContact } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { t } from "./i18n.ts";
 import { pause, readableError } from "./session.ts";
 import { emojiText } from "./emoji-text.ts";
@@ -250,12 +251,7 @@ export function ForwardMessagesDialog({
       }}
       onClose={close}
     >
-      <div className="contact-request-heading">
-        <h2>{t("forward.dialogTitle")}</h2>
-        <button type="button" onClick={close} disabled={busy} aria-label={t("contactsUi.close")}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader title={t("forward.dialogTitle")} onClose={close} closeLabel={t("contactsUi.close")} closeDisabled={busy} />
 
       <div className="forward-preview" aria-label={t("forward.previewLabel")}>
         <span className="forward-preview-heading">

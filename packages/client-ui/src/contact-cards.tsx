@@ -15,7 +15,8 @@ import {
   type ShareCardAttempt,
   type ShareCardTarget,
 } from "./contact-card-helpers.ts";
-import { Button, Icon } from "./ui.tsx";
+import { Button } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { t } from "./i18n.ts";
 import { pause, readableError } from "./session.ts";
 import { emojiText } from "./emoji-text.ts";
@@ -345,12 +346,7 @@ export function ShareContactCardDialog({
       }}
       onClose={close}
     >
-      <div className="contact-request-heading">
-        <h2>{t("contactCards.shareDialogTitle")}</h2>
-        <button type="button" onClick={close} disabled={busy} aria-label={t("contactsUi.close")}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader title={t("contactCards.shareDialogTitle")} onClose={close} closeLabel={t("contactsUi.close")} closeDisabled={busy} />
       <div className="share-card-preview">
         <ContactCardSurface summary={target.summary} connection={connection} account={account} messageId={target.previewMessageId} />
       </div>

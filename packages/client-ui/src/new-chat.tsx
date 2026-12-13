@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import { HubAvatar } from "./avatars.tsx";
 import { t } from "./i18n.ts";
-import { Button } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { groupEnded, isSavedDirectContact, isSavedGroupContact, matchesContactQuery } from "./group-creation.ts";
 import { GroupResult } from "./group-settings.tsx";
 import { pause, readableError } from "./session.ts";
@@ -62,10 +62,7 @@ export function NewChat({ connection, account, close, open }: { connection: Conn
   return (
     <div className="overlay-backdrop" onClick={close}>
       <section className="modal new-chat" role="dialog" aria-modal="true" aria-label={t("newChat.newChat")} onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head">
-          <h2>{t("newChat.newChat")}</h2>
-          <Button icon="close" label={t("newChat.closeNewChat")} onClick={close} />
-        </div>
+        <ModalHeader title={t("newChat.newChat")} onClose={close} closeLabel={t("newChat.closeNewChat")} />
         <div className="new-chat-tabs" role="tablist" aria-label={t("newChat.conversationType")}>
           <button role="tab" aria-selected={!group} onClick={() => setGroup(false)}>
             {t("newChat.directMessage")}

@@ -151,20 +151,9 @@
 }
 
 .moments-composer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding: 16px 18px 14px;
   border-bottom: 1px solid var(--moments-hairline);
   flex-shrink: 0;
-}
-
-.moments-composer-head h2 {
-  margin: 0;
-  font: 700 17px/1.25 var(--font);
-  letter-spacing: -0.02em;
-  color: var(--ink);
 }
 
 .moments-composer-form {
@@ -685,12 +674,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.moments-delete-modal h2 {
-  margin: 0;
-  font: 700 17px/1.25 var(--font);
-  color: var(--ink);
 }
 
 .moments-delete-copy {

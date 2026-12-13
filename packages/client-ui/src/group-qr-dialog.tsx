@@ -3,6 +3,7 @@ import type { Connection } from "./connection.ts";
 import { formatGroupQrExpiry, groupQrFilename, readableGroupQrError } from "./group-extras-helpers.ts";
 import { t } from "./i18n.ts";
 import { Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./contact-requests.css";
 import "./group-settings.css";
 
@@ -148,12 +149,13 @@ export function GroupQrDialog({
       }}
       onClose={close}
     >
-      <div className="contact-request-heading group-qr-heading">
-        <h2>{t("groupSettings.groupQrCode")}</h2>
-        <button ref={closeRef} type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupQr")} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader
+        className="group-qr-heading"
+        title={t("groupSettings.groupQrCode")}
+        onClose={close}
+        closeLabel={t("groupSettings.closeGroupQr")}
+        closeButtonRef={closeRef}
+      />
 
       <div className="group-qr-content" aria-busy={loading}>
         {loading && !qr && (

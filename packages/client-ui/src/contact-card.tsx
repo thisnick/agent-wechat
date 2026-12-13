@@ -6,6 +6,7 @@ import { HubAvatar } from "./avatars.tsx";
 import { MessageCardAvatar } from "./message-summary.tsx";
 import type { ShareCardTarget } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import type { EditField } from "./contact-editor.ts";
 import type { RequestSelection } from "./contact-requests.tsx";
@@ -113,53 +114,58 @@ export function ContactCard({
 
   return (
     <>
-      <div className="contact-request-heading">
-        <h2>{title}</h2>
-        {showStarButton && (
-          <button
-            type="button"
-            className={`contact-star-btn${editor.starred ? " is-starred" : ""}`}
-            aria-label={t(editor.starred ? "contactsUi.unstarContact" : "contactsUi.starContact")}
-            aria-pressed={editor.starred}
-            disabled={editor.locked || starStatus === "saving"}
-            onClick={() => editor.setStarred(!editor.starred)}
-          >
-            <Star size={16} strokeWidth={1.8} fill={editor.starred ? "currentColor" : "none"} aria-hidden="true" />
-          </button>
-        )}
-        {!removal && (request || friendId) && (
-          <details ref={moreMenuRef} className="contact-more" onToggle={(event) => setMoreMenuOpen(event.currentTarget.open)}>
-            <summary aria-label={t("contactsUi.moreActions")}>
-              <Icon name="more" />
-            </summary>
-            <div className="contact-more-menu">
-              {request && !receipt && (
+      <ModalHeader
+        title={title}
+        actions={
+          showStarButton || (!removal && (request || friendId)) ? (
+            <>
+              {showStarButton && (
                 <button
-                  disabled={state.busy}
-                  onClick={() => {
-                    if (window.confirm(t("contactsUi.deleteExplanation"))) void state.change("delete");
-                  }}
+                  type="button"
+                  className={`contact-star-btn${editor.starred ? " is-starred" : ""}`}
+                  aria-label={t(editor.starred ? "contactsUi.unstarContact" : "contactsUi.starContact")}
+                  aria-pressed={editor.starred}
+                  disabled={editor.locked || starStatus === "saving"}
+                  onClick={() => editor.setStarred(!editor.starred)}
                 >
-                  {t("contactsUi.deleteLocal")}
+                  <Star size={16} strokeWidth={1.8} fill={editor.starred ? "currentColor" : "none"} aria-hidden="true" />
                 </button>
               )}
-              {friendId && !editor.denied && (
-                <button disabled={state.locked || state.contactRefreshing} onClick={() => void state.refreshContact()}>
-                  {t(state.contactRefreshing ? "contactsUi.refreshingContact" : "contactsUi.refreshPrivacy")}
-                </button>
+              {!removal && (request || friendId) && (
+                <details ref={moreMenuRef} className="contact-more" onToggle={(event) => setMoreMenuOpen(event.currentTarget.open)}>
+                  <summary aria-label={t("contactsUi.moreActions")}>
+                    <Icon name="more" />
+                  </summary>
+                  <div className="contact-more-menu">
+                    {request && !receipt && (
+                      <button
+                        disabled={state.busy}
+                        onClick={() => {
+                          if (window.confirm(t("contactsUi.deleteExplanation"))) void state.change("delete");
+                        }}
+                      >
+                        {t("contactsUi.deleteLocal")}
+                      </button>
+                    )}
+                    {friendId && !editor.denied && (
+                      <button disabled={state.locked || state.contactRefreshing} onClick={() => void state.refreshContact()}>
+                        {t(state.contactRefreshing ? "contactsUi.refreshingContact" : "contactsUi.refreshPrivacy")}
+                      </button>
+                    )}
+                    {friendId && remove && !editor.denied && !state.permissionDenied && !editor.permissionDenied && (
+                      <button disabled={state.locked || state.contactRefreshing} onClick={() => remove({ id: friendId, displayName: state.name })}>
+                        {t("contactsUi.removeContact")}
+                      </button>
+                    )}
+                  </div>
+                </details>
               )}
-              {friendId && remove && !editor.denied && !state.permissionDenied && !editor.permissionDenied && (
-                <button disabled={state.locked || state.contactRefreshing} onClick={() => remove({ id: friendId, displayName: state.name })}>
-                  {t("contactsUi.removeContact")}
-                </button>
-              )}
-            </div>
-          </details>
-        )}
-        <button type="button" onClick={closeCard} aria-label={t("contactsUi.close")}>
-          <Icon name="close" />
-        </button>
-      </div>
+            </>
+          ) : undefined
+        }
+        onClose={closeCard}
+        closeLabel={t("contactsUi.close")}
+      />
 
       <div className="contact-detail-identity">
         {card && cardSummary ? (

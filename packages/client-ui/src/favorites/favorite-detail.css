@@ -457,11 +457,8 @@
   color: var(--ink);
 }
 
-.fav-modal h2 {
-  margin: 0 0 8px;
-  font:
-    700 17px/1.3 "Manrope",
-    var(--font);
+.fav-modal > .modal-header {
+  margin-bottom: 8px;
 }
 
 .fav-modal-copy {

@@ -6,7 +6,8 @@ import { emojiText } from "./emoji-text.ts";
 import type { GroupNoteSummary } from "./group-note.tsx";
 import { t } from "./i18n.ts";
 import { pause, readableError } from "./session.ts";
-import { Button, Icon } from "./ui.tsx";
+import { Button } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./contact-requests.css";
 import "./group-note.css";
 
@@ -104,12 +105,7 @@ export function GroupNoteDialog({
       }}
       onClose={close}
     >
-      <div className="contact-request-heading">
-        <h2>{heading}</h2>
-        <button type="button" onClick={close} disabled={busy} aria-label={t("contactsUi.close")}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader title={heading} onClose={close} closeLabel={t("contactsUi.close")} closeDisabled={busy} />
       {join ? (
         <div className="group-note-current">
           <p className="group-note-heading">{emojiText([join.summary.title, join.summary.format].filter(Boolean).join(" · "))}</p>

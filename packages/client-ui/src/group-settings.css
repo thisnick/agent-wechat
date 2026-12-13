@@ -72,26 +72,6 @@
   overflow: visible;
 }
 
-.group-extras-dialog .contact-request-heading > .icon-btn,
-.group-qr-dialog .contact-request-heading > .icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-}
-
-.group-extras-dialog .contact-request-heading > .icon-btn:hover,
-.group-qr-dialog .contact-request-heading > .icon-btn:hover {
-  background: var(--canvas);
-  color: var(--ink);
-}
-
 .group-field-block {
   display: grid;
   gap: 8px;
@@ -171,7 +151,7 @@
   overflow: visible;
 }
 
-.group-qr-heading {
+.group-qr-dialog > .modal-header.group-qr-heading {
   margin-bottom: 18px;
 }
 

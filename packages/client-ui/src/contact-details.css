@@ -6,7 +6,7 @@
   max-height: min(92vh, 780px);
   padding: 20px 22px;
 }
-.contact-detail-dialog .contact-request-heading {
+.contact-detail-dialog > .modal-header {
   margin-bottom: 14px;
 }
 .contact-detail-dialog .contact-detail-identity {
@@ -60,23 +60,30 @@
 }
 
 /* Star button in ContactCard header */
-.contact-request-heading .contact-star-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
+.modal-header .contact-star-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
   color: var(--muted);
-  border-color: transparent;
   background: transparent;
+  cursor: pointer;
 }
-.contact-request-heading .contact-star-btn:hover {
+.modal-header .contact-star-btn:hover {
   background: var(--canvas);
   color: var(--ink);
 }
-.contact-request-heading .contact-star-btn.is-starred {
+.dark .modal-header .contact-star-btn:hover {
+  background: #3a3c38;
+  color: var(--ink);
+}
+.modal-header .contact-star-btn.is-starred {
   color: #c9830a;
 }
-.dark .contact-request-heading .contact-star-btn.is-starred {
+.dark .modal-header .contact-star-btn.is-starred {
   color: #f3b544;
 }
 .contact-star-feedback {

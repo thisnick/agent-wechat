@@ -15,7 +15,7 @@ import {
 } from "./group-extras-helpers.ts";
 import { formatLocale, richText, t } from "./i18n.ts";
 import { readableError } from "./session.ts";
-import { Icon } from "./ui.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./contact-requests.css";
 import "./group-settings.css";
 
@@ -236,12 +236,7 @@ export function GroupRemarkDialog({
       }}
       onClose={close}
     >
-      <div className="contact-request-heading">
-        <h2>{t("groupSettings.groupRemark")}</h2>
-        <button type="button" className="icon-btn" disabled={busy} aria-label={t("groupSettings.closeGroupSettings")} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader title={t("groupSettings.groupRemark")} onClose={close} closeLabel={t("groupSettings.closeGroupSettings")} closeDisabled={busy} />
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -352,12 +347,7 @@ export function GroupAnnouncementDialog({
       }}
       onClose={close}
     >
-      <div className="contact-request-heading">
-        <h2>{t("groupSettings.groupAnnouncement")}</h2>
-        <button type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupSettings")} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader title={t("groupSettings.groupAnnouncement")} onClose={close} closeLabel={t("groupSettings.closeGroupSettings")} />
       {showReceipt ? (
         <>
           <GroupResult model={model} />
@@ -504,12 +494,11 @@ export function GroupEditDialog({
       }}
       onClose={close}
     >
-      <div className="modal-head">
-        <h2>{mode === "result" ? t("groupSettings.groupChangeResult") : groupLabel(mode)}</h2>
-        <button type="button" className="icon-btn" aria-label={t("groupSettings.closeGroupSettings")} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
+      <ModalHeader
+        title={mode === "result" ? t("groupSettings.groupChangeResult") : groupLabel(mode)}
+        onClose={close}
+        closeLabel={t("groupSettings.closeGroupSettings")}
+      />
       {showReceipt ? (
         <>
           <GroupResult model={model} />
