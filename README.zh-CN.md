@@ -119,6 +119,12 @@ pnpm client:dev
 
 正在使用 Agent WeChat？欢迎在[讨论区分享你的项目](https://github.com/thisnick/agent-wechat/discussions/954)，或参与[用途投票](https://github.com/thisnick/agent-wechat/discussions/955)与[部署方式投票](https://github.com/thisnick/agent-wechat/discussions/956)（本软件不收集任何遥测数据）。参与贡献请查阅 [AGENTS.md](AGENTS.md) 与[源码构建指南](https://thisnick.github.io/agent-wechat/zh-cn/contribute/build/)；演示脚本位于 [docs/demo/video](docs/demo/video/README.md) 与 [docs/demo/gallery](docs/demo/gallery/README.md)。
 
+## 贡献者
+
+<a href="https://github.com/thisnick/agent-wechat/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=thisnick/agent-wechat" alt="贡献者" />
+</a>
+
 ## 许可证
 
 MIT 许可证（[LICENSE](LICENSE)）。第三方组件声明见 [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) 与 [OFL.txt](docs/demo/video/fonts/OFL.txt)。

@@ -121,6 +121,12 @@ pnpm client:dev
 
 Using Agent WeChat? [Share what you're building](https://github.com/thisnick/agent-wechat/discussions/954) or vote in the [use-case](https://github.com/thisnick/agent-wechat/discussions/955) and [setup](https://github.com/thisnick/agent-wechat/discussions/956) polls (nothing reports telemetry). To contribute, start with [AGENTS.md](AGENTS.md) and the [build guide](https://thisnick.github.io/agent-wechat/contribute/build/). Demo sources live in [docs/demo/video](docs/demo/video/README.md) and [docs/demo/gallery](docs/demo/gallery/README.md).
 
+## Contributors
+
+<a href="https://github.com/thisnick/agent-wechat/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=thisnick/agent-wechat" alt="Contributors" />
+</a>
+
 ## License
 
 MIT License ([LICENSE](LICENSE)). Third-party notices are in [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) and [OFL.txt](docs/demo/video/fonts/OFL.txt).
