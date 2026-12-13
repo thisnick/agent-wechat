@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/62a60a63-18c3-40c0-a450-31c80e4d6070
 ### CLI 与 HTTP API
 
 ```bash
-npm install -g @agent-wechat/cli
+npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
 wx serve
 ```
 
@@ -52,7 +52,7 @@ wx favorites list --limit 10
 wx events --watch
 ```
 
-详见[其他安装方式](https://thisnick.github.io/agent-wechat/zh-cn/start/install/)（pnpm、独立二进制、Docker）、[CLI 用法](https://thisnick.github.io/agent-wechat/zh-cn/use/read/)、[HTTP API](https://thisnick.github.io/agent-wechat/zh-cn/api/overview/) 与[服务端部署](https://thisnick.github.io/agent-wechat/zh-cn/start/run/)。如需语音和视频处理，请在 Daemon 主机安装 FFmpeg。
+`--allow-scripts` 用于允许安装脚本下载并校验原生 `wx` 二进制文件。详见[其他安装方式](https://thisnick.github.io/agent-wechat/zh-cn/start/install/)（pnpm、独立二进制、Docker）、[CLI 用法](https://thisnick.github.io/agent-wechat/zh-cn/use/read/)、[HTTP API](https://thisnick.github.io/agent-wechat/zh-cn/api/overview/) 与[服务端部署](https://thisnick.github.io/agent-wechat/zh-cn/start/run/)。如需语音和视频处理，请在 Daemon 主机安装 FFmpeg。
 
 ### OpenClaw
 
