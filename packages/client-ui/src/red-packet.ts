@@ -58,12 +58,29 @@ export type RedPacketTarget = {
   messageId: string;
 };
 
+/** Whether a failed POST /open error is a definitive daemon refusal before `openwxhb` was handed to WeChat. */
+function isPreSendOpenError(error: unknown): boolean {
+  if (!(error instanceof NativeApiError)) return false;
+  switch (error.code) {
+    case "red_packet_target_unavailable":
+    case "red_packet_status_unavailable":
+    case "auth_required":
+    case "media_disconnected":
+    case "invalid_request":
+    case "service_stopping":
+      return true;
+    default:
+      return false;
+  }
+}
+
 export type RedPacketState =
   | { status: "loading" }
   | { status: "failed"; problem: RedPacketProblem }
   | {
       status: "ready";
       view: RedPacketView;
+      viewingDetail: boolean;
       opening: boolean;
       loadingDetail: boolean;
       loadingMore: boolean;
@@ -146,6 +163,7 @@ export class RedPacketViewer {
         this.emit({
           status: "ready",
           view,
+          viewingDetail: Boolean(view.detail),
           opening: false,
           loadingDetail: false,
           loadingMore: false,
@@ -155,6 +173,12 @@ export class RedPacketViewer {
         if (this.closed || gen !== this.generation || controller.signal.aborted) return;
         this.emit({ status: "failed", problem: classifyRedPacketError(error) });
       });
+  }
+
+  /** Return from the receipt detail view back to the cover while the packet can still be opened. */
+  showCover(): void {
+    if (this.state.status !== "ready" || this.state.opening || !this.state.viewingDetail) return;
+    this.emit({ ...this.state, viewingDetail: false, actionError: undefined });
   }
 
   /** Attempt to open the red packet once. Never retries automatically. */
@@ -175,9 +199,12 @@ export class RedPacketViewer {
       .openRedPacket(this.target.accountId, this.target.messageId)
       .then((result) => {
         if (this.closed || gen !== this.generation || this.state.status !== "ready") return;
+        const merged = mergeOpenIntoView(this.state.view, result);
+        const showDetail = Boolean(merged.detail) && result.outcome !== "refused" && result.outcome !== "unknown";
         this.emit({
           ...this.state,
-          view: mergeOpenIntoView(this.state.view, result),
+          view: merged,
+          viewingDetail: showDetail,
           opening: false,
           openResult: result,
           actionError: undefined,
@@ -185,10 +212,29 @@ export class RedPacketViewer {
       })
       .catch((error: unknown) => {
         if (this.closed || gen !== this.generation || this.state.status !== "ready") return;
+        if (isPreSendOpenError(error)) {
+          this.emit({
+            ...this.state,
+            viewingDetail: false,
+            opening: false,
+            actionError: classifyRedPacketError(error),
+          });
+          return;
+        }
+        // Client-side timeout, dropped connection, or non-API 5xx after POST /open
+        // was sent: the daemon may already have sent `openwxhb`. Show the
+        // unknown-outcome notice with Refresh status and hide Open until refreshed.
         this.emit({
           ...this.state,
+          view: { ...this.state.view, canOpen: false },
+          viewingDetail: false,
           opening: false,
-          actionError: classifyRedPacketError(error),
+          openResult: {
+            messageId: this.target.messageId,
+            outcome: "unknown",
+            sent: true,
+          },
+          actionError: undefined,
         });
       });
   }
@@ -206,6 +252,7 @@ export class RedPacketViewer {
       .then((view) => {
         if (this.closed || gen !== this.generation || this.state.status !== "ready") return;
         const current = this.state.view;
+        const settled = view.redPacketStatus === "opened" || view.redPacketStatus === "all_opened" || view.redPacketStatus === "expired";
         this.emit({
           ...this.state,
           view: {
@@ -213,12 +260,14 @@ export class RedPacketViewer {
             ...view,
             kind: view.kind === "direct" && current.kind !== "direct" ? current.kind : view.kind,
             redPacketStatus: view.redPacketStatus === "unknown" ? current.redPacketStatus : view.redPacketStatus,
+            canOpen: current.canOpen && !settled,
             isSender: view.isSender || current.isSender,
             canViewDetails: view.canViewDetails || current.canViewDetails,
             senderName: view.senderName ?? current.senderName,
             senderUsername: view.senderUsername ?? current.senderUsername,
             wishing: view.wishing ?? current.wishing,
           },
+          viewingDetail: Boolean(view.detail ?? current.detail),
           loadingDetail: false,
           actionError: undefined,
         });

@@ -180,6 +180,36 @@
   color: rgba(255, 242, 206, 0.9);
   overflow-wrap: anywhere;
 }
+.red-packet-detail-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.red-packet-detail-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 148px;
+  min-height: 36px;
+  padding: 6px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f3d79e 0%, #e1b86d 100%);
+  color: #5a3408;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(74, 15, 11, 0.25);
+}
+.red-packet-detail-open-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+.red-packet-detail-open-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
 .red-packet-detail-scroll {
   overflow-y: auto;
   padding: 18px 20px 20px;

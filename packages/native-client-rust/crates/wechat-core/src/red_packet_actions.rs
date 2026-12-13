@@ -1,16 +1,9 @@
 //! Inspecting and opening ordinary WeChat Pay red packets (`49/2001`,
 //! `sceneid=1002`), following the official Linux 4.1.13.26 client:
-//!
-//! 1. `receivewxhb` (CGI 1581) checks the cover state and obtains
-//!    `timingIdentifier` without moving money.
-//! 2. `openwxhb` (CGI 1685) claims the red packet once using that
-//!    `timingIdentifier`. It is never retried automatically.
-//! 3. `qrydetailwxhb` (CGI 1585) reads receipt totals and paginated claim
-//!    records when the cover is skipped or details are requested.
-//!
-//! Settled status is written only to the official `redEnvelopeTable` in
-//! `general.db`; nothing is kept in a sidecar table. One red-packet network
-//! operation runs at a time per account.
+//! `receivewxhb` (CGI 1581) checks the cover and returns `timingIdentifier`;
+//! `openwxhb` (CGI 1685) claims once and is never retried automatically;
+//! `qrydetailwxhb` (CGI 1585) loads receipt details and paginated records.
+//! Settled status is saved only in `redEnvelopeTable` in `general.db`.
 use super::super::*;
 use crate::{
     RedPacketClaimRecord, RedPacketDetail, RedPacketKind, RedPacketOpenOutcome,
@@ -312,12 +305,15 @@ impl Core {
         if self.account_status(account)?["authenticated"] != true {
             bail!(codes::AUTH_REQUIRED);
         }
-        let _turn = self.lock_operation(account, "red_packet_action").await?;
+        let turn = self.lock_operation(account, "red_packet_action").await?;
         let message = message.to_owned();
+        // Move `turn` into the blocking task so dropping the caller future
+        // mid-RPC does not release the per-account turn early.
         self.session_request(account, "red_packet_action", |fence| async move {
             let guard = self.lock_account(account).await?;
             let (core, account) = (self.clone(), account.to_owned());
             blocking(move || {
+                let _turn = turn;
                 let target = core.resolve_red_packet(&account, &message)?;
                 let mut permit = crate::account_network::AccountNetworkPermit {
                     guard: Some(guard),
@@ -362,12 +358,15 @@ impl Core {
         if self.account_status(account)?["authenticated"] != true {
             bail!(codes::AUTH_REQUIRED);
         }
-        let _turn = self.lock_operation(account, "red_packet_action").await?;
+        let turn = self.lock_operation(account, "red_packet_action").await?;
         let message = message.to_owned();
+        // Move `turn` into the blocking task so dropping the caller future
+        // mid-`openwxhb` cannot release the turn while the request is in flight.
         self.session_request(account, "red_packet_action", |fence| async move {
             let guard = self.lock_account(account).await?;
             let (core, account) = (self.clone(), account.to_owned());
             blocking(move || {
+                let _turn = turn;
                 let target = core.resolve_red_packet(&account, &message)?;
                 let nickname = core.own_nickname(&account, &target.own);
                 let mut permit = crate::account_network::AccountNetworkPermit {

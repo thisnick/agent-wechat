@@ -63,8 +63,7 @@ export const redPacketScenes = [
   {
     name: "red-packet-group-opened",
     route: "chat",
-    description: "Group lucky-draw Red Packet opened to show multiple claim records, luckiest-draw badge and settled chat card.",
-    coveredBy: "red-packet-opened",
+    description: "Group lucky-draw Red Packet opened to show multiple claim records and the Luckiest draw badge.",
     viewports: ["desktop"],
     setup: groupRedPacketWorld,
     target: groupTarget,
@@ -78,6 +77,23 @@ export const redPacketScenes = [
       await expect(dialog.getByText("¥6.66").first()).toBeVisible();
       await expect(dialog.getByText("Luckiest draw")).toBeVisible();
       await expect(dialog.getByText("Daniel Park")).toBeVisible();
+    },
+  },
+  {
+    name: "red-packet-settled",
+    route: "chat",
+    description: "Group chat showing a settled Red Packet bubble after opening and closing the dialog.",
+    viewports: ["desktop"],
+    setup: groupRedPacketWorld,
+    target: groupTarget,
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Open Red Packet: Team coffee!" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Open Red Packet: Team coffee!" }).click();
+      const dialog = page.getByRole("dialog", { name: "Red Packet: Team coffee!" });
+      await dialog.getByRole("button", { name: "Open Red Packet" }).click();
+      await expect(dialog.getByText("¥6.66").first()).toBeVisible();
       await dialog.getByRole("button", { name: "Close" }).click();
       await expect(page.locator(".summary-redpacket.is-settled")).toHaveCount(1);
     },

@@ -2066,6 +2066,7 @@
     "visibilityVisibleToCount_other": "Visible to {{count}}"
   },
   "redPacket": {
+    "backToCover": "Back to Red Packet",
     "cardAction": "Open Red Packet: {{greeting}}",
     "dialogLabel": "Red Packet: {{title}}",
     "failed": "Could not load this Red Packet.",

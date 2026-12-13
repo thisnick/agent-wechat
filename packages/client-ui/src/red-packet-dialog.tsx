@@ -153,8 +153,11 @@ function RedPacketDetailView({
   detail,
   fallbackGreeting,
   systemMessage,
+  opening,
   loadingMore,
   actionError,
+  onOpen,
+  onBack,
   onLoadMore,
   close,
 }: {
@@ -164,8 +167,11 @@ function RedPacketDetailView({
   detail: RedPacketDetail;
   fallbackGreeting: string;
   systemMessage?: string;
+  opening: boolean;
   loadingMore: boolean;
   actionError?: RedPacketProblem;
+  onOpen: () => void;
+  onBack: () => void;
   onLoadMore: () => void;
   close: () => void;
 }) {
@@ -190,6 +196,16 @@ function RedPacketDetailView({
         </button>
         <SenderHeader connection={connection} account={account} senderName={senderName} senderUsername={view.senderUsername} />
         <p className="red-packet-detail-wishing">{emojiText(greeting)}</p>
+        {view.canOpen && (
+          <div className="red-packet-detail-actions">
+            <button type="button" className="red-packet-detail-open-btn" disabled={opening || loadingMore} onClick={onOpen}>
+              {opening ? <span className="media-spinner" /> : <span>{t("redPacket.openButton")}</span>}
+            </button>
+            <button type="button" className="red-packet-link-btn" disabled={opening} onClick={onBack}>
+              {t("redPacket.backToCover")}
+            </button>
+          </div>
+        )}
       </div>
       <div className="red-packet-detail-scroll">
         {detail.amountCents > 0 ? (
@@ -298,7 +314,7 @@ export function RedPacketDialog({
       onTouchMove={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()}
     >
-      {state.status === "ready" && state.view.detail ? (
+      {state.status === "ready" && state.viewingDetail && state.view.detail ? (
         <RedPacketDetailView
           connection={connection}
           account={account}
@@ -306,8 +322,11 @@ export function RedPacketDialog({
           detail={state.view.detail}
           fallbackGreeting={greeting}
           systemMessage={state.openResult?.systemMessage}
+          opening={state.opening}
           loadingMore={state.loadingMore}
           actionError={state.actionError}
+          onOpen={() => viewer.open()}
+          onBack={() => viewer.showCover()}
           onLoadMore={() => viewer.loadMore()}
           close={close}
         />

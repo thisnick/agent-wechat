@@ -272,3 +272,84 @@ test("RedPacketViewer prevents stale loadDetail from overwriting open() and pres
   assert.equal(snap.view.detail?.records.length, 2);
   viewer.close();
 });
+
+test("RedPacketViewer keeps canOpen when viewing unopened group details, supports showCover, and turns client open errors into unknown", async () => {
+  let openMode = "network_error";
+  const client = {
+    async redPacket(_account, _message, query = {}) {
+      if (query.detail) {
+        return {
+          messageId: "m4",
+          kind: "lucky_draw",
+          redPacketStatus: "unopened",
+          canOpen: false,
+          canViewDetails: true,
+          isSender: false,
+          senderName: "Mei Chen",
+          wishing: "Team coffee!",
+          detail: {
+            amountCents: 0,
+            receivedCount: 1,
+            receivedAmountCents: 334,
+            totalCount: 3,
+            totalAmountCents: 1000,
+            records: [{ recipientName: "Daniel Park", amountCents: 334, receivedAtText: "1700000500" }],
+          },
+        };
+      }
+      return {
+        messageId: "m4",
+        kind: "lucky_draw",
+        redPacketStatus: "unopened",
+        canOpen: true,
+        canViewDetails: true,
+        isSender: false,
+        senderName: "Mei Chen",
+        wishing: "Team coffee!",
+      };
+    },
+    async openRedPacket() {
+      if (openMode === "network_error") throw new TypeError("Failed to fetch");
+      throw new NativeApiError(409, "auth_required", false);
+    },
+  };
+
+  const viewer = new RedPacketViewer(client, { accountId: "acct", messageId: "m4" });
+  viewer.load();
+  await flush();
+  viewer.loadDetail();
+  await flush();
+  let snap = viewer.snapshot();
+  assert.equal(snap.status, "ready");
+  assert.equal(snap.viewingDetail, true);
+  assert.equal(snap.view.canOpen, true);
+
+  viewer.showCover();
+  snap = viewer.snapshot();
+  assert.equal(snap.status, "ready");
+  assert.equal(snap.viewingDetail, false);
+  assert.equal(snap.view.canOpen, true);
+
+  // Client-side network/timeout drop during POST /open must report unknown and hide Open.
+  viewer.open();
+  await flush();
+  snap = viewer.snapshot();
+  assert.equal(snap.status, "ready");
+  assert.equal(snap.viewingDetail, false);
+  assert.equal(snap.view.canOpen, false);
+  assert.equal(snap.openResult?.outcome, "unknown");
+  assert.equal(snap.openResult?.sent, true);
+  assert.equal(snap.actionError, undefined);
+
+  // Refresh restores cover; definitive pre-send daemon refusal reports actionError cleanly.
+  openMode = "auth_required";
+  viewer.load();
+  await flush();
+  viewer.open();
+  await flush();
+  snap = viewer.snapshot();
+  assert.equal(snap.status, "ready");
+  assert.equal(snap.actionError, "signed_out");
+  assert.equal(snap.openResult, undefined);
+  viewer.close();
+});

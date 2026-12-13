@@ -525,3 +525,146 @@ fn invalidated_session_fence_stops_before_open_and_skips_profile_write() {
         before
     );
 }
+
+struct PausedOpenUpstream {
+    entered: (std::sync::Mutex<bool>, std::sync::Condvar),
+    release: (std::sync::Mutex<bool>, std::sync::Condvar),
+    open_calls: std::sync::atomic::AtomicUsize,
+    claimed: std::sync::atomic::AtomicBool,
+}
+
+impl crate::upstream::Upstream for Arc<PausedOpenUpstream> {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+
+    fn receive_red_packet(
+        &self,
+        _: &mut AccountState,
+        _: &RedPacketRef,
+    ) -> Result<RedPacketReceiveReply> {
+        let claimed = self.claimed.load(Ordering::Acquire);
+        Ok(RedPacketReceiveReply {
+            base: ok_base(
+                0,
+                if claimed { 4 } else { 2 },
+                if claimed { 2 } else { 0 },
+                false,
+            ),
+            sender_nickname: "Mei".into(),
+            timing_identifier: if claimed { String::new() } else { "T1".into() },
+            ..Default::default()
+        })
+    }
+
+    fn open_red_packet(
+        &self,
+        _: &mut AccountState,
+        _: &RedPacketOpenRequest,
+    ) -> Result<RedPacketOpenReply> {
+        self.open_calls.fetch_add(1, Ordering::SeqCst);
+        {
+            let (lock, cv) = &self.entered;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        let (lock, cv) = &self.release;
+        let _ = cv
+            .wait_timeout_while(
+                lock.lock().unwrap(),
+                std::time::Duration::from_secs(10),
+                |released| !*released,
+            )
+            .unwrap();
+        self.claimed.store(true, Ordering::Release);
+        Ok(RedPacketOpenReply {
+            base: ok_base(0, 4, 2, false),
+            detail: RedPacketDetailData {
+                amount: 188,
+                received_count: 1,
+                total_count: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
+
+    fn query_red_packet_detail(
+        &self,
+        _: &mut AccountState,
+        _: &RedPacketDetailRequest,
+    ) -> Result<RedPacketDetailReply> {
+        Ok(RedPacketDetailReply {
+            base: ok_base(0, 4, 2, false),
+            detail: RedPacketDetailData {
+                amount: 188,
+                received_count: 1,
+                total_count: 1,
+                ..Default::default()
+            },
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dropping_open_future_mid_rpc_keeps_turn_until_blocking_task_finishes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let upstream = Arc::new(PausedOpenUpstream {
+        entered: (std::sync::Mutex::new(false), std::sync::Condvar::new()),
+        release: (std::sync::Mutex::new(false), std::sync::Condvar::new()),
+        open_calls: std::sync::atomic::AtomicUsize::new(0),
+        claimed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut core = Core::new(store, None).unwrap();
+    Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
+        .unwrap()
+        .upstream = Arc::new(upstream.clone());
+    let state = state();
+    core.test_managed_profile("one", &state).unwrap();
+    let id = red_packet(&core, "peer", ME, "rp1", 1002, 612);
+
+    let first = {
+        let core = core.clone();
+        let id = id.clone();
+        tokio::spawn(async move { core.open_red_packet("one", &id).await })
+    };
+    {
+        let (lock, cv) = &upstream.entered;
+        let guard = cv
+            .wait_timeout_while(
+                lock.lock().unwrap(),
+                std::time::Duration::from_secs(10),
+                |entered| !*entered,
+            )
+            .unwrap()
+            .0;
+        assert!(*guard, "first open did not reach open_red_packet");
+    }
+
+    // Cancel the first future while its blocking task is still in open_red_packet.
+    first.abort();
+    let _ = first.await;
+
+    // A second concurrent open must wait on the turn held by the detached blocking task.
+    let second = {
+        let core = core.clone();
+        let id = id.clone();
+        tokio::spawn(async move { core.open_red_packet("one", &id).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert!(!second.is_finished(), "second open bypassed in-flight turn");
+    assert_eq!(upstream.open_calls.load(Ordering::SeqCst), 1);
+
+    // Let the first blocking task finish; the second now sees the settled state and never resends openwxhb.
+    {
+        let (lock, cv) = &upstream.release;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    let result = second.await.unwrap().unwrap();
+    assert_eq!(result.outcome, RedPacketOpenOutcome::Settled);
+    assert!(!result.sent);
+    assert_eq!(upstream.open_calls.load(Ordering::SeqCst), 1);
+}
