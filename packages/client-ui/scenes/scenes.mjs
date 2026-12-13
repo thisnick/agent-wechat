@@ -35,7 +35,7 @@ import { groupExtrasScenes } from "./group-extras-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
-import { FIXED_TIME, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
+import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
@@ -614,6 +614,13 @@ export const scenes = [
       const viewer = page.getByRole("dialog", { name: "Media viewer" });
       await expect(viewer).toBeVisible();
       await expect(viewer.locator("img").first()).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const viewer = page.getByRole("dialog", { name: "Media viewer" });
+      const img = viewer.locator(".photo-viewer-body img.media-preview");
+      await expect(img).toBeVisible();
+      await expect.poll(() => img.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+      await assertLightboxCentered(viewer, img, expect);
     },
   },
   {

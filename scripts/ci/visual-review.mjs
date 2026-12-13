@@ -34,8 +34,10 @@ const SHA = /^[0-9a-f]{40}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const FINGERPRINT = /^(?:[0-9a-f]{64}|none)$/;
 const STATUSES = ["changed", "added", "removed", "unchanged"];
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_ENTRIES = 2000;
 const MAX_DUPLICATES = 500;
+const MAX_INVARIANT_RULES = 50;
 const MAX_FILE = 20 * 1024 * 1024;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** How many changed screenshots the comment shows with images, how many of them open, and how many other names it lists. */
@@ -87,12 +89,98 @@ export function readReport(value) {
     return entry;
   });
   const duplicates = readDuplicates(value.duplicates ?? [], names);
+  const invariants = readInvariants(value.invariants);
   const count = (status) => entries.filter((entry) => entry.status === status).length;
   const counts = Object.fromEntries(STATUSES.map((status) => [status, count(status)]));
   if (STATUSES.some((status) => value.counts?.[status] !== counts[status])) throw new Error("Report counts do not match its entries");
   if ((value.fingerprint === "none") !== (counts.changed + counts.added + counts.removed === 0))
     throw new Error("Report fingerprint does not match its entries");
-  return { base, head, counts, fingerprint: value.fingerprint, entries, duplicates };
+  return { base, head, counts, fingerprint: value.fingerprint, entries, duplicates, invariants };
+}
+
+const nonNegInt = (value) => Number.isInteger(value) && value >= 0;
+
+/** Validates the optional `invariants` summary written by compare-screenshots.mjs. */
+function readInvariants(value) {
+  if (value == null) return null;
+  if (typeof value !== "object" || !Array.isArray(value.rules) || value.rules.length > MAX_INVARIANT_RULES) {
+    throw new Error("Invalid invariants report");
+  }
+  if (![value.scenes, value.total, value.passed, value.failed, value.skipped].every(nonNegInt)) {
+    throw new Error("Invalid invariant counts");
+  }
+  const seen = new Set();
+  const rules = value.rules.map((raw) => {
+    if (typeof raw?.id !== "string" || !SLUG.test(raw.id) || seen.has(raw.id)) throw new Error("Invalid invariant rule");
+    seen.add(raw.id);
+    if (![raw.checked, raw.passed, raw.failed, raw.skipped].every(nonNegInt) || raw.checked !== raw.passed + raw.failed) {
+      throw new Error(`Invalid counts for invariant rule ${raw.id}`);
+    }
+    const skippedScenes = raw.skippedScenes ?? [];
+    if (
+      !Array.isArray(skippedScenes) ||
+      skippedScenes.length > MAX_ENTRIES ||
+      skippedScenes.some((name) => typeof name !== "string" || !SLUG.test(name)) ||
+      new Set(skippedScenes).size !== skippedScenes.length
+    ) {
+      throw new Error(`Invalid skippedScenes for invariant rule ${raw.id}`);
+    }
+    return {
+      id: raw.id,
+      scope: plain(raw.scope),
+      checked: raw.checked,
+      passed: raw.passed,
+      failed: raw.failed,
+      skipped: raw.skipped,
+      skippedScenes,
+    };
+  });
+  const sum = (field) => rules.reduce((acc, rule) => acc + rule[field], 0);
+  if (value.total !== value.passed + value.failed || sum("passed") !== value.passed || sum("failed") !== value.failed || sum("skipped") !== value.skipped) {
+    throw new Error("Invariant summary counts do not match rules");
+  }
+  return { scenes: value.scenes, total: value.total, passed: value.passed, failed: value.failed, skipped: value.skipped, rules };
+}
+
+/** Compact Markdown summary line + collapsible rule table for PR comments (failures stay in CI logs). */
+function invariantLines(invariants, runUrl) {
+  if (!invariants?.rules.length) return [];
+  const { scenes, passed, failed, skipped, rules } = invariants;
+  const skippedNote = skipped ? ` · ${skipped} skipped` : "";
+  const headline = failed
+    ? `**Invariants: ${failed} failed** · ${passed} passed across ${plural(scenes, "scene")} (details in [workflow run](${runUrl})).`
+    : `**Invariants: ${plural(rules.length, "rule")} · ${plural(passed, "check")} passed** across ${plural(scenes, "scene")}${skippedNote}.`;
+  const formatSkipped = (rule) => {
+    if (!rule.skipped) return "0";
+    if (!rule.skippedScenes.length) return String(rule.skipped);
+    const shown = rule.skippedScenes
+      .slice(0, 4)
+      .map((name) => `\`${name}\``)
+      .join(", ");
+    const suffix = rule.skippedScenes.length > 4 ? ", …" : "";
+    return `${rule.skipped} (${shown}${suffix})`;
+  };
+  const cell = (text) => String(text).replace(/\|/g, "\\|");
+  const header = failed ? "| Rule | Scope | Passed | Failed | Skipped |" : "| Rule | Scope | Checked | Skipped |";
+  const align = failed ? "| --- | --- | ---: | ---: | ---: |" : "| --- | --- | ---: | ---: |";
+  const rows = rules.map((rule) =>
+    failed
+      ? `| \`${rule.id}\` | ${cell(rule.scope)} | ${rule.passed} | ${rule.failed} | ${formatSkipped(rule)} |`
+      : `| \`${rule.id}\` | ${cell(rule.scope)} | ${rule.checked} | ${formatSkipped(rule)} |`,
+  );
+  return [
+    headline,
+    "",
+    "<details>",
+    `<summary>Invariant summary (${plural(rules.length, "rule")}, ${failed ? `${failed} failed` : "all passing"})</summary>`,
+    "",
+    header,
+    align,
+    ...rows,
+    "",
+    "</details>",
+    "",
+  ];
 }
 
 /** Checks the report's possible duplicates: groups of `{ scene, like, shots: [{ name, of, ratio }] }`. */
@@ -229,13 +317,19 @@ export function commentBody({ report, urls, runUrl, shown = SHOWN, listed = LIST
   const source = report.base.source === "captured" ? "captured in this run" : "stored main baseline";
   const lines = [reviewMarker({ head: report.head.sha, fingerprint: report.fingerprint, changes }), "### UI screenshots", ""];
   const footer = ["", `<sub>${RETENTION} [Workflow run](${runUrl}).</sub>`];
+  const invariants = invariantLines(report.invariants, runUrl);
   if (!changes) {
-    lines.push(`No screenshot changed: ${unchanged} compared at ${head} with ${base} (${source}).`, ...footer);
+    lines.push(
+      `No screenshot changed: ${unchanged} compared at ${head} with ${base} (${source}).`,
+      ...(invariants.length ? ["", ...invariants.slice(0, -1)] : []),
+      ...footer,
+    );
     return `${lines.join("\n")}\n`;
   }
   lines.push(
     `**${changed} changed · ${added} added · ${removed} removed** · ${unchanged} unchanged, comparing ${head} with ${base} (${source}).`,
     "",
+    ...invariants,
     `Each changed screenshot shows the changed area zoomed: before, after, and the changed pixels in red and blue. ` +
       `[Open them in GitHub's image diff](${urls.diffView}) for 2-up, swipe and onion skin. ` +
       `To approve these changes, add the \`${APPROVAL_LABEL}\` label; a later push that changes the screenshots removes it.`,

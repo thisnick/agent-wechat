@@ -8,18 +8,19 @@
 // helper that waits for the page to be stable (fonts, images, busy markers), pauses
 // GIFs and applies masks before calling Playwright. It only writes files; nothing is
 // uploaded (playwright.config.mjs has no upload reporter).
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base, expect } from "@playwright/test";
 import { argosScreenshot } from "@argos-ci/playwright";
 import { formatRoute } from "../src/routes.ts";
+import { collectSceneInvariants } from "./invariants.mjs";
 import { FIXED_TIME, scenes, viewports } from "./scenes.mjs";
 import { uiBundle } from "./shared.mjs";
 import { startUiServer } from "./server.mjs";
 import { seeder, templateStore } from "./seed.mjs";
-import { settle, trackRequests } from "./settle.mjs";
+import { activeVideosInView, freezeVideos, settle, trackRequests } from "./settle.mjs";
 import { startStack } from "./stack.mjs";
 
 /**
@@ -153,174 +154,6 @@ async function markBlobGifs(page) {
   });
 }
 
-/**
- * Freezes every loaded `<video>` on its initial frame with settled native controls so
- * playback progress, ended-state icon flips, UA shadow-DOM fade transitions and residual
- * control focus cannot drift between runs or between English and translated captures.
- *
- * Runs from `argosScreenshot`'s `beforeScreenshot` hook (after `disableHover` moves the
- * pointer off any control button) without changing how scenes load and play videos during
- * `ready()` and `actions()`.
- */
-async function freezeVideos(page) {
-  await page.evaluate(async () => {
-    const isFreezeTarget = (video) => {
-      if ((!video.currentSrc && !video.src && !video.srcObject) || video.error) return false;
-      if (!video.srcObject && video.preload === "none" && video.paused && !video.autoplay && video.readyState === 0) return false;
-      return true;
-    };
-    const requiredReadyState = (video) =>
-      !video.srcObject && video.paused && !video.autoplay && video.poster && video.preload === "metadata"
-        ? HTMLMediaElement.HAVE_METADATA
-        : HTMLMediaElement.HAVE_CURRENT_DATA;
-    const videos = [...document.querySelectorAll("video")].filter(isFreezeTarget);
-    if (!videos.length) return;
-    const unready = videos.filter((video) => video.readyState < requiredReadyState(video));
-    const inViewSet = unready.length
-      ? new Set(
-          await new Promise((resolve) => {
-            let settled = false;
-            const finish = (targets) => {
-              if (settled) return;
-              settled = true;
-              observer.disconnect();
-              resolve(targets);
-            };
-            const observer = new IntersectionObserver((entries) => {
-              finish(
-                entries
-                  .filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0)
-                  .map((entry) => entry.target),
-              );
-            });
-            for (const video of unready) observer.observe(video);
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => {
-                if (!unready.some((video) => video.isConnected)) finish([]);
-              }),
-            );
-          }),
-        )
-      : null;
-    await Promise.all(
-      videos.map(async (video) => {
-        const minReady = requiredReadyState(video);
-        if (video.readyState < minReady) {
-          if (!inViewSet?.has(video)) return;
-          await new Promise((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              video.removeEventListener("loadedmetadata", done);
-              video.removeEventListener("loadeddata", done);
-              video.removeEventListener("canplay", done);
-              video.removeEventListener("error", done);
-              resolve();
-            };
-            const timer = setTimeout(done, 5000);
-            if (minReady <= HTMLMediaElement.HAVE_METADATA) video.addEventListener("loadedmetadata", done, { once: true });
-            video.addEventListener("loadeddata", done, { once: true });
-            video.addEventListener("canplay", done, { once: true });
-            video.addEventListener("error", done, { once: true });
-          });
-        }
-        const wasPlaying = !video.paused;
-        if (wasPlaying) {
-          await new Promise((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              video.removeEventListener("pause", done);
-              resolve();
-            };
-            const timer = setTimeout(done, 1000);
-            video.addEventListener("pause", done, { once: true });
-            video.pause();
-          });
-        } else if (video.autoplay && video.networkState !== HTMLMediaElement.NETWORK_EMPTY) {
-          // Disarm HTMLMediaElement's internal autoplaying flag so the element cannot
-          // start playing if HAVE_ENOUGH_DATA arrives later during screenshot capture.
-          video.pause();
-        }
-        // Clear focus left inside the `<video>`'s UA shadow DOM (such as the native
-        // overflow button after fullscreen menu tests) without disturbing focus elsewhere.
-        const wasFocused = document.activeElement === video;
-        if (wasFocused) video.blur();
-        const canSeek = !video.srcObject && Number.isFinite(video.duration) && video.seekable.length > 0;
-        const start = canSeek ? video.seekable.start(0) : 0;
-        // Rewind any video that auto-played, played, ended or moved past `start`; keep
-        // unplayed poster/preload-metadata videos at `start` untouched so posters stay.
-        const needsSeek = canSeek && (video.autoplay || video.ended || video.played.length > 0 || Math.abs(video.currentTime - start) > 1e-4);
-        // Chromium fades native `<video controls>` inside a closed UA shadow DOM using
-        // 0.25s–1s opacity transitions that page CSS and Playwright's `animations: "disabled"`
-        // do not pierce. Resetting `controls` synchronously while paused restores full
-        // opacity and lays out the timeline track BEFORE seeking, so `RenderBarSegments()`
-        // always computes the thumb-adjusted segment width with a non-zero `TrackWidth()`.
-        if (video.controls && (wasPlaying || wasFocused || needsSeek)) {
-          video.controls = false;
-          void video.offsetHeight;
-          video.controls = true;
-          void video.offsetHeight;
-        }
-        if (needsSeek) {
-          await new Promise((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              video.removeEventListener("seeked", done);
-              video.removeEventListener("error", done);
-              resolve();
-            };
-            const timer = setTimeout(done, 2000);
-            video.addEventListener("seeked", done, { once: true });
-            video.addEventListener("error", done, { once: true });
-            video.currentTime = start;
-            if (!video.seeking) done();
-          });
-        }
-      }),
-    );
-    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-  });
-}
-
-/**
- * Returns labels of `<video>` elements in view that are still playing, ended, seeking,
- * or not yet decoded after capture — meaning they loaded or resumed after `freezeVideos()`.
- */
-async function activeVideosInView(page) {
-  return page.evaluate(async () => {
-    const active = [...document.querySelectorAll("video")].filter((video) => {
-      if ((!video.currentSrc && !video.src && !video.srcObject) || video.error) return false;
-      if (!video.srcObject && video.preload === "none" && video.paused && !video.autoplay && video.readyState === 0) return false;
-      const requiredReadyState =
-        !video.srcObject && video.paused && !video.autoplay && video.poster && video.preload === "metadata"
-          ? HTMLMediaElement.HAVE_METADATA
-          : HTMLMediaElement.HAVE_CURRENT_DATA;
-      return !video.paused || video.ended || video.seeking || video.readyState < requiredReadyState;
-    });
-    if (!active.length) return [];
-    const inView = await new Promise((resolve) => {
-      let settled = false;
-      const finish = (targets) => {
-        if (settled) return;
-        settled = true;
-        observer.disconnect();
-        resolve(targets);
-      };
-      const observer = new IntersectionObserver((entries) => {
-        finish(
-          entries.filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0).map((entry) => entry.target),
-        );
-      });
-      for (const video of active) observer.observe(video);
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (!active.some((video) => video.isConnected)) finish([]);
-        }),
-      );
-    });
-    return inView.map((video) => video.getAttribute("aria-label") || video.className || video.currentSrc || video.src || "video");
-  });
-}
-
 for (const scene of scenes) {
   for (const viewport of scene.viewports) {
     test.describe(scene.name, () => {
@@ -377,8 +210,18 @@ for (const scene of scenes) {
             await copyFile(png.path, join(outputRoot, "screenshots", `${name}.png`));
           }
         };
+        const invariantFailures = [];
+        const recordInvariants = async (entryName, language) => {
+          const result = await collectSceneInvariants(page, scene, { name: entryName, viewport, language });
+          await mkdir(join(outputRoot, "invariants"), { recursive: true });
+          await writeFile(join(outputRoot, "invariants", `${entryName}.json`), `${JSON.stringify(result, null, 2)}\n`);
+          for (const check of result.checks) {
+            if (check.status === "failed") invariantFailures.push(`${entryName} [${check.rule}]: ${check.detail}`);
+          }
+        };
         // A covered scene only runs its checks; the scene it names takes the screenshot.
         const name = `${scene.name}@${viewport}`;
+        await recordInvariants(name, "en");
         if (!scene.coveredBy) await capture(name);
         const translations = scene.coveredBy || viewport !== translationViewport(scene) ? [] : TRANSLATIONS;
         for (const language of translations) {
@@ -388,9 +231,13 @@ for (const scene of scenes) {
           }, language);
           await page.waitForFunction((language) => document.documentElement.lang === language, language);
           await settle(page, requests, sim.avatarInitials);
+          await recordInvariants(`${name}@${language}`, language);
           await capture(`${name}@${language}`);
         }
         expect(errors, "uncaught page errors").toEqual([]);
+        if (process.env.SCENES_COLLECT_INVARIANTS !== "1") {
+          expect(invariantFailures, "UI invariants failed").toEqual([]);
+        }
       });
     });
   }

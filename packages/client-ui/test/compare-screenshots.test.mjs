@@ -212,3 +212,62 @@ test("duplicate groups are described per scene pair", () => {
     "at compact and desktop (0.82% of pixels differ)",
   );
 });
+
+test("invariants are aggregated into report.json and failures are printed in the CI summary", async () => {
+  const base = png(200, 150);
+  const dirs = await folders({ "moments-viewer-carousel@desktop": base }, { "moments-viewer-carousel@desktop": base });
+  const invariantsDir = join(dirs.outDir, "..", "invariants");
+  await mkdir(invariantsDir);
+  await writeFile(
+    join(invariantsDir, "moments-viewer-carousel@desktop.json"),
+    JSON.stringify({
+      name: "moments-viewer-carousel@desktop",
+      scene: "moments-viewer-carousel",
+      viewport: "desktop",
+      language: "en",
+      checks: [
+        { rule: "no-horizontal-overflow", status: "passed" },
+        { rule: "lightbox-layout", status: "failed", detail: "media center shifted +76.0px horizontally" },
+      ],
+    }),
+  );
+  await writeFile(
+    join(invariantsDir, "channels-cover-failed@desktop.json"),
+    JSON.stringify({
+      name: "channels-cover-failed@desktop",
+      scene: "channels-cover-failed",
+      viewport: "desktop",
+      language: "en",
+      checks: [
+        { rule: "no-horizontal-overflow", status: "passed" },
+        { rule: "loaded-images", status: "skipped" },
+      ],
+    }),
+  );
+
+  const report = await compare({ ...dirs, invariantsDir });
+  assert.equal(report.invariants.scenes, 2);
+  assert.equal(report.invariants.total, 3);
+  assert.equal(report.invariants.passed, 2);
+  assert.equal(report.invariants.failed, 1);
+  assert.equal(report.invariants.skipped, 1);
+  assert.deepEqual(report.invariants.failures, [
+    {
+      name: "moments-viewer-carousel@desktop",
+      scene: "moments-viewer-carousel",
+      rule: "lightbox-layout",
+      detail: "media center shifted +76.0px horizontally",
+    },
+  ]);
+  const loadedRule = report.invariants.rules.find((r) => r.id === "loaded-images");
+  assert.deepEqual(loadedRule.skippedScenes, ["channels-cover-failed"]);
+  const text = summary(report);
+  assert.match(text, /Invariants: 5 rules · 2 passed · 1 failed · 1 skipped across 2 scenes/);
+  assert.match(text, /- FAIL `moments-viewer-carousel@desktop` \[`lightbox-layout`\]: media center shifted \+76\.0px horizontally/);
+
+  // Missing or empty invariantsDir leaves report.invariants omitted.
+  const emptyDir = join(dirs.outDir, "..", "empty-invariants");
+  await mkdir(emptyDir);
+  assert.equal((await compare({ ...dirs, invariantsDir: emptyDir })).invariants, undefined);
+  assert.equal((await compare({ ...dirs, invariantsDir: join(dirs.outDir, "..", "missing-invariants") })).invariants, undefined);
+});

@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import { INVARIANT_RULES } from "../scenes/invariants.mjs";
 
 /** A screenshot name: scene, viewport and an optional language. */
 export const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*@[a-z]+(?:@[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?$/;
@@ -322,8 +323,77 @@ export function fingerprint(entries) {
   return changes.length ? sha256(changes.join("\n")) : "none";
 }
 
+/**
+ * Aggregates per-shot `.json` files written by capture.spec.mjs under `invariantsDir`.
+ * Returns `null` when no invariant files exist.
+ */
+export async function aggregateInvariants(invariantsDir) {
+  if (!invariantsDir) return null;
+  const files = await readdir(invariantsDir).catch((error) => (error.code === "ENOENT" ? [] : Promise.reject(error)));
+  const jsonFiles = files.filter((file) => file.endsWith(".json")).sort();
+  if (!jsonFiles.length) return null;
+
+  const byRule = new Map(
+    INVARIANT_RULES.map((rule) => [rule.id, { id: rule.id, scope: rule.scope, checked: 0, passed: 0, failed: 0, skipped: 0, skippedScenes: new Set() }]),
+  );
+  const scenes = new Set();
+  const failures = [];
+  let total = 0;
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+
+  for (const file of jsonFiles) {
+    const record = JSON.parse(await readFile(join(invariantsDir, file), "utf8"));
+    const entryName = typeof record?.name === "string" ? record.name : file.slice(0, -5);
+    const sceneName = typeof record?.scene === "string" ? record.scene : entryName.split("@")[0];
+    scenes.add(sceneName);
+    for (const check of record?.checks ?? []) {
+      const id = String(check?.rule ?? "");
+      if (!id) continue;
+      if (!byRule.has(id)) {
+        byRule.set(id, { id, scope: id, checked: 0, passed: 0, failed: 0, skipped: 0, skippedScenes: new Set() });
+      }
+      const stat = byRule.get(id);
+      if (check.status === "skipped") {
+        stat.skipped += 1;
+        stat.skippedScenes.add(sceneName);
+        skipped += 1;
+      } else if (check.status === "failed") {
+        stat.checked += 1;
+        stat.failed += 1;
+        total += 1;
+        failed += 1;
+        failures.push({
+          name: entryName,
+          scene: sceneName,
+          rule: id,
+          detail: String(check.detail ?? "invariant failed"),
+        });
+      } else if (check.status === "passed") {
+        stat.checked += 1;
+        stat.passed += 1;
+        total += 1;
+        passed += 1;
+      }
+    }
+  }
+
+  const rules = [...byRule.values()].map((stat) => ({
+    id: stat.id,
+    scope: stat.scope,
+    checked: stat.checked,
+    passed: stat.passed,
+    failed: stat.failed,
+    skipped: stat.skipped,
+    skippedScenes: [...stat.skippedScenes].sort(),
+  }));
+
+  return { scenes: scenes.size, total, passed, failed, skipped, rules, failures };
+}
+
 /** Compares `beforeDir` with `afterDir`, writes the review into `outDir` and returns the report. */
-export async function compare({ beforeDir, afterDir, outDir, baseSha = null, baseSource = null, headSha = null }) {
+export async function compare({ beforeDir, afterDir, outDir, invariantsDir = null, baseSha = null, baseSource = null, headSha = null }) {
   await rm(outDir, { recursive: true, force: true });
   for (const sub of ["before", "after", "diff", "crop"]) await mkdir(join(outDir, sub), { recursive: true });
   const descriptions = await sceneDescriptions();
@@ -384,6 +454,7 @@ export async function compare({ beforeDir, afterDir, outDir, baseSha = null, bas
       base: before.size ? { dir: beforeDir, names: before } : null,
     }),
   );
+  const invariants = await aggregateInvariants(invariantsDir);
   const report = {
     version: 1,
     base: { sha: baseSha, source: baseSource },
@@ -392,12 +463,13 @@ export async function compare({ beforeDir, afterDir, outDir, baseSha = null, bas
     fingerprint: fingerprint(entries),
     entries,
     duplicates,
+    ...(invariants ? { invariants } : {}),
   };
   await writeFile(join(outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   return report;
 }
 
-/** A short Markdown summary of a report, for the job summary. */
+/** A short Markdown summary of a report, for the job summary and CI log. */
 export function summary(report) {
   const { changed, added, removed, unchanged } = report.counts;
   const lines = [
@@ -409,6 +481,14 @@ export function summary(report) {
         : ""),
     "",
   ];
+  if (report.invariants) {
+    const inv = report.invariants;
+    lines.push(`Invariants: ${inv.rules.length} rules · ${inv.passed} passed · ${inv.failed} failed · ${inv.skipped} skipped across ${inv.scenes} scenes`, "");
+    for (const failure of inv.failures) {
+      lines.push(`- FAIL \`${failure.name}\` [\`${failure.rule}\`]: ${failure.detail}`);
+    }
+    if (inv.failures.length) lines.push("");
+  }
   for (const entry of report.entries.filter((e) => e.status !== "unchanged")) {
     lines.push(`- \`${entry.name}\` ${entry.status}${entry.status === "changed" ? `: ${entry.diffPixels} pixels (${(entry.ratio * 100).toFixed(2)}%)` : ""}`);
   }
@@ -430,14 +510,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const baseSha = option("--base-sha");
   const baseSource = option("--base-source");
   const headSha = option("--head-sha");
+  const invariantsDir = option("--invariants-dir");
   const [beforeDir, afterDir, outDir] = args;
   if (!beforeDir || !afterDir || !outDir) {
     console.error(
-      "Usage: node scripts/compare-screenshots.mjs <before-dir> <after-dir> <out-dir> [--base-sha SHA] [--base-source baseline|captured] [--head-sha SHA]",
+      "Usage: node scripts/compare-screenshots.mjs <before-dir> <after-dir> <out-dir> [--invariants-dir DIR] [--base-sha SHA] [--base-source baseline|captured] [--head-sha SHA]",
     );
     process.exit(2);
   }
-  const report = await compare({ beforeDir, afterDir, outDir, baseSha, baseSource, headSha });
+  const report = await compare({ beforeDir, afterDir, outDir, invariantsDir, baseSha, baseSource, headSha });
   const text = summary(report);
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, text);

@@ -89,44 +89,164 @@ function stickerPlaceholdersInView(page) {
 }
 
 /**
- * How many `<video>` elements in view with a media source are still loading their
- * initial visual frame (`readyState < HAVE_CURRENT_DATA`, or `HAVE_METADATA` for a
- * paused non-autoplay `preload="metadata"` video covered by a poster). Errored videos
- * and intentionally idle `preload="none"` videos are skipped. Uses an
- * IntersectionObserver so off-screen videos do not block settling.
+ * Shared browser-side video lifecycle helper so `settle()`, `freezeVideos()` and
+ * `activeVideosInView()` agree on a single definition of which `<video>` elements count,
+ * their required `readyState`, and how in-view filtering via `IntersectionObserver` works.
+ *
+ * - `"pending"`: returns count of in-view videos below their required `readyState`.
+ * - `"active"`: returns labels of in-view videos still playing, ended, seeking or unready.
+ * - `"freeze"`: pauses/disarms autoplay, clears shadow-DOM focus, resets native controls
+ *   before seeking so Blink's `RenderBarSegments()` has a non-zero `TrackWidth()`, rewinds
+ *   seekable videos to `seekable.start(0)`, and waits two animation frames.
  */
-function videosPendingInView(page) {
-  return page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const candidates = [...document.querySelectorAll("video")].filter((video) => {
-          if ((!video.currentSrc && !video.src && !video.srcObject) || video.error) return false;
-          if (!video.srcObject && video.preload === "none" && video.paused && !video.autoplay && video.readyState === 0) return false;
-          const requiredReadyState =
-            !video.srcObject && video.paused && !video.autoplay && video.poster && video.preload === "metadata"
-              ? HTMLMediaElement.HAVE_METADATA
-              : HTMLMediaElement.HAVE_CURRENT_DATA;
-          return video.readyState < requiredReadyState;
-        });
-        if (!candidates.length) return resolve(0);
+function runVideoAction(page, mode) {
+  return page.evaluate(async (mode) => {
+    const isTrackableVideo = (video) => {
+      if ((!video.currentSrc && !video.src && !video.srcObject) || video.error) return false;
+      if (!video.srcObject && video.preload === "none" && video.paused && !video.autoplay && video.readyState === 0) return false;
+      return true;
+    };
+    const requiredReadyState = (video) =>
+      !video.srcObject && video.paused && !video.autoplay && video.poster && video.preload === "metadata"
+        ? HTMLMediaElement.HAVE_METADATA
+        : HTMLMediaElement.HAVE_CURRENT_DATA;
+    const filterInView = (elements) => {
+      if (!elements.length) return Promise.resolve([]);
+      return new Promise((resolve) => {
         let settled = false;
-        const finish = (count) => {
+        const finish = (targets) => {
           if (settled) return;
           settled = true;
           observer.disconnect();
-          resolve(count);
+          resolve(targets);
         };
         const observer = new IntersectionObserver((entries) => {
-          finish(entries.filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0).length);
+          finish(
+            entries
+              .filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0)
+              .map((entry) => entry.target),
+          );
         });
-        for (const element of candidates) observer.observe(element);
+        for (const element of elements) observer.observe(element);
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {
-            if (!candidates.some((element) => element.isConnected)) finish(0);
+            if (!elements.some((element) => element.isConnected)) finish([]);
           }),
         );
+      });
+    };
+
+    const videos = [...document.querySelectorAll("video")].filter(isTrackableVideo);
+    if (mode === "pending") {
+      const pending = videos.filter((video) => video.readyState < requiredReadyState(video));
+      return (await filterInView(pending)).length;
+    }
+    if (mode === "active") {
+      const active = videos.filter((video) => !video.paused || video.ended || video.seeking || video.readyState < requiredReadyState(video));
+      const inView = await filterInView(active);
+      return inView.map((video) => video.getAttribute("aria-label") || video.className || video.currentSrc || video.src || "video");
+    }
+    if (!videos.length) return;
+    const unready = videos.filter((video) => video.readyState < requiredReadyState(video));
+    const inViewUnready = unready.length ? new Set(await filterInView(unready)) : null;
+    await Promise.all(
+      videos.map(async (video) => {
+        const minReady = requiredReadyState(video);
+        if (video.readyState < minReady) {
+          if (!inViewUnready?.has(video)) return;
+          await new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              video.removeEventListener("loadedmetadata", done);
+              video.removeEventListener("loadeddata", done);
+              video.removeEventListener("canplay", done);
+              video.removeEventListener("error", done);
+              resolve();
+            };
+            const timer = setTimeout(done, 5000);
+            if (minReady <= HTMLMediaElement.HAVE_METADATA) video.addEventListener("loadedmetadata", done, { once: true });
+            video.addEventListener("loadeddata", done, { once: true });
+            video.addEventListener("canplay", done, { once: true });
+            video.addEventListener("error", done, { once: true });
+          });
+        }
+        const wasPlaying = !video.paused;
+        if (wasPlaying) {
+          await new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              video.removeEventListener("pause", done);
+              resolve();
+            };
+            const timer = setTimeout(done, 1000);
+            video.addEventListener("pause", done, { once: true });
+            video.pause();
+          });
+        } else if (video.autoplay && video.networkState !== HTMLMediaElement.NETWORK_EMPTY) {
+          // Disarm HTMLMediaElement's internal autoplaying flag so the element cannot
+          // start playing if HAVE_ENOUGH_DATA arrives later during screenshot capture.
+          video.pause();
+        }
+        // Clear focus left inside the `<video>`'s UA shadow DOM (such as the native
+        // overflow button after fullscreen menu tests) without disturbing focus elsewhere.
+        const wasFocused = document.activeElement === video;
+        if (wasFocused) video.blur();
+        const canSeek = !video.srcObject && Number.isFinite(video.duration) && video.seekable.length > 0;
+        const start = canSeek ? video.seekable.start(0) : 0;
+        // Rewind any video that auto-played, played, ended or moved past `start`; keep
+        // unplayed poster/preload-metadata videos at `start` untouched so posters stay.
+        const needsSeek = canSeek && (video.autoplay || video.ended || video.played.length > 0 || Math.abs(video.currentTime - start) > 1e-4);
+        // Chromium fades native `<video controls>` inside a closed UA shadow DOM using
+        // 0.25s–1s opacity transitions that page CSS and Playwright's `animations: "disabled"`
+        // do not pierce. Resetting `controls` synchronously while paused restores full
+        // opacity and lays out the timeline track BEFORE seeking, so `RenderBarSegments()`
+        // always computes the thumb-adjusted segment width with a non-zero `TrackWidth()`.
+        if (video.controls && (wasPlaying || wasFocused || needsSeek)) {
+          video.controls = false;
+          void video.offsetHeight;
+          video.controls = true;
+          void video.offsetHeight;
+        }
+        if (needsSeek) {
+          await new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              video.removeEventListener("seeked", done);
+              video.removeEventListener("error", done);
+              resolve();
+            };
+            const timer = setTimeout(done, 2000);
+            video.addEventListener("seeked", done, { once: true });
+            video.addEventListener("error", done, { once: true });
+            video.currentTime = start;
+            if (!video.seeking) done();
+          });
+        }
       }),
-  );
+    );
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }, mode);
+}
+
+function videosPendingInView(page) {
+  return runVideoAction(page, "pending");
+}
+
+/**
+ * Freezes every loaded `<video>` with settled native controls right before screenshot
+ * capture so playback progress, ended-state icon flips, UA shadow-DOM fade transitions
+ * and residual control focus cannot drift between runs or translated captures.
+ */
+export function freezeVideos(page) {
+  return runVideoAction(page, "freeze");
+}
+
+/**
+ * Returns labels of `<video>` elements in view that are still playing, ended, seeking,
+ * or below their required `readyState` after capture.
+ */
+export function activeVideosInView(page) {
+  return runVideoAction(page, "active");
 }
 
 /** Passes through settleOnce before a page that keeps showing new placeholders fails. */

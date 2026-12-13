@@ -20,8 +20,9 @@ if (problems.length) {
   process.exit(1);
 }
 
-// Only this run's screenshots, so comparing two runs shows removed scenes as removed.
+// Only this run's screenshots and invariants, so comparing two runs shows removed scenes as removed.
 await rm(join(packageDir, ".scenes/screenshots"), { recursive: true, force: true });
+await rm(join(packageDir, ".scenes/invariants"), { recursive: true, force: true });
 
 const prepared = await prepare();
 if (prepared !== 0) process.exit(prepared);

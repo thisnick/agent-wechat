@@ -2,6 +2,7 @@
 // (test/scenes.test.mjs), and `pnpm scenes` runs it before starting Playwright, so a
 // malformed scene fails before anything is built or captured.
 import { routeTable } from "../src/routes.ts";
+import { INVARIANT_RULE_IDS } from "./invariants.mjs";
 import { scenes, viewports } from "./scenes.mjs";
 
 const oneLine = (text) =>
@@ -24,6 +25,12 @@ export function sceneProblems(list = scenes) {
     const description = oneLine(scene.description);
     if (!description) problems.push(`scene ${scene.name} needs a description`);
     else if (/[.!?]\s+\S/.test(description)) problems.push(`scene ${scene.name} should have a one-sentence description`);
+    if (scene.skipInvariants !== undefined) {
+      const skipped = scene.skipInvariants;
+      if (!Array.isArray(skipped) || skipped.some((id) => !INVARIANT_RULE_IDS.has(id)) || new Set(skipped).size !== skipped.length) {
+        problems.push(`scene ${scene.name} skipInvariants must list distinct rules from ${[...INVARIANT_RULE_IDS].join(", ")}`);
+      }
+    }
     if (scene.coveredBy !== undefined) {
       const cover = byName.get(scene.coveredBy);
       if (!cover) problems.push(`scene ${scene.name} is covered by unknown scene ${scene.coveredBy}`);

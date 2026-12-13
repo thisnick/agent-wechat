@@ -62,3 +62,15 @@ test("a covered scene names a captured scene with all of its viewports", () => {
     "scene onunsized is covered by unsized, which is not captured at desktop",
   ]);
 });
+
+test("skipInvariants rejects unknown or duplicate invariant rules", () => {
+  const scene = (fields) => ({ route: "chats", viewports: ["desktop"], description: "A screen.", ...fields });
+  const problems = sceneProblems([
+    scene({ name: "good", skipInvariants: ["loaded-images"] }),
+    scene({ name: "unknown", skipInvariants: ["not-a-rule"] }),
+    scene({ name: "dup", skipInvariants: ["loaded-images", "loaded-images"] }),
+  ]);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /scene unknown skipInvariants must list distinct rules/);
+  assert.match(problems[1], /scene dup skipInvariants must list distinct rules/);
+});

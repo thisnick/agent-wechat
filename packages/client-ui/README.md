@@ -222,8 +222,7 @@ change the official profile or the browser's separate temporary-storage budget.
 Incoming images show a thumbnail while a permitted standard version downloads,
 then use standard quality once verified. Clicking a photo or video opens a
 shared viewer with previous/next controls, a thumbnail strip, and **Show message**.
-Images zoom and pan on the full viewer canvas, behind the fixed navigation arrows
-and thumbnail tray. Animated zoom, drag panning, wheel and pinch gestures use
+Images zoom and pan between the fixed navigation arrows and above the thumbnail tray. Animated zoom, drag panning, wheel and pinch gestures use
 `react-zoom-pan-pinch`; **Reset zoom** returns to the centered fit view. A single image
 click toggles zoom; dragging pans without toggling. Enter or Space on the image canvas
 also toggles zoom, and `+`, `-`, and `0` zoom in, out, and reset. Reduced-motion preferences
@@ -530,9 +529,11 @@ the hub to it.
 
 Animated GIFs show their first frame. A GIF that loads after the page settled would
 show whichever frame was playing, so the scene fails instead, naming the image.
-Videos freeze on their initial frame with settled native controls right before capture
-(after the scene's own checks verify real loading and playback); a visible video still
-playing, ended, or undecoded after capture fails the scene by name.
+Videos are paused before capture with settled native controls, and file-backed videos
+are rewound to their initial frame (`srcObject` streams such as call self-views stay
+paused on their current frame; autoplay video scenes verify real decoding and playback
+first with `expectVideoStarted`). A visible video still playing, ended, seeking, or
+unready after capture fails the scene by name.
 
 Chromium redraws whole raster tiles (`--disable-partial-raster` in
 `scenes/playwright.config.mjs`). When it redrew only the changed rectangle, rounded
