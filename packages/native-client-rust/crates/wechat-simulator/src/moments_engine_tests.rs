@@ -747,120 +747,25 @@ fn seed_profile_notices(
 }
 
 struct E2eHub {
-    _scratch: wechat_platform::PrivateTempDir,
-    engine: std::sync::Arc<Engine>,
-    core: std::sync::Arc<wechat_core::Core>,
+    hub: crate::test_hub::TestHub,
     location: wechat_profile::ProfileLocation,
     keys: wechat_profile::KeyFile,
-    base: String,
-    token: &'static str,
-    client: reqwest::Client,
+}
+
+impl std::ops::Deref for E2eHub {
+    type Target = crate::test_hub::TestHub;
+    fn deref(&self) -> &Self::Target {
+        &self.hub
+    }
 }
 
 async fn setup_e2e_hub() -> E2eHub {
-    use std::sync::Arc;
-    const SIM_TOKEN: &str = "synthetic-sim-token-01234567890123456789";
-    const HUB_TOKEN: &str = "synthetic-hub-token-01234567890123456789";
-
-    let scratch = wechat_platform::private_tempdir("simulator-moments-read-e2e-").unwrap();
-    let root = crate::workspace::prepare(&scratch.path().join("sim")).unwrap();
-    let hub_dir = crate::workspace::hub_directory(&root).unwrap();
-    let engine = Arc::new(Engine::open(&root.join("remote.sqlite")).unwrap());
-    let (sim_router, _stopping) = crate::service::router(engine.clone(), SIM_TOKEN).unwrap();
-    let sim_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let sim_addr = sim_listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(sim_listener, sim_router).await });
-
-    let store = Arc::new(wechat_store::Store::open(&hub_dir).unwrap());
-    let upstream =
-        Arc::new(crate::adapter::SimulatorUpstream::new(sim_addr, SIM_TOKEN.into()).unwrap());
-    let core = wechat_core::Core::with_upstream(store.clone(), None, upstream).unwrap();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-
-    let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let hub_addr = hub_listener.local_addr().unwrap();
-    let hub_router = wechat_api::router(core.clone(), HUB_TOKEN);
-    tokio::spawn(async move { axum::serve(hub_listener, hub_router).await });
-
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let api = format!("http://{hub_addr}/v1");
-    let created = client
-        .post(format!("{api}/accounts"))
-        .bearer_auth(HUB_TOKEN)
-        .json(&json!({"id": "personal"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(created.status(), reqwest::StatusCode::CREATED);
-
-    let login_op: Value = client
-        .post(format!("{api}/accounts/personal/auth/login"))
-        .bearer_auth(HUB_TOKEN)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let op_id = login_op["id"].as_str().unwrap().to_owned();
-    let mut approved = false;
-    let mut succeeded = false;
-    for _ in 0..200 {
-        let op: Value = client
-            .get(format!(
-                "{api}/accounts/personal/account-operations/{op_id}"
-            ))
-            .bearer_auth(HUB_TOKEN)
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let state = op["state"].as_str().unwrap();
-        if state == "awaiting_scan" && !approved {
-            engine
-                .control(Control::Login {
-                    account: "personal".into(),
-                    status: LoginStatus::Approved,
-                })
-                .unwrap();
-            approved = true;
-        } else if state == "succeeded" {
-            succeeded = true;
-            break;
-        }
-        assert_ne!(state, "failed", "login failed: {op}");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(succeeded, "simulator login did not settle");
-
-    let account = store.account("personal").unwrap();
-    let keys =
-        wechat_profile::KeyFile::load(store.root.join("accounts/personal/agent/profile-keys.json"))
-            .unwrap();
-    let location = wechat_profile::ProfileLocation::new(
-        account
-            .profile_path
-            .join("xwechat_files")
-            .join(&keys.account_binding),
-    )
-    .unwrap();
-
+    let hub = crate::test_hub::TestHub::start("simulator-moments-read-e2e-", "personal").await;
+    let (location, keys) = hub.profile_location_and_keys("personal");
     E2eHub {
-        _scratch: scratch,
-        engine,
-        core,
+        hub,
         location,
         keys,
-        base: format!("{api}/accounts/personal"),
-        token: HUB_TOKEN,
-        client,
     }
 }
 
@@ -881,8 +786,10 @@ impl E2eHub {
         let Some(id) = op["id"].as_str() else {
             return;
         };
-        for _ in 0..200 {
-            let status: Value = self
+        let started = std::time::Instant::now();
+        let deadline = started + crate::test_hub::SETTLE_TIMEOUT;
+        loop {
+            let status: wechat_store::Operation = self
                 .client
                 .get(format!("{}/account-operations/{id}", self.base))
                 .bearer_auth(self.token)
@@ -894,14 +801,19 @@ impl E2eHub {
                 .json()
                 .await
                 .unwrap();
-            let state = status["state"].as_str().unwrap_or_default();
-            if state == "succeeded" {
+            if status.state == "succeeded" {
                 return;
             }
-            assert_ne!(state, "failed", "sync failed: {status}");
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            assert_ne!(status.state, "failed", "sync failed: {status:?}");
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                panic!(
+                    "sync operation {id} did not settle within {:?}; last status: {status:?}",
+                    started.elapsed()
+                );
+            }
+            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(50))).await;
         }
-        panic!("sync operation {id} did not settle");
     }
 }
 
