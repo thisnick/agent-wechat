@@ -8,6 +8,7 @@ import { groupSettingOutcomeError, waitGroupSettingOperation } from "./group-ext
 import { GroupQrDialog } from "./group-qr-dialog.tsx";
 import { GroupAnnouncementDialog, GroupEditDialog, GroupRemarkDialog, GroupResult } from "./group-settings-dialogs.tsx";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { inventory, pause, readableError } from "./session.ts";
 import { Icon } from "./ui.tsx";
 import "./group-settings.css";
@@ -281,7 +282,7 @@ export function GroupSettings({
             onClick={() => void toggleSavedToContacts()}
           >
             <span>{t("groupSettings.saveToContacts")}</span>
-            {savingContacts && <span className="pin-spinner" aria-hidden="true" />}
+            {savingContacts && <Spinner size="xs" />}
             <span className={`toggle-track ${savedDisplayed ? "on" : ""}`} aria-hidden="true">
               <i />
             </span>

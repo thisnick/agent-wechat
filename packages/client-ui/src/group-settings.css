@@ -172,21 +172,6 @@
   font-size: 13px;
 }
 
-.group-qr-spinner {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  animation: group-qr-spin 0.75s linear infinite;
-}
-
-@keyframes group-qr-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .group-qr-card {
   display: flex;
   align-items: center;
@@ -332,9 +317,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .group-qr-row,
-  .group-qr-action,
-  .group-qr-spinner {
+  .group-qr-action {
     transition: none;
-    animation: none;
   }
 }

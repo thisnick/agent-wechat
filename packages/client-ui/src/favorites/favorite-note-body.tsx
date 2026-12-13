@@ -1,8 +1,9 @@
 import { createElement, useMemo, type ReactNode } from "react";
-import { Loader2, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import type { Favorite, FavoriteDataItem } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
+import { Spinner } from "../primitives/spinner.tsx";
 import { FavoriteDataItemView } from "./favorite-media-views.tsx";
 import { parseFavoriteNoteHtml, resolvedSafeNoteTag, type SafeNoteNode } from "./favorite-note-html.ts";
 import { findNoteHtmlBodyItem, noteBodyText, noteVisibleAttachments } from "./favorites-helpers.ts";
@@ -117,7 +118,7 @@ export function FavoriteNoteBody({
     <div className="fav-prose-section">
       {noteHtml.loading && !fallbackText && (
         <div className="fav-note-loading" role="status">
-          <Loader2 size={14} className="fav-spin" aria-hidden="true" />
+          <Spinner size="xs" />
           <span>{t("favorites.loadingNoteBody")}</span>
         </div>
       )}

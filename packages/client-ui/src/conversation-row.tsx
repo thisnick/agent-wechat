@@ -4,6 +4,7 @@ import type { Connection } from "./connection.ts";
 import { ConversationAvatar } from "./avatars.tsx";
 import { ThreadInfoCard, ThreadRowMenu } from "./conversation-row-overlays.tsx";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { FoldFeedback } from "./thread-folding.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { threadPreview } from "./thread-preview.ts";
@@ -221,13 +222,13 @@ export function ConversationRow({
                 void foldModel.toggle();
               }}
             >
-              {fold.saving ? <span className="pin-spinner" aria-hidden="true" /> : <Icon name="folder-output" />}
+              {fold.saving ? <Spinner size="xs" className="pin-spinner" /> : <Icon name="folder-output" />}
             </button>
           )}
           <button
             ref={trigger}
             className="thread-row-pin icon-btn"
-            aria-label={pin.pinned === null ? t("conversationRow.pinStateUnavailable") : label}
+            aria-label={pin.saving ? t("conversationRow.savingPin") : pin.pinned === null ? t("conversationRow.pinStateUnavailable") : label}
             aria-pressed={displayedPin ?? undefined}
             title={!pin.supported ? t("conversationRow.pinningIsnTSupportedChat") : pin.pinned === null ? t("conversationRow.pinStateUnavailable") : label}
             disabled={!pin.supported || pin.pinned === null}
@@ -237,11 +238,13 @@ export function ConversationRow({
               void model.toggle();
             }}
           >
-            {pin.saving ? <span className="pin-spinner" aria-label={t("conversationRow.savingPin")} /> : <Icon name={displayedPin ? "unpin" : "pin"} />}
+            {pin.saving ? <Spinner size="xs" className="pin-spinner" /> : <Icon name={displayedPin ? "unpin" : "pin"} />}
           </button>
           <button
             className="thread-row-mute icon-btn"
-            aria-label={mute.muted === null ? t("conversationRow.notificationStateUnavailable") : muteLabel}
+            aria-label={
+              mute.saving ? t("conversationRow.savingNotifications") : mute.muted === null ? t("conversationRow.notificationStateUnavailable") : muteLabel
+            }
             aria-pressed={mute.muted ?? undefined}
             title={
               !mute.supported
@@ -257,11 +260,7 @@ export function ConversationRow({
               void muteModel.toggle();
             }}
           >
-            {mute.saving ? (
-              <span className="pin-spinner" aria-label={t("conversationRow.savingNotifications")} />
-            ) : (
-              <Icon name={mute.muted ? "bell" : "bell-off"} />
-            )}
+            {mute.saving ? <Spinner size="xs" className="pin-spinner" /> : <Icon name={mute.muted ? "bell" : "bell-off"} />}
           </button>
         </div>
       </div>

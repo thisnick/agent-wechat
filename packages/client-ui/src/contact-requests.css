@@ -245,17 +245,6 @@
   text-decoration: underline;
   cursor: pointer;
 }
-.contact-save-spinner {
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: contact-save-spin 0.8s linear infinite;
-}
-@keyframes contact-save-spin {
-  to { transform: rotate(360deg); }
-}
 .contact-field-problem {
   display: block;
   margin-top: 4px;

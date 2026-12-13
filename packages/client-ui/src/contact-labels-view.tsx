@@ -7,6 +7,7 @@ import type { ContactLabelsState } from "./contact-labels-queries.ts";
 import { MAX_CONTACT_LABEL_UTF16, validateContactLabelName } from "./contact-label-helpers.ts";
 import { ContactLabelDetailPane, labelValidationMessage } from "./contact-label-detail.tsx";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { readableError } from "./session.ts";
 import { Button } from "./ui.tsx";
 import { isWeComContact } from "./wecom.ts";
@@ -128,7 +129,7 @@ export function ContactLabelsView({
 
       {labelsState.refreshPending && (
         <div className="contact-labels-syncing" role="status">
-          <span className="contact-save-spinner" aria-hidden="true" />
+          <Spinner size="xs" />
           <span>{t("contactsUi.labelsSyncing")}</span>
         </div>
       )}

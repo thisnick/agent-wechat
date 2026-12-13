@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "./connection.ts";
 import { formatGroupQrExpiry, groupQrFilename, readableGroupQrError } from "./group-extras-helpers.ts";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./contact-requests.css";
@@ -160,7 +161,7 @@ export function GroupQrDialog({
       <div className="group-qr-content" aria-busy={loading}>
         {loading && !qr && (
           <div className="group-qr-loading" role="status" aria-live="polite">
-            <span className="group-qr-spinner" aria-hidden="true" />
+            <Spinner size="md" tone="accent" />
             <span>{t("groupSettings.loadingGroupQr")}</span>
           </div>
         )}
