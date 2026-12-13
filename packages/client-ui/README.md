@@ -516,7 +516,7 @@ what the screen needs by role and text, never by sleeping, and mask what is rand
 QR code, the hub address). The tests fail when a route has no scene.
 
 The page settles before a scene's actions and again before the screenshot: warmed
-avatars, photos and stickers shown, no hub request in flight, two frames painted. A photo
+avatars, photos, stickers and videos shown, no hub request in flight, two frames painted. A photo
 or sticker placeholder in view means "not yet", so a scene shows only photos and stickers
 that load. A click or
 hover scrolls its target into view only when it isn't visible yet, so acting on a page
@@ -529,6 +529,11 @@ the hub to it.
 
 Animated GIFs show their first frame. A GIF that loads after the page settled would
 show whichever frame was playing, so the scene fails instead, naming the image.
+Videos are paused before capture with settled native controls, and file-backed videos
+are rewound to their initial frame (`srcObject` streams such as call self-views stay
+paused on their current frame; autoplay video scenes verify real decoding and playback
+first with `expectVideoStarted`). A visible video still playing, ended, seeking, or
+unready after capture fails the scene by name.
 
 Chromium redraws whole raster tiles (`--disable-partial-raster` in
 `scenes/playwright.config.mjs`). When it redrew only the changed rectangle, rounded

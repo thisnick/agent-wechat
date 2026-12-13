@@ -20,7 +20,7 @@ import { FIXED_TIME, scenes, viewports } from "./scenes.mjs";
 import { uiBundle } from "./shared.mjs";
 import { startUiServer } from "./server.mjs";
 import { seeder, templateStore } from "./seed.mjs";
-import { settle, trackRequests } from "./settle.mjs";
+import { activeVideosInView, freezeVideos, settle, trackRequests } from "./settle.mjs";
 import { startStack } from "./stack.mjs";
 
 /**
@@ -192,12 +192,17 @@ for (const scene of scenes) {
             root: testInfo.outputPath("argos"),
             // Moving the pointer to suppress hover would move an active drag too.
             disableHover: !scene.preservePointer,
+            beforeScreenshot: async () => {
+              await freezeVideos(page);
+              await requests.idle();
+            },
             mask: scene.mask?.(page, world) ?? [],
             maskColor: "#000000",
           });
           // A GIF in view that is unmarked until now loaded after the page settled, so the
           // screenshot showed it playing or not loaded yet: settle() did not wait for it.
           expect(await markBlobGifs(page), "GIFs in view that loaded after the page settled").toEqual([]);
+          expect(await activeVideosInView(page), "videos in view that loaded or resumed playing during capture").toEqual([]);
           // Keep a copy outside Playwright's result folders for looking at locally.
           const png = attachments.find((attachment) => attachment.contentType === "image/png");
           if (png) {
