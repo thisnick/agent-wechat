@@ -424,7 +424,7 @@ export const scenes = [
       const tray = page.getByRole("region", { name: "Staged attachments" });
       await expect(tray.getByText("2 attachments")).toBeVisible();
       await expect(tray.getByRole("img", { name: "Staged image" })).toBeVisible();
-      // Settling waits for images, not videos: wait for the first frame to show.
+      // Wait for the staged video's first frame before checking the Original toggle.
       await expect.poll(() => tray.locator("video").evaluate((video) => video.readyState)).toBeGreaterThanOrEqual(2);
       const original = tray.getByRole("checkbox", { name: "Original media quality" });
       await expect(original).not.toBeChecked();

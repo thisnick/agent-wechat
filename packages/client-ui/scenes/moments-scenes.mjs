@@ -1,4 +1,5 @@
 import { ACCOUNT } from "./accounts.mjs";
+import { expectVideoStarted } from "./shared.mjs";
 
 /**
  * Seeds a Moments-rich world with single-photo hero, multi-photo collage, video,
@@ -444,8 +445,7 @@ export const momentsScenes = [
       await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
       await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
       const videoEl = lightbox.locator("video.moments-lightbox-video");
-      await expect(videoEl).toBeVisible();
-      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expectVideoStarted(videoEl, expect);
       await assertCenteredBelowHeader(lightbox, videoEl, expect);
       await page.keyboard.press("Escape");
       await expect(lightbox).toBeHidden();
@@ -475,8 +475,7 @@ export const momentsScenes = [
       await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
       await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
       const videoEl = lightbox.locator("video.moments-lightbox-video");
-      await expect(videoEl).toBeVisible();
-      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expectVideoStarted(videoEl, expect);
       await assertCenteredBelowHeader(lightbox, videoEl, expect);
     },
   },
@@ -503,8 +502,7 @@ export const momentsScenes = [
       await expect(lightbox.locator(".photo-thumbnails")).toHaveCount(0);
       await expect(lightbox.locator(".photo-previous, .photo-next")).toHaveCount(0);
       const videoEl = lightbox.locator("video.moments-lightbox-video");
-      await expect(videoEl).toBeVisible();
-      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expectVideoStarted(videoEl, expect);
       await assertCenteredBelowHeader(lightbox, videoEl, expect);
     },
   },
@@ -662,8 +660,7 @@ export const momentsScenes = [
       const lightbox = page.getByRole("dialog");
       await expect(lightbox).toBeVisible();
       const channelsVideo = lightbox.locator("video.moments-lightbox-video");
-      await expect(channelsVideo).toBeVisible();
-      await expect(channelsVideo).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expectVideoStarted(channelsVideo, expect);
       await page.keyboard.press("Escape");
       await expect(lightbox).toBeHidden();
 
@@ -689,8 +686,7 @@ export const momentsScenes = [
 
       await posterHit.tap();
       const videoEl = videoPost.locator("video.moments-video-el");
-      await expect(videoEl).toBeVisible();
-      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expectVideoStarted(videoEl, expect);
       await expect(videoPost.getByRole("button", { name: "Download" })).toBeVisible();
       await expect(videoPost.getByRole("button", { name: "Open video in lightbox" })).toBeVisible();
     },
@@ -832,8 +828,7 @@ export const momentsScenes = [
       await expect(lightbox.locator(".photo-video-stage")).toHaveCount(1);
       await expect(lightbox.locator(".photo-transform")).toHaveCount(0);
       const videoEl = lightbox.locator("video.moments-lightbox-video");
-      await expect(videoEl).toBeVisible();
-      await expect(videoEl).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+      await expectVideoStarted(videoEl, expect);
 
       // 3. Enter native video fullscreen via our Full screen button (targets <video> directly).
       await lightbox.getByRole("button", { name: "Full screen" }).tap();

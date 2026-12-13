@@ -99,3 +99,21 @@ export async function expectDirectHeaderLayout(page, expect, expectedAvatarWidth
     expect(layout.avatarWidth).toBe(expectedAvatarWidth);
   }
 }
+
+/**
+ * Verifies that an autoplay `<video>` decoded a real frame and started playback before
+ * `capture.spec.mjs` freezes it on its initial frame for deterministic screenshots.
+ */
+export async function expectVideoStarted(video, expect) {
+  await expect(video).toBeVisible();
+  await expect(video).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+  await expect
+    .poll(() =>
+      video.evaluate((element) => ({
+        ready: element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && element.videoWidth > 0 && element.videoHeight > 0,
+        started: !element.paused || element.ended || element.played.length > 0,
+        error: element.error?.code ?? null,
+      })),
+    )
+    .toEqual({ ready: true, started: true, error: null });
+}

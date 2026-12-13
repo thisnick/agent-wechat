@@ -88,18 +88,59 @@ function stickerPlaceholdersInView(page) {
   );
 }
 
+/**
+ * How many `<video>` elements in view with a media source are still loading their
+ * initial visual frame (`readyState < HAVE_CURRENT_DATA`, or `HAVE_METADATA` for a
+ * paused non-autoplay `preload="metadata"` video covered by a poster). Errored videos
+ * and intentionally idle `preload="none"` videos are skipped. Uses an
+ * IntersectionObserver so off-screen videos do not block settling.
+ */
+function videosPendingInView(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const candidates = [...document.querySelectorAll("video")].filter((video) => {
+          if ((!video.currentSrc && !video.src && !video.srcObject) || video.error) return false;
+          if (!video.srcObject && video.preload === "none" && video.paused && !video.autoplay && video.readyState === 0) return false;
+          const requiredReadyState =
+            !video.srcObject && video.paused && !video.autoplay && video.poster && video.preload === "metadata"
+              ? HTMLMediaElement.HAVE_METADATA
+              : HTMLMediaElement.HAVE_CURRENT_DATA;
+          return video.readyState < requiredReadyState;
+        });
+        if (!candidates.length) return resolve(0);
+        let settled = false;
+        const finish = (count) => {
+          if (settled) return;
+          settled = true;
+          observer.disconnect();
+          resolve(count);
+        };
+        const observer = new IntersectionObserver((entries) => {
+          finish(entries.filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0).length);
+        });
+        for (const element of candidates) observer.observe(element);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (!candidates.some((element) => element.isConnected)) finish(0);
+          }),
+        );
+      }),
+  );
+}
+
 /** Passes through settleOnce before a page that keeps showing new placeholders fails. */
 const SETTLE_PASSES = 5;
 
 /**
- * The page has stopped changing: warmed avatars, photos and stickers shown, fonts
- * loaded, images decoded, no hub requests pending, two frames painted.
+ * The page has stopped changing: warmed avatars, photos, stickers and videos shown,
+ * fonts loaded, images decoded, no hub requests pending, two frames painted.
  *
  * Initials of a contact whose avatar the hub has cached, a group picture without an
- * image, or any photo or sticker placeholder mean "not yet": every photo and sticker
- * the scenes show is available. The UI only fetches what is on screen (an
- * IntersectionObserver), so what a collapsed pane hides, or what scrolled out of view,
- * is not waited for.
+ * image, any photo or sticker placeholder, or a video still decoding its first frame
+ * mean "not yet": every photo, sticker and video the scenes show is available. The UI
+ * only fetches what is on screen (an IntersectionObserver), so what a collapsed pane
+ * hides, or what scrolled out of view, is not waited for.
  *
  * A placeholder can first appear during the final frames, when a response that was in
  * flight (a sticker pack list) is shown, and its own request starts a frame or more
@@ -108,7 +149,7 @@ const SETTLE_PASSES = 5;
 export async function settle(page, requests, avatarInitials) {
   for (let pass = 1; ; pass++) {
     await settleOnce(page, requests, avatarInitials);
-    if (!(await picturesPendingInView(page, avatarInitials)) && !(await stickerPlaceholdersInView(page))) return;
+    if (!(await picturesPendingInView(page, avatarInitials)) && !(await stickerPlaceholdersInView(page)) && !(await videosPendingInView(page))) return;
     if (pass === SETTLE_PASSES) throw new Error(`The page still showed new placeholders after settling ${SETTLE_PASSES} times`);
   }
 }
@@ -116,6 +157,7 @@ export async function settle(page, requests, avatarInitials) {
 async function settleOnce(page, requests, avatarInitials) {
   await expect.poll(() => picturesPendingInView(page, avatarInitials), { message: "pictures or placeholders in view still loading" }).toBe(0);
   await expect.poll(() => stickerPlaceholdersInView(page), { message: "stickers in view still loading; a scene shows only stickers that load" }).toBe(0);
+  await expect.poll(() => videosPendingInView(page), { message: "videos in view still decoding first frame" }).toBe(0);
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode().catch(() => {}))));
   await requests.idle();
