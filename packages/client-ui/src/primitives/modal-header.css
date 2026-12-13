@@ -117,3 +117,11 @@
   width: 18px;
   height: 18px;
 }
+
+@media (pointer: coarse) {
+  .icon-btn.modal-header-close,
+  .modal-header-leading > .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}

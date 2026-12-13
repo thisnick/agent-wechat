@@ -205,4 +205,5 @@ test("ModalHeader close button CSS enforces centered 32x32 icon geometry", () =>
   assert.match(body, /padding:\s*0;/);
   assert.match(body, /border-radius:\s*8px;/);
   assert.match(css, /\.icon-btn\.modal-header-close:disabled:hover[\s\S]*?background:\s*transparent;/);
+  assert.match(css, /@media \(pointer: coarse\)[\s\S]*?\.icon-btn\.modal-header-close[\s\S]*?width:\s*44px;[\s\S]*?height:\s*44px;/);
 });
