@@ -7,7 +7,7 @@
 After a matching release has been published:
 
 ```bash
-npm install -g @agent-wechat/cli@VERSION
+npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli@VERSION
 wx --json version
 ```
 

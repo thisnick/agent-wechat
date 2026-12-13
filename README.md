@@ -39,7 +39,7 @@ See the [desktop guide](https://thisnick.github.io/agent-wechat/start/desktop/) 
 ### CLI and HTTP API
 
 ```bash
-npm install -g @agent-wechat/cli
+npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
 wx serve
 ```
 

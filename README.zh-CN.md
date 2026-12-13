@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/62a60a63-18c3-40c0-a450-31c80e4d6070
 ### CLI 与 HTTP API
 
 ```bash
-npm install -g @agent-wechat/cli
+npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
 wx serve
 ```
 
