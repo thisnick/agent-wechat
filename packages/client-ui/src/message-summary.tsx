@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Building2, ChevronRight, FileText, Gift, Grid2x2, MapPin, Megaphone, Phone, Receipt, UserRound, Video } from "lucide-react";
+import { ArrowLeftRight, Building2, ChevronRight, FileText, Grid2x2, MapPin, Megaphone, Phone, Receipt, UserRound, Video } from "lucide-react";
 import type { MessageSummary } from "@agent-wechat/shared";
 import { ChannelsLiveCard } from "./channels-card.tsx";
 import type { Connection } from "./connection.ts";
@@ -10,14 +10,8 @@ import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { emojiText } from "./emoji-text.ts";
 import { contactCardSubline, type ContactCardSummary } from "./contact-card-helpers.ts";
-import {
-  callOutcomeText,
-  contactCardLabel,
-  redPacketStatusText,
-  splitBillInvolvementText,
-  transferStatusBadge,
-  transferStatusText,
-} from "./message-summary-text.ts";
+import { RedPacketCard } from "./red-packet-card.tsx";
+import { callOutcomeText, contactCardLabel, splitBillInvolvementText, transferStatusBadge, transferStatusText } from "./message-summary-text.ts";
 import "./message-summary.css";
 
 const MISSED_CALL_OUTCOMES = new Set([
@@ -226,28 +220,8 @@ export function MessageSummaryCard({
       );
     }
 
-    case "red_packet": {
-      const settled = summary.status === "opened" || summary.status === "all_opened" || summary.status === "expired";
-      return (
-        <div className={`bubble summary-card summary-redpacket${settled ? " is-settled" : ""}`}>
-          <div className="summary-card-body">
-            <span className="summary-card-icon" aria-hidden="true">
-              <Gift size={18} />
-            </span>
-            <div className="summary-card-copy">
-              <span className="summary-card-title">{emojiText(summary.greeting?.trim() || t("messageSummary.redPacket"))}</span>
-              <span className="summary-card-sub">{redPacketStatusText(summary.status)}</span>
-            </div>
-          </div>
-          <div className="summary-card-foot">
-            <span>{t("messageSummary.redPacket")}</span>
-            <span className="summary-badge is-redpacket">
-              {summary.status === "expired" ? t("messageSummary.statusExpired") : t("messageSummary.statusReadOnly")}
-            </span>
-          </div>
-        </div>
-      );
-    }
+    case "red_packet":
+      return <RedPacketCard summary={summary} direction={direction} connection={connection} account={account} messageId={messageId} />;
 
     case "split_bill":
       return (

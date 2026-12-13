@@ -395,6 +395,8 @@ codes! {
     RECALL_TARGET_CHANGED = "recall_target_changed",
     RECALL_TARGET_THREAD_MISMATCH = "recall_target_thread_mismatch",
     RECALL_TARGET_UNAVAILABLE = "recall_target_unavailable",
+    RED_PACKET_STATUS_UNAVAILABLE = "red_packet_status_unavailable",
+    RED_PACKET_TARGET_UNAVAILABLE = "red_packet_target_unavailable",
     RUNTIME_KEY_TOO_LONG = "runtime_key_too_long",
     SAVED_LOGIN_ACCEPTANCE_UNPROVEN = "saved_login_acceptance_unproven",
     SAVED_LOGIN_GENERATION_CHANGED = "saved_login_generation_changed",

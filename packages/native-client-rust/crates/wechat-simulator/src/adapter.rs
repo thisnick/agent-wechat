@@ -731,6 +731,36 @@ impl Upstream for SimulatorUpstream {
             server_message_id: reply.server_id,
         })
     }
+    fn receive_red_packet(
+        &self,
+        state: &mut AccountState,
+        red_packet: &wechat_protocol::red_packets::RedPacketRef,
+    ) -> Result<wechat_protocol::red_packets::RedPacketReceiveReply> {
+        self.rpc(&Request::RedPacket {
+            session: self.session(state)?,
+            request: RedPacketRpc::Receive(red_packet.clone()),
+        })
+    }
+    fn open_red_packet(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::red_packets::RedPacketOpenRequest,
+    ) -> Result<wechat_protocol::red_packets::RedPacketOpenReply> {
+        self.rpc(&Request::RedPacket {
+            session: self.session(state)?,
+            request: RedPacketRpc::Open(request.clone()),
+        })
+    }
+    fn query_red_packet_detail(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_protocol::red_packets::RedPacketDetailRequest,
+    ) -> Result<wechat_protocol::red_packets::RedPacketDetailReply> {
+        self.rpc(&Request::RedPacket {
+            session: self.session(state)?,
+            request: RedPacketRpc::Detail(request.clone()),
+        })
+    }
     fn send_location(
         &self,
         state: &mut AccountState,

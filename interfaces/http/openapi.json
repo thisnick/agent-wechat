@@ -10873,6 +10873,372 @@
         ],
         "type": "object"
       },
+      "RedPacketClaimRecord": {
+        "description": "One recipient's claim entry in a red packet's receipt details.",
+        "properties": {
+          "amountCents": {
+            "description": "Claimed amount in fen (1/100 yuan).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "answer": {
+            "description": "Optional greeting answer when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gameTips": {
+            "description": "Server badge text such as luckiest draw when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receivedAtText": {
+            "description": "Claim timestamp text returned by WeChat.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipientName": {
+            "description": "Recipient display name returned by WeChat.",
+            "type": "string"
+          },
+          "recipientUsername": {
+            "description": "Recipient WeChat username when supplied by WeChat.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "recipientName",
+          "amountCents"
+        ],
+        "type": "object"
+      },
+      "RedPacketDetail": {
+        "description": "Receipt totals and claim records for a red packet.",
+        "properties": {
+          "amountCents": {
+            "description": "Amount received by this account in fen (1/100 yuan), or 0 if not claimed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "beforeTimestamp": {
+            "description": "Opaque server timestamp to send with `nextOffset` to load more records.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changeWording": {
+            "description": "Deposit destination wording returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "headTitle": {
+            "description": "Summary heading returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextOffset": {
+            "description": "Next record offset when more claim records can be loaded.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "receivedAmountCents": {
+            "description": "Total amount claimed so far in fen (1/100 yuan).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "receivedCount": {
+            "description": "Number of red packets claimed so far.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "records": {
+            "description": "Claim records on this page.",
+            "items": {
+              "$ref": "#/components/schemas/RedPacketClaimRecord"
+            },
+            "type": "array"
+          },
+          "totalAmountCents": {
+            "description": "Total red packet amount in fen (1/100 yuan), or 0 when hidden.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalCount": {
+            "description": "Total number of red packets in this envelope.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amountCents",
+          "receivedCount",
+          "receivedAmountCents",
+          "totalCount",
+          "totalAmountCents",
+          "records"
+        ],
+        "type": "object"
+      },
+      "RedPacketKind": {
+        "description": "The kind of ordinary red packet reported by WeChat (`hbType`).",
+        "oneOf": [
+          {
+            "const": "direct",
+            "description": "Direct 1:1 or fixed-amount red packet (`hbType = 0`).",
+            "type": "string"
+          },
+          {
+            "const": "lucky_draw",
+            "description": "Group lucky-draw red packet (`hbType = 1`).",
+            "type": "string"
+          },
+          {
+            "const": "exclusive",
+            "description": "Group exclusive red packet for a named recipient (`hbType = 3`).",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Any other red packet type value.",
+            "type": "string"
+          }
+        ]
+      },
+      "RedPacketOpenOutcome": {
+        "description": "How opening a red packet ended.",
+        "oneOf": [
+          {
+            "const": "done",
+            "description": "This account opened the red packet and claimed its share.",
+            "type": "string"
+          },
+          {
+            "const": "settled",
+            "description": "The red packet was already opened, all claimed, expired, refunded or not\nopenable by this account.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "WeChat refused the open request; `refusal` and `errorMessage` say why.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "The open request was sent but its reply was lost, and the follow-up\nstatus check could not confirm the result. Check WeChat on your phone\nbefore trying again.",
+            "type": "string"
+          }
+        ]
+      },
+      "RedPacketOpenResult": {
+        "description": "The result of attempting to open a red packet.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedPacketDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Receipt totals and claim records when available."
+          },
+          "errorMessage": {
+            "description": "WeChat's refusal message, in the account's language, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedPacketKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Red packet kind when known."
+          },
+          "messageId": {
+            "description": "The red packet message ID.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RedPacketOpenOutcome",
+            "description": "How the open attempt ended."
+          },
+          "redPacketStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedPacketStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Red packet status from WeChat's latest answer, when known."
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedPacketRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why WeChat refused, for a `refused` outcome."
+          },
+          "retcode": {
+            "description": "Inner WeChat Pay `retcode` when non-zero.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "senderName": {
+            "description": "Sender display name when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderUsername": {
+            "description": "Sender WeChat username when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent": {
+            "description": "Whether `openwxhb` was actually sent to WeChat.",
+            "type": "boolean"
+          },
+          "serviceCode": {
+            "description": "Outer WeChat service code when non-zero.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "statusMessage": {
+            "description": "Server status message when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "systemMessage": {
+            "description": "Plain-text system notice returned by WeChat after claiming, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wishing": {
+            "description": "Red packet greeting when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "messageId",
+          "outcome",
+          "sent"
+        ],
+        "type": "object"
+      },
+      "RedPacketQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for `GET /v1/accounts/{a}/messages/{id}/red-packet`.",
+        "properties": {
+          "beforeTimestamp": {
+            "default": null,
+            "description": "Opaque server timestamp from the previous page's `beforeTimestamp`,\nrequired when `offset` is set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "default": null,
+            "description": "When true, fetch receipt details (`qrydetailwxhb`) instead of stopping\nat the cover check.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": null,
+            "description": "Maximum number of claim records to request (1 to 50; defaults to 11).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "default": null,
+            "description": "Record offset for loading another page of claim records.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RedPacketRefusal": {
+        "description": "Why WeChat refused opening a red packet.",
+        "oneOf": [
+          {
+            "const": "real_name_required",
+            "description": "The account must complete WeChat Pay real-name verification or ID upload\nbefore receiving money (`real_name_info.guide_flag` 1 or 2).",
+            "type": "string"
+          },
+          {
+            "const": "intercepted",
+            "description": "WeChat Pay risk control intercepted the claim (`intercept_win.win_type != 0`).",
+            "type": "string"
+          },
+          {
+            "const": "phone_required",
+            "description": "WeChat asked the user to continue on mobile WeChat (`jumpRemind`).",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Another server refusal; `errorMessage` gives WeChat's text when present.",
+            "type": "string"
+          }
+        ]
+      },
       "RedPacketScene": {
         "description": "Red-packet scene category carried on subtype 2001 messages.",
         "oneOf": [
@@ -10922,6 +11288,90 @@
             "type": "string"
           }
         ]
+      },
+      "RedPacketView": {
+        "description": "The cover state and optional receipt details of a red packet.",
+        "properties": {
+          "canOpen": {
+            "description": "Whether this account can currently open the red packet.",
+            "type": "boolean"
+          },
+          "canViewDetails": {
+            "description": "Whether receipt details can be viewed for this red packet.",
+            "type": "boolean"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedPacketDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Receipt totals and claim records when details were requested or the\ncover was skipped (for example already opened or own direct red packet)."
+          },
+          "extraMessage": {
+            "description": "Extra cover wording returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isSender": {
+            "description": "Whether this account sent the red packet.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RedPacketKind",
+            "description": "Red packet kind (`direct`, `lucky_draw`, `exclusive`, or `other`)."
+          },
+          "messageId": {
+            "description": "The red packet message ID.",
+            "type": "string"
+          },
+          "redPacketStatus": {
+            "$ref": "#/components/schemas/RedPacketStatus",
+            "description": "Current display status derived from WeChat's reply."
+          },
+          "senderName": {
+            "description": "Sender display name returned by WeChat, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderUsername": {
+            "description": "Sender WeChat username when supplied by WeChat.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statusMessage": {
+            "description": "Server status wording shown on the cover, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wishing": {
+            "description": "Red packet greeting, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "messageId",
+          "kind",
+          "redPacketStatus",
+          "canOpen",
+          "canViewDetails",
+          "isSender"
+        ],
+        "type": "object"
       },
       "RefreshAvatarRequest": {
         "additionalProperties": false,
@@ -18918,6 +19368,134 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/red-packet": {
+      "get": {
+        "operationId": "getRedPacket",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "redPacketQuery",
+            "schema": {
+              "$ref": "#/components/schemas/RedPacketQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedPacketView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Inspect an ordinary red packet's cover status (`receivewxhb`) or receipt details (`qrydetailwxhb`) without opening it. Moves no money and updates the official profile's red-packet status.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/RedPacketView"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/red-packet/open": {
+      "post": {
+        "operationId": "openRedPacket",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedPacketOpenResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Open an eligible ordinary red packet. The daemon inspects it first (`receivewxhb`), sends `openwxhb` at most once when openable, updates the official profile's red-packet status, and reports how it ended.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/RedPacketOpenResult"
           }
         ]
       }

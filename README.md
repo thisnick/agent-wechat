@@ -75,10 +75,10 @@ Follow [OpenClaw setup](https://thisnick.github.io/agent-wechat/start/openclaw/)
 | **Voice & video calls** | 1:1 and group voice & video calls in the desktop app (preview, PiP, split chat) and `wx calls`; headless synthetic/file call sessions via `wx calls session` and Calls WebSocket; voice calls in OpenClaw. |
 | **Moments & Favorites** | Browse feeds & albums, post with privacy controls, like/comment/reply, and download media; create/edit rich Favorites notes (up to 200 MiB attachments), manage tags, and export media. |
 | **Contacts, groups & stickers** | Friend requests, remarks, labels, star/block, per-contact Moments privacy; group creation/member/setting management; pin, mute, and Minimized Groups; animated custom stickers and free official packs. |
-| **Transfers** | Track transfer and red-packet status updates in place; accept or return pending transfers (opening red packets is unsupported). |
+| **Payments** | Track transfer and red-packet status updates in place; accept or return pending transfers, and inspect or open ordinary red packets (experimental). |
 | **Official Linux profiles** | Read and write supported WeChat for Linux profiles in place (one writer at a time, while closed), plus offline `wx profiles` inspection without a daemon or network. |
 
-Search covers locally stored history. Paid sticker packs and opening red packets are unsupported, and OpenClaw calling is voice-only. See the full [documentation](https://thisnick.github.io/agent-wechat/) for per-feature details and limits.
+Search covers locally stored history. Paid sticker packs are unsupported, ordinary red-packet opening is experimental, and OpenClaw calling is voice-only. See the full [documentation](https://thisnick.github.io/agent-wechat/) for per-feature details and limits.
 
 ## Architecture & libraries
 

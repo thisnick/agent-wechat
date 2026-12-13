@@ -436,6 +436,15 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(resolve_web_a8key(
         request: &wechat_protocol::webview_a8key::WebA8KeyRequest
     ) -> wechat_protocol::webview_a8key::WebA8KeyResponse => resolve_web_a8key);
+    forward!(receive_red_packet(
+        red_packet: &wechat_protocol::red_packets::RedPacketRef
+    ) -> wechat_protocol::red_packets::RedPacketReceiveReply => receive_red_packet);
+    forward!(open_red_packet(
+        request: &wechat_protocol::red_packets::RedPacketOpenRequest
+    ) -> wechat_protocol::red_packets::RedPacketOpenReply => open_red_packet);
+    forward!(query_red_packet_detail(
+        request: &wechat_protocol::red_packets::RedPacketDetailRequest
+    ) -> wechat_protocol::red_packets::RedPacketDetailReply => query_red_packet_detail);
     forward!(contact_rpc_raw(request: &wechat_protocol::ContactRpc) -> Vec<u8> => contact_rpc_raw);
     forward!(lookup_room_raw(room: &str, version: u32) -> Vec<u8> => lookup_room_raw);
     forward!(lookup_room_receipt(room: &str, version: u32) -> wechat_protocol::MetadataReply<wechat_protocol::RoomRoster> => lookup_room_receipt);

@@ -205,7 +205,7 @@ pub struct TransferActionReply {
 
 /// Percent-encode every byte but ASCII letters and digits, as the official
 /// client does (`_` becomes `%5F`). The signature covers this encoded form.
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() {

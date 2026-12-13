@@ -4055,6 +4055,205 @@ retcode?: string,
  */
 errorMessage?: string, };
 export type TransferRefusal = "real_name_required" | "other";
+export type RedPacketKind = "direct" | "lucky_draw" | "exclusive" | "other";
+export type RedPacketOpenOutcome = "done" | "settled" | "refused" | "unknown";
+export type RedPacketRefusal = "real_name_required" | "intercepted" | "phone_required" | "other";
+export type RedPacketQuery = {
+/**
+ * When true, fetch receipt details (`qrydetailwxhb`) instead of stopping
+ * at the cover check.
+ */
+detail?: boolean,
+/**
+ * Record offset for loading another page of claim records.
+ */
+offset?: number,
+/**
+ * Opaque server timestamp from the previous page's `beforeTimestamp`,
+ * required when `offset` is set.
+ */
+beforeTimestamp?: string,
+/**
+ * Maximum number of claim records to request (1 to 50; defaults to 11).
+ */
+limit?: number, };
+export type RedPacketClaimRecord = {
+/**
+ * Recipient display name returned by WeChat.
+ */
+recipientName: string,
+/**
+ * Recipient WeChat username when supplied by WeChat.
+ */
+recipientUsername?: string,
+/**
+ * Claimed amount in fen (1/100 yuan).
+ */
+amountCents: number,
+/**
+ * Claim timestamp text returned by WeChat.
+ */
+receivedAtText?: string,
+/**
+ * Server badge text such as luckiest draw when present.
+ */
+gameTips?: string,
+/**
+ * Optional greeting answer when present.
+ */
+answer?: string, };
+export type RedPacketDetail = {
+/**
+ * Amount received by this account in fen (1/100 yuan), or 0 if not claimed.
+ */
+amountCents: number,
+/**
+ * Number of red packets claimed so far.
+ */
+receivedCount: number,
+/**
+ * Total amount claimed so far in fen (1/100 yuan).
+ */
+receivedAmountCents: number,
+/**
+ * Total number of red packets in this envelope.
+ */
+totalCount: number,
+/**
+ * Total red packet amount in fen (1/100 yuan), or 0 when hidden.
+ */
+totalAmountCents: number,
+/**
+ * Summary heading returned by WeChat, when present.
+ */
+headTitle?: string,
+/**
+ * Deposit destination wording returned by WeChat, when present.
+ */
+changeWording?: string,
+/**
+ * Claim records on this page.
+ */
+records: Array<RedPacketClaimRecord>,
+/**
+ * Next record offset when more claim records can be loaded.
+ */
+nextOffset?: number,
+/**
+ * Opaque server timestamp to send with `nextOffset` to load more records.
+ */
+beforeTimestamp?: string, };
+export type RedPacketView = {
+/**
+ * The red packet message ID.
+ */
+messageId: string,
+/**
+ * Red packet kind (`direct`, `lucky_draw`, `exclusive`, or `other`).
+ */
+kind: RedPacketKind,
+/**
+ * Current display status derived from WeChat's reply.
+ */
+redPacketStatus: RedPacketStatus,
+/**
+ * Whether this account can currently open the red packet.
+ */
+canOpen: boolean,
+/**
+ * Whether receipt details can be viewed for this red packet.
+ */
+canViewDetails: boolean,
+/**
+ * Whether this account sent the red packet.
+ */
+isSender: boolean,
+/**
+ * Sender display name returned by WeChat, when present.
+ */
+senderName?: string,
+/**
+ * Sender WeChat username when supplied by WeChat.
+ */
+senderUsername?: string,
+/**
+ * Red packet greeting, when present.
+ */
+wishing?: string,
+/**
+ * Server status wording shown on the cover, when present.
+ */
+statusMessage?: string,
+/**
+ * Extra cover wording returned by WeChat, when present.
+ */
+extraMessage?: string,
+/**
+ * Receipt totals and claim records when details were requested or the
+ * cover was skipped (for example already opened or own direct red packet).
+ */
+detail?: RedPacketDetail, };
+export type RedPacketOpenResult = {
+/**
+ * The red packet message ID.
+ */
+messageId: string,
+/**
+ * How the open attempt ended.
+ */
+outcome: RedPacketOpenOutcome,
+/**
+ * Whether `openwxhb` was actually sent to WeChat.
+ */
+sent: boolean,
+/**
+ * Red packet kind when known.
+ */
+kind?: RedPacketKind,
+/**
+ * Red packet status from WeChat's latest answer, when known.
+ */
+redPacketStatus?: RedPacketStatus,
+/**
+ * Sender display name when present.
+ */
+senderName?: string,
+/**
+ * Sender WeChat username when present.
+ */
+senderUsername?: string,
+/**
+ * Red packet greeting when present.
+ */
+wishing?: string,
+/**
+ * Server status message when present.
+ */
+statusMessage?: string,
+/**
+ * Plain-text system notice returned by WeChat after claiming, when present.
+ */
+systemMessage?: string,
+/**
+ * Receipt totals and claim records when available.
+ */
+detail?: RedPacketDetail,
+/**
+ * Why WeChat refused, for a `refused` outcome.
+ */
+refusal?: RedPacketRefusal,
+/**
+ * Outer WeChat service code when non-zero.
+ */
+serviceCode?: number,
+/**
+ * Inner WeChat Pay `retcode` when non-zero.
+ */
+retcode?: number,
+/**
+ * WeChat's refusal message, in the account's language, when present.
+ */
+errorMessage?: string, };
 export type NativeTransferQuery = {
 /**
  * Only transfers this account sent, or only those sent to it.

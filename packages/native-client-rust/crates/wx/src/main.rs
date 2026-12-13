@@ -45,6 +45,7 @@ mod parent_watch;
 mod port_owner;
 mod profile_cli;
 mod profile_export;
+mod red_packet_commands;
 mod renamed_routes;
 mod run_account;
 mod run_commands;
@@ -805,6 +806,9 @@ enum MessageCommand {
     /// Accept or send back a transfer you received.
     #[command(subcommand)]
     Transfer(transfer_commands::TransferCommand),
+    /// Inspect or open an ordinary red packet.
+    #[command(subcommand)]
+    RedPacket(red_packet_commands::RedPacketCommand),
     /// Stream message events, optionally saving a resume cursor.
     Watch {
         /// Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event.

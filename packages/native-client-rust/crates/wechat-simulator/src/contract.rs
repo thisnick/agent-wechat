@@ -96,6 +96,11 @@ pub enum Request {
         patted: String,
         client_id: String,
     },
+    /// Inspect, open or query details of a synthetic ordinary red packet.
+    RedPacket {
+        session: Session,
+        request: RedPacketRpc,
+    },
     Poll {
         session: Session,
         after: u64,
@@ -176,6 +181,7 @@ impl Request {
             Self::SendLocation { .. } => "send_location",
             Self::SendAppMsg { .. } => "send_app_msg",
             Self::SendPat { .. } => "send_pat",
+            Self::RedPacket { .. } => "red_packet",
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
@@ -387,6 +393,14 @@ pub struct PatReply {
     pub server_id: Option<String>,
     /// The `<sysmsg type="pat">` the service fills in for the sender.
     pub sysmsg: String,
+}
+
+/// Red packet simulator RPCs (`receivewxhb`, `openwxhb`, `qrydetailwxhb`).
+#[derive(Serialize, Deserialize)]
+pub enum RedPacketRpc {
+    Receive(wechat_protocol::red_packets::RedPacketRef),
+    Open(wechat_protocol::red_packets::RedPacketOpenRequest),
+    Detail(wechat_protocol::red_packets::RedPacketDetailRequest),
 }
 
 #[derive(Serialize, Deserialize)]

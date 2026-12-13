@@ -99,7 +99,11 @@ export function transferStatusBadge(status: Extract<MessageSummary, { kind: "tra
   }
 }
 
-export function redPacketStatusText(status: Extract<MessageSummary, { kind: "red_packet" }>["status"]): string {
+export function redPacketStatusText(
+  status: Extract<MessageSummary, { kind: "red_packet" }>["status"],
+  scene?: Extract<MessageSummary, { kind: "red_packet" }>["scene"],
+  direction?: string | null,
+): string {
   switch (status) {
     case "opened":
       return t("messageSummary.redPacketOpened");
@@ -109,7 +113,26 @@ export function redPacketStatusText(status: Extract<MessageSummary, { kind: "red
       return t("messageSummary.redPacketExpired");
     case "unopened":
     default:
+      if (scene === "ordinary") {
+        return direction === "outgoing" ? t("messageSummary.viewRedPacket") : t("messageSummary.openRedPacket");
+      }
       return t("messageSummary.viewInWechatOnPhone");
+  }
+}
+
+export function redPacketStatusBadge(
+  status: Extract<MessageSummary, { kind: "red_packet" }>["status"],
+  scene?: Extract<MessageSummary, { kind: "red_packet" }>["scene"],
+): string | null {
+  switch (status) {
+    case "opened":
+      return t("messageSummary.redPacketOpened");
+    case "all_opened":
+      return t("messageSummary.redPacketAllOpened");
+    case "expired":
+      return t("messageSummary.statusExpired");
+    default:
+      return scene === "ordinary" ? null : t("messageSummary.statusReadOnly");
   }
 }
 

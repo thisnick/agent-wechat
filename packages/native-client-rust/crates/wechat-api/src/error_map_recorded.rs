@@ -1064,6 +1064,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "recall_target_unavailable",
     ),
+    (
+        codes::RED_PACKET_STATUS_UNAVAILABLE,
+        502,
+        "red_packet_status_unavailable",
+    ),
+    (
+        codes::RED_PACKET_TARGET_UNAVAILABLE,
+        409,
+        "red_packet_target_unavailable",
+    ),
     (codes::RUNTIME_KEY_TOO_LONG, 500, "operation_failed"),
     (
         codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN,

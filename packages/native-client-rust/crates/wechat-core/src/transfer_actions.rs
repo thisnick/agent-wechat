@@ -314,6 +314,9 @@ impl Core {
     }
 }
 
+#[path = "red_packet_actions.rs"]
+mod red_packet_actions;
+
 #[cfg(test)]
 #[path = "transfer_actions_tests.rs"]
 mod tests;

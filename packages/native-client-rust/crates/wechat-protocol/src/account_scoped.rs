@@ -446,6 +446,21 @@ impl AsyncAccountRequest {
             action: crate::payments::TransferAction
         ) -> crate::payments::TransferActionReply);
     scoped!(
+        /// Inspect a red packet's cover status (`receivewxhb`). Moves no money.
+        receive_red_packet(
+            red_packet: &crate::red_packets::RedPacketRef
+        ) -> crate::red_packets::RedPacketReceiveReply);
+    scoped!(
+        /// Open a red packet (`openwxhb`). Never resend it after an error.
+        open_red_packet(
+            request: &crate::red_packets::RedPacketOpenRequest
+        ) -> crate::red_packets::RedPacketOpenReply);
+    scoped!(
+        /// Query a red packet's receipt totals and claim records (`qrydetailwxhb`).
+        query_red_packet_detail(
+            request: &crate::red_packets::RedPacketDetailRequest
+        ) -> crate::red_packets::RedPacketDetailReply);
+    scoped!(
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(

@@ -23,6 +23,14 @@ pub(super) enum Fixture {
     ArticleLinkRefused,
     /// A link to another site, which is never read as an article.
     WebLink,
+    /// An openable 1:1 ordinary red packet (`49/2001`, `sceneid=1002`).
+    RedPacket,
+    /// An openable group lucky-draw red packet (`49/2001`, `sceneid=1002`).
+    RedPacketGroup,
+    /// An expired ordinary red packet (`49/2001`, `sceneid=1002`).
+    RedPacketExpired,
+    /// A red packet whose open request returns a real-name verification refusal.
+    RedPacketRealName,
 }
 
 impl Fixture {
@@ -36,8 +44,22 @@ impl Fixture {
             Self::ArticleLinkRemoved => Link::Removed.xml(sender),
             Self::ArticleLinkRefused => Link::Refused.xml(sender),
             Self::WebLink => Link::OtherSite.xml(sender),
+            Self::RedPacket => red_packet_xml(sender, "sim_rp_direct", "Best wishes!"),
+            Self::RedPacketGroup => red_packet_xml(sender, "sim_rp_group", "Team coffee!"),
+            Self::RedPacketExpired => red_packet_xml(sender, "sim_rp_expired", "Happy Friday!"),
+            Self::RedPacketRealName => red_packet_xml(sender, "sim_rp_realname", "Best wishes!"),
         }
     }
+}
+
+/// An ordinary WeChat Red Packet (`49/2001`, `sceneid=1002`) carrying synthetic identifiers.
+fn red_packet_xml(sender: &str, send_id: &str, greeting: &str) -> String {
+    let native_url = format!(
+        "wxpay://c2cbizmessagehandler/hongbao/receivehongbao?msgtype=1&amp;channelid=1&amp;sendid={send_id}&amp;ver=6"
+    );
+    format!(
+        "<msg><appmsg appid=\"\" sdkver=\"0\"><title>WeChat Red Packet</title><des>{greeting}</des><type>2001</type><url></url><wcpayinfo><sceneid>1002</sceneid><sendertitle>{greeting}</sendertitle><receivertitle>{greeting}</receivertitle><nativeurl>{native_url}</nativeurl></wcpayinfo></appmsg><fromusername>{sender}</fromusername></msg>"
+    )
 }
 
 /// Note ID every fixture copy shares, so a join builds on the newest copy.
