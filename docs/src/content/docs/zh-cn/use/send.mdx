@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "833458d50401"
+sourceHash: "5e9ef64d9df6"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -281,6 +281,56 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 当 `outcome` 为 `unknown` 时，`wx` 以退出码 8 退出；微信拒绝时以退出码 9 退出。
 
+## 查看或拆开红包 \{#inspect-or-open-a-red-packet}
+
+查看一对一或群聊中的普通（非企业微信）红包，查看领取详情，或拆开红包。拆开红包会领取真实的资金。
+
+<Tabs syncKey="client">
+<TabItem label="桌面应用">
+
+在聊天中选择普通的**红包**卡片即可查看。如果红包可以拆开，请点击封面上的**开**来领取，并查看领取详情和领取记录。已被拆开的红包会跳过封面，直接显示领取详情。
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+# 查看封面状态（或使用 --detail 直接查看领取详情）
+wx messages red-packet show MESSAGE_ID
+wx messages red-packet show MESSAGE_ID --detail
+
+# 拆开符合条件的红包
+wx messages red-packet open MESSAGE_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+# 查看封面状态（添加 ?detail=true 可查看领取详情）
+curl -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/red-packet"
+
+# 拆开红包（需要 admin 权限范围）
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/red-packet/open"
+```
+
+查看需要 `read` 权限范围；拆开需要 `admin` 权限范围。
+
+</TabItem>
+</Tabs>
+
+拆开结果中的 `outcome` 说明了最终状态：
+
+| `outcome` | 含义 |
+| --- | --- |
+| `done` | 本账号已拆开该红包。`detail` 包含领取的金额（以分为单位）和领取记录。 |
+| `settled` | 该红包已被拆开、已全部领取、已过期、已退还，或本账号无法拆开，因此没有领取任何金额。 |
+| `refused` | 微信拒绝了该操作。`refusal` 为 `real_name_required`、`intercepted`、`phone_required` 或 `other`；如有，`errorMessage` 会给出微信的原文提示。 |
+| `unknown` | 拆开请求已发出，但回复丢失，且后续的状态检查无法确认结果。请先在手机微信中查看，再重试。 |
+
+当 `outcome` 为 `unknown` 时，`wx` 以退出码 8 退出；微信拒绝时以退出码 9 退出。
+
 ## 撤回消息 \{#recall-a-message}
 
 撤回你发出的消息。你需要它完整的 `id` 和 `serverId`，可以通过 `wx messages list CHAT_ID --json` 获取。
@@ -309,6 +359,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 <Aside title="使用提示">
 - **响应丢失并不代表发送失败。** 发送前，`wx` 会保存一条带有幂等键的回执。如果网络中断，请使用 `wx messages sends lookup --idempotency-key KEY` 查询发送情况，而不是再次发送。通过 HTTP 时，使用 `GET /sends/by-idempotency-key?key=`。参见[发送与恢复](/how-it-works/sends/)。
 - **引用回复目前为实验性功能。** 服务器是否接受，以及手机上的显示方式，尚未完全验证。文本限制为 16 KiB，其中包括提及的名称。引用媒体消息并不保证之后可以下载。
+- **红包的限制。** 一对一红包的查看、拆开和领取详情已在实际环境中验证；群拼手气红包和微信拒绝的回复仅通过单元测试和模拟器测试覆盖。企业微信红包和 AA 收款仍为只读。
 </Aside>
 
 ## 发表朋友圈 \{#post-to-moments}
