@@ -1,170 +1,104 @@
 [
   {
-    "name": "card_01-wechat",
-    "start": 0,
-    "duration": 3.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
+    "name": "card_01_messaging",
+    "start": 0.0,
+    "duration": 2.1,
+    "sources": ["motion design"]
   },
   {
-    "name": "phone_context",
-    "start": 3.2,
-    "duration": 3.0,
-    "source": "phone-message.mp4",
-    "source_start": 2.8,
-    "speed": 1
+    "name": "01_text_and_photos",
+    "start": 2.1,
+    "duration": 27.267,
+    "sources": ["ipad-a.mp4", "agent-a.webm"]
   },
   {
-    "name": "phone_typing",
-    "start": 6.2,
+    "name": "card_02_voice_cli",
+    "start": 29.367,
+    "duration": 2.0,
+    "sources": ["motion design"]
+  },
+  {
+    "name": "02a_cli_voice",
+    "start": 31.367,
+    "duration": 4.333,
+    "sources": ["ipad-a.mp4", "agent-a.webm"]
+  },
+  {
+    "name": "02b_voice_play",
+    "start": 35.7,
     "duration": 7.0,
-    "source": "phone-message.mp4",
-    "source_start": 5.8,
-    "speed": 1
+    "sources": ["ipad-a.mp4", "agent-a.webm", "voice-haogang.wav"]
   },
   {
-    "name": "phone_sent",
-    "start": 13.2,
+    "name": "card_03_video_channels",
+    "start": 42.7,
     "duration": 2.0,
-    "source": "phone-sent.png",
-    "source_start": 0,
-    "speed": 0
+    "sources": ["motion design"]
   },
   {
-    "name": "card_02-agent-combined",
-    "start": 15.2,
-    "duration": 3.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
+    "name": "03a_video_attach",
+    "start": 44.7,
+    "duration": 3.567,
+    "sources": ["ipad-a.mp4", "agent-a.webm"]
   },
   {
-    "name": "claw_receives",
-    "start": 18.4,
-    "duration": 8.0,
-    "source": "openclaw.webm",
-    "source_start": 107,
-    "speed": 1
+    "name": "03b_video_stream",
+    "start": 48.267,
+    "duration": 7.167,
+    "sources": ["ipad-a.mp4", "agent-a.webm"]
   },
   {
-    "name": "card_04-voice",
-    "start": 26.4,
-    "duration": 2.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
+    "name": "03c_channels",
+    "start": 55.433,
+    "duration": 10.167,
+    "sources": ["ipad-b.mp4", "agent-b.webm"]
   },
   {
-    "name": "phone_reply",
-    "start": 28.6,
-    "duration": 4.0,
-    "source": "phone-voice.mp4",
-    "source_start": 0,
-    "speed": 0.6
-  },
-  {
-    "name": "phone_voice",
-    "start": 32.6,
-    "duration": 10.4,
-    "source": "phone-voice.mp4",
-    "source_start": 2.4,
-    "speed": 1
-  },
-  {
-    "name": "card_05-voice-reply",
-    "start": 43.0,
-    "duration": 3.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
-  },
-  {
-    "name": "windows_handoff",
-    "start": 46.2,
-    "duration": 3.6,
-    "source": "windows.mp4",
-    "source_start": 422.8,
-    "speed": 1
-  },
-  {
-    "name": "windows_voice",
-    "start": 49.8,
-    "duration": 8.8,
-    "source": "windows.mp4",
-    "source_start": 426.6,
-    "speed": 1
-  },
-  {
-    "name": "windows_typing",
-    "start": 58.6,
-    "duration": 6.666666666666667,
-    "source": "windows.mp4",
-    "source_start": 468.5,
-    "speed": 1.5
-  },
-  {
-    "name": "windows_sent",
-    "start": 65.267,
+    "name": "card_04_videocall",
+    "start": 65.6,
     "duration": 2.0,
-    "source": "windows.mp4",
-    "source_start": 520.8,
-    "speed": 1
+    "sources": ["motion design"]
   },
   {
-    "name": "card_06-media",
-    "start": 67.267,
-    "duration": 3.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
+    "name": "04a_call_dial",
+    "start": 67.6,
+    "duration": 3.833,
+    "sources": ["agent-c.webm"]
   },
   {
-    "name": "windows_image",
-    "start": 70.467,
-    "duration": 3.5,
-    "source": "windows.mp4",
-    "source_start": 576.5,
-    "speed": 1
+    "name": "04b_call_live",
+    "start": 71.433,
+    "duration": 9.167,
+    "sources": ["agent-c.webm", "call-haogang.wav", "call-haobot.wav"]
   },
   {
-    "name": "card_07-terminal",
-    "start": 73.967,
-    "duration": 2.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
+    "name": "card_05_moments_favs",
+    "start": 80.6,
+    "duration": 2.1,
+    "sources": ["motion design"]
   },
   {
-    "name": "cli_download",
-    "start": 76.167,
-    "duration": 4.666666666666667,
-    "source": "terminal.webm",
-    "source_start": 0.3,
-    "speed": 1.5
+    "name": "05a_moments_post",
+    "start": 82.7,
+    "duration": 9.633,
+    "sources": ["agent-c2.webm"]
   },
   {
-    "name": "cli_saved",
-    "start": 80.833,
-    "duration": 2.5,
-    "source": "terminal.webm",
-    "source_start": 23.3,
-    "speed": 1
+    "name": "05b_moments_react",
+    "start": 92.333,
+    "duration": 4.4,
+    "sources": ["agent-c2.webm"]
   },
   {
-    "name": "saved_picture",
-    "start": 83.333,
-    "duration": 3.0,
-    "source": "walk.jpg",
-    "source_start": 0,
-    "speed": 0
+    "name": "05c_favorites",
+    "start": 96.733,
+    "duration": 20.067,
+    "sources": ["agent-c2.webm"]
   },
   {
-    "name": "conclusion",
-    "start": 86.333,
-    "duration": 6.2,
-    "source": "motion design",
-    "source_start": 0,
-    "speed": 0
+    "name": "06_closing",
+    "start": 116.8,
+    "duration": 4.2,
+    "sources": ["motion design"]
   }
 ]

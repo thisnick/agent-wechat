@@ -1,130 +1,262 @@
-"""Full-screen Inter title cards with orange drawn underlines."""
-from pathlib import Path
+"""Section title cards and closing card for the v4.6.2 side-by-side demo."""
 from functools import lru_cache
-import json, math, subprocess, sys
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
 from PIL import Image, ImageDraw, ImageFont
 
-from config import OUTPUT, FFMPEG
-ROOT=OUTPUT
-OUT=ROOT/'motion-titles'
-OUT.mkdir(exist_ok=True)
-FONT=Path(__file__).parent/'fonts/Inter.ttf'
-W,H,FPS=1920,1080,30
-WHITE=(255,255,255)
-BACKGROUND=(23,24,25) # #171819, near-neutral charcoal
-ACCENT=(189,87,33) # --accent: #bd5721
-CARDS=[
- dict(id='01-wechat',duration=3.2,lines=[('Start a conversation',.06,None),('in the WeChat app.',.8,'WeChat app')]),
- dict(id='02-agent-combined',duration=3.2,lines=[('Your AI agent receives',.06,'AI agent'),('and replies in your',.55,None),('WeChat thread.',1.05,None)]),
- dict(id='04-voice',duration=2.2,lines=[('Send a voice note.',.06,'voice note')]),
- dict(id='05-voice-reply',duration=3.2,lines=[('It can hear that',.06,'hear'),('and send one too.',.8,'send')]),
- dict(id='06-media',duration=3.2,lines=[('Access and save your media',.06,None),('in the Agent WeChat desktop app.',.8,'Agent WeChat desktop app')]),
- dict(id='07-terminal',duration=2.2,lines=[('Or from the terminal.',.06,'terminal')]),
+from config import FFMPEG, OUTPUT
+
+OUT = OUTPUT / "motion-titles"
+OUT.mkdir(parents=True, exist_ok=True)
+FONT = Path(__file__).parent / "fonts/Inter.ttf"
+
+W, H, FPS = 1920, 1080, 30
+BACKGROUND = (23, 24, 25)   # #171819
+WHITE = (244, 245, 247)
+MUTED = (168, 173, 180)
+ACCENT = (189, 87, 33)      # #bd5721
+
+CARDS = [
+    {
+        "id": "01-messaging",
+        "duration": 2.1,
+        "headline": "Messages, replies & photos",
+        "underline": "photos",
+        "subline": "Live sync alongside official WeChat",
+    },
+    {
+        "id": "02-voice-cli",
+        "duration": 2.0,
+        "headline": "Voice notes & CLI",
+        "underline": "CLI",
+        "subline": "Send from wx CLI and play live in app",
+    },
+    {
+        "id": "03-video-channels",
+        "duration": 2.0,
+        "headline": "Video & Channels",
+        "underline": "Channels",
+        "subline": "Send videos and stream WeChat Channels inline",
+    },
+    {
+        "id": "04-videocall",
+        "duration": 2.0,
+        "headline": "Video calls",
+        "underline": "Video calls",
+        "subline": "End-to-end WeChat calls right in the app",
+    },
+    {
+        "id": "05-moments-favs",
+        "duration": 2.1,
+        "headline": "Moments & Favorites",
+        "underline": "Moments",
+        "subline": "Post with privacy controls, react live, and organize notes",
+    },
 ]
+
+CLOSING_DURATION = 4.2
+CLOSING_SUBLINES = [
+    "Desktop  ·  CLI  ·  AI Agents",
+    "Messages · Media · Channels · Video Calls · Moments · Favorites",
+]
+CLOSING_FOOTER = "Open source · github.com/thisnick/agent-wechat"
+
 
 @lru_cache(None)
-def font(size):
- f=ImageFont.truetype(str(FONT),size)
- f.set_variation_by_axes([32,500])
- return f
+def font(size: int, weight: int = 500) -> ImageFont.FreeTypeFont:
+    f = ImageFont.truetype(str(FONT), size)
+    f.set_variation_by_axes([32, weight])
+    return f
 
-def ease(t):
- p=max(0,min(1,t));return p*p*(3-2*p)
 
-def reveal(t,at):return ease((t-at)/.17)
+def ease(p: float) -> float:
+    p = max(0.0, min(1.0, p))
+    return p * p * (3.0 - 2.0 * p)
 
-def text(im,s,baseline,size,alpha,x=None):
- f=font(size)
- if x is None:x=(W-f.getlength(s))/2
- assert x>=80 and x+f.getlength(s)<=W-80,(s,x,f.getlength(s))
- if alpha>0:
-  layer=Image.new('RGBA',(W,H))
-  ImageDraw.Draw(layer).text((x,baseline),s,font=f,fill=(*WHITE,round(255*alpha)),anchor='ls')
-  im.alpha_composite(layer)
- return x
 
-def squiggle(im,x,y,width,p):
- if p<=0:return
- # A restrained handwritten underline: one draw-on, no looping motion.
- # Supersample only its small region to retain smooth thin curves.
- z=3;pad=10
- layer=Image.new('RGBA',(round(width+2*pad)*z,40*z))
- d=ImageDraw.Draw(layer)
- count=max(2,round(width*min(p,1)*2))
- points=[]
- waves=max(1.25,width/112)
- for i in range(count):
-  u=min(p,1)*i/(count-1)
-  yy=18+3.7*math.sin(u*waves*math.tau)+1.2*math.sin(u*math.pi)
-  points.append(((pad+u*width)*z,yy*z))
- d.line(points,fill=(*ACCENT,255),width=5*z,joint='curve')
- for xx,yy in (points[0],points[-1]):
-  r=2.5*z;d.ellipse((xx-r,yy-r,xx+r,yy+r),fill=(*ACCENT,255))
- layer=layer.resize((round(width+2*pad),40),Image.Resampling.LANCZOS)
- im.alpha_composite(layer,(round(x-pad),round(y-18)))
+def draw_squiggle(im: Image.Image, x: float, y: float, width: float, p: float) -> None:
+    if p <= 0:
+        return
+    z = 3
+    pad = 10
+    layer = Image.new("RGBA", (round(width + 2 * pad) * z, 40 * z))
+    d = ImageDraw.Draw(layer)
+    count = max(2, round(width * min(p, 1.0) * 2))
+    waves = max(1.25, width / 112)
+    pts = []
+    for i in range(count):
+        u = min(p, 1.0) * i / (count - 1)
+        yy = 18 + 3.7 * math.sin(u * waves * math.tau) + 1.2 * math.sin(u * math.pi)
+        pts.append(((pad + u * width) * z, yy * z))
+    d.line(pts, fill=(*ACCENT, 255), width=5 * z, joint="curve")
+    for xx, yy in (pts[0], pts[-1]):
+        r = 2.5 * z
+        d.ellipse((xx - r, yy - r, xx + r, yy + r), fill=(*ACCENT, 255))
+    layer = layer.resize((round(width + 2 * pad), 40), Image.Resampling.LANCZOS)
+    im.alpha_composite(layer, (round(x - pad), round(y - 18)))
 
-def line(im,s,baseline,size,t,at,under=None,x=None):
- left=text(im,s,baseline,size,reveal(t,at),x)
- if under:
-  prefix=s[:s.index(under)]
-  ux=left+font(size).getlength(prefix)
-  squiggle(im,ux,baseline+21,font(size).getlength(under),ease((t-at-.3)/.5))
 
-def render_card(c,t):
- im=Image.new('RGBA',(W,H),(*BACKGROUND,255))
- size=100 if c['id']=='06-media' else 110
- baselines={1:[571],2:[501,647],3:[425,561,697]}[len(c['lines'])]
- if len(c['lines'])==3:size=104
- for (s,at,under),baseline in zip(c['lines'],baselines):line(im,s,baseline,size,t,at,under)
- return im.convert('RGB')
+def render_card(card: dict, t: float) -> Image.Image:
+    duration = card["duration"]
+    headline = card["headline"]
+    underline = card["underline"]
+    subline = card["subline"]
 
-END_LINES=[
- 'Desktop',
- 'CLI',
- 'AI agents (OpenClaw + others)',
- 'Text · Images · Video · Files · Voice notes',
- 'DMs & groups',
- 'Open source.',
-]
+    f_head = font(92, 500)
+    f_sub = font(30, 420)
+    im = Image.new("RGBA", (W, H), (*BACKGROUND, 255))
+    fade_out = 1.0 - ease((t - (duration - 0.22)) / 0.22) if t > duration - 0.22 else 1.0
 
-def render_end(t):
- im=Image.new('RGBA',(W,H),(*BACKGROUND,255))
- line(im,'Agent WeChat',285,120,t,.06,'Agent WeChat',x=180)
- for i,s in enumerate(END_LINES):
-  line(im,s,445+i*84,42,t,1.0+i*.24,x=180)
- return im.convert('RGB')
+    a_head = ease(t / 0.24) * fade_out
+    hw = f_head.getlength(headline)
+    hx = (W - hw) / 2
+    hy = 528
+    if a_head > 0:
+        layer = Image.new("RGBA", (W, H))
+        ImageDraw.Draw(layer).text((hx, hy), headline, font=f_head, fill=(*WHITE, round(255 * a_head)), anchor="ls")
+        im.alpha_composite(layer)
 
-def styleframes():
- frames=[]
- for c in CARDS:
-  im=render_card(c,2.3);im.save(OUT/(c['id']+'.png'));frames.append(im)
- im=render_end(3);im.save(OUT/'07-conclusion.png');frames.append(im)
- board=Image.new('RGB',(1600,1952),(24,24,24))
- ImageDraw.Draw(board).text((32,22),'Client typography / Inter + orange',font=font(28),fill=WHITE)
- for n,im in enumerate(frames):
-  board.paste(im.resize((768,432),Image.Resampling.LANCZOS),(24+n%2*792,76+n//2*470))
- board.save(ROOT/'motion-board.jpg',quality=95)
- strip=Image.new('RGB',(1920,360),'black')
- for i,t in enumerate((.4,1.2,1.8)):
-  strip.paste(render_card(CARDS[0],t).resize((640,360),Image.Resampling.LANCZOS),(i*640,0))
- strip.save(OUT/'underline-timing.jpg',quality=95)
+    if underline and underline in headline:
+        up = ease((t - 0.22) / 0.45)
+        if up > 0:
+            prefix = headline[: headline.index(underline)]
+            ux = hx + f_head.getlength(prefix)
+            uw = f_head.getlength(underline)
+            ul_layer = Image.new("RGBA", (W, H))
+            draw_squiggle(ul_layer, ux, hy + 20, uw, up)
+            if fade_out < 1.0:
+                alpha = ul_layer.getchannel("A").point(lambda v: round(v * fade_out))
+                ul_layer.putalpha(alpha)
+            im.alpha_composite(ul_layer)
 
-def encode(name,duration,renderer):
- path=OUT/(name+'.mp4')
- p=subprocess.Popen([FFMPEG,'-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1920x1080','-r','30','-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-movflags','+faststart',str(path)],stdin=subprocess.PIPE)
- for n in range(round(duration*FPS)):p.stdin.write(renderer(n/FPS).tobytes())
- p.stdin.close();assert p.wait()==0
- return path
+    if subline:
+        a_sub = ease((t - 0.32) / 0.28) * fade_out
+        if a_sub > 0:
+            sw = f_sub.getlength(subline)
+            layer = Image.new("RGBA", (W, H))
+            ImageDraw.Draw(layer).text(
+                ((W - sw) / 2, 616), subline, font=f_sub, fill=(*MUTED, round(255 * a_sub)), anchor="ls"
+            )
+            im.alpha_composite(layer)
 
-if __name__=='__main__':
- styleframes()
- if '--frames' in sys.argv:sys.exit(0)
- paths=[]
- for c in CARDS:
-  print(c['id'],flush=True)
-  paths.append(encode(c['id'],c['duration'],lambda t,c=c:render_card(c,t)))
- paths.append(encode('07-conclusion',6.2,render_end))
- listing=OUT/'concat.txt';listing.write_text(''.join("file '"+str(p)+"'\n" for p in paths))
- subprocess.run([FFMPEG,'-v','error','-y','-f','concat','-safe','0','-i',str(listing),'-c','copy','-movflags','+faststart',str(ROOT/'motion-preview.mp4')],check=True)
- (OUT/'design.json').write_text(json.dumps(dict(cards=CARDS,conclusion=END_LINES,conclusion_duration=6.2,font='Inter Medium, optical size 32',accent='#bd5721',background='#171819',source='client-ui onboarding palette and font stack at capture time',final_font_sizes=[120,42],final_text_color='#ffffff',fps=FPS,resolution=[W,H]),indent=2))
- print('DONE',flush=True)
+    return im.convert("RGB")
+
+
+def render_end(t: float) -> Image.Image:
+    f_title = font(108, 500)
+    f_sub = font(34, 450)
+    f_url = font(24, 400)
+    title_str = "Agent WeChat"
+
+    im = Image.new("RGBA", (W, H), (*BACKGROUND, 255))
+    tw = f_title.getlength(title_str)
+    tx = (W - tw) / 2
+    ty = 470
+
+    a1 = ease(t / 0.35)
+    if a1 > 0:
+        layer = Image.new("RGBA", (W, H))
+        ImageDraw.Draw(layer).text((tx, ty), title_str, font=f_title, fill=(*WHITE, round(255 * a1)), anchor="ls")
+        im.alpha_composite(layer)
+
+    up = ease((t - 0.35) / 0.55)
+    if up > 0:
+        draw_squiggle(im, tx, ty + 21, tw, up)
+
+    for idx, s in enumerate(CLOSING_SUBLINES):
+        aa = ease((t - 0.9 - idx * 0.25) / 0.35)
+        if aa > 0:
+            layer = Image.new("RGBA", (W, H))
+            sx = (W - f_sub.getlength(s)) / 2
+            col = WHITE if idx == 0 else MUTED
+            ImageDraw.Draw(layer).text(
+                (sx, 575 + idx * 54), s, font=f_sub, fill=(*col, round(255 * aa)), anchor="ls"
+            )
+            im.alpha_composite(layer)
+
+    a_open = ease((t - 1.55) / 0.35)
+    if a_open > 0:
+        layer = Image.new("RGBA", (W, H))
+        ImageDraw.Draw(layer).text(
+            ((W - f_url.getlength(CLOSING_FOOTER)) / 2, 712),
+            CLOSING_FOOTER,
+            font=f_url,
+            fill=(*ACCENT, round(255 * a_open)),
+            anchor="ls",
+        )
+        im.alpha_composite(layer)
+
+    return im.convert("RGB")
+
+
+def encode(name: str, duration: float, renderer) -> Path:
+    path = OUT / f"{name}.mp4"
+    p = subprocess.Popen(
+        [
+            FFMPEG, "-v", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "pipe:0",
+            "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(path),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    for n in range(round(duration * FPS)):
+        p.stdin.write(renderer(n / FPS).tobytes())
+    p.stdin.close()
+    assert p.wait() == 0
+    return path
+
+
+def styleframes() -> None:
+    frames = []
+    for c in CARDS:
+        im = render_card(c, 1.2)
+        im.save(OUT / f"{c['id']}.png")
+        frames.append(im)
+    im = render_end(2.6)
+    im.save(OUT / "06-closing.png")
+    frames.append(im)
+
+    board = Image.new("RGB", (1600, 1480), (24, 24, 24))
+    ImageDraw.Draw(board).text((32, 22), "Section title cards / Inter + orange", font=font(28, 500), fill=WHITE)
+    for n, frame in enumerate(frames):
+        board.paste(frame.resize((768, 432), Image.Resampling.LANCZOS), (24 + (n % 2) * 792, 76 + (n // 2) * 460))
+    board.save(OUTPUT / "motion-board.jpg", quality=95)
+
+
+if __name__ == "__main__":
+    styleframes()
+    if "--frames" in sys.argv:
+        sys.exit(0)
+    paths = [encode(c["id"], c["duration"], lambda t, c=c: render_card(c, t)) for c in CARDS]
+    paths.append(encode("06-closing", CLOSING_DURATION, render_end))
+    listing = OUT / "concat.txt"
+    listing.write_text("".join(f"file '{p}'\n" for p in paths))
+    subprocess.run(
+        [
+            FFMPEG, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+            "-c", "copy", "-movflags", "+faststart", str(OUTPUT / "motion-preview.mp4"),
+        ],
+        check=True,
+    )
+    (OUT / "design.json").write_text(
+        json.dumps(
+            {
+                "cards": CARDS,
+                "closing": CLOSING_SUBLINES,
+                "closingFooter": CLOSING_FOOTER,
+                "closingDuration": CLOSING_DURATION,
+                "font": "Inter Medium, optical size 32",
+                "accent": "#bd5721",
+                "background": "#171819",
+                "fps": FPS,
+                "resolution": [W, H],
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    print("DONE", OUTPUT / "motion-preview.mp4", flush=True)

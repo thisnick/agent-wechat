@@ -1,22 +1,24 @@
 # Demo video source
 
-This is the edit recipe for the approved October 28, 2026 demo: phone →
-OpenClaw → phone voice note → recorded Windows client → terminal → saved image.
-It preserves the recorded demo's copy and interfaces, including the historical
-Windows client; it is not a compatibility statement for current releases.
+This directory holds the reproducible edit recipe for the Agent WeChat v4.6.2
+demo: Official WeChat on iPad alongside Agent WeChat for text, quoted replies,
+photos, `wx` CLI voice-note sending, incoming voice playback, video sending, and
+inline WeChat Channels streaming, followed by solo Agent WeChat views for
+end-to-end video calling (using synthetic AI-generated video and spoken audio
+feeds), Moments publishing and live reactions, and tagged Favorites notes.
 
-The final cut is **1920 × 1080, 30 fps, 2,776 frames (92.533 seconds)**.
-The approved final export is included at
-[`docs/public/demo/agent-wechat-demo.mp4`](../../public/demo/agent-wechat-demo.mp4).
-Private raw recordings, standalone voice notes, credentials, and intermediate
-renders are not stored in Git. Keep the original recordings separately to rebuild
-the full video. The title preview and instrumental can be generated without them.
-README and gallery images have their own [rebuild guide](../gallery/README.md).
+The final cut is **1920 × 1080, 30 fps, 3,630 frames (121.00 seconds)**.
+The `< 10 MB` 2-pass H.264 export (`9,399,677` bytes) plays inline in the root
+README via a GitHub user-attachment URL and is not committed to Git. Private
+raw captures, credentials, and intermediate renders also stay outside Git. Both
+the section title cards and the synthesized instrumental can be generated
+without any private recordings. README and launch-gallery images have their own
+[rebuild guide](../gallery/README.md).
 
 ## Run
 
-Requires Python 3.10+, FFmpeg with H.264/AAC/MP3 encoders, and the Python packages
-below. Run from the repository root:
+Requires Python 3.10+, FFmpeg with H.264/AAC/MP3 encoders, and the Python
+packages in `requirements.txt`. Run from the repository root:
 
 ```sh
 python3 -m venv work/demo-video/venv
@@ -28,99 +30,78 @@ python docs/demo/video/titles.py --frames
 python docs/demo/video/titles.py
 python docs/demo/video/music.py
 
-# Full edit, with the local inputs listed below.
+# Full edit, with the local inputs listed below in DEMO_MEDIA_DIR.
 python docs/demo/video/render.py
 python docs/demo/video/finish.py
 ```
 
-Outputs go to `work/demo-video/render/`. The final file is
-`agent-wechat-demo.mp4`; `timeline.json` and `manifest.json` accompany it.
-`demo-background-music.mp3` is the standalone instrumental without dialogue
-volume changes. `motion-preview.mp4` previews the titles and closing card.
-
-Set `FFMPEG` to an executable path if it is not on `PATH`. `DEMO_MEDIA_DIR` and
-`DEMO_OUTPUT_DIR` override the input and output directories. Render commands
-replace outputs in that directory. They do not contact a daemon or send messages.
+Outputs go to `work/demo-video/render/` (override with `DEMO_OUTPUT_DIR`;
+override inputs with `DEMO_MEDIA_DIR` and the FFmpeg binary with `FFMPEG`).
+`finish.py` writes both `agent-wechat-demo-master.mp4` (`CRF 18`, `256 kbps`
+AAC) and `agent-wechat-demo.mp4` (`2-pass 475 kbps` video + `128 kbps` AAC,
+`< 10 MB` for GitHub inline video). `demo-background-music.mp3` is the
+standalone 121-second instrumental without dialogue ducking, and
+`motion-preview.mp4` previews all five preceding section cards and the closing
+card. None of these scripts contact a daemon or send messages.
 
 ## Local inputs
 
-Place these files in `work/demo-video/input/`. Timings and crop coordinates are
-specific to the original takes; replacement footage needs a new edit.
+Place these files in `work/demo-video/input/` when rebuilding the full video:
 
 | Filename | Recording |
 | --- | --- |
-| `phone-message.mp4` | First phone take, 1280 × 2856; question typed and sent |
-| `phone-voice.mp4` | Second phone take, 1280 × 2856; reply, recording gesture and actual send animation |
-| `openclaw.webm` | OpenClaw capture; selected segment starts at 107 s, 537 × 650 |
-| `windows.mp4` | Windows capture, 1280 × 800, with unrelated conversation list already blurred |
-| `terminal.webm` | Terminal capture, 1920 × 1080; real command and downloaded-file result |
-| `human-voice.wav` | Recovered outgoing voice note, 8.180 s |
-| `agent-voice.wav` | Recovered agent reply, 15.960 s |
-| `walk.jpg` | The same image downloaded through the CLI, 640 × 429 |
+| `ipad-a.mp4` | iPad capture (1280 × 720) for messaging, photos, voice notes, and video |
+| `agent-a.webm` | Synchronized Agent WeChat capture (1348 × 902) for Takes 1–3a/3b |
+| `ipad-b.mp4` | iPad capture (1280 × 720) for forwarded WeChat Channels post |
+| `agent-b.webm` | Synchronized Agent WeChat capture (1348 × 902) for Channels inline stream |
+| `agent-c.webm` | Solo Agent WeChat capture (1540 × 902) for live synthetic video call & split chat |
+| `agent-c2.webm` | Solo Agent WeChat capture (1540 × 948) for Moments post/reaction & Favorites note/tags |
+| `voice-haogang.wav` | Spoken voice-note reply audio (5.14 s) |
+| `call-haogang.wav` | Remote call participant spoken line (5.35 s) |
+| `call-haobot.wav` | Local call participant spoken line (4.66 s) |
 
-The sent-message still is extracted from the first phone take at 13 seconds.
-The Windows source must already obscure unrelated chat heads and previews.
-Additional notification masks in `render.py` cover only the observed toast
-intervals in these takes. Review any replacement footage for other chats,
-notifications and credentials before exporting it.
+Time-gated Gaussian blur masks in `render.py` obscure unrelated sidebar
+conversations and pre-existing Favorites rows while disabling the sidebar mask
+during the full-bleed 16:9 video lightbox and after the Favorites `Travel` tag
+filters the list down to the newly created note. Review any replacement footage
+for unrelated chats, notifications, or account identifiers before exporting.
 
 ## Edit and motion direction
 
-- One surface at a time, with full-screen text cards between narrative beats.
-- Inter Medium, optical size 32; white text on `#171819`, orange `#BD5721`.
-- Text reveals by phrase. Underlines draw once, then hold; no decorative loops.
-- Match the outgoing message to the receiving surface before zooming out.
-- OpenClaw reply zoom begins at 22 seconds and holds for reading.
-- Keep the phone recording gesture, upload and settled voice bubble continuous.
-- Windows and terminal typing play at 1.5×; both voice notes stay at original speed.
-- Show image arrival for 3.5 seconds, then the terminal title.
-- Dissolve from the terminal result into the downloaded image over 0.7 seconds.
-- Closing card is left aligned with only two text sizes: 120 and 42 pixels.
+- **Real-time `1.0x` pacing** across every recorded beat, trimming only idle
+  upload or backend waits between actions.
+- **Preceding section title cards** instead of persistent bottom captions,
+  leaving maximum canvas area for the side-by-side (`416 × 928` iPad +
+  `1384 × 928` Agent WeChat) and solo (`1540 × 902` / `1540 × 948`) panes.
+- **Typography**: Inter Medium (optical size 32), white `#F4F5F7` and muted
+  `#A8ADB4` on `#171819` charcoal, with `#BD5721` drawn orange underlines.
+- **Illustrative CLI command banner**: during `02a_cli_voice`, `render.py`
+  draws a PIL command overlay naming the `wx messages send --voice` invocation
+  executed during capture and summarizing its effect; it is an editorial
+  annotation rather than captured terminal stdout, kept verbatim so `render.py`
+  reproduces the published export.
 
-The approved copy and underline targets live in `titles.py`. The final timing is
-saved in `approved-timeline.json`. `render.py` creates a 94.033-second intermediate
-cut; `finish.py` removes its final 45 frames of the image-in-chat shot and mixes
-music, preserving all subsequent audio/video alignment.
+The approved segment timing is recorded in `approved-timeline.json`.
 
 ## Audio
 
-`music.py` synthesizes an original 96 BPM instrumental in D major using NumPy:
-soft kick, filtered hats, rim, sine bass, FM electric-piano-like chords and a quiet
-pad. It uses no sampled recordings. A fixed random seed makes the synthesis
-repeatable. FFmpeg levels the bed to approximately −26 LUFS; the bed lowers by
-10.46 dB during the voice notes (33.0–41.18 s and 49.8–65.76 s), with gradual
-attack and release. Speech remains at the level used in the approved base edit.
+`music.py` synthesizes a continuous 121.00-second instrumental in D major using
+NumPy—no loop seams or sampled recordings: soft four-on-the-floor kick, filtered
+hats, rim, sine bass, FM electric-piano chords, and a quiet pad. Six complete
+four-chord cycles (`Dmaj7 → Bm7 → Gmaj7 → Aadd9`, 192 beats at `98.7 BPM`) run
+from `0.08 s` to `116.80 s`, where percussion drops out on the downbeat of the
+closing card and resolves onto a sustained `Dmaj7` tonic ending chord that fades
+to silence over the final `2.6 s`. FFmpeg levels the instrumental bed to
+`−26 LUFS`, and a smooth S-curve envelope lowers it by `10.46 dB` across the
+two speech windows (`37.20–42.34 s` and `71.51–79.71 s`).
 
 ## Verify an export
 
 ```sh
-ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate,nb_frames \
+ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height,r_frame_rate,nb_frames \
   -of json work/demo-video/render/agent-wechat-demo.mp4
 ffmpeg -v error -i work/demo-video/render/agent-wechat-demo.mp4 -f null -
 ```
 
-Check the send animation, voice alignment, image arrival, terminal command and
-terminal-to-image dissolve visually. The committed timeline contains filenames
-rather than local account paths. The bundled, unmodified Inter font is licensed
-under the SIL Open Font License; see `fonts/OFL.txt`.
-
-## GitHub inline copy
-
-The README uses the [video attachment on issue #324](https://github.com/thisnick/agent-wechat/issues/324#issuecomment-6480211337).
-Its 9,545,885-byte MP4 fits GitHub's
-[10 MB free-plan video limit](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files). The H.264 video
-stream is unchanged; only the AAC audio is re-encoded from 256 to 128 kbps. The
-full-quality export remains under `docs/public/demo`.
-
-Recreate the smaller attachment from the repository root:
-
-```sh
-mkdir -p work/demo-gallery
-ffmpeg -i docs/public/demo/agent-wechat-demo.mp4 \
-  -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 128k \
-  -movflags +faststart work/demo-gallery/agent-wechat-demo-github.mp4
-```
-
-Upload that file through a GitHub issue/comment attachment picker and put the
-returned `https://github.com/user-attachments/assets/...` URL on its own line in
-the README. Use that stable attachment URL, not an expiring media-delivery URL.
+The bundled, unmodified Inter font is licensed under the SIL Open Font License;
+see `fonts/OFL.txt`.

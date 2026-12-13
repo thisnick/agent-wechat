@@ -34,7 +34,7 @@ draw.text((64, 100), 'Agent WeChat', font=font(88), fill='white', anchor='lt')
 draw.line((64, 230, 284, 230), fill='#bd5721', width=4)
 for index, line in enumerate(('WeChat, your agent,', 'and the terminal.')):
     draw.text((64, 285 + index * 60), line, font=font(42), fill='white', anchor='lt')
-draw.text((64, 720), 'Watch the demo · 1:33', font=font(32), fill='white', anchor='lt')
+draw.text((64, 720), 'Watch the demo · 2:01', font=font(32), fill='white', anchor='lt')
 preview = ImageOps.contain(desktop, (850, 650), Image.Resampling.LANCZOS)
 x, y = 710 + (850 - preview.width) // 2, (900 - preview.height) // 2
 poster.paste(preview, (x, y))
