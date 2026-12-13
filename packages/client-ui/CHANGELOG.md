@@ -1,5 +1,11 @@
 # @agent-wechat/client-ui
 
+## 0.15.1
+
+### Patch Changes
+
+- [#1244](https://github.com/thisnick/agent-wechat/pull/1244) [`70d6a76`](https://github.com/thisnick/agent-wechat/commit/70d6a76ba0f5055e11132869684c92d48427ecc5) Thanks [@thisnick](https://github.com/thisnick)! - Include Simplified Chinese (`zh-CN`) UI translations for Red Packet inspection and opening from #1243.
+
 ## 0.15.0
 
 ### Minor Changes
