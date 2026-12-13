@@ -46,6 +46,7 @@ import {
 import { ConfirmFavoriteActionDialog, CreateTagDialog, RenameTagDialog } from "./favorite-tags-popover.tsx";
 import { FavoriteSidebarThumb } from "./favorite-sidebar-thumb.tsx";
 import type { FavoritesState } from "./use-favorites.ts";
+import "../primitives/spinner.css";
 import "./favorites-sidebar.css";
 
 export function FavoriteTypeIcon({ type, size = 15 }: { type: FavoriteType; size?: number }) {

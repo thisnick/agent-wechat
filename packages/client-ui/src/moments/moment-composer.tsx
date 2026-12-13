@@ -1,10 +1,11 @@
 import { NATIVE_MAX_SOURCE_BYTES, type NativeContact, type NativeContactLabel } from "@agent-wechat/shared";
-import { AlertCircle, Film, Image, Link2, Loader2, Newspaper, Type, X } from "lucide-react";
+import { AlertCircle, Film, Image, Link2, Newspaper, Type, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Connection } from "../connection.ts";
 import { isSavedGroupContact } from "../group-creation.ts";
 import { t } from "../i18n.ts";
+import { Spinner } from "../primitives/spinner.tsx";
 import type { Account } from "../session.ts";
 import { MomentAdvancedDisclosure, MomentPhotoStrip, MomentShareFields, MomentVideoPicker } from "./moment-composer-fields.tsx";
 import {
@@ -606,7 +607,7 @@ export function MomentComposerDialog({
           <div className="moments-composer-progress" role="status" aria-live="polite">
             {postState.busy && (
               <>
-                <Loader2 size={14} className="moments-spinner" aria-hidden="true" />
+                <Spinner size="xs" />
                 <span>{statusText}</span>
               </>
             )}

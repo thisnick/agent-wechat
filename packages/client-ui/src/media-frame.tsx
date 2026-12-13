@@ -9,6 +9,7 @@ import {
   resolveProgressiveImageState,
   safeCssBackdropUrl,
 } from "./media-frame-state.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import "./media-frame.css";
 
 export type MediaFrameProps = {
@@ -67,7 +68,7 @@ export function MediaFrame({
     return (
       <div ref={frameRef} className={classes} style={style} role="status" aria-label={ariaLabel || t("media.loadingMedia")}>
         <span className="media-frame-shimmer" aria-hidden="true" />
-        <span className="media-frame-spinner" aria-hidden="true" />
+        <Spinner size={compact ? "xs" : "sm"} tone={dark ? "light" : "current"} className="media-frame-spinner" />
         {overlay}
       </div>
     );
@@ -315,7 +316,7 @@ export function ProgressiveImage({
       {view.showSpinner && (
         <span className="media-frame-spinner-overlay" role="status" aria-label={loadingLabel || t("media.loadingImage")}>
           <span className="media-frame-spinner-pill" aria-hidden="true">
-            <span className="media-frame-spinner" />
+            <Spinner size={compact ? "xs" : "sm"} tone="light" className="media-frame-spinner" />
           </span>
         </span>
       )}

@@ -1198,19 +1198,6 @@ input:focus-visible {
   min-height: 54px;
   border-radius: 28px;
 }
-.media-spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--line);
-  border-top-color: var(--muted);
-  border-radius: 50%;
-  animation: media-spin 1s linear infinite;
-}
-@keyframes media-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .media-download {
   position: relative;
   display: flex;
@@ -1408,9 +1395,6 @@ input:focus-visible {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .media-spinner {
-    animation: none;
-  }
   .quote-target .bubble {
     animation-duration: 0.01ms;
   }
@@ -2308,21 +2292,6 @@ input:focus-visible {
   font-size: inherit;
   white-space: nowrap;
 }
-.pin-spinner {
-  display: inline-block;
-  flex-shrink: 0;
-  width: 13px;
-  height: 13px;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: pin-spin 0.8s linear infinite;
-}
-@keyframes pin-spin {
-  to {
-    rotate: 360deg;
-  }
-}
 @media (max-width: 720px), (pointer: coarse), (hover: none) {
   .thread-row-status {
     display: none;
@@ -2349,11 +2318,6 @@ input:focus-visible {
   }
   .thread-info-card {
     display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pin-spinner {
-    animation: none;
   }
 }
 
@@ -2403,9 +2367,6 @@ input:focus-visible {
 .mention-error button, .mention-more { color: var(--accent-ink); }
 .mention-more { width: 100%; padding: 9px; }
 .mention-loading { display: flex; padding: 8px; justify-content: center; }
-.mention-loading > .icon { width: 16px; height: 16px; animation: mention-spin 1s linear infinite; }
-@keyframes mention-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .mention-loading > .icon { animation: none; } }
 @media (max-width: 720px) {
   .mention-editor, .mention-search input { font-size: 16px; }
   .inline-mention-remove { width: 26px; height: 26px; }

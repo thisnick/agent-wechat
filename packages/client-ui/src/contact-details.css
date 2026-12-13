@@ -504,9 +504,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .contact-save-spinner {
-    animation: none;
-  }
   .contact-switch-row input[role="switch"],
   .contact-switch-row input[role="switch"]::before,
   .detail-identity-card {

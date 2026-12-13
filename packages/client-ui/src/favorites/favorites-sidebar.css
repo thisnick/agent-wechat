@@ -33,7 +33,13 @@
 }
 
 .fav-refresh-btn.is-spinning svg {
-  animation: fav-rotate 0.9s linear infinite;
+  animation: ui-spinner-rotate 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fav-refresh-btn.is-spinning svg {
+    animation: none;
+  }
 }
 
 .dark .fav-refresh-btn:hover:not(:disabled) {

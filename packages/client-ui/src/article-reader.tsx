@@ -8,6 +8,7 @@ import { type ArticleProblem, ArticleReader, type ArticleSource } from "./articl
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { formatLocale, t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 import "./article-reader.css";
 
@@ -166,7 +167,7 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
         </div>
       ) : (
         <div className="article-status" role="status">
-          <span className="media-spinner" />
+          <Spinner size="md" />
           <strong>{emojiText(cardTitle)}</strong>
           <p>{t("articleReader.loading")}</p>
         </div>

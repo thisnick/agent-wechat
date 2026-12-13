@@ -1,4 +1,5 @@
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 import type { SaveState } from "./contact-editor.ts";
 
@@ -21,7 +22,7 @@ export function SaveStatus({
       {state && (
         <>
           {state === "saving" || state === "syncing" ? (
-            <span className="contact-save-spinner" aria-hidden="true" />
+            <Spinner size="xs" />
           ) : (
             <Icon name={state === "saved" ? "check" : state === "unsynced" ? "info" : "alert"} />
           )}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Ref 
 import { t } from "./i18n.ts";
 import { MediaFrame } from "./media-frame.tsx";
 import { resolveStreamingVideoState } from "./media-frame-state.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import {
   DEFAULT_TICKET_RENEW_LEAD_MS,
   computeTicketRenewalDelayMs,
@@ -223,7 +224,7 @@ export function StreamingVideo({
         {poster ? <img className="streaming-video-poster" src={poster} alt="" /> : <MediaFrame loading dark ariaLabel={t("media.loadingVideo")} />}
         <span className="media-frame-spinner-overlay" aria-hidden="true">
           <span className="media-frame-spinner-pill">
-            <span className="media-frame-spinner" />
+            <Spinner size="sm" tone="light" className="media-frame-spinner" />
           </span>
         </span>
       </div>
@@ -318,7 +319,7 @@ export function StreamingVideo({
       {view.showSpinner && (
         <span className="media-frame-spinner-overlay" role="status" aria-label={t("media.loadingVideo")}>
           <span className="media-frame-spinner-pill" aria-hidden="true">
-            <span className="media-frame-spinner" />
+            <Spinner size="sm" tone="light" className="media-frame-spinner" />
           </span>
         </span>
       )}

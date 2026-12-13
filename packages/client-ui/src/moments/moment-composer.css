@@ -662,10 +662,6 @@
   min-width: 0;
 }
 
-.moments-spinner {
-  animation: moments-spin 0.9s linear infinite;
-}
-
 .moments-composer-actions {
   display: flex;
   align-items: center;
@@ -777,11 +773,5 @@
   .moments-prompt-icon-btn,
   .moments-new-post-btn {
     min-height: 44px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .moments-spinner {
-    animation: none;
   }
 }

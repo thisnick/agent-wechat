@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import "./spinner.css";
 import "./progress-ring.css";
 
 const RING_RADIUS = 10.5;
