@@ -346,6 +346,12 @@
   color: inherit;
 }
 
+.moments-inline-error-close.icon-btn:hover:not(:disabled),
+.dark .moments-inline-error-close.icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+}
+
 .moments-reply-chip {
   display: inline-flex;
   align-items: center;

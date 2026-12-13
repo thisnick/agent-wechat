@@ -257,7 +257,7 @@
   gap: 2px;
 }
 
-.fav-note-att-remove.icon-btn {
+.fav-note-att-remove.icon-btn.icon-btn-sm {
   width: 26px;
   height: 26px;
   border-radius: 7px;

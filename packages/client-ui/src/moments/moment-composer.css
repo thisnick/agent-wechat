@@ -282,7 +282,7 @@
   display: block;
 }
 
-.moments-photo-thumb-remove.icon-btn {
+.moments-photo-thumb-remove.icon-btn.icon-btn-xs {
   position: absolute;
   top: 4px;
   right: 4px;
