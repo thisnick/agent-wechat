@@ -8,6 +8,7 @@ import { MediaDownloadButton } from "../media-download-button.tsx";
 import { saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
 import { MediaFrame, ProgressiveImage } from "../media-frame.tsx";
 import { canStreamVideo } from "../media-variants.ts";
+import { Spinner } from "../primitives/spinner.tsx";
 import { requestVideoFullscreen, StreamingVideo } from "../streaming-video.tsx";
 import {
   classifyFavoriteMediaError,
@@ -373,7 +374,7 @@ function FavoriteVideoPosterStage({
         <div className="fav-video-poster-overlay">
           {downloading ? (
             <div className="fav-video-loading" role="status" aria-label={t("favorites.loadingVideo")}>
-              <span className="media-spinner" aria-hidden="true" />
+              <Spinner size="sm" tone="light" />
               {progress !== undefined && (
                 <>
                   <span>{t("favorites.downloadingPercent", { percent: progress })}</span>
@@ -578,7 +579,7 @@ export function FavoriteFileCard({
         </span>
         <div className="fav-file-actions">
           {view.kind === "loading" ? (
-            <span className="media-spinner" role="status" aria-label={t("media.loadingMedia")} />
+            <Spinner size="sm" label={t("media.loadingMedia")} />
           ) : (
             <FavoriteDownloadControl
               connection={connection}

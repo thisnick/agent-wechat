@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import type { ThreadPreference } from "./thread-pinning.ts";
 import { Icon } from "./ui.tsx";
 
@@ -61,7 +62,7 @@ export function ThreadPinSwitch({ connection, account, threadId }: { connection:
           onClick={() => void model.toggle()}
         >
           <span>{t("threadPinning.pinChat")}</span>
-          {state.saving && <span className="pin-spinner" aria-hidden="true" />}
+          {state.saving && <Spinner size="xs" />}
           <span className={`toggle-track ${displayed ? "on" : ""} ${known ? "" : "unknown"}`} aria-hidden="true">
             {known ? <i /> : <span>−</span>}
           </span>

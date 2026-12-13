@@ -46,6 +46,7 @@ import { MomentComposerProvider } from "./moments/moment-composer-context.tsx";
 import { useMomentNotices } from "./moments/use-moment-notices.ts";
 import { ShellWorkspace } from "./shell-workspace.tsx";
 import "./style.css";
+import "./primitives/spinner.css";
 import "./onboarding.css";
 import "./client.css";
 import "./thread-folding.css";

@@ -22,6 +22,7 @@ import { t } from "./i18n.ts";
 import type { IncomingMedia } from "./media-inbox.ts";
 import { canAutoRetrieve, canRetrieve, downloadAsset } from "./media-variants.ts";
 import { AssetContent, MediaDownload } from "./media.tsx";
+import { Spinner } from "./primitives/spinner.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import { Icon } from "./ui.tsx";
 import { useVisible } from "./visible.tsx";
@@ -309,7 +310,7 @@ function MediaPlaceholder({ model, asset, loaded, video }: { model: IncomingMedi
       aria-label={problem ?? (loading ? t("chatHistory.loadingMedia") : video ? t("chatHistory.kindVideo") : t("chatHistory.kindImage"))}
     >
       <Icon name={problem ? "image-off" : video ? "play" : "image"} />
-      {loading ? <span className="media-spinner" /> : problem ? <span className="chat-history-problem">{problem}</span> : null}
+      {loading ? <Spinner size="sm" /> : problem ? <span className="chat-history-problem">{problem}</span> : null}
     </span>
   );
 }
@@ -368,7 +369,7 @@ function LargeMedia({ item, model, connection }: { item: ChatHistoryItem; model:
         <MediaAction model={model} asset={full} load={asked} automatic={false} />
         {shown && shown !== full && (working || !state.loaded) && (
           <span className="chat-history-large-status" role="status">
-            <span className="media-spinner" aria-hidden="true" />
+            <Spinner size="xs" tone="light" />
             {item.kind === "video" ? t("chatHistory.loadingVideo") : t("chatHistory.loadingOriginal")}
           </span>
         )}
@@ -405,7 +406,7 @@ function ItemFile({ item, model, connection }: { item: ChatHistoryItem; model: I
       </div>
       {!state.loaded ? (
         <span className="chat-history-file-status" role="status">
-          <span className="media-spinner" aria-hidden="true" />
+          <Spinner size="sm" />
           <span className="sr-only">{t("chatHistory.loadingMedia")}</span>
         </span>
       ) : (

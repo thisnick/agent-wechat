@@ -6,6 +6,7 @@ import { HubAvatar } from "./avatars.tsx";
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { canRetryRedPacket, formatClaimTime, formatFen, type RedPacketProblem, RedPacketViewer } from "./red-packet.ts";
 import { Avatar, Icon } from "./ui.tsx";
 import "./red-packet-dialog.css";
@@ -112,7 +113,7 @@ function RedPacketCover({
             aria-label={t("redPacket.openButton")}
             onClick={onOpen}
           >
-            {opening ? <span className="media-spinner" /> : <span>{t("redPacket.openSeal")}</span>}
+            {opening ? <Spinner size="md" /> : <span>{t("redPacket.openSeal")}</span>}
           </button>
         )}
         {openResult?.outcome === "refused" && (
@@ -198,8 +199,14 @@ function RedPacketDetailView({
         <p className="red-packet-detail-wishing">{emojiText(greeting)}</p>
         {view.canOpen && (
           <div className="red-packet-detail-actions">
-            <button type="button" className="red-packet-detail-open-btn" disabled={opening || loadingMore} onClick={onOpen}>
-              {opening ? <span className="media-spinner" /> : <span>{t("redPacket.openButton")}</span>}
+            <button
+              type="button"
+              className="red-packet-detail-open-btn"
+              disabled={opening || loadingMore}
+              aria-label={t("redPacket.openButton")}
+              onClick={onOpen}
+            >
+              {opening ? <Spinner size="xs" /> : <span>{t("redPacket.openButton")}</span>}
             </button>
             <button type="button" className="red-packet-link-btn" disabled={opening} onClick={onBack}>
               {t("redPacket.backToCover")}
@@ -366,7 +373,7 @@ export function RedPacketDialog({
           <button type="button" className="red-packet-close is-dark" aria-label={t("contactsUi.close")} onClick={close}>
             <Icon name="close" />
           </button>
-          <span className="media-spinner" />
+          <Spinner size="md" />
           <strong>{emojiText(greeting)}</strong>
           <p>{t("redPacket.loading")}</p>
         </div>

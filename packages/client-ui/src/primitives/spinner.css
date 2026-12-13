@@ -1,0 +1,62 @@
+/* Shared zero-dependency loading spinner primitive. */
+.ui-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-style: solid;
+  border-radius: 50%;
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  animation: ui-spinner-rotate 0.85s linear infinite;
+}
+
+.ui-spinner--xs {
+  width: 14px;
+  height: 14px;
+  border-width: 1.75px;
+}
+
+.ui-spinner--sm {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+}
+
+.ui-spinner--md {
+  width: 24px;
+  height: 24px;
+  border-width: 2px;
+}
+
+.ui-spinner--lg {
+  width: 32px;
+  height: 32px;
+  border-width: 2.5px;
+}
+
+.ui-spinner--tone-current {
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+}
+
+.ui-spinner--tone-accent {
+  border-color: var(--line);
+  border-top-color: var(--accent);
+}
+
+.ui-spinner--tone-light {
+  border-color: rgba(255, 255, 255, 0.26);
+  border-top-color: rgba(255, 255, 255, 0.92);
+}
+
+@keyframes ui-spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner {
+    animation: none;
+  }
+}

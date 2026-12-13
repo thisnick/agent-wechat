@@ -624,19 +624,6 @@ body {
   height: 15px;
   margin-top: 2px;
 }
-.spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid #ffffff50;
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .login-accounts {
   display: flex;
   flex-direction: column;
