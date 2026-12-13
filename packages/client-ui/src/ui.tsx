@@ -69,7 +69,7 @@ import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
 
 /** Custom WeChat Moments camera-aperture mark kept outside Lucide so the Moments nav icon stays recognizable. */
-export const MOMENTS_ICON_PATH =
+const MOMENTS_ICON_PATH =
   "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM14.08 8.4l5.17 8.95M9.92 8.4h10.33M7.84 12l5.17-8.95M9.92 15.6l-5.17-8.95M14.08 15.6H3.75M16.16 12l-5.17 8.95";
 
 export const LUCIDE_ICONS = {
@@ -139,8 +139,6 @@ export const LUCIDE_ICONS = {
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof LUCIDE_ICONS | "moments";
-
-export const ICON_NAMES = [...Object.keys(LUCIDE_ICONS), "moments"] as readonly IconName[];
 
 export function Icon({ name, className }: { name: IconName; className?: string }) {
   const iconClass = className ? `icon ${className}` : "icon";

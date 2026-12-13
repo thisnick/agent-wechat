@@ -29,7 +29,8 @@ registerHooks({
   },
 });
 
-const { Button, ICON_NAMES, Icon, LUCIDE_ICONS, Logo, MOMENTS_ICON_PATH, Story } = await import("../src/ui.tsx");
+const { Button, Icon, LUCIDE_ICONS, Logo, Story } = await import("../src/ui.tsx");
+const ICON_NAMES = [...Object.keys(LUCIDE_ICONS), "moments"];
 
 function classTokens(markup) {
   const match = markup.match(/<svg\b[^>]*\bclass="([^"]*)"/);
@@ -145,9 +146,12 @@ test("moments keeps the bespoke WeChat camera-aperture SVG mark", () => {
   const markup = renderToStaticMarkup(createElement(Icon, { name: "moments" }));
   const tokens = classTokens(markup);
   assert.deepEqual(tokens, ["icon"]);
+  assert.doesNotMatch(markup, /\blucide\b/);
   assert.match(markup, /\baria-hidden="true"/);
   assert.match(markup, /\bviewBox="0 0 24 24"/);
-  assert.ok(markup.includes(`d="${MOMENTS_ICON_PATH}"`), "expected bespoke Moments aperture path");
+  const paths = markup.match(/<path\b/g) ?? [];
+  assert.equal(paths.length, 1, "expected bespoke single-path Moments aperture mark");
+  assert.ok(markup.includes("M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM14.08 8.4l5.17 8.95"), "expected bespoke Moments aperture path");
   assert.equal(Object.hasOwn(LUCIDE_ICONS, "moments"), false);
 });
 
