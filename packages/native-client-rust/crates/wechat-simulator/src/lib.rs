@@ -5,5 +5,7 @@ mod contract;
 pub mod counts;
 pub mod engine;
 pub mod service;
+#[cfg(test)]
+pub(crate) mod test_hub;
 pub mod workspace;
 pub use contract::{Control, SendFault};

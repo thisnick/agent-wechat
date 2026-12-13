@@ -4,7 +4,7 @@ use serde::de::DeserializeOwned;
 use std::{
     io::Read,
     net::SocketAddr,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use wechat_core::moments_upstream::{MomentsReply, MomentsRequest};
@@ -18,6 +18,37 @@ use wechat_protocol::{
 
 #[path = "media_adapter.rs"]
 mod media;
+
+const LOGIN_POLL_WINDOW: Duration = Duration::from_secs(2);
+const LOGIN_POLL_STEP: Duration = Duration::from_millis(50);
+
+/// Process-wide blocking HTTP client for loopback simulator RPCs.
+///
+/// Built off any Tokio runtime thread so `reqwest::blocking` never inherits or
+/// tears down a caller's async context, and avoids spawning a fresh runtime
+/// thread per RPC. Idle pooling is disabled so local simulator restarts on the
+/// same loopback port never hit a stale keep-alive socket.
+fn rpc_client() -> Result<&'static reqwest::blocking::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::blocking::Client, String>> =
+        OnceLock::new();
+    let cached = CLIENT.get_or_init(|| {
+        std::thread::spawn(|| {
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .pool_max_idle_per_host(0)
+                .connect_timeout(Duration::from_secs(2))
+                .timeout(Duration::from_secs(5))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .join()
+        .map_err(|_| "simulator_client_init_panicked".to_owned())?
+    });
+    cached
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("simulator_client_unavailable: {error}"))
+}
 
 #[derive(Clone)]
 pub struct SimulatorUpstream {
@@ -42,13 +73,7 @@ impl SimulatorUpstream {
     fn rpc<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
         // Numeric loopback only: do not send local simulator credentials to a proxy,
         // follow redirects or resolve an externally supplied hostname.
-        let client = reqwest::blocking::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(5))
-            .build()?;
-        let response = client
+        let response = rpc_client()?
             .post(format!("http://{}/rpc", self.address))
             .bearer_auth(self.token.as_str())
             .json(request)
@@ -849,10 +874,33 @@ impl LoginChallenge for SimulatorChallenge {
             !cancelled() && Instant::now() < deadline,
             "simulator_login_cancelled"
         );
-        self.challenge = self.upstream.rpc(&Request::PollLogin {
-            challenge: self.challenge.id.clone(),
-        })?;
-        Ok(self.challenge.status)
+        let initial = self.challenge.status;
+        let wait_until = deadline.min(Instant::now() + LOGIN_POLL_WINDOW);
+        loop {
+            ensure!(!cancelled(), "simulator_login_cancelled");
+            let polled: Challenge = self.upstream.rpc(&Request::PollLogin {
+                challenge: self.challenge.id.clone(),
+            })?;
+            // Keep the immutable QR PNG returned by StartLogin/RefreshLogin.
+            self.challenge.status = polled.status;
+            self.challenge.expires_at = polled.expires_at;
+            let waiting = self.challenge.status == LoginStatus::Pending
+                || (self.challenge.status == LoginStatus::Scanned
+                    && initial == LoginStatus::Scanned);
+            if !waiting {
+                return Ok(self.challenge.status);
+            }
+            let remaining = wait_until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(self.challenge.status);
+            }
+            ensure!(!cancelled(), "simulator_login_cancelled");
+            std::thread::sleep(remaining.min(LOGIN_POLL_STEP));
+            ensure!(!cancelled(), "simulator_login_cancelled");
+            if Instant::now() >= deadline {
+                return Ok(self.challenge.status);
+            }
+        }
     }
     fn complete(&mut self) -> Result<AccountState> {
         let reply: Authorization = self.upstream.rpc(&Request::CompleteLogin {
@@ -916,3 +964,7 @@ impl PushConnection for SimulatorPush {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+#[path = "adapter_tests.rs"]
+mod tests;

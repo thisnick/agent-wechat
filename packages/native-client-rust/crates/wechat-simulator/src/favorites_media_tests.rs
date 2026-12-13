@@ -1,7 +1,10 @@
 use super::*;
-use crate::engine::tests::login;
+use crate::{
+    engine::tests::login,
+    test_hub::{TestHub, HUB_TOKEN, SETTLE_TIMEOUT},
+};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use std::sync::Arc;
+use std::time::{Duration, Instant};
 use wechat_api::contracts::NativeMediaAssets;
 use wechat_core::{
     Favorite, FavoriteChannelsKind, FavoriteList, FavoriteMediaTransferRequest, FavoriteStatus,
@@ -10,9 +13,6 @@ use wechat_core::{
 use wechat_protocol::favorites::{
     favorite_file_key, FavoriteDownloadDescriptor, FavoriteDownloadKind,
 };
-
-const SIM_TOKEN: &str = "synthetic-sim-token-01234567890123456789";
-const HUB_TOKEN: &str = "synthetic-hub-token-01234567890123456789";
 
 fn rpc<T: serde::de::DeserializeOwned>(
     engine: &Engine,
@@ -143,107 +143,11 @@ fn seed_favorites_with_media_is_backwards_compatible_and_account_scoped() {
         .is_err());
 }
 
-struct FavE2eHub {
-    _scratch: wechat_platform::PrivateTempDir,
-    engine: Arc<Engine>,
-    core: Arc<wechat_core::Core>,
-    api: String,
-    client: reqwest::Client,
+async fn setup_fav_hub() -> TestHub {
+    TestHub::start("simulator-favorites-media-e2e-", "personal").await
 }
 
-async fn setup_fav_hub() -> FavE2eHub {
-    let scratch = wechat_platform::private_tempdir("simulator-favorites-media-e2e-").unwrap();
-    let root = crate::workspace::prepare(&scratch.path().join("sim")).unwrap();
-    let hub_dir = crate::workspace::hub_directory(&root).unwrap();
-    let engine = Arc::new(Engine::open(&root.join("remote.sqlite")).unwrap());
-    let (sim_router, _stopping) = crate::service::router(engine.clone(), SIM_TOKEN).unwrap();
-    let sim_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let sim_addr = sim_listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(sim_listener, sim_router).await });
-
-    let store = Arc::new(wechat_store::Store::open(&hub_dir).unwrap());
-    let upstream =
-        Arc::new(crate::adapter::SimulatorUpstream::new(sim_addr, SIM_TOKEN.into()).unwrap());
-    let core = wechat_core::Core::with_upstream(store, None, upstream).unwrap();
-    core.configure_profile_format_key(&[9; 16]).unwrap();
-    core.start_workers().unwrap();
-
-    let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let hub_addr = hub_listener.local_addr().unwrap();
-    let hub_router = wechat_api::router(core.clone(), HUB_TOKEN);
-    tokio::spawn(async move { axum::serve(hub_listener, hub_router).await });
-
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let api = format!("http://{hub_addr}/v1");
-    let created = client
-        .post(format!("{api}/accounts"))
-        .bearer_auth(HUB_TOKEN)
-        .json(&json!({"id": "personal"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(created.status(), reqwest::StatusCode::CREATED);
-
-    let login_op: Value = client
-        .post(format!("{api}/accounts/personal/auth/login"))
-        .bearer_auth(HUB_TOKEN)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let op_id = login_op["id"].as_str().unwrap().to_owned();
-    let mut approved = false;
-    let mut succeeded = false;
-    for _ in 0..200 {
-        let op: Value = client
-            .get(format!(
-                "{api}/accounts/personal/account-operations/{op_id}"
-            ))
-            .bearer_auth(HUB_TOKEN)
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        match op["state"].as_str().unwrap() {
-            "awaiting_scan" if !approved => {
-                engine
-                    .control(Control::Login {
-                        account: "personal".into(),
-                        status: LoginStatus::Approved,
-                    })
-                    .unwrap();
-                approved = true;
-            }
-            "succeeded" => {
-                succeeded = true;
-                break;
-            }
-            "failed" => panic!("simulator login failed: {op}"),
-            _ => {}
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert!(succeeded, "simulator login did not settle");
-
-    FavE2eHub {
-        _scratch: scratch,
-        engine,
-        core,
-        api,
-        client,
-    }
-}
-
-async fn list_favorite_assets(hub: &FavE2eHub, favorite_id: u32, data_id: &str) -> Vec<MediaAsset> {
+async fn list_favorite_assets(hub: &TestHub, favorite_id: u32, data_id: &str) -> Vec<MediaAsset> {
     let resp: NativeMediaAssets = hub
         .client
         .get(format!(
@@ -263,7 +167,7 @@ async fn list_favorite_assets(hub: &FavE2eHub, favorite_id: u32, data_id: &str) 
 }
 
 async fn transfer_and_fetch_content(
-    hub: &FavE2eHub,
+    hub: &TestHub,
     favorite_id: u32,
     data_id: &str,
     asset: &MediaAsset,
@@ -290,14 +194,19 @@ async fn transfer_and_fetch_content(
         .unwrap();
 
     let mut settled = job;
-    for _ in 0..200 {
+    let deadline = Instant::now() + SETTLE_TIMEOUT;
+    loop {
         if matches!(
             settled.state.as_str(),
             "available" | "failed" | "cancelled" | "expired" | "unsupported"
         ) {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
         settled = hub
             .client
             .get(format!(
@@ -350,8 +259,10 @@ async fn transfer_and_fetch_content(
     (refreshed, content_type, bytes)
 }
 
-async fn wait_for_seeded_favorites(hub: &FavE2eHub, expected: usize) -> FavoriteList {
-    for _ in 0..200 {
+async fn wait_for_seeded_favorites(hub: &TestHub, expected: usize) -> FavoriteList {
+    let started = Instant::now();
+    let deadline = started + SETTLE_TIMEOUT;
+    loop {
         let list: FavoriteList = hub
             .client
             .get(format!("{}/accounts/personal/favorites?limit=50", hub.api))
@@ -372,12 +283,24 @@ async fn wait_for_seeded_favorites(hub: &FavE2eHub, expected: usize) -> Favorite
         {
             return list;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let complete = list
+            .items
+            .iter()
+            .filter(|item| item.status == FavoriteStatus::Complete)
+            .count();
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            panic!(
+                "seeded favorites did not finish syncing within {:?} (expected {expected}; last count={}, complete={complete})",
+                started.elapsed(),
+                list.items.len(),
+            );
+        }
+        tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
     }
-    panic!("seeded favorites did not finish syncing");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn favorites_media_e2e_download_and_content_delivery() {
     let hub = setup_fav_hub().await;
     hub.engine
@@ -524,7 +447,7 @@ async fn favorites_media_e2e_download_and_content_delivery() {
     hub.core.shutdown();
 }
 
-async fn assert_channels_and_article_favorites(hub: &FavE2eHub, list: &FavoriteList) {
+async fn assert_channels_and_article_favorites(hub: &TestHub, list: &FavoriteList) {
     let find_id = |source_id: &str| {
         list.items
             .iter()

@@ -173,16 +173,16 @@ impl Engine {
     }
     #[expect(clippy::too_many_lines)]
     pub(crate) fn request(&self, request: Request) -> Result<Value> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?;
         *self
             .requests
             .lock()
             .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?
             .entry(request.op())
             .or_default() += 1;
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?;
         let send_kind = match &request {
             Request::SendQuote { .. } => 49,
             Request::SendContactCard { msg_type, .. } => *msg_type,
@@ -337,9 +337,9 @@ impl Engine {
                     saved,
                 )?)?)
             }
-            Request::PollLogin { challenge } => {
-                Ok(serde_json::to_value(read_challenge(&db, &challenge)?)?)
-            }
+            Request::PollLogin { challenge } => Ok(serde_json::to_value(read_challenge(
+                &db, &challenge, false,
+            )?)?),
             Request::RefreshLogin { challenge } => {
                 let (account, device, computer): (String, String, String) = db.query_row(
                     "SELECT account,device,computer FROM challenges WHERE id=?1",
@@ -347,7 +347,7 @@ impl Engine {
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )?;
                 ensure!(
-                    read_challenge(&db, &challenge)?.status == LoginStatus::Expired,
+                    read_challenge(&db, &challenge, false)?.status == LoginStatus::Expired,
                     "challenge_not_expired"
                 );
                 Ok(serde_json::to_value(start_login(
@@ -359,7 +359,7 @@ impl Engine {
                 )?)?)
             }
             Request::CompleteLogin { challenge } => {
-                let current = read_challenge(&db, &challenge)?;
+                let current = read_challenge(&db, &challenge, false)?;
                 let (account, device, stored): (String, String, Option<String>) = db.query_row(
                     "SELECT account,device,authorization FROM challenges WHERE id=?1",
                     [&challenge],
@@ -914,7 +914,7 @@ impl Engine {
                 );
                 let id:String=db.query_row("SELECT id FROM challenges WHERE account=?1 AND authorization IS NULL AND status NOT IN ('expired','rejected','cancelled') ORDER BY rowid DESC LIMIT 1",[&account],|r|r.get(0))?;
                 ensure!(
-                    read_challenge(&db, &id)?.status != LoginStatus::Expired,
+                    read_challenge(&db, &id, false)?.status != LoginStatus::Expired,
                     "challenge_expired"
                 );
                 let next = serde_json::to_value(status)?
@@ -1333,9 +1333,9 @@ fn start_login(
     tx.execute("INSERT INTO challenges(id,account,device,computer,status,expires,saved) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![id,account,serde_json::to_string(device)?,computer,if saved {"approved"}else{"pending"},expires,saved])?;
     tx.commit()?;
-    read_challenge(db, &id)
+    read_challenge(db, &id, true)
 }
-fn read_challenge(db: &Connection, id: &str) -> Result<Challenge> {
+fn read_challenge(db: &Connection, id: &str, include_qr: bool) -> Result<Challenge> {
     let (status, expires, saved): (String, u32, bool) = db.query_row(
         "SELECT status,expires,saved FROM challenges WHERE id=?1",
         [id],
@@ -1350,7 +1350,11 @@ fn read_challenge(db: &Connection, id: &str) -> Result<Challenge> {
     }
     Ok(Challenge {
         id: id.into(),
-        qr_png: if saved { vec![] } else { qr_png(id)? },
+        qr_png: if saved || !include_qr {
+            vec![]
+        } else {
+            qr_png(id)?
+        },
         expires_at: expires,
         status,
     })
