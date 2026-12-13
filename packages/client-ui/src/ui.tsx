@@ -20,7 +20,6 @@ import {
   Folder,
   FolderOutput,
   Forward,
-  Heart,
   Image,
   ImageOff,
   Info,
@@ -137,14 +136,13 @@ export const LUCIDE_ICONS = {
   folder: Folder,
   "folder-output": FolderOutput,
   bookmark: Bookmark,
-  heart: Heart,
 } as const satisfies Record<string, LucideIcon>;
 
-export type IconName = keyof typeof LUCIDE_ICONS | "moments" | "heart-filled";
+export type IconName = keyof typeof LUCIDE_ICONS | "moments";
 
-export const ICON_NAMES = [...Object.keys(LUCIDE_ICONS), "moments", "heart-filled"] as readonly IconName[];
+export const ICON_NAMES = [...Object.keys(LUCIDE_ICONS), "moments"] as readonly IconName[];
 
-export function Icon({ name, className }: { name: IconName | (string & {}); className?: string }) {
+export function Icon({ name, className }: { name: IconName; className?: string }) {
   const iconClass = className ? `icon ${className}` : "icon";
   if (name === "moments") {
     return (
@@ -162,10 +160,7 @@ export function Icon({ name, className }: { name: IconName | (string & {}); clas
       </svg>
     );
   }
-  if (name === "heart-filled") {
-    return <Heart className={iconClass} aria-hidden="true" strokeWidth={1.7} fill="currentColor" />;
-  }
-  const Component = Object.hasOwn(LUCIDE_ICONS, name) ? LUCIDE_ICONS[name as keyof typeof LUCIDE_ICONS] : LUCIDE_ICONS.chat;
+  const Component = Object.hasOwn(LUCIDE_ICONS, name) ? LUCIDE_ICONS[name] : LUCIDE_ICONS.chat;
   return <Component className={iconClass} aria-hidden="true" strokeWidth={1.7} />;
 }
 /**
@@ -239,7 +234,7 @@ export function Button({
   disabled = false,
   title = label,
 }: {
-  icon: IconName | (string & {});
+  icon: IconName;
   label: string;
   onClick: () => void;
   className?: string;

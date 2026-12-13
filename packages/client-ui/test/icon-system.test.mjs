@@ -40,7 +40,7 @@ function classTokens(markup) {
 test("every IconName renders an accessible <svg> with the .icon class", () => {
   assert.ok(ICON_NAMES.length >= 60, `expected full icon registry, got ${ICON_NAMES.length}`);
 
-  // All keys supported before the Lucide migration (plus heart/heart-filled) must remain supported.
+  // All keys supported before the Lucide migration must remain supported.
   const requiredKeys = [
     "chat",
     "people",
@@ -106,8 +106,6 @@ test("every IconName renders an accessible <svg> with the .icon class", () => {
     "folder",
     "folder-output",
     "bookmark",
-    "heart",
-    "heart-filled",
   ];
   for (const key of requiredKeys) {
     assert.ok(ICON_NAMES.includes(key), `missing expected IconName key: ${key}`);
@@ -141,20 +139,6 @@ test("Icon preserves optional extra className alongside .icon", () => {
   const momentsMarkup = renderToStaticMarkup(createElement(Icon, { name: "moments", className: "rail-mark" }));
   assert.ok(classTokens(momentsMarkup).includes("icon"));
   assert.ok(classTokens(momentsMarkup).includes("rail-mark"));
-});
-
-test("heart-filled preserves filled appearance while heart stays outlined", () => {
-  const filled = renderToStaticMarkup(createElement(Icon, { name: "heart-filled" }));
-  assert.ok(classTokens(filled).includes("icon"));
-  assert.ok(classTokens(filled).includes("lucide-heart"));
-  assert.match(filled, /\baria-hidden="true"/);
-  assert.match(filled, /\bfill="currentColor"/);
-
-  const outline = renderToStaticMarkup(createElement(Icon, { name: "heart" }));
-  assert.match(outline, /\bfill="none"/);
-
-  const styleCss = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
-  assert.match(styleCss, /svg\.icon\[fill="currentColor"\]\s*\{\s*fill:\s*currentColor;/);
 });
 
 test("moments keeps the bespoke WeChat camera-aperture SVG mark", () => {

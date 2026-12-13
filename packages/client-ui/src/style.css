@@ -58,9 +58,6 @@ svg.icon {
   stroke-linejoin: round;
   flex-shrink: 0;
 }
-svg.icon[fill="currentColor"] {
-  fill: currentColor;
-}
 .shell {
   height: 100dvh;
   display: flex;
