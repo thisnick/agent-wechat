@@ -4,12 +4,10 @@ These instructions apply to `packages/client-ui/`. Follow the repository's root 
 
 ## Design system & component library
 
-Read [`DESIGN.md`](./DESIGN.md) before adding or modifying any UI component, icon, animation, dialog, or stylesheet.
+All design principles, styling conventions, primitive boundaries, theme tokens, icon/CSS/accessibility invariants, and guardrail test expectations live in [`DESIGN.md`](./DESIGN.md). Read it before adding or modifying any UI component, icon, animation, dialog, or stylesheet.
 
-- **Reuse existing primitives first:** Check `src/primitives/` (`IconButton`, `CloseButton`, `Spinner`, `ProgressRing`, `ModalHeader`) and `src/ui.tsx` (`Icon`, `Notice`, `Avatar`, `Logo`) before building new controls or CSS.
-- **Keep domain logic out of `src/primitives/`:** Put reusable, domain-agnostic controls in `src/primitives/` (with a colocated `.css` file and a guardrail test in `test/`); keep WeChat/session-coupled or single-use bespoke components in feature directories.
-- **Preserve the CSS, icon & a11y invariants in `DESIGN.md`:** Respect `main.tsx` stylesheet import order, `padding: 0` + `flex-shrink: 0` on icon buttons, `:hover:not(:disabled)` + `.dark` hover rules, `lucide-react` icons (no new raw SVG path tables), single `@keyframes ui-spinner-rotate`, `prefers-reduced-motion`, and `pointer: coarse` touch targets.
-- **No unapproved external UI libraries:** Keep plain semantic CSS + custom properties alongside the existing targeted packages documented in `DESIGN.md`.
+- Inspect `src/primitives/` and `src/ui.tsx` directly before adding new shared controls or CSS; the code is the live catalog.
+- Changes that follow the established design principles (such as adding a primitive, migrating call sites, tuning a token value, or adding a guardrail test) do **not** require editing `DESIGN.md` or this file — update them only when a design principle, organizing rule, or invariant changes.
 
 ## Localization & routes
 
