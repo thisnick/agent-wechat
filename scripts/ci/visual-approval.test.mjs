@@ -180,7 +180,7 @@ test("the label workflow reads the comparison of the current head only", async (
 
 test("a PR that touches no screenshot input needs no approval", async () => {
   const labeled = { ...context, payload: { action: "labeled", label: { name: APPROVAL_LABEL }, pull_request: pr(), sender: { login: "owner" } } };
-  let github = fakeGitHub({ files: ["packages/native-client-rust/crates/wx/src/main.rs", "docs/index.md"] });
+  let github = fakeGitHub({ files: ["packages/native-client-rust/crates/wx/src/main.rs", "docs/index.md", "packages/client-ui/AGENTS.md"] });
   let outcome = await onLabel({ github, core, context: labeled });
   assert.equal(outcome.state, "success");
   assert.equal(statuses(github)[0].description, "No screenshot changed; no approval needed.");
