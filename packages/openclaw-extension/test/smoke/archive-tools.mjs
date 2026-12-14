@@ -169,6 +169,17 @@ const upstream = createServer(async (req, res) => {
       assert.ok(raw.length < 8 * 1024 * 1024);
     }
     if (url.pathname === "/v1/accounts/a/sends") return json({ id: "fixture-send", state: "accepted" });
+    const typing = /^\/v1\/accounts\/a\/threads\/(ungranted|ordinary|privileged)-peer\/typing$/.exec(url.pathname);
+    if (typing && req.method === "PUT") {
+      const body = JSON.parse(raw);
+      return json({
+        threadId: `${typing[1]}-peer`,
+        active: Boolean(body.active),
+        mode: body.mode === "recording" ? "recording" : "typing",
+        delivered: true,
+        status: "sent",
+      });
+    }
     if (url.pathname === "/model/v1/chat/completions") {
       const body = JSON.parse(raw),
         role = /archive-case:(ungranted|ordinary|privileged)/.exec(JSON.stringify(body.messages))?.[1];
