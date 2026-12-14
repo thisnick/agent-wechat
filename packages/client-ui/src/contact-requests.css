@@ -444,6 +444,9 @@
 .contact-privacy-fields:disabled {
   opacity: 0.6;
 }
+.contact-privacy-fields:disabled .ui-switch:disabled {
+  opacity: 1;
+}
 .contact-delete-note {
   color: var(--muted);
   font-size: 12px;
